@@ -28,7 +28,9 @@ import { provideLive } from '../../live';
 import { OverlayProvider } from '../../ui/overlays';
 import OverviewHome, { type OverviewHomeProps } from './OverviewHome';
 import AttentionIndicator from '../shell/AttentionIndicator';
+import { setHomeDraft } from '../shell/new-chat';
 import { voiceReasons } from '../shell/voice-reasons';
+import { textRoom } from '../../../tests/text-room';
 
 const runtime = vi.hoisted(() => ({
   approval: vi.fn(),
@@ -337,6 +339,7 @@ function sections() {
 }
 
 beforeEach(() => {
+  setHomeDraft('');
   for (const handler of Object.values(handlers)) handler.mockReset();
   runtime.approval.mockReset().mockResolvedValue({
     id: 'approval-mail',
@@ -460,6 +463,24 @@ it('empty profile: the greeting, "All quiet", the Ask box and three quick starts
   // No "All caught up" box, no empty Recent or Today.
   expect(sections()).toEqual([]);
   expect(screen.queryByText(/caught up/i)).toBeNull();
+});
+
+it('Buddy’s dot says Reconnecting with the app, never all calm, and calm again after (R12)', async () => {
+  const props = {
+    buddy: <img alt="Buddy" src="data:," />,
+    loadApprovals: vi.fn().mockResolvedValue(approvals()),
+    loadAttention: attention(),
+    loadHealth: health(check({})),
+  };
+  const dot = () =>
+    screen.getByRole('img', { name: 'Buddy' }).closest('.overview-buddy');
+  const view = show({ ...props, reconnecting: true });
+  await vi.waitFor(() => expect(summary()).toBe('All quiet.'));
+  expect(dot()).toHaveAttribute('data-state', 'reconnecting');
+  view.unmount();
+  show(props);
+  await vi.waitFor(() => expect(summary()).toBe('All quiet.'));
+  expect(dot()).toHaveAttribute('data-state', 'calm');
 });
 
 it('busy profile: Needs you right under the Ask box, then Recent and Today', async () => {
@@ -845,9 +866,11 @@ it('lists a goal waiting for your answer in Needs you', async () => {
     ],
   });
   const needs = await screen.findByRole('list', { name: 'Needs you' });
-  expect(within(needs).getByText('Goal waiting for your answer')).toBeVisible();
+  expect(
+    within(needs).getByText('Keep going is waiting for your answer'),
+  ).toBeVisible();
   expect(buttonNames('Needs you')).toEqual([
-    'Answer the goal in Autumn launch',
+    'Answer Keep going in Autumn launch',
   ]);
 });
 
@@ -1086,7 +1109,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
         conversation_title: 'Ship 5.3.1',
         kind: 'check',
         label: 'CI on PR 590 is green',
-        how: 'checks every 2 min',
+        how: 'checks every 2 minutes',
         until: '2026-09-26T11:30',
         status: 'waiting',
       },
@@ -1096,7 +1119,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
 
   const waiting = await screen.findByRole('list', { name: 'Waiting' });
   expect(waiting).toHaveTextContent(
-    'CI on PR 590 is greenShip 5.3.1 · checks every 2 min',
+    'CI on PR 590 is greenShip 5.3.1 · checks every 2 minutes',
   );
   expect(screen.queryByRole('list', { name: 'Needs you' })).toBeNull();
   // Not "All quiet" while something is waited for.
@@ -1108,7 +1131,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
   await user.click(
     within(waiting).getByRole('button', { name: 'Stop waiting' }),
   );
-  expect(runtime.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6');
+  expect(runtime.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6', false);
   await waitFor(() =>
     expect(screen.queryByRole('list', { name: 'Waiting' })).toBeNull(),
   );
@@ -1250,7 +1273,7 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
         detail: 'rebuild recommended',
         fix: fix({
           kind: 'open',
-          href: '/settings/documents#embedding',
+          href: '/?tab=knowledge&view=documents',
           name: 'Documents',
         }),
       }),
@@ -1271,8 +1294,8 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
     '12 memories saved this week',
   ]);
   expect(
-    within(today).getByRole('link', { name: 'Open Documents settings' }),
-  ).toHaveAttribute('href', '/settings/documents#embedding');
+    within(today).getByRole('link', { name: 'Open Documents' }),
+  ).toHaveAttribute('href', '/?tab=knowledge&view=documents');
   fireEvent.click(
     within(today).getByRole('button', {
       name: 'Open Workflows: Morning digest',
@@ -2091,6 +2114,7 @@ function onPhone() {
 const voice = { dictate: true, talk: true };
 
 it('a phone shows Needs you with Approve and Deny, then Now and Recent, over the docked Ask box', async () => {
+  textRoom();
   onPhone();
   proactive.on = true;
   const forYou = vi.fn(() => <section aria-label="For you" />);
@@ -2145,8 +2169,13 @@ it('a phone shows Needs you with Approve and Deny, then Now and Recent, over the
   expect(screen.getByLabelText('Notifications offer')).toHaveTextContent(
     '1 waiting',
   );
-  // The Proactive explainer, Later today, Today, Explore and quick starts stay off the phone.
-  expect(forYou).not.toHaveBeenCalled();
+  // What waits For you comes before Recent; Today, Explore and quick starts stay off the phone.
+  expect(
+    screen
+      .getByRole('region', { name: 'For you' })
+      .compareDocumentPosition(screen.getByRole('region', { name: 'Recent' })) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Today' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Explore' })).toBeNull();
   expect(screen.queryByRole('group', { name: 'Quick starts' })).toBeNull();

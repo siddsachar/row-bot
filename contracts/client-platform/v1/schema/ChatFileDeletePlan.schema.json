@@ -1,0 +1,41 @@
+{
+  "additionalProperties": false,
+  "description": "What deleting one tile of a chat's Files takes, or why it can't be deleted now (``why``: what uses it).",
+  "properties": {
+    "parts": {
+      "minimum": 1,
+      "title": "Parts",
+      "type": "integer"
+    },
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    },
+    "title": {
+      "maxLength": 240,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "versions": {
+      "minimum": 1,
+      "title": "Versions",
+      "type": "integer"
+    },
+    "why": {
+      "default": "",
+      "maxLength": 600,
+      "title": "Why",
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "parts",
+    "versions",
+    "size_bytes"
+  ],
+  "title": "ChatFileDeletePlan",
+  "type": "object"
+}

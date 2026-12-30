@@ -19,6 +19,12 @@ def test_settings_rows_and_guides_become_words_a_chat_app_can_show():
                       "(https://row-bot.ai/docs/settings/system#privacy), check Monitor and Settings › Models.")
 
 
+def test_a_link_to_another_chat_becomes_its_name():
+    answer = assemble_agent_answer("It was [Kitchen plans](/conversations/3f2a9c01b7de), last week.", [])
+
+    assert answer == "It was Kitchen plans, last week."
+
+
 def test_other_links_and_tool_reports_stay_as_they_were():
     assert assemble_agent_answer("[Example](https://example.test)", []) == "[Example](https://example.test)"
     assert assemble_agent_answer("", ["[Dream Cycle](/settings/preferences)"]) == "[Dream Cycle](/settings/preferences)"

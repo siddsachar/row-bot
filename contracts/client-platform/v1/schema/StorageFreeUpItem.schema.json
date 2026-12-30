@@ -1,6 +1,24 @@
 {
   "additionalProperties": false,
   "properties": {
+    "kind": {
+      "anyOf": [
+        {
+          "enum": [
+            "finished",
+            "removed",
+            "interrupted",
+            "recovery"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Kind"
+    },
     "size_bytes": {
       "minimum": 0,
       "title": "Size Bytes",

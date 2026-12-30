@@ -6,12 +6,11 @@ Long-polling Telegram bot that bridges messages to the Row-Bot agent.
 Setup:
     1. Message @BotFather on Telegram → /newbot → copy the **Bot Token**
        (saving it asks Telegram's getMe once, and the field names the bot)
-    2. Message @userinfobot to get your **Telegram User ID**, a number
-    3. Enter both in Settings › Apps
+    2. Paste it in Settings › Apps, then get a pairing code there and send it to the bot (EC-T1)
 
-Required keys (stored via api_keys):
+Keys (stored via api_keys):
     TELEGRAM_BOT_TOKEN   – Bot token from @BotFather
-    TELEGRAM_USER_ID     – Your numeric Telegram user ID (access control)
+    TELEGRAM_USER_ID     – Optional: your numeric Telegram user ID, approved without pairing
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ import hashlib
 import inspect
 import logging
 import os
-import queue
 import re
 import secrets
 import threading
@@ -48,6 +46,8 @@ from telegram.ext import (
 )
 
 from row_bot.brand import APP_DISPLAY_NAME
+from row_bot.channels.approval import NO_LONGER_PENDING
+from row_bot.channels import auth as ch_auth
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import runtime as ch_runtime
 from row_bot.channels.agent_output import break_before_tool
@@ -55,8 +55,8 @@ from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels.media import AttachmentCoalescer, InboundAttachment
 from row_bot.channels.media_capture import grab_vision_capture as _grab_vision_capture
-from row_bot.channels.media_capture import grab_generated_image as _grab_generated_image
-from row_bot.channels.media_capture import grab_generated_video as _grab_generated_video
+from row_bot.channels.media_capture import grab_generated_images as _grab_generated_images
+from row_bot.channels.media_capture import grab_generated_videos as _grab_generated_videos
 from row_bot.channels.thread_repair import is_corrupt_thread_error as _is_corrupt_thread_error
 from row_bot.channels import voice_replies
 from row_bot.channels.streaming import (
@@ -97,12 +97,14 @@ BOT_COMMANDS = [
     BotCommand("approval", "Switch approval mode"),
     BotCommand("reasoning", "Show or set model reasoning"),
     BotCommand("incognito", "Keep this chat out of memory (on or off)"),
+    BotCommand("project", "Show or change this chat's project"),
     BotCommand("tools", "List enabled tools"),
     BotCommand("profiles", "List agents"),
     BotCommand("profile", "Show or set Agent Profile"),
     BotCommand("agents", "Show agent runs"),
     BotCommand("agent", "Start a child Agent"),
-    BotCommand("goal", "Start or control Goal Mode"),
+    BotCommand("keepgoing", "Keep going until it's done"),
+    BotCommand("goal", "Same as /keepgoing"),
     BotCommand("stop", "Stop the current generation"),
     BotCommand("skill", "Use a skill in this conversation"),
     BotCommand("skills", "Show this conversation's skills"),
@@ -192,9 +194,19 @@ def _get_allowed_user_id() -> int | None:
     return None
 
 
+def _owner_id() -> int | None:
+    """The person's own Telegram account, where Row-Bot's own messages go: the user ID set in Settings, else the
+    first account paired from Telegram (a private chat's ID is its user's)."""
+    allowed = _get_allowed_user_id()
+    if allowed is not None:
+        return allowed
+    paired = ch_auth.get_approved_users("telegram")
+    return int(paired[0]) if paired and paired[0].isdigit() else None
+
+
 def is_configured() -> bool:
-    """Return True if bot token and user ID are both set."""
-    return bool(_get_bot_token() and _get_allowed_user_id() is not None)
+    """Return True once the bot token is set: the person pairs from Telegram (or sets their user ID)."""
+    return bool(_get_bot_token())
 
 
 def is_running() -> bool:
@@ -206,12 +218,28 @@ def is_running() -> bool:
 # Access control
 # ──────────────────────────────────────────────────────────────────────
 def _is_authorised(update: Update) -> bool:
-    """Check whether the message sender is the authorised user."""
-    allowed = _get_allowed_user_id()
-    if allowed is None:
-        return False
+    """Check whether the sender is the person: the user ID set in Settings, or an account they paired."""
     user_id = update.effective_user.id if update.effective_user else None
-    return user_id == allowed
+    if user_id is None:
+        return False
+    return user_id == _get_allowed_user_id() or ch_auth.is_user_approved("telegram", str(user_id))
+
+
+async def _pair_or_refuse(update: Update) -> None:
+    """A message from someone not approved: in a private chat a pairing code from Settings approves them;
+    anything else is refused. A group never pairs (everyone there would see the code)."""
+    message = update.message
+    if message is None:
+        return
+    text = (message.text or "").strip()
+    private = getattr(update.effective_chat, "type", "") == "private"
+    if private and text and ch_auth.verify_pairing_code("telegram", str(update.effective_user.id), text):
+        await message.reply_text(f"✅ Paired. You can now chat with {APP_DISPLAY_NAME}.")
+        return
+    await message.reply_text(
+        f"🔒 Not authorised. Get a pairing code in {APP_DISPLAY_NAME} › Settings › Apps › Telegram and send it "
+        "here." if private else "🔒 Not authorised."
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -276,8 +304,8 @@ def _get_or_create_thread(chat_id: int) -> dict:
     return {"configurable": {"thread_id": thread_id}}
 
 
-def _new_thread(chat_id: int) -> dict:
-    """Force-create a brand-new thread for the given chat."""
+def _new_thread(chat_id: int, earlier: str = "") -> dict:
+    """Force-create a brand-new thread for the given chat; it stays in *earlier*'s project (5.6 P7)."""
     import uuid
     suffix = uuid.uuid4().hex[:6]
     thread_id = f"tg_{chat_id}_{suffix}"
@@ -300,7 +328,21 @@ def _new_thread(chat_id: int) -> dict:
         )
     except Exception:
         log.debug("Telegram thread channel ref skipped", exc_info=True)
+    if earlier:
+        from row_bot.channels.conversations import keep_project
+
+        keep_project(earlier, thread_id)
     return {"configurable": {"thread_id": thread_id}}
+
+
+def _earlier_thread(chat_id: int, context: ContextTypes.DEFAULT_TYPE) -> str:
+    """The chat's conversation before ``/new``, if it has one (never starts one)."""
+    config = context.chat_data.get("thread_config") or {}
+    thread_id = str((config.get("configurable") or {}).get("thread_id") or "")
+    if thread_id:
+        return thread_id
+    prefix = f"tg_{chat_id}"
+    return next((tid for tid, *_rest in _list_threads() if tid == prefix or tid.startswith(prefix + "_")), "")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -332,7 +374,7 @@ def _refresh_thread_model_override(config: dict | None) -> dict:
 
 def build_channel_runtime_config(config: dict, purpose: str) -> dict:
     """Return a runtime config for Telegram message vs approval surfaces."""
-    from row_bot.channels.runtime import approval_mode_for_config
+    from row_bot.channels.runtime import level_for_config
 
     if purpose == "approval":
         runtime_surface = "approval"
@@ -347,7 +389,7 @@ def build_channel_runtime_config(config: dict, purpose: str) -> dict:
             "runtime_surface": runtime_surface,
             "runtime_mode": runtime_mode,
             "channel_streaming": purpose != "approval",
-            "approval_mode": approval_mode_for_config(config),
+            **level_for_config(config, purpose),
         },
     }
 
@@ -453,6 +495,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
                                              paused=interrupt_data is not None)
 
@@ -466,13 +512,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = _grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(_grab_generated_images(config))
     if used_video_gen:
-        vid_path = _grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(_grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -534,6 +576,10 @@ def _resume_agent_sync(
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
                                              paused=interrupt_data is not None)
 
@@ -547,13 +593,9 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = _grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(_grab_generated_images(config))
     if used_video_gen:
-        vid_path = _grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(_grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -886,87 +928,6 @@ class TelegramStreamTransport:
 
 
 # ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
-_STREAM_EDIT_INTERVAL = 1.5  # seconds between message edits
-
-
-async def _tg_edit_consumer(chat, sent_msg, event_queue: queue.Queue,
-                            loop) -> str | None:
-    """Read events from *event_queue* and edit *sent_msg* progressively.
-
-    Returns the final assembled display text (or None if nothing came).
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False  # set when text exceeds MAX_TG_MESSAGE_LEN
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            # queue.Empty — just loop and try again
-            continue
-        if event is None:
-            break  # sentinel
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        # Rate-limited edit
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > MAX_TG_MESSAGE_LEN:
-                overflow = True
-                continue
-            try:
-                html = _md_to_html(display) if display else "⏳"
-                await sent_msg.edit_text(html, parse_mode="HTML")
-                last_sent_display = display
-            except Exception:
-                try:
-                    await sent_msg.edit_text(display or "⏳")
-                    last_sent_display = display
-                except Exception:
-                    pass
-            last_edit = now
-
-    # Final edit
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            html = _md_to_html(display)
-            await sent_msg.edit_text(html, parse_mode="HTML")
-            last_sent_display = display
-        except Exception:
-            try:
-                await sent_msg.edit_text(display)
-                last_sent_display = display
-            except Exception:
-                pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    """Assemble tool status lines + accumulated tokens into display text."""
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
-
-
-# ──────────────────────────────────────────────────────────────────────
 # Markdown → Telegram HTML converter
 # ──────────────────────────────────────────────────────────────────────
 # Code, kept as it is, or a named link [text](url) to an http or https address, which may hold balanced brackets
@@ -1020,40 +981,40 @@ def _escape_html(text: str) -> str:
 # Interrupt formatting
 # ──────────────────────────────────────────────────────────────────────
 def _format_interrupt(data) -> str:
-    """Format interrupt data (single dict or list of dicts) as HTML."""
-    from row_bot.channels.approval import asked_now
+    """All a waiting request says (single dict or list of dicts), as HTML."""
+    from row_bot.channels.approval import asked_words
 
-    items = asked_now(data)  # A memory write of an incognito chat is asked by itself (B412).
-    parts: list[str] = []
+    return _approval_html(asked_words(data).text)
 
-    for item in items:
-        if not isinstance(item, dict):
-            parts.append(_escape_html(str(item)))
-            continue
-        memory = item.get("memory_save")
-        if isinstance(memory, dict) and memory.get("text"):
-            # A memory write in an incognito chat (N11): the exact text, the person's alone to save.
-            parts.append(f"<b>{_escape_html(item.get('question') or 'Save to memory?')}</b>")
-            parts.append(f"<i>{_escape_html(str(memory['text']))}</i>")
-            continue
-        tool_name = item.get("tool", item.get("name", "Unknown tool"))
-        desc = item.get("description", "")
-        args = item.get("args", {})
 
-        parts.append(f"⚠️ <b>{_escape_html(tool_name)}</b> needs your approval:")
-        if desc:
-            parts.append(f"<i>{_escape_html(desc)}</i>")
-        elif args:
-            for k, v in args.items():
-                parts.append(f"• <b>{_escape_html(str(k))}</b>: {_escape_html(str(v))}")
-        # Under Auto: why the reviewer asked rather than approving it.
-        from row_bot.approval_messages import reviewer_note
+def _approval_html(text: str) -> str:
+    """An approval's words as Telegram HTML: unchanged, with the line that says what asks in bold."""
+    return re.sub(r"^(⚠️|⏸️) (.+ needs your approval:|Approval Required)$", r"\1 <b>\2</b>", _escape_html(text),
+                  flags=re.MULTILINE)
 
-        note = reviewer_note(item)
-        if note:
-            parts.append(_escape_html(note))
 
-    return "\n".join(parts)
+async def _send_approval(send, words, keyboard: InlineKeyboardMarkup, deny: InlineKeyboardMarkup, *,
+                         in_app: bool = False) -> tuple[Any, bool, Any]:
+    """Send one approval, all of it, with its buttons under its last message only: that message, whether it may be
+    approved there, and what was sent (``approval_messages``). ``send`` is the chat's own ``send_message``."""
+    from row_bot.channels import approval as approval_helpers
+
+    messages = approval_helpers.approval_messages(words.text, words.whole, limit=MAX_TG_MESSAGE_LEN - 16,
+                                                  size=_telegram_text_units, in_app=in_app)
+
+    async def one(text: str, **kwargs: Any) -> Any:
+        try:
+            return await send(text=_approval_html(text), parse_mode="HTML", **kwargs)
+        except Exception as exc:
+            if not _is_parse_rejection(exc):
+                raise
+            return await send(text=text, **kwargs)
+
+    async def last(text: str, approve: bool) -> Any:
+        return await one(text, reply_markup=keyboard if approve else deny)
+
+    sent, approve = await approval_helpers.deliver_approval_async(messages, one, last)
+    return sent, approve, messages
 
 
 def _extract_interrupt_ids(data) -> list[str] | None:
@@ -1072,10 +1033,7 @@ def _extract_interrupt_ids(data) -> list[str] | None:
 async def _cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /start command."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}. "
-            f"Add this ID in {APP_DISPLAY_NAME} → Settings › Apps to authorise."
-        )
+        await _pair_or_refuse(update)
         return
     await _send_html(
         update.message,
@@ -1102,7 +1060,7 @@ async def _cmd_newthread(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not _is_authorised(update):
         return
     chat_id = update.effective_chat.id
-    config = _new_thread(chat_id)
+    config = _new_thread(chat_id, _earlier_thread(chat_id, context))
     # Store the new thread config so subsequent messages use it
     context.chat_data["thread_config"] = config
     # Clear any pending interrupts
@@ -1234,6 +1192,17 @@ async def _cmd_incognito(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await update.message.reply_text(response)
 
 
+async def _cmd_project(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /project for this Telegram conversation (5.6 P7)."""
+    if not _is_authorised(update):
+        return
+    thread_id = _thread_id_for_command(update, context)
+    args = (update.message.text or "").split(maxsplit=1)
+    arg = args[1] if len(args) > 1 else ""
+    response = ch_commands.cmd_project("telegram", arg, thread_id=thread_id)
+    await update.message.reply_text(response)
+
+
 def _thread_id_for_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
     config = context.chat_data.get("thread_config")
     if config is None:
@@ -1292,7 +1261,7 @@ async def _cmd_agent(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def _cmd_goal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /goal for this Telegram conversation."""
+    """Handle /keepgoing (and /goal) for this Telegram conversation."""
     if not _is_authorised(update):
         return
     thread_id = _thread_id_for_command(update, context)
@@ -1359,7 +1328,7 @@ async def _cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await update.message.reply_text(
         f"✅ Row-Bot Telegram bot is running.\n"
         f"🔧 {enabled_count} tools enabled.\n"
-        f"👤 Authorised user: {_get_allowed_user_id()}"
+        f"👤 Authorised user: {_owner_id()}"
     )
 
 
@@ -1744,21 +1713,14 @@ def _question_html(item: dict, step: int) -> str:
 
 
 def _question_keyboard(item: dict, progress: dict) -> InlineKeyboardMarkup:
-    """A button per option (toggles for several), then Done and Skip: ``q:<token>:<step>:<choice>``."""
-    step = progress["step"]
-    question = item["questions"][step]
-    prefix = f"q:{progress['token']}:{step}:"
-    rows = []
-    for index, option in enumerate(question["options"]):
-        label = option["label"] + (" (recommended)" if option["recommended"] else "")
-        if question["multi_select"]:
-            label = ("☑ " if index in progress["picked"] else "☐ ") + label
-        rows.append([InlineKeyboardButton(label, callback_data=f"{prefix}{index}")])
-    last = [InlineKeyboardButton("Skip", callback_data=f"{prefix}s")]
-    if question["multi_select"]:
-        last.insert(0, InlineKeyboardButton("Done", callback_data=f"{prefix}d"))
-    rows.append(last)
-    return InlineKeyboardMarkup(rows)
+    """A button per option (toggles for several), then Done and Skip on one row: ``q:<token>:<step>:<choice>``."""
+    from row_bot.channels import approval as approval_helpers
+
+    prefix = f"q:{progress['token']}:{progress['step']}:"
+    buttons = [InlineKeyboardButton(label, callback_data=f"{prefix}{choice}")
+               for label, choice in approval_helpers.question_buttons(item, progress)]
+    options = [[button] for button in buttons if button.callback_data[len(prefix):].isdigit()]
+    return InlineKeyboardMarkup([*options, buttons[len(options):]])
 
 
 def _start_question(pending: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -1766,17 +1728,15 @@ def _start_question(pending: dict) -> tuple[str, InlineKeyboardMarkup]:
     from row_bot.channels import approval as approval_helpers
 
     item = approval_helpers.question_of(pending["data"])
-    progress = approval_helpers.question_progress(pending)
-    progress["token"] = secrets.token_hex(4)
+    progress = approval_helpers.start_question(pending)
     return _question_html(item, progress["step"]), _question_keyboard(item, progress)
 
 
-def _interrupt_approval_keyboard() -> InlineKeyboardMarkup:
+def _interrupt_approval_keyboard(approve: bool = True) -> InlineKeyboardMarkup:
+    """Approve and Deny, or Deny alone under a request that isn't shown whole."""
+    deny = InlineKeyboardButton("❌ Deny", callback_data="interrupt_deny")
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("✅ Approve", callback_data="interrupt_approve"),
-            InlineKeyboardButton("❌ Deny", callback_data="interrupt_deny"),
-        ]
+        [InlineKeyboardButton("✅ Approve", callback_data="interrupt_approve"), deny] if approve else [deny]
     ])
 
 
@@ -1794,12 +1754,32 @@ async def _send_interrupt_approval_card(
     if approval_helpers.question_of(interrupt_data) is not None:
         # Row-Bot's question (N4): a button per option, answered by tap or by reply.
         text, keyboard = _start_question(pending)
-    else:
-        text, keyboard = _format_interrupt(interrupt_data), _interrupt_approval_keyboard()
+        with _pending_lock:
+            _pending_interrupts[chat_id] = pending
+        kwargs = {"message_thread_id": message_thread_id} if message_thread_id else {}
+        await _send_html_msg(chat, text, reply_markup=keyboard, **kwargs)
+        return
+    # An approval waits from the start, so nothing else is asked meanwhile, but only its last message answers it.
+    pending["sending"] = True
     with _pending_lock:
         _pending_interrupts[chat_id] = pending
-    kwargs = {"message_thread_id": message_thread_id} if message_thread_id else {}
-    await _send_html_msg(chat, text, reply_markup=keyboard, **kwargs)
+
+    async def send(**kwargs: Any) -> Any:
+        return await chat.send_message(kwargs.pop("text"), **kwargs,
+                                       **({"message_thread_id": message_thread_id} if message_thread_id else {}))
+
+    try:
+        sent, approve, messages = await _send_approval(
+            send, approval_helpers.asked_words(interrupt_data), _interrupt_approval_keyboard(),
+            _interrupt_approval_keyboard(approve=False))
+        pending.update(message_id=getattr(sent, "message_id", None), approve=approve, refusal=messages.refusal)
+    except Exception:
+        # Nothing got through. The turn still waits: the person's next message is answered with a card to deny it.
+        pending.update(approve=False, unsent=True,
+                       refusal=f"{approval_helpers.NOT_ALL_SENT} {approval_helpers.ASK_IN_APP}")
+        log.error("An approval request couldn't be sent to Telegram", exc_info=True)
+    finally:
+        pending.pop("sending", None)
 
 
 def _telegram_goal_callbacks(
@@ -1869,11 +1849,11 @@ async def _run_agent_for_message(
 
     if await _answer_question_by_reply(update, context, user_text):
         return
+    if await _deny_by_reply(update, context, user_text):
+        return
     # Block while interrupt is pending
     if chat_id in _pending_interrupts:  # race-free: dict 'in' is atomic under GIL
-        await msg.reply_text(
-            "⏸️ There's a pending approval — please tap ✅ Approve or ❌ Deny first."
-        )
+        await _say_what_waits(msg, chat_id)
         return
 
     # Get or create thread config (validate cache against DB)
@@ -1924,7 +1904,7 @@ async def _run_agent_for_message(
                 )
             except Exception as retry_exc:
                 log.error("Retry after repair failed: %s", retry_exc)
-                config = _new_thread(chat_id)
+                config = _new_thread(chat_id, str((config.get("configurable") or {}).get("thread_id") or ""))
                 context.chat_data["thread_config"] = config
                 await _react(msg, "💔")
                 await msg.reply_text(
@@ -2011,9 +1991,7 @@ async def _send_voice_reply(chat, answer: str, *, message_thread_id: int | None 
 async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming text messages — route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     from row_bot.channels.base import record_activity
@@ -2074,19 +2052,21 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         msg_id = query.message.message_id
         with _pending_lock:
             info = _pending_task_approvals.get(msg_id)
-            info = _pending_task_approvals.pop(msg_id, None) if info is not None and info.get("data") is None else None
+            unread = info is not None and approved and info.get("approve") is False
+            info = (_pending_task_approvals.pop(msg_id, None)
+                    if info is not None and info.get("data") is None and not unread else None)
+        if unread:
+            from row_bot.channels.approval import READ_IN_APP
+
+            await update.effective_chat.send_message(READ_IN_APP)
+            return
         if info is None:
-            await query.edit_message_text("ℹ️ This approval is no longer pending.")
+            await query.edit_message_text(NO_LONGER_PENDING)
             return
         from row_bot.channels import approval as approval_helpers
 
-        # A payment's card is answered only in the app (D3): it is never marked answered here.
-        in_app = approval_helpers.waits_for_app(info["resume_token"])
-        if not in_app:
-            action = "Approved ✅" if approved else "Denied ❌"
-            await query.edit_message_text(
-                f"{action} — {_escape_html(info['task_name'])}"
-            )
+        task_name = _escape_html(info["task_name"])
+        # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
         # Respond to approval in a thread pool — respond_to_approval
         # calls _resolve_approval_on_channels which may block on
         # other channels' send_outbound (e.g. Slack's fut.result()).
@@ -2101,14 +2081,18 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     source="telegram",
                 ),
             )
-            if not result:
-                reply = approval_helpers.not_taken_text(
-                    info["resume_token"], "⚠️ Could not process approval — request may have expired.")
-                if in_app and reply == approval_helpers.PAYMENT_IN_APP:
+            if result:
+                words = approval_helpers.resolution_words("approved" if approved else "denied")
+                await query.edit_message_text(f"{words} — {task_name}")
+            else:
+                reply = approval_helpers.not_taken_text(info["resume_token"])
+                card = approval_helpers.card_after_refusal(info["resume_token"])
+                if card is not None:
                     try:
-                        await query.edit_message_text(approval_helpers.PAYMENT_CARD_WAITS)
+                        await query.edit_message_text(
+                            card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
                     except Exception:
-                        log.debug("Could not edit a Telegram payment card", exc_info=True)
+                        log.debug("Could not edit a Telegram approval card", exc_info=True)
                 await update.effective_chat.send_message(reply)
         except Exception as exc:
             log.error("Task approval error: %s", exc)
@@ -2129,19 +2113,98 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     with _pending_lock:
         pending = _pending_interrupts.get(chat_id)
-        # A question is answered on its own buttons; Approve / Deny never answer it (N4).
-        if pending is not None and approval_helpers.question_of(pending.get("data")) is None:
+        # A question is answered on its own buttons; Approve / Deny never answer it (N4). A request is answered on
+        # its own card only: another one's button, or one tapped while it is still being sent, does nothing to it.
+        early = pending is not None and bool(pending.get("sending"))
+        own = pending is not None and pending.get("message_id") in (None, query.message.message_id)
+        unread = own and query.data == "interrupt_approve" and not approval_helpers.may_approve(pending)
+        if (pending is not None and own and not early and not unread
+                and approval_helpers.question_of(pending.get("data")) is None):
             _pending_interrupts.pop(chat_id, None)
-        else:
+        elif not unread:
             pending = None
+    if early:
+        await update.effective_chat.send_message(approval_helpers.STILL_SENDING)
+        return
+    if unread:
+        await update.effective_chat.send_message(pending["refusal"])
+        return
     if pending is None:
-        await query.edit_message_text("ℹ️ No pending approval to respond to.")
+        await query.edit_message_text(NO_LONGER_PENDING)
         return
 
     approved = query.data == "interrupt_approve"
     action = "Approved ✅" if approved else "Denied ❌"
     await query.edit_message_text(f"{action} — processing…")
     await _continue_after_interrupt(update, context, chat_id, pending, approved, query.message)
+
+
+async def _deny_by_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
+    """A plain "no" denies every approval that waits in this chat, each by its name; True when it was one. A yes is
+    given only on the request's own button."""
+    from row_bot.channels import approval as approval_helpers
+
+    if approval_helpers.is_approval_text(text.strip().rstrip(".!")) is not False:
+        return False
+    chat_id, msg = update.effective_chat.id, update.message
+    with _pending_lock:
+        pending = _pending_interrupts.get(chat_id)
+        if pending is not None and (pending.get("sending")
+                                    or approval_helpers.question_of(pending.get("data")) is not None):
+            return False
+        _pending_interrupts.pop(chat_id, None)
+        waiting = [(message_id, entry) for message_id, entry in _pending_task_approvals.items()
+                   if entry.get("chat_id") == chat_id and entry.get("data") is None]
+        for message_id, _entry in waiting:
+            _pending_task_approvals.pop(message_id)
+    if pending is None and not waiting:
+        return False
+
+    async def close(message_id: int | None, words: str) -> None:
+        """The words where the person looks: on the request's own card, without its buttons, and as a reply."""
+        if message_id is not None:
+            try:
+                await context.bot.edit_message_text(chat_id=chat_id, message_id=message_id, text=words)
+            except Exception:
+                log.debug("Could not edit a Telegram approval card", exc_info=True)
+        await msg.reply_text(words)
+
+    for message_id, entry in waiting:
+        try:
+            from row_bot.tasks import respond_to_approval
+
+            token = entry["resume_token"]
+            result = await asyncio.get_event_loop().run_in_executor(
+                None, lambda token=token: respond_to_approval(token, False, note="Denied via Telegram",
+                                                              source="telegram"))
+            await close(message_id, f"❌ Denied — {entry['task_name']}" if result
+                        else approval_helpers.not_taken_text(token))
+        except Exception as exc:
+            log.error("Task approval error: %s", exc)
+            await msg.reply_text(f"⚠️ Error: {exc}")
+    if pending is not None:
+        await close(pending.get("message_id"), f"❌ Denied — {approval_helpers.request_name(pending)}" if waiting
+                    else "❌ Denied")
+        await _continue_after_interrupt(update, context, chat_id, pending, False, msg)
+    return True
+
+
+async def _say_what_waits(msg, chat_id: int) -> None:
+    """Tell the person which button the turn waits on; one whose card never got through comes with Deny here."""
+    pending = _pending_interrupts.get(chat_id) or {}
+    if pending.get("sending"):
+        from row_bot.channels.approval import STILL_SENDING
+
+        await msg.reply_text(STILL_SENDING)
+        return
+    if pending.get("approve") is not False:
+        await msg.reply_text("⏸️ There's a pending approval — please tap ✅ Approve or ❌ Deny first.")
+        return
+    if not pending.get("unsent"):
+        await msg.reply_text("⏸️ There's a pending approval — please tap ❌ Deny first.")
+        return
+    sent = await msg.reply_text(f"⏸️ {pending['refusal']}", reply_markup=_interrupt_approval_keyboard(approve=False))
+    pending.update(message_id=getattr(sent, "message_id", None), unsent=False)
 
 
 async def _answer_question_by_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
@@ -2182,7 +2245,6 @@ async def _answer_question_by_reply(update: Update, context: ContextTypes.DEFAUL
 async def _handle_question_button(update: Update, context: ContextTypes.DEFAULT_TYPE, query, data: str) -> None:
     """A tap on Row-Bot's question (N4): pick, toggle, Done or Skip, for the step the buttons belong to."""
     from row_bot.channels import approval as approval_helpers
-    from row_bot.questions import skipped
 
     try:
         _prefix, token, step_text, choice = data.split(":")
@@ -2199,25 +2261,13 @@ async def _handle_question_button(update: Update, context: ContextTypes.DEFAULT_
     if pending is None:
         await query.edit_message_text("This question is no longer waiting.")
         return
-    if approval_helpers.question_progress(pending)["step"] != step:
-        return  # A second tap on a question already answered: its next one is showing.
     item = approval_helpers.question_of(pending["data"])
     progress = approval_helpers.question_progress(pending)
-    question = item["questions"][step]
-    if choice == "s":
-        state, value = "skipped", skipped()
-    elif choice == "d":
-        if not progress["picked"]:
-            return
-        state, value = approval_helpers.question_step(pending, {"choices": sorted(progress["picked"]), "other": ""})
-    elif choice.isdigit() and int(choice) < len(question["options"]):
-        index = int(choice)
-        if question["multi_select"]:
-            progress["picked"] = sorted(set(progress["picked"]) ^ {index})
-            await query.edit_message_reply_markup(reply_markup=_question_keyboard(item, progress))
-            return
-        state, value = approval_helpers.question_step(pending, {"choices": [index], "other": ""})
-    else:
+    state, value = approval_helpers.question_tap(pending, step, choice)
+    if state in {"stale", "ignored"}:
+        return  # A second tap on a question already answered (its next one is showing), or Done with none picked.
+    if state == "toggled":
+        await query.edit_message_reply_markup(reply_markup=_question_keyboard(item, progress))
         return
     if state == "next":
         await query.edit_message_text(_question_html(item, value), parse_mode="HTML",
@@ -2283,7 +2333,7 @@ async def _continue_after_interrupt(update: Update, context: ContextTypes.DEFAUL
     except Exception as exc:
         log.error("Agent resume error: %s", exc)
         if _is_corrupt_thread_error(exc):
-            new_config = _new_thread(chat_id)
+            new_config = _new_thread(chat_id, str((config.get("configurable") or {}).get("thread_id") or ""))
             context.chat_data["thread_config"] = new_config
             await update.effective_chat.send_message(
                 "⚠️ The conversation had a stuck tool call.\n"
@@ -2504,9 +2554,7 @@ async def _single_attachment_turn(
 async def _handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming voice notes / audio — transcribe and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     voice = update.message.voice or update.message.audio
@@ -2573,9 +2621,7 @@ async def _handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def _handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming photos — analyse via vision and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     photos = update.message.photo
@@ -2614,9 +2660,7 @@ async def _handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def _handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle incoming documents/files — save to inbox, extract text, and route to agent."""
     if not _is_authorised(update):
-        await update.message.reply_text(
-            f"⛔ Unauthorised. Your user ID is {update.effective_user.id}."
-        )
+        await _pair_or_refuse(update)
         return
 
     doc = update.message.document
@@ -2718,12 +2762,13 @@ async def start_bot() -> bool:
     _app.add_handler(CommandHandler("approval", _cmd_approval))
     _app.add_handler(CommandHandler("reasoning", _cmd_reasoning))
     _app.add_handler(CommandHandler("incognito", _cmd_incognito))
+    _app.add_handler(CommandHandler("project", _cmd_project))
     _app.add_handler(CommandHandler("tools", _cmd_tools))
     _app.add_handler(CommandHandler("profiles", _cmd_profiles))
     _app.add_handler(CommandHandler("profile", _cmd_profile))
     _app.add_handler(CommandHandler("agents", _cmd_agents))
     _app.add_handler(CommandHandler("agent", _cmd_agent))
-    _app.add_handler(CommandHandler("goal", _cmd_goal))
+    _app.add_handler(CommandHandler(["keepgoing", "goal"], _cmd_goal))
     _app.add_handler(CommandHandler("status", _cmd_status))
     _app.add_handler(CommandHandler("stop", _cmd_stop))
     _app.add_handler(CommandHandler("skill", _cmd_skill))
@@ -2842,8 +2887,10 @@ def send_outbound(chat_id: int, text: str) -> None:
 
 
 def send_task_approval(chat_id: int, resume_token: str,
-                       task_name: str, message: str, question: dict | None = None) -> str | None:
-    """Send a task approval request with inline ✅/❌ buttons.
+                       task_name: str, message: str, question: dict | None = None, *,
+                       whole: bool = True) -> str | None:
+    """Send a task approval request with inline ✅/❌ buttons: all of *message*, in as many messages as it needs,
+    or with ❌ alone when it can't be (or isn't, ``whole``) all there.
 
     Called synchronously from ``tasks.py`` after pausing a pipeline.
     Returns the message_id as a string (for cross-channel resolution),
@@ -2867,51 +2914,30 @@ def send_task_approval(chat_id: int, resume_token: str,
                 _pending_task_approvals[sent.message_id] = pending
             _sent_msg_id[0] = sent.message_id
             return
-        keyboard = InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "✅ Approve",
-                    callback_data=f"task_approve:{resume_token[:48]}",
-                ),
-                InlineKeyboardButton(
-                    "❌ Deny",
-                    callback_data=f"task_deny:{resume_token[:48]}",
-                ),
-            ]
-        ])
-        _MAX_TG = 4096
-        _overhead = len("⏸️ <b>Approval Required</b>\n\n<b></b>\n") + len(_escape_html(task_name)) + 50
-        _max_msg = _MAX_TG - _overhead
-        _esc_msg = _escape_html(message)
-        if len(_esc_msg) > _max_msg:
-            _esc_msg = _esc_msg[:_max_msg] + "…"
-        text = (
-            f"⏸️ <b>Approval Required</b>\n\n"
-            f"<b>{_escape_html(task_name)}</b>\n"
-            f"{_esc_msg}"
-        )
-        try:
-            sent = await _app.bot.send_message(
-                chat_id=chat_id, text=text,
-                parse_mode="HTML", reply_markup=keyboard,
-            )
-        except Exception:
-            plain = re.sub(r"<[^>]+>", "", text).replace(
-                "&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-            sent = await _app.bot.send_message(
-                chat_id=chat_id, text=plain, reply_markup=keyboard,
-            )
+        from row_bot.channels.approval import pushed_words
+
+        approve = InlineKeyboardButton("✅ Approve", callback_data=f"task_approve:{resume_token[:48]}")
+        deny = InlineKeyboardButton("❌ Deny", callback_data=f"task_deny:{resume_token[:48]}")
+
+        async def to_owner(**kwargs: Any) -> Any:
+            return await _app.bot.send_message(chat_id=chat_id, **kwargs)
+
+        sent, may_approve, _messages = await _send_approval(
+            to_owner, pushed_words(f"⏸️ Approval Required\n\n{task_name}", {"message": message, "whole": whole}),
+            InlineKeyboardMarkup([[approve, deny]]), InlineKeyboardMarkup([[deny]]), in_app=True)
         import time as _time
         with _pending_lock:
             _pending_task_approvals[sent.message_id] = {
                 "resume_token": resume_token,
                 "task_name": task_name,
+                "approve": may_approve,
+                "chat_id": int(chat_id),
                 "_ts": _time.time(),
             }
         _sent_msg_id[0] = sent.message_id
 
     future = asyncio.run_coroutine_threadsafe(_send(), _bot_loop)
-    future.result(timeout=30)
+    future.result(timeout=120)  # A long request is several messages.
     return str(_sent_msg_id[0]) if _sent_msg_id[0] is not None else None
 
 
@@ -2927,8 +2953,8 @@ def _update_approval_msg(message_id: int, status: str,
     source_txt = f" (from {source})" if source else ""
 
     async def _edit():
-        from row_bot.channels.telegram import _get_allowed_user_id
-        chat_id = _get_allowed_user_id()
+        from row_bot.channels.telegram import _owner_id
+        chat_id = _owner_id()
         if chat_id is None:
             return
         try:
@@ -3038,9 +3064,8 @@ class TelegramChannel(Channel):
             "### Quick Setup\n"
             "1. Message [@BotFather](https://t.me/BotFather) → `/newbot`\n"
             "2. Copy the **Bot Token** and paste it: Row-Bot checks it with Telegram and names the bot\n"
-            "3. Message [@userinfobot](https://t.me/userinfobot): it replies with your **User ID**, a number\n"
-            "4. Paste it, so the bot answers only you\n"
-            "5. Click **Connect Telegram**"
+            "3. Click **Connect Telegram**\n"
+            "4. Choose **Get pairing code** and send the code to your bot, so it answers only you"
         )
 
     @property
@@ -3076,7 +3101,8 @@ class TelegramChannel(Channel):
                 field_type="text",
                 storage="env",
                 env_key="TELEGRAM_USER_ID",
-                help_text="The number @userinfobot replies with. Only this account can talk to Row-Bot.",
+                # No helper: the connect guide's step says it is optional, instead of pairing.
+                help_text="",
             ),
             voice_replies.voice_replies_field(),
         ]
@@ -3093,9 +3119,7 @@ class TelegramChannel(Channel):
                 )
             return check_bot_token(value)
         if key == "user_id" and not (value.isdigit() and len(value) <= 20):
-            raise ChannelSecretRejected(
-                "Your user ID is a number, like 123456789. Message @userinfobot and it replies with yours."
-            )
+            raise ChannelSecretRejected("Your user ID is a number, like 123456789.")
         return None
 
     async def start(self) -> bool:
@@ -3111,9 +3135,9 @@ class TelegramChannel(Channel):
         return is_running()
 
     def get_default_target(self) -> int:
-        uid = _get_allowed_user_id()
+        uid = _owner_id()
         if uid is None:
-            raise RuntimeError("TELEGRAM_USER_ID is not configured")
+            raise RuntimeError("No Telegram account yet: pair from Telegram or set TELEGRAM_USER_ID")
         return uid
 
     def send_message(self, target: str | int, text: str) -> None:
@@ -3137,7 +3161,7 @@ class TelegramChannel(Channel):
         from row_bot.channels.approval import question_of
 
         msg_ref = send_task_approval(int(target), resume_token, task_name, message,
-                                     question=question_of(interrupt_data))
+                                     question=question_of(interrupt_data), whole=config.get("whole") is not False)
         return msg_ref
 
     def update_approval_message(self, message_ref: str,

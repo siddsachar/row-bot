@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Awaitable, Callable, Iterable
 from urllib.parse import urlsplit
 
 from langchain_core.tools import StructuredTool
@@ -31,12 +31,14 @@ from row_bot.application.live_updates import publish as _publish_live
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.mcp_client import config as mcp_config
 from row_bot.mcp_client.logging import log_event, redact
+from row_bot.windows_start_paths import check_start
 from row_bot.mcp_client.requirements import apply_managed_runtime_env, missing_command_message, resolve_command
 from row_bot.mcp_client.results import normalize_call_result
+from row_bot.integrations import permissions
 from row_bot.integrations.presets import locked as recorded_locked
 from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, moves_money,
-                                       prefixed_tool_name,
-                                       sanitize_name_component, saved_schema_digest, schema_digest)
+                                       prefixed_tool_name, saved_hints,
+                                       sanitize_name_component, saved_schema_digest, schema_digest, server_title)
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +93,18 @@ class McpToolInfo:
     visibility: tuple[str, ...] = ("model", "app")  # Who may call it: the agent ("model"), its view ("app").
     locked: bool = False  # Asks every time in every approval mode: destructive, unknown effect, or recorded so.
     annotations: dict[str, bool] = field(default_factory=dict)  # Its readOnlyHint/destructiveHint, kept with its catalog.
+    spends: str = ""  # What using it costs, in words, when its app's reviewed way says it uses credits.
+    says: str = ""  # What its card says about credits: ``spends``, or that it may use them (no rule follows from that).
+    once: bool = False  # It asks only about those credits, so a yes covers it for the rest of the chat.
+
+
+@dataclass(frozen=True)
+class Cost:
+    """How an app tool that uses the account's credits asks: ``says`` on its card, ``once`` in each chat or every
+    time, and whether it also ``changes`` something there."""
+    says: str
+    once: bool = False
+    changes: bool = False
 
 
 @dataclass
@@ -108,8 +122,15 @@ class McpServerStatus:
     source: dict[str, Any] = field(default_factory=dict)
     # How the tools differ from the accepted ones ({"added", "removed", "changed"} counts); empty when they don't.
     tools_changed: dict[str, int] = field(default_factory=dict)
+    # When the server offers more tools than Row-Bot reads (_list_pages' bounds): how many it read.
+    tools_more: int = 0
+    title: str = ""  # What the server calls itself, cleaned; only ever a name to show.
+    start_problem: str = ""  # Why its last start ended, when Row-Bot knows (START_PROBLEMS).
 
 
+# Its files aren't as reviewed; one couldn't be read; checking them took too long; the person stopped it; it
+# didn't answer in time.
+START_PROBLEMS = {"files_changed", "files_unreadable", "check_too_long", "check_stopped", "no_answer"}
 _loop: asyncio.AbstractEventLoop | None = None
 _thread: threading.Thread | None = None
 _runtime_lock = threading.RLock()
@@ -179,7 +200,18 @@ def _failure(exc: BaseException) -> str:
         current = pending.pop(0)
         parts.append(str(current) if current is exc else type(current).__name__ + ": " + str(current))
         pending += list(getattr(current, "exceptions", ()))
-    return " | ".join(parts)[:2000]
+    return " | ".join(parts)[:2000] or ("It didn't answer in time" if isinstance(exc, TimeoutError) else type(exc).__name__)
+
+
+def _start_problem(exc: BaseException) -> str:
+    """Which of START_PROBLEMS ended a start, or "" for any other error."""
+    from row_bot.mcp_client import package_check
+    code = str(exc) if isinstance(exc, ValueError) else ""
+    if isinstance(exc, TimeoutError):
+        return "no_answer"
+    if code == package_check.CHANGED or code.startswith("package_") or code == "unsafe_package_path":
+        return "files_changed"
+    return {package_check.UNREADABLE: "files_unreadable", package_check.TOO_LONG: "check_too_long"}.get(code, "")
 
 
 def _get_effective_config() -> dict[str, Any]:
@@ -219,12 +251,15 @@ class PrivateMcpSession:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         timeout: float = 120.0,
+        errlog: Any = None,
     ) -> None:
         self.command = str(command)
         self.args = tuple(str(arg) for arg in args)
         self.env = dict(env or {})
         self.cwd = cwd
         self.timeout = float(timeout)
+        # Where the server's stderr goes (a file the child inherits); None: Row-Bot's own stderr.
+        self.errlog = errlog
         self._session: Any = None
         self._exit_stack: AsyncExitStack | None = None
         self._session_lock: asyncio.Lock | None = None
@@ -234,6 +269,7 @@ class PrivateMcpSession:
             raise RuntimeError(sdk_problem() or "Python package 'mcp' with stdio support is not installed")
         if self._session is not None:
             return
+        check_start("this MCP server", program=self.command, folder=self.cwd)
         stack = AsyncExitStack()
         try:
             params = StdioServerParameters(
@@ -242,7 +278,8 @@ class PrivateMcpSession:
                 env=dict(self.env),
                 cwd=self.cwd,
             )
-            read_stream, write_stream = await stack.enter_async_context(stdio_client(params))
+            client = stdio_client(params) if self.errlog is None else stdio_client(params, errlog=self.errlog)
+            read_stream, write_stream = await stack.enter_async_context(client)
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await asyncio.wait_for(session.initialize(), timeout=min(self.timeout, 30.0))
         except BaseException:
@@ -272,13 +309,15 @@ class PrivateMcpSession:
                     raise RuntimeError("Private MCP session is not connected")
                 return await self._session.call_tool(str(tool_name), dict(arguments or {}))
 
-    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any:
-        """Return the SDK CallToolResult without generic text normalization."""
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any:
+        """Return the SDK CallToolResult without generic text normalization. *timeout*: this call's own
+        deadline in seconds, instead of the session's."""
 
         scope = current_cancellation_scope()
         if scope is not None and scope.is_cancelled():
             raise concurrent.futures.CancelledError()
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + (self.timeout if timeout is None else float(timeout))
         future = _schedule(self._call_raw_async(tool_name, dict(arguments or {}), deadline=deadline))
         unregister = scope.register(self.close, "private_mcp.close") if scope is not None else None
         try:
@@ -474,6 +513,47 @@ def _problem(status: McpServerStatus) -> tuple:
     return status.enabled, status.status, status.last_error, dict(status.tools_changed)
 
 
+# A list (tools, resources, prompts) a server pages with nextCursor is read to its end, within these bounds: the
+# SDK reads one page a call. Past them Row-Bot keeps what it read, and an app's page says so.
+_LIST_PAGES = 50
+_LIST_ITEMS = 1000  # As many tools as accepting an app's tools takes.
+_LIST_TEXT = 384 * 1024  # Their names and descriptions, so that what was read always fits what is accepted.
+_CURSOR_CHARS = 2048
+
+
+class McpListError(RuntimeError):
+    """A server's list Row-Bot can't read to its end."""
+
+
+async def _list_pages(list_page: Callable[..., Awaitable[Any]], kind: str) -> tuple[list[Any], int, bool]:
+    """Every page of a server's list of *kind*: (items, pages read, whether it offers more than was read).
+
+    The caller's timeout covers all the pages. A repeated or oversized cursor is an error: half a list is
+    never passed off as all of it."""
+    items: list[Any] = []
+    pages, text, seen = 0, 0, set()
+    params: dict[str, Any] = {}
+    while True:
+        result = await list_page(**params)
+        pages += 1
+        for item in result if isinstance(result, list) else getattr(result, kind, None) or []:
+            text += len(json.dumps([str(_tool_attr(item, key, default="") or "") for key in ("name", "description")]))
+            if len(items) >= _LIST_ITEMS or text > _LIST_TEXT:
+                return items, pages, True
+            items.append(item)
+        cursor = None if isinstance(result, list) else getattr(result, "nextCursor", None)
+        if not cursor:
+            return items, pages, False
+        if not isinstance(cursor, str) or len(cursor) > _CURSOR_CHARS or cursor in seen:
+            raise McpListError(f"Its list of {kind} doesn't end properly (after page {pages}), so Row-Bot stopped "
+                               "reading it. The app's publisher needs to fix this.")
+        if pages >= _LIST_PAGES:
+            return items, pages, True
+        seen.add(cursor)
+        from mcp import types
+        params = {"params": types.PaginatedRequestParams(cursor=cursor)}
+
+
 def _update_status(name: str, **updates: Any) -> None:
     with _runtime_lock:
         status = _statuses.get(name)
@@ -566,8 +646,32 @@ def _accepted_tool_matches(server_cfg: dict, info: McpToolInfo) -> bool:
     if type(names) is not list or info.name not in names:
         return False
     old = accepted.get(info.name)
-    return (isinstance(old, dict) and old.get("description") == info.description and old.get("effect") == info.effect
-            and saved_schema_digest(old) == schema_digest(info.input_schema))
+    if not (isinstance(old, dict) and old.get("description") == info.description
+            and saved_schema_digest(old) == schema_digest(info.input_schema)):
+        return False
+    # The server says exactly what it said then, so only Row-Bot's own reading of the tool may differ (an update taught
+    # it GitLab's merge requests): the same tool. Today's reading and what was recorded both still make it ask.
+    return old.get("effect") == info.effect or saved_hints(old.get("annotations", {})) == info.annotations
+
+
+def _gate(server_cfg: dict, info: McpToolInfo, effect: str) -> None:
+    """Whether one tool asks under its saved policy: every time whatever the access (``locked``), at all, or once in
+    each chat for the credits it uses. One Row-Bot couldn't place stops asking every time only once the person
+    accepted it as one that uses credits; a change that uses them follows both rules."""
+    tools_cfg = server_cfg.get("tools", {}) if isinstance(server_cfg.get("tools"), dict) else {}
+    recorded = (tools_cfg.get("catalog") or {}).get(info.name)
+    recorded = recorded if isinstance(recorded, dict) else {}
+    costs = bool(info.spends) and effect == "mutation"
+    agreed = bool(info.spends) and not costs and (effect != "unknown" or recorded.get("spends") is True)
+    approvals, allowed = set(tools_cfg.get("require_approval") or []), set(tools_cfg.get("run_without_asking") or [])
+    allowed |= set(tools_cfg.get("credits_ask_first") or [])  # Allowed too, but for its credits.
+    locked = (info.destructive or (effect == "unknown" and not agreed)
+              or (bool(recorded) and recorded_locked({**recorded, "spends": agreed})))
+    requires = asks_first(info.name, info.destructive, effect, approvals, allowed, spends=agreed, costs=costs,
+                          credits_allowed=set(tools_cfg.get("credits_without_asking") or []))
+    info.locked, info.requires_approval = locked, requires or locked  # Locked asks in Ask too.
+    # A change whose own rule asks as well (it isn't allowed to run) asks every time.
+    info.once = requires and not locked and (agreed or costs and info.name in allowed - approvals)
 
 
 def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[Any]) -> dict[str, McpToolInfo]:
@@ -575,8 +679,6 @@ def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[A
     saved_enabled = dict(tool_cfg.get("enabled") or {})
     include = set(tool_cfg.get("include") or [])
     exclude = set(tool_cfg.get("exclude") or [])
-    approval_overrides = set(tool_cfg.get("require_approval") or [])
-    allowed = set(tool_cfg.get("run_without_asking") or [])
     normalized: dict[str, McpToolInfo] = {}
     for tool in tools:
         tool_name = str(_tool_attr(tool, "name", default="") or "").strip()
@@ -593,10 +695,7 @@ def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[A
         destructive = is_destructive_tool(tool_name, description, tool)
         effect = classify_tool_effect(tool_name, description, tool)
         enabled = bool(saved_enabled.get(tool_name, True))
-        recorded = (tool_cfg.get("catalog") or {}).get(tool_name)
-        locked = destructive or effect == "unknown" or (isinstance(recorded, dict) and recorded_locked(recorded))
-        requires = asks_first(tool_name, destructive, effect, approval_overrides, allowed) or locked  # Locked asks in Ask too.
-        normalized[tool_name] = McpToolInfo(
+        normalized[tool_name] = info = McpToolInfo(
             server_name=server_name,
             name=tool_name,
             prefixed_name=prefixed_tool_name(server_name, tool_name),
@@ -604,15 +703,16 @@ def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[A
             input_schema=schema if isinstance(schema, dict) else {},
             enabled=enabled,
             destructive=destructive,
-            requires_approval=requires,
             source=dict(server_cfg.get("source") or {}),
             effect=effect,
             title=" ".join(str(title or "").split())[:96],
             ui=view,
             visibility=visibility,
-            locked=locked,
             annotations=hints(tool),
+            spends="" if destructive else permissions.spending(server_cfg, tool_name, effect),
         )
+        info.says = info.spends or ("" if destructive else permissions.said(server_cfg, tool_name, effect))
+        _gate(server_cfg, info, effect)
     for info in normalized.values():
         info.enabled = info.enabled and _accepted_tool_matches(server_cfg, info)
     return normalized
@@ -626,16 +726,10 @@ def _sync_catalog_from_config(config: dict[str, Any] | None = None) -> None:
             server_cfg = servers_cfg.get(server_name, {}) if isinstance(servers_cfg.get(server_name, {}), dict) else {}
             tools_cfg = server_cfg.get("tools", {}) if isinstance(server_cfg.get("tools"), dict) else {}
             enabled_map = dict(tools_cfg.get("enabled") or {})
-            approval_overrides = set(tools_cfg.get("require_approval") or [])
-            allowed = set(tools_cfg.get("run_without_asking") or [])
             for info in tools.values():
                 effect = info.effect or classify_tool_effect(info.name, info.description)
                 info.enabled = bool(enabled_map.get(info.name, True)) and _accepted_tool_matches(server_cfg, info)
-                recorded = (tools_cfg.get("catalog") or {}).get(info.name)
-                info.locked = info.destructive or effect == "unknown" or (isinstance(recorded, dict)
-                                                                          and recorded_locked(recorded))
-                info.requires_approval = (asks_first(info.name, info.destructive, effect, approval_overrides, allowed)
-                                          or info.locked)
+                _gate(server_cfg, info, effect)
             status = _statuses.get(server_name)
             if status:
                 status.tool_count = len(tools)
@@ -683,15 +777,32 @@ def _schema_to_model(tool_info: McpToolInfo) -> type[BaseModel]:
 
 def _own_folder(server_name: str) -> str:
     """Where a server that names no folder starts: one of its own in the data folder, made when first needed. Never
-    the install, where what it writes would land, nor the home folder, which a server given "." would then serve."""
+    the install, where what it writes would land, nor the home folder, which a server given "." would then serve.
+
+    It is named after the server, as in 5.5, so that both versions find what the server wrote there. From a deep data
+    folder its name is 12 digits, short so that Windows can start the server in it."""
     from row_bot.data_paths import get_row_bot_data_dir
     from row_bot.mcp_client.safety import sanitize_name_component
+    from row_bot.windows_start_paths import leaves_room, short_name
 
+    root = get_row_bot_data_dir() / "mcp_servers"
     # Two names can read the same once simplified; the digest keeps their folders apart.
     digest = hashlib.sha256(server_name.encode()).hexdigest()[:8]
-    folder = get_row_bot_data_dir() / "mcp_servers" / f"{sanitize_name_component(server_name)[:40]}-{digest}"
+    named = root / f"{sanitize_name_component(server_name)[:40]}-{digest}"
+    folder = root / short_name("mcp-server", server_name)
+    if named.is_dir() or (not folder.is_dir() and leaves_room(named)):
+        folder = named
     folder.mkdir(parents=True, exist_ok=True)
     return str(folder)
+
+
+class McpSignInEnded(RuntimeError):
+    """A service stopped accepting the sign-in or key an app was connected with."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(f"{name} no longer accepts the saved sign-in or key, so this wasn't done. The person can sign in "
+                         "again, or change the key, on its page in Settings > Apps.")
 
 
 class McpServerRuntime:
@@ -720,12 +831,16 @@ class McpServerRuntime:
         self._finished = threading.Event()
         self._connected_admitted = False
         self._probe_result: dict[str, Any] | None = None
+        self.title = ""  # What the server calls itself, once it has opened.
         self._before_release: Callable[["McpServerRuntime"], None] | None = None
         self._release_confirmed = True
         self._release_inflight = False
         self._release_epoch = 0
         self._child_pid: int | None = None  # The local program this connection started, if any.
         self._exit_error: Exception | None = None  # How the connection ended, when it ended with an error.
+        self._ending, self._ended = asyncio.Event(), asyncio.Event()  # Its session is over; its close has finished.
+        self.checking: tuple[int, int] | None = None  # While its files are checked: how many of how many are done.
+        self._answer_limit: asyncio.Timeout | None = None  # How long it may take to start and answer.
 
     def _confirm_release(self) -> bool:
         """Persist exact completion before forgetting a client-owned transport."""
@@ -777,9 +892,10 @@ class McpServerRuntime:
             if not sdk_available():
                 self._status(status="failed" if _sdk_failure else "dependency_missing", last_error=sdk_problem())
                 return
-            self._status(status="connecting", enabled=True, transport=self.cfg.get("transport", "stdio"), last_error="")
+            self._status(status="connecting", enabled=True, transport=self.cfg.get("transport", "stdio"), last_error="",
+                         start_problem="")
             self._forget_stderr()
-            async with asyncio.timeout(float(self.cfg.get("connect_timeout", 30))):
+            async with asyncio.timeout(float(self.cfg.get("connect_timeout", 30))) as self._answer_limit:
                 self._validate_launch()
                 await self._connect()
                 self._validate_launch()
@@ -794,18 +910,67 @@ class McpServerRuntime:
             self._status(status="dependency_missing", last_error=redact(str(exc), self._redact))
             log_event("mcp.server.dependency_missing", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact))
         except Exception as exc:
-            self._status(status="failed", last_error=redact(_failure(exc), self._redact))
+            self._status(status="failed", last_error=redact(_failure(exc), self._redact), start_problem=_start_problem(exc))
             await self._keep_stderr()
-            log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact),
+            log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(_failure(exc), self._redact),
                       traceback=redact(traceback.format_exc(), self._redact))
         finally:
-            await self.close()
+            try:
+                await self.close()
+            finally:
+                self._ended.set()
             released = self._confirm_release()
             with _runtime_lock:
                 if released and self._release_confirmed and _servers.get(self.name) is self:
                     _servers.pop(self.name, None)
             self._finished.set()
             self._ready.set()
+
+    async def _check_files(self) -> None:
+        """Read a reviewed package's files again, as the last thing before its program starts: only the right to
+        start is looked at after it. It runs on threads of its own, so other apps go on meanwhile, and its time isn't
+        the program's: that one still has all of its time to answer. When it is stopped, the few reads under way
+        end first, so that the folder can be deleted."""
+        from row_bot.mcp_client import package_check, packages
+        ends, over = time.monotonic() + package_check.LIMIT, threading.Event()
+
+        def check() -> None:
+            if over.is_set() or self._stop_requested.is_set():
+                raise package_check.Stopped
+            if time.monotonic() > ends:
+                raise ValueError(package_check.TOO_LONG)
+
+        def progress(done: int, total: int) -> None:
+            self.checking = done, total
+
+        def work() -> float:
+            packages.check_launch(self.cfg, check=check, progress=progress)
+            return time.monotonic()
+        loop, limit = asyncio.get_running_loop(), self._answer_limit
+        if limit is not None:
+            limit.reschedule(None)
+        self.checking = 0, 0
+        try:
+            while True:
+                checked = asyncio.wrap_future(package_check.apart(work))
+                try:
+                    await asyncio.wait({checked})
+                except asyncio.CancelledError:
+                    over.set()
+                    await asyncio.wait({checked}, timeout=2)
+                    if checked.done():
+                        checked.exception()
+                    raise
+                try:
+                    finished = checked.result()
+                except package_check.Stopped:
+                    raise asyncio.CancelledError from None
+                if time.monotonic() - finished < 0.5:  # Held up on the way back, it is out of date: check again.
+                    break
+        finally:
+            self.checking = None
+            if limit is not None and not limit.expired():
+                limit.reschedule(loop.time() + float(self.cfg.get("connect_timeout", 30)))
 
     async def _connect(self) -> None:
         from row_bot.mcp_client.auth import transport_options
@@ -828,11 +993,13 @@ class McpServerRuntime:
                 env = _worker_environment(_run_directory(launch.plugin_id))
                 env.update(launch.declared_env)
             else:
+                from row_bot import sandbox_places
                 from row_bot.api_keys import child_environment
                 # Row-Bot's saved keys and own secrets stay out unless this server names them in inherit_env;
                 # a key it needs is normally given explicitly, in its own variables.
-                env = ({key: value for key, value in os.environ.items() if key.upper() in
-                        {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}}
+                env = ({**{key: value for key, value in os.environ.items() if key.upper() in
+                           {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}},
+                        **sandbox_places.kept(os.environ)}
                        if self.cfg.get("environment_mode") == "minimal"
                        else child_environment(keep=self.cfg.get("inherit_env") or ()))
                 # The connection's variables with its declared inputs and saved keys filled in, for this launch only.
@@ -852,7 +1019,7 @@ class McpServerRuntime:
                 # A locked package runs from its reviewed private folder; it is never fetched now.
                 from row_bot.mcp_client import packages
                 if packages.kind(self.cfg):
-                    package_launch = packages.resolve_launch(self.cfg, args=packages.arguments(launch_cfg))
+                    package_launch = packages.launch_command(self.cfg, args=packages.arguments(launch_cfg))
             if package_launch:
                 command, args = package_launch
                 env = packages.launch_environment(self.cfg, env)
@@ -869,21 +1036,27 @@ class McpServerRuntime:
                 secret_env = {item["name"] for item in self.cfg.get("auth", {}).get("bindings", [])
                     if item.get("kind") == "env"}
                 env.update({str(k): str(v) for k, v in launch_cfg.get("env", {}).items() if k in secret_env})
+            cwd = self.cfg.get("cwd") or _own_folder(self.name)
+            # Windows refuses a long program or folder path with its own words; these say what to do.
+            check_start("this MCP server", program=command, folder=cwd)
             params = StdioServerParameters(
                 command=command,
                 args=args,
                 env=env,
-                cwd=self.cfg.get("cwd") or _own_folder(self.name),
+                cwd=cwd,
             )
             spawning = _spawning.set(self)  # The program the SDK starts now is this connection's.
             self._stderr = _StderrTail()
             self.exit_stack.callback(self._stderr.release)
             try:
+                if package_launch:
+                    await self._check_files()
+                    self._validate_launch()
                 read_stream, write_stream = await self.exit_stack.enter_async_context(
                     stdio_client(params, errlog=self._stderr.stream))
             finally:
                 _spawning.reset(spawning)
-            self._stderr.release()
+                self._stderr.release()
         elif transport in {"streamable_http", "http", "streamable-http"}:
             if streamablehttp_client is None:
                 raise RuntimeError("MCP Streamable HTTP transport is unavailable")
@@ -907,8 +1080,10 @@ class McpServerRuntime:
         # The SDK's own session says it can show app views; any other (a test's fake) is used as it is.
         session_type = _AppsSession if ClientSession is _SDK_SESSION and _AppsSession is not None else ClientSession
         self.session = await self.exit_stack.enter_async_context(session_type(read_stream, write_stream))
-        await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
-        self._status(status="connected", last_connected_at=_now(), last_error="")
+        opened = await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        said = getattr(opened, "serverInfo", None)
+        self.title = server_title(getattr(said, "title", None)) or server_title(getattr(said, "name", None))
+        self._status(status="connected", last_connected_at=_now(), last_error="", title=self.title)
         with _runtime_lock:
             _stderr_tails.pop(self.name, None)
         host = ""  # Only where it connected: an address's path, query or sign-in, or an argument, can hold a key.
@@ -922,10 +1097,10 @@ class McpServerRuntime:
         if not self.session:
             return
         session = self.session
-        result = await asyncio.wait_for(session.list_tools(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        tools, pages, more = await asyncio.wait_for(_list_pages(session.list_tools, "tools"),
+                                                    timeout=float(self.cfg.get("connect_timeout", 30)))
         if self._launch_validate is not None:
             self._validate_launch()
-        tools = list(getattr(result, "tools", result if isinstance(result, list) else []))
         normalized = _normalize_tools(self.name, self.cfg, tools)
         with _runtime_lock:
             if (self.session is not session or (self.stop_event is not None and self.stop_event.is_set())
@@ -947,11 +1122,32 @@ class McpServerRuntime:
             tool_count=len(normalized),
             enabled_tool_count=sum(1 for info in normalized.values() if info.enabled),
             destructive_tool_count=sum(1 for info in normalized.values() if info.destructive),
+            tools_more=len(tools) if more else 0,
             last_discovered_at=_now(),
             last_error="Tool catalog changed. Test and accept the current tools before using changed capabilities." if changed else "",
         )
-        log_event("mcp.tools.discovered", server=self.name, tools=len(normalized))
+        log_event("mcp.tools.discovered", server=self.name, tools=len(normalized), pages=pages, more=more)
         mcp_config.clear_agent_cache_if_loaded()
+
+    async def _answer(self, request: Any) -> Any:
+        """A request's answer, or why there won't be one. When a service refuses a request (a sign-in that ended),
+        the SDK ends the session without telling a request that is still waiting: it would wait for its whole
+        timeout, holding up every other call, and then say nothing."""
+        asking, ending = asyncio.ensure_future(request), asyncio.ensure_future(self._ending.wait())
+        try:
+            await asyncio.wait({asking, ending}, return_when=asyncio.FIRST_COMPLETED)
+            if asking.done() and (asking.cancelled() or asking.exception() is None or not self._ending.is_set()):
+                return asking.result()
+        finally:
+            for task in (asking, ending):
+                task.cancel()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._ended.wait(), timeout=5)  # Why it ended is known once it has closed.
+        failure = _failure(self._exit_error) if self._exit_error is not None else ""
+        if any(code in failure for code in _SIGN_IN_FAILURES):
+            raise McpSignInEnded(self.name)
+        raise RuntimeError(f"The connection to {self.name} ended before it answered. If this was a change, check whether "
+                           "it was made before trying again.")
 
     async def call_tool(self, tool_name: str, arguments: dict[str, Any], *,
                         deadline: float | None = None,
@@ -969,7 +1165,7 @@ class McpServerRuntime:
                 if not self.session:
                     raise RuntimeError(f"MCP server '{self.name}' is not connected")
                 log_event("mcp.tool.call", server=self.name, tool=tool_name)
-                result = await self.session.call_tool(tool_name, arguments or {})
+                result = await self._answer(self.session.call_tool(tool_name, arguments or {}))
                 # Whole: the caller shows the model up to the server's output_limit, with a handle to the rest.
                 return normalize_call_result(result, output_limit=0)
 
@@ -980,7 +1176,7 @@ class McpServerRuntime:
             async with self._session_lock:
                 if not self.session:
                     raise RuntimeError(f"MCP server '{self.name}' is not connected")
-                result = await self.session.read_resource(uri)
+                result = await self._answer(self.session.read_resource(uri))
         for item in getattr(result, "contents", None) or []:
             if getattr(item, "mimeType", None) != VIEW_MEDIA_TYPE or str(getattr(item, "uri", "")) != uri:
                 continue
@@ -1004,7 +1200,7 @@ class McpServerRuntime:
                 if validate is not None:
                     validate()
                 log_event("mcp.tool.call", server=self.name, tool=tool_name, initiator="view")
-                result = await self.session.call_tool(tool_name, arguments or {})
+                result = await self._answer(self.session.call_tool(tool_name, arguments or {}))
         dumped = result.model_dump(mode="json", by_alias=True, exclude_none=True)
         found = {key: dumped[key] for key in ("content", "structuredContent", "isError") if key in dumped}
         if len(json.dumps(found, default=str)) > MAX_VIEW_BYTES:
@@ -1016,8 +1212,8 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_resources"):
             return "This MCP server/session does not expose resource listing."
-        result = await asyncio.wait_for(self.session.list_resources(), timeout=float(self.cfg.get("tool_timeout", 120)))
-        resources = list(getattr(result, "resources", []) or [])
+        resources, _pages, more = await asyncio.wait_for(self._answer(_list_pages(self.session.list_resources, "resources")),
+                                                         timeout=float(self.cfg.get("tool_timeout", 120)))
         if not resources:
             return "No MCP resources found."
         lines = ["MCP resources:"]
@@ -1026,12 +1222,14 @@ class McpServerRuntime:
             name = getattr(resource, "name", "") or uri
             description = getattr(resource, "description", "") or ""
             lines.append(f"- {name}: {uri}" + (f" — {description}" if description else ""))
+        if more:
+            lines.append(f"(The server has more resources; these are the first {len(resources)}.)")
         return "\n".join(lines)
 
     async def read_resource(self, uri: str) -> str:
         if not self.session:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
-        result = await asyncio.wait_for(self.session.read_resource(uri), timeout=float(self.cfg.get("tool_timeout", 120)))
+        result = await asyncio.wait_for(self._answer(self.session.read_resource(uri)), timeout=float(self.cfg.get("tool_timeout", 120)))
         contents = list(getattr(result, "contents", []) or [])
         if not contents:
             return "MCP resource returned no content."
@@ -1051,8 +1249,8 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_prompts"):
             return "This MCP server/session does not expose prompt listing."
-        result = await asyncio.wait_for(self.session.list_prompts(), timeout=float(self.cfg.get("tool_timeout", 120)))
-        prompts = list(getattr(result, "prompts", []) or [])
+        prompts, _pages, more = await asyncio.wait_for(self._answer(_list_pages(self.session.list_prompts, "prompts")),
+                                                       timeout=float(self.cfg.get("tool_timeout", 120)))
         if not prompts:
             return "No MCP prompts found."
         lines = ["MCP prompts:"]
@@ -1060,12 +1258,14 @@ class McpServerRuntime:
             name = getattr(prompt, "name", "")
             description = getattr(prompt, "description", "") or ""
             lines.append(f"- {name}" + (f": {description}" if description else ""))
+        if more:
+            lines.append(f"(The server has more prompts; these are the first {len(prompts)}.)")
         return "\n".join(lines)
 
     async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> str:
         if not self.session:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
-        result = await asyncio.wait_for(self.session.get_prompt(name, arguments or {}), timeout=float(self.cfg.get("tool_timeout", 120)))
+        result = await asyncio.wait_for(self._answer(self.session.get_prompt(name, arguments or {})), timeout=float(self.cfg.get("tool_timeout", 120)))
         messages = list(getattr(result, "messages", []) or [])
         description = getattr(result, "description", "") or ""
         parts = [description] if description else []
@@ -1097,6 +1297,7 @@ class McpServerRuntime:
             return
         self._connected_admitted = False
         self.session = None
+        self._ending.set()
         if self.exit_stack:
             try:
                 await self.exit_stack.aclose()
@@ -1298,6 +1499,22 @@ def stop_server_owned(name: str, expected_runtime_id: str, *, wait_seconds: floa
             "session_quiesced": quiesced, "receipt_confirmed": runtime._release_confirmed}
 
 
+def stop_start_owned(name: str, expected_runtime_id: str) -> bool:
+    """End one start that isn't up yet, because the person said so; a connection that opened meanwhile is left as it
+    is. The app then waits for them, as one that failed does, and doesn't start again by itself."""
+    with _runtime_lock:
+        runtime = _servers.get(name)
+        if (runtime is None or runtime.runtime_id != expected_runtime_id or runtime._connected_admitted
+                or runtime._finished.is_set()):
+            return False
+    stopped = stop_server_owned(name, expected_runtime_id)["state"] == "stopped"
+    if stopped and not getattr(runtime, "_temporary_setup", False):
+        with _runtime_lock:
+            if name not in _servers:
+                _update_status(name, status="failed", last_error="Stopped before it started", start_problem="check_stopped")
+    return stopped
+
+
 def get_server_lifecycle(name: str, *, expected_runtime_id: str | None = None) -> dict[str, Any]:
     """Passive exact-owner metadata; absence alone does not prove prior cleanup."""
     with _runtime_lock:
@@ -1343,6 +1560,7 @@ def launch_server_owned(name: str, cfg: dict[str, Any], *, before_start: Callabl
         # No coroutine was scheduled: this reservation cannot have connected.
         runtime._stop_requested.set()
         runtime.cleanup_complete = True
+        runtime._confirm_release()  # Its command ends here too: nothing can start it later.
         runtime._finished.set()
         runtime._ready.set()
         runtime._started.set()
@@ -1381,6 +1599,8 @@ def shutdown() -> None:
     global _loop, _thread
     with _runtime_lock:
         names = list(_servers)
+        for runtime in _servers.values():
+            runtime._stop_requested.set()  # Every start under way ends now, not one after another.
     for name in names:
         stop_server(name)
     with _runtime_lock:
@@ -1418,14 +1638,16 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
     outcome, cancelled = None, False
     try:
         runtime._forget_stderr()
-        async with asyncio.timeout(float(server_cfg.get("connect_timeout", 30))):
+        runtime._status(start_problem="")
+        async with asyncio.timeout(float(server_cfg.get("connect_timeout", 30))) as runtime._answer_limit:
             runtime._validate_launch()
             await runtime._connect()
             runtime._validate_launch()
-            result = await runtime.session.list_tools()
+            tools, pages, more = await _list_pages(runtime.session.list_tools, "tools")
             runtime._validate_launch()
-        tools = list(getattr(result, "tools", result if isinstance(result, list) else []))
         normalized = _normalize_tools(name, server_cfg, tools)
+        runtime._status(tools_more=len(tools) if more else 0)  # Its Access says so, while the person reviews it.
+        log_event("mcp.tools.discovered", server=name, tools=len(normalized), pages=pages, more=more, probe=True)
         outcome = {
             "ok": True,
             "tools": [info.__dict__ for info in normalized.values()],
@@ -1437,7 +1659,8 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
             raise
         cancelled = True  # The SDK cancels this task when its connection fails; closing says how.
     except Exception as exc:
-        outcome = {"ok": False, "error": redact(str(exc), getattr(runtime, "_redact", ())), "tools": []}
+        outcome = {"ok": False, "error": redact(_failure(exc), getattr(runtime, "_redact", ())), "tools": []}
+        runtime._status(start_problem=_start_problem(exc))
         await runtime._keep_stderr()
     finally:
         await runtime.close()
@@ -1567,6 +1790,8 @@ def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *,
     with _runtime_lock:
         runtime = _servers.get(server_name)
     if not runtime:
+        if get_passive_server_statuses((server_name,)).get(server_name, {}).get("sign_in_failed"):
+            raise McpSignInEnded(server_name)  # It ended at an earlier call, or since.
         raise RuntimeError(f"MCP server '{server_name}' is not running")
     timeout = float(runtime.cfg.get("tool_timeout", 120))
     deadline = time.monotonic() + timeout
@@ -1591,7 +1816,11 @@ def _make_tool_func(server_name: str, tool_name: str, *, enforce_policy: bool = 
         # An optional argument the model left out arrives as None; an app gets only what was given, since many
         # refuse a null where their schema says string (an explicit None can't pass a typed field anyway).
         given = {key: value for key, value in kwargs.items() if value is not None}
-        return _call_tool_sync(server_name, tool_name, given, expected=expected)
+        try:
+            return _call_tool_sync(server_name, tool_name, given, expected=expected)
+        except McpSignInEnded as ended:  # In a chat, its card has the button.
+            raise RuntimeError(f"{ended} If you have suggest_apps, call it with the need \"{server_name}\": it shows the "
+                               "person a card to do that here.") from None
 
     return _run
 
@@ -1905,12 +2134,27 @@ def get_destructive_tool_names(
         }
 
 
+def info_moves_money(info: McpToolInfo) -> bool:
+    """Whether this app tool moves money (PAY0): the one rule for the agent's tools and an app view's calls."""
+    return moves_money(info.name, info.destructive)
+
+
 def get_money_tool_names() -> set[str]:
     """App tools that move money (PAY0): only the person approves them, at every level, Hands-off too."""
     _sync_catalog_from_config()
     with _runtime_lock:
         return {info.prefixed_name for tools in _catalog.values() for info in tools.values()
-                if moves_money(info.name, info.destructive)}
+                if info_moves_money(info)}
+
+
+def get_spending_tools() -> dict[str, Cost]:
+    """App tools that ask and use the account's credits, or may, by name: what their card says about that, and whether
+    a yes covers the rest of the chat or that call alone."""
+    _sync_catalog_from_config()
+    with _runtime_lock:
+        return {info.prefixed_name: Cost(info.says, info.once, info.effect == "mutation" or not info.spends)
+                for tools in _catalog.values() for info in tools.values()
+                if info.enabled and info.says and info.requires_approval}
 
 
 def get_plugin_destructive_tool_names(
@@ -1969,17 +2213,18 @@ def get_passive_tool_records() -> list[dict[str, Any]]:
     with _runtime_lock:
         infos = [(info.server_name, info.name, info.prefixed_name, info.destructive,
                   info.effect or classify_tool_effect(info.name, info.description),
-                  info.source.get("plugin_id") if type(info.source) is dict else None, info.enabled)
+                  info.source.get("plugin_id") if type(info.source) is dict else None, info.enabled,
+                  bool(info.spends) and (info.effect == "mutation" or not info.locked))
                  for info in islice((info for tools in _catalog.values() for info in tools.values()), 10001)]
     requested: dict[str, list[str]] = {}
     for server_name, name, *_ in infos:
         requested.setdefault(server_name, []).append(name)
     config = mcp_config.get_cached_enablement({server: tuple(names) for server, names in requested.items()})
     records = []
-    for server_name, name, identity, destructive, effect, plugin_id, runtime_enabled in infos:
+    for server_name, name, identity, destructive, effect, plugin_id, runtime_enabled, spends in infos:
         enabled = None
         configured = None
-        requires = True if destructive is True or effect in {"unknown", "mutation"} else None
+        requires = True if destructive is True or effect in {"unknown", "mutation"} or spends else None
         if type(plugin_id) is str and plugin_id:
             # Overlay tool toggles cannot be resolved without plugin declarations;
             # cached disabled owners are definitive, enabled owners are not enough.
@@ -1993,7 +2238,9 @@ def get_passive_tool_records() -> list[dict[str, Any]]:
             elif config["enabled"] is True and server["enabled"] is True and type(destructive) is bool:
                 enabled = server["tools"].get(name, True)
             if server is not None and type(destructive) is bool:
-                requires = asks_first(name, destructive, effect, server["require_approval"], server["run_without_asking"])
+                requires = asks_first(name, destructive, effect, server["require_approval"], server["run_without_asking"],
+                                      spends=spends and effect != "mutation", costs=spends and effect == "mutation",
+                                      credits_allowed=server["credits_without_asking"])
         if runtime_enabled is False:
             enabled = False
         records.append({"id": identity, "label": name, "server_name": server_name,
@@ -2032,6 +2279,10 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
                 "tools_changed": {key: min(value, 10000) for key, value in changed.items()
                                   if key in {"added", "removed", "changed"} and type(value) is int and value > 0}
                                  if type(changed) is dict else {},
+                "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
+                "title": server_title(getattr(status, "title", "")),
+                "checking": getattr(_servers.get(name), "checking", None),
+                "start_problem": problem if (problem := getattr(status, "start_problem", "")) in START_PROBLEMS else "",
             }
         return result
 

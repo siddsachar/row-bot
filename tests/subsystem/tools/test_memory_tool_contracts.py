@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 
-from tests.fixtures.memory_stack import fresh_memory_stack
+from tests.fixtures.memory_stack import chat_turn, fresh_memory_stack
 
 
 pytestmark = pytest.mark.subsystem
@@ -41,7 +41,8 @@ def test_the_question_before_a_memory_is_deleted_says_which_memory(tmp_path, mon
     question = agent._enrich_description("delete_memory", "Delete memory", repr(saved["id"]), {"memory_id": saved["id"]})
     gone = agent._enrich_description("delete_memory", "Delete memory", "'gone'", {"memory_id": "gone"})
 
-    assert question == "Delete memory: Blue teapot: The blue teapot holds nine cups."
+    assert question == ("Delete memory: Blue teapot: The blue teapot holds nine cups.\n"
+                        "Messages in this chat that mention it stay until you delete the chat.")
     assert gone == "Delete memory: 'gone'"
 
 
@@ -75,14 +76,15 @@ def test_memory_tool_save_list_update_delete_uses_isolated_memory_store(tmp_path
     updated = memory_tool._save_memory("project", "Atlas Tool", "Atlas has a timeline and launch plan.", "atlas")
     listed = json.loads(memory_tool._list_memories("project"))
     memory_id = listed[0]["id"]
-    update_result = memory_tool._update_memory(
-        memory_id,
-        "Atlas launch plan moved to Friday.",
-        subject="Atlas Launch Tool",
-        entity_type="project",
-        aliases="Launch Atlas",
-        tags="launch,atlas",
-    )
+    with chat_turn(memory_tool._list_memories("project")):
+        update_result = memory_tool._update_memory(
+            memory_id,
+            "Atlas launch plan moved to Friday.",
+            subject="Atlas Launch Tool",
+            entity_type="project",
+            aliases="Launch Atlas",
+            tags="launch,atlas",
+        )
 
     assert "Memory saved successfully" in saved
     assert "Memory updated (merged with an existing one)" in updated
@@ -92,9 +94,35 @@ def test_memory_tool_save_list_update_delete_uses_isolated_memory_store(tmp_path
     assert "Memory updated successfully" in update_result
     assert "Atlas Launch Tool" in update_result
     assert stack["memory"].find_by_subject(None, "Launch Atlas")["id"] == memory_id
-    assert memory_tool._delete_memory(memory_id) == f"Memory '{memory_id}' deleted."
+    assert memory_tool._delete_memory(memory_id) == (
+        f"Memory '{memory_id}' deleted. Messages in this chat that mention it stay until you delete the chat.")
     assert memory_tool._delete_memory(memory_id) == f"Memory '{memory_id}' not found."
     assert memory_tool._list_memories("project") == "No memories in category 'project'."
+
+
+@pytest.mark.parametrize("name, given, optional, answers", [
+    ("save_memory", {"category": "fact", "subject": "Teapot", "content": "The teapot is blue."}, ["tags"], "Content: The teapot"),
+    ("search_memory", {"query": "Alice"}, ["category"], '"Alice"'),
+    ("list_memories", {}, ["category"], '"Alice"'),
+    ("update_memory", {"content": "Alice paints."}, ["subject", "entity_type", "aliases", "tags"], "Subject: Alice\nType: person"),
+    ("explore_connections", {"entity_id": "Alice"}, ["hops"], "Bob"),
+])
+def test_a_memory_tool_takes_null_for_an_optional_value_as_left_out(
+        name, given, optional, answers, tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    """qwen3.8:27b sends null for a category it doesn't want: a search failed on it."""
+    stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
+    kg, memory_tool = stack["kg"], stack["memory_tool"]
+    alice = kg.save_entity("person", "Alice", "Alice sails.", aliases="Al", tags="friend")
+    kg.add_relation(alice["id"], kg.save_entity("person", "Bob", "Bob cooks.")["id"], "knows")
+    if name == "update_memory":
+        given = {"memory_id": alice["id"], **given}
+    tool = next(tool for tool in memory_tool.MemoryTool().as_langchain_tools() if tool.name == name)
+
+    left_out, null = tool.invoke(given), tool.invoke({**given, **dict.fromkeys(optional)})
+    assert answers in left_out and answers in null
+    if name == "update_memory":
+        kept = kg.get_entity(alice["id"])
+        assert (kept["aliases"], kept["tags"]) == ("Al", "friend")
 
 
 def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(
@@ -102,7 +130,8 @@ def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(
 ) -> None:
     from huggingface_hub.errors import LocalEntryNotFoundError
 
-    from row_bot import embedding_config
+    # embedding_providers copies the settings functions when it is imported: before the patches below, or it keeps them.
+    from row_bot import embedding_config, embedding_providers  # noqa: F401
 
     kg, memory, _evolution, memory_tool, wiki_vault = reload_for_data_dir(
         tmp_path / "row-bot-data",
@@ -134,7 +163,8 @@ def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(
         "fact": 1, "action": "update", "memory_id": memory_id,
         "text": "The user prefers oolong tea, brewed at 90 degrees."}]}))
     merged = memory_tool._save_memory("preference", "Tea Tool", "The user brews it at 90 degrees.")
-    updated = memory_tool._update_memory(memory_id, "The user prefers oolong tea brewed at 90 degrees.")
+    with chat_turn(merged):
+        updated = memory_tool._update_memory(memory_id, "The user prefers oolong tea brewed at 90 degrees.")
 
     assert saved.startswith("Memory saved successfully")
     assert merged.startswith("Memory updated (merged with an existing one)")
@@ -160,6 +190,31 @@ def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(
     assert diagnostics["semantic_status"] == "used"
 
 
+def test_a_failed_search_by_meaning_is_said_only_where_it_can_have_missed_a_memory(
+        tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
+    memory_tool, kg = stack["memory_tool"], stack["kg"]
+    pet = kg.save_entity("person", "Biscuit", "The user's dog.", source="test")
+    kg.save_entity("project", "Quote", "The client's quote.", source="test",
+                   properties={"chat_project_id": "client"})
+
+    def by_words(_query, *, diagnostics=None, wanted=None, **_kwargs):
+        diagnostics.update(semantic_status="fallback", semantic_fallback_code="local_model_missing",
+                           semantic_fallback_detail="The search model isn't downloaded yet.")
+        return list(filter(wanted, [{**kg.get_entity(pet["id"]), "score": 0.9}]))
+
+    monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", by_words)
+    nothing = "No memories found matching that query."
+    # Only Biscuit has the word. No place is saved, so none was missed; a project is, and may have been.
+    assert memory_tool._search_memory("Biscuit", category="place") == nothing
+    missed = memory_tool._search_memory("Biscuit", category="Project")
+    assert missed.startswith("Error: Row-Bot couldn't search the saved memories by meaning")
+    assert "The search model isn't downloaded yet." in missed
+    # In another project's chat that one is left out of the search, and nothing hints at it.
+    monkeypatch.setattr(memory_tool, "_chat_project", lambda: "writing")
+    assert memory_tool._search_memory("Biscuit", category="project") == nothing
+
+
 def test_memory_tool_search_formats_properties_and_graph_context(tmp_path, monkeypatch, reload_for_data_dir) -> None:
     stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
     memory_tool = stack["memory_tool"]
@@ -168,7 +223,7 @@ def test_memory_tool_search_formats_properties_and_graph_context(tmp_path, monke
     monkeypatch.setattr(
         memory_tool.kg,
         "retrieve_memory_candidates",
-        lambda _query, **_kwargs: [
+        lambda _query, *, wanted, **_kwargs: [memory for memory in (
             {
                 "id": "person-1",
                 "category": "person",
@@ -196,7 +251,7 @@ def test_memory_tool_search_formats_properties_and_graph_context(tmp_path, monke
                 "content": "Wrong category.",
                 "properties": "{not-json",
             },
-        ],
+        ) if wanted(memory)],
     )
     monkeypatch.setattr(memory_tool.kg, "touch_recalled", lambda ids: touched.append(ids))
 

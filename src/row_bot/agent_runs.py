@@ -62,7 +62,6 @@ DEFAULT_AGENT_SETTINGS: dict[str, Any] = {
     "child_timeout_seconds": 0,
     "default_context_mode": "focused",
     "default_workspace_mode": "single_writer",
-    "goal_max_turns": 0,
 }
 
 _CREATE_TABLE_SQL: dict[str, str] = {
@@ -376,6 +375,13 @@ _COLUMN_DEFINITIONS: dict[str, dict[str, str]] = {
         "check_approval": "TEXT DEFAULT ''",
         "check_state": "TEXT DEFAULT ''",
         "check_result_json": "TEXT DEFAULT ''",
+        # Keep going (5.6 K2): Row-Bot said it's done without a check, so the verifier judges once when the
+        # turn ends; and what the goal had recorded (progress, evidence, blockers) at its last step, so a step
+        # that recorded nothing new counts as no progress without a model call.
+        "done_claimed": "INTEGER DEFAULT 0",
+        "progress_mark": "TEXT DEFAULT ''",
+        # The files the person sent with it: they go with their message when the first step puts it in the chat.
+        "attachment_refs_json": "TEXT DEFAULT '[]'",
     },
     "agent_orchestrations": {
         "id": "TEXT PRIMARY KEY",
@@ -668,7 +674,7 @@ def get_agent_settings_snapshot(overrides: Mapping[str, Any] | None = None) -> d
     snapshot = dict(DEFAULT_AGENT_SETTINGS)
     snapshot.update(runtime.to_dict())
     for key, value in dict(overrides or {}).items():
-        if key in {"default_context_mode", "default_workspace_mode", "goal_max_turns"}:
+        if key in {"default_context_mode", "default_workspace_mode"}:
             snapshot[key] = value
     return snapshot
 
@@ -1299,6 +1305,21 @@ def get_agent_run(run_id: str) -> dict[str, Any] | None:
     return _run_from_row(row)
 
 
+def level_to_resume_on(conversation_id: str, level: Any) -> str:
+    """The *level* work paused on a card had, or a stricter one its conversation (or one behind that, when it is a
+    helper's) was put on since."""
+    from row_bot.approval_policy import known_approval_mode, normalize_approval_mode, stricter_approval_mode
+    from row_bot.threads import _get_thread_approval_mode_raw
+
+    found, seen = normalize_approval_mode(level), set()
+    while conversation_id and conversation_id not in seen:
+        seen.add(conversation_id)
+        if saved := known_approval_mode(_get_thread_approval_mode_raw(conversation_id)):
+            found = stricter_approval_mode(found, saved)
+        conversation_id = str((get_agent_run_for_thread(conversation_id) or {}).get("parent_thread_id") or "")
+    return found
+
+
 def get_agent_run_for_thread(thread_id: str) -> dict[str, Any] | None:
     """Return the child Agent run that owns a child thread, if any."""
     ensure_agent_run_schema()
@@ -1497,7 +1518,6 @@ def stop_agent_run(run_id: str) -> dict[str, Any] | None:
     if not run:
         return None
     now = _now()
-    terminal = str(run.get("status") or "") in TERMINAL_STATUSES
     from row_bot.runtime.executions import generation_registry
     handles = [h for h in generation_registry.active() if h.domain_id == str(run_id)]
     for handle in handles:
@@ -1505,17 +1525,18 @@ def stop_agent_run(run_id: str) -> dict[str, Any] | None:
     stopping = bool(handles)
     conn = _get_conn()
     try:
+        # Told to stop, a helper may have ended by now: the state it ended in stays.
+        ends = sorted(TERMINAL_STATUSES)
+        terminal = not conn.execute(
+            "UPDATE agent_runs SET stop_requested = 1, status = ?, "
+            "status_message = 'Stop requested', finished_at = ?, updated_at = ? "
+            f"WHERE id = ? AND status NOT IN ({', '.join('?' for _ in ends)})",
+            ("stopping" if stopping else "stopped", "" if stopping else now, now, str(run_id), *ends),
+        ).rowcount
         if terminal:
             conn.execute(
                 "UPDATE agent_runs SET stop_requested = 1, updated_at = ? WHERE id = ?",
                 (now, str(run_id)),
-            )
-        else:
-            conn.execute(
-                "UPDATE agent_runs SET stop_requested = 1, status = ?, "
-                "status_message = 'Stop requested', finished_at = ?, updated_at = ? "
-                "WHERE id = ?",
-                ("stopping" if stopping else "stopped", "" if stopping else now, now, str(run_id)),
             )
         conn.commit()
     finally:

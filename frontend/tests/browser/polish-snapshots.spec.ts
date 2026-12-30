@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { TestInfo } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 import { expect, test } from './evidence';
 import { openFixture } from './fixture';
 import { dismissNotices } from './unified-helpers';
@@ -18,6 +18,11 @@ const FROZEN = new Date('2026-09-26T09:30:00Z');
 const OPTIONS = {
   animations: 'disabled',
   caret: 'hide',
+  // A pass is not proof the baseline is current. Playwright's per-pixel
+  // threshold (0.2) and this ratio let a faint change through: #1848's voice
+  // buttons losing their boxes on the dark composer moved no pixel by more
+  // than ~0.09, and still passed at 0.1. After a style change, re-record and
+  // look at the shot.
   maxDiffPixelRatio: 0.002,
   // Full-page captures of the long gallery can take over 10s under load.
   timeout: 30_000,
@@ -30,6 +35,26 @@ test.beforeEach(async ({ page }, info) => {
   );
   await page.clock.setFixedTime(FROZEN);
 });
+
+/**
+ * The workspace's sidebar as it is once loaded: no section still loading (the
+ * Projects row's placeholder), the agents counted, and Buddy ready. A busy
+ * machine can otherwise shoot it mid-load. A phone keeps the sidebar closed.
+ */
+async function sidebarSettled(page: Page) {
+  const nav = page.getByRole('navigation', {
+    name: 'Workspace navigation',
+    exact: true,
+  });
+  if (!(await nav.isVisible())) return;
+  await expect(nav.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(
+    nav.getByRole('button', { name: /^All agents \(\d+\)/ }),
+  ).toBeVisible();
+  const buddy = page.getByLabel('Buddy companion', { exact: true });
+  await expect(buddy).not.toHaveAttribute('aria-busy', 'true');
+  await expect(buddy).toContainText('Ready');
+}
 
 function baseline(info: TestInfo, name: string) {
   const recording = ['all', 'changed'].includes(info.config.updateSnapshots);
@@ -65,6 +90,7 @@ test('fixture conversation header and composer pixels hold', async ({
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await openFixture(page);
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await sidebarSettled(page);
   await page.evaluate(() => document.fonts.ready);
   await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot(name, OPTIONS);

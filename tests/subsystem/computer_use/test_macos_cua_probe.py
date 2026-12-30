@@ -57,6 +57,4 @@ def test_probe_workflow_is_manual_opt_in_and_separate_from_ci() -> None:
     workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
     assert set(workflow["on"]) == {"workflow_dispatch"}
-    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert inputs["accept_cua_notice"]["default"] == "false"
     assert workflow["permissions"] == {"contents": "read"}

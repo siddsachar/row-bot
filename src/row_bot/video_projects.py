@@ -39,6 +39,7 @@ project only, and any other file elsewhere asks again. Footage moved or deleted 
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -67,6 +68,7 @@ MAX_VERSIONS = 50
 KEPT_VIDEOS = 3
 NOT_KEPT = ("Its video isn't kept (a project keeps the videos of its 3 newest made versions); it can be made again "
             "if the person wants to watch it.")
+DELETED = "Its video was deleted; it can be made again if the person wants to watch it."
 MAX_TITLE = 80
 MAX_CARD = 120
 MAX_LINE = 300
@@ -103,6 +105,9 @@ RECIPES: dict[str, dict[str, Any]] = {
 EXPORTS = SHAPES + ("gif",)
 _FOLDER = "video-projects"
 _LOCK = threading.RLock()
+# How long a Stop, a deleted chat and quitting wait for the one line being said: what it cost is kept.
+LINE_SECONDS = 5.0
+StoppedBy = Literal["you", "newer", "conversation", "quit"]
 # Exports asked for whose edit isn't saved with the version yet: (project, version number, shape).
 _EXPORTS_STARTING: set[tuple[str, int, str]] = set()
 
@@ -130,7 +135,8 @@ class Scene:
     # The voice file said over it (a file in the chat's files) and the words that file says.
     voice: str = ""
     voiced: str = ""
-    # Who said it: the voice and speed Row-Bot voiced it in ("af_heart@1"), or "given" for a file made for it.
+    # Who said it: the voice and speed Row-Bot voiced it in ("af_heart@1", or a cloud voice's, ``sound.CloudVoice``),
+    # or "given" for a file made for it.
     voiced_as: str = ""
     # True: its whole picture inset on the brand colour; False: it fills the frame, cropped around the action; None:
     # the brand kit's framing (full by default).
@@ -165,6 +171,9 @@ class Version:
     narration: str = ""
     captions: bool = False
     voice_lines: bool = True
+    # Asked for with no sound at all: made without any, not even its clips' own. Its lines, voices, music and effects
+    # stay with it, to be heard again once this is off.
+    silent: bool = False
     # Its shape ("" keeps its first video's) and its other shapes or GIF, each an edit: shape -> edit id.
     aspect: str = ""
     exports: dict[str, str] = field(default_factory=dict)
@@ -177,10 +186,13 @@ class Version:
     # This video's own voice and speed for its lines ("" and 0: the brand kit's).
     voice: str = ""
     voice_speed: float = 0.0
-    # Making its video: "" (not yet), "voicing", "rendering" (edit_id follows the edit) or "failed".
+    # Making its video: "" (not yet), "voicing", "rendering" (edit_id follows the edit), "failed" or "stopped"
+    # (before its edit started).
     status: str = ""
     edit_id: str = ""
     problem: str = ""
+    # The Row-Bot process making it (``_run``) until its edit starts: one that ended is making nothing.
+    run: str = ""
     # The storyboard's one line: what the video is.
     logline: str = ""
     # Its sound (C6): the voice each character speaks in (name -> voice), the mood of music made to fit its cut
@@ -216,6 +228,8 @@ class Project:
     # The files outside the workspace this project may read, each allowed when it joined: {"path": its full path,
     # "by": who allowed it, "person", "reviewer" (Auto), "hands_off", or the person's "rule" or "chat_grant"}.
     outside: list[dict[str, str]] = field(default_factory=list)
+    # The newest version the chat has seen (its own, or one its tool showed it): it changes no scenes it hasn't seen.
+    seen: int = 0
 
     @property
     def latest(self) -> Version:
@@ -287,7 +301,8 @@ def _load(path: Path) -> Project | None:
                 note=str(item.get("note") or ""), scenes=scenes, music=str(item.get("music") or ""),
                 music_volume=float(item.get("music_volume", 0.3)), narration=str(item.get("narration") or ""),
                 captions=bool(item.get("captions")),
-                voice_lines=bool(item.get("voice_lines", True)), status=str(item.get("status") or ""),
+                voice_lines=bool(item.get("voice_lines", True)), silent=bool(item.get("silent")),
+                status=str(item.get("status") or ""),
                 aspect=str(item.get("aspect") or ""), brand=bool(item.get("brand", True)),
                 voice=str(item.get("voice") or ""), voice_speed=float(item.get("voice_speed") or 0),
                 exports={str(key): str(value) for key, value in (item.get("exports") or {}).items()
@@ -297,6 +312,7 @@ def _load(path: Path) -> Project | None:
                 export_reasons={str(key): str(value)[:300]
                                 for key, value in (item.get("export_reasons") or {}).items() if key in EXPORTS},
                 edit_id=str(item.get("edit_id") or ""), problem=str(item.get("problem") or ""),
+                run=str(item.get("run") or ""),
                 logline=str(item.get("logline") or ""),
                 cast={str(key): str(value) for key, value in (item.get("cast") or {}).items()},
                 music_mood=str(item.get("music_mood") or ""), on_beat=bool(item.get("on_beat")),
@@ -304,10 +320,16 @@ def _load(path: Path) -> Project | None:
             ))
         if not versions:
             return None
+        for version in versions:  # Cut off by a crash or a power cut: nothing makes it any more.
+            if version.status in ("voicing", "rendering") and not version.edit_id and not _alive(version.run):
+                version.status, version.problem = "stopped", CLOSED
         return Project(project_id=data["project_id"], conversation_id=str(data["conversation_id"]),
                        title=str(data.get("title") or "Video"), created_at=float(data["created_at"]),
                        versions=versions, outside=[{"path": str(item["path"]), "by": str(item.get("by") or "")}
-                                                  for item in data.get("outside") or [] if isinstance(item, dict)])
+                                                  for item in data.get("outside") or [] if isinstance(item, dict)],
+                       # Saved before this was kept: its own newest version.
+                       seen=int(data.get("seen") or max((item.number for item in versions if item.by == "row-bot"),
+                                                        default=0)))
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
 
@@ -317,34 +339,65 @@ def get(project_id: str, conversation_id: str | None = None) -> Project | None:
     if not PROJECT_ID.fullmatch(str(project_id or "")):
         return None
     root = projects_root()
-    if conversation_id is not None:
-        candidates = [_path(conversation_id, project_id)]
-    else:
-        candidates = list(root.glob(f"*/{project_id}.json")) if root.is_dir() else []
-    for path in candidates:
-        if path.is_file():
-            project = _load(path)
-            if project is not None and (conversation_id is None or project.conversation_id == conversation_id):
-                return project
+    with _LOCK:  # Looked for under the lock too: on Windows a file being replaced isn't there for a moment.
+        if conversation_id is not None:
+            candidates = [_path(conversation_id, project_id)]
+        else:
+            candidates = list(root.glob(f"*/{project_id}.json")) if root.is_dir() else []
+        for path in candidates:
+            if path.is_file():
+                project = _load(path)
+                if project is not None and (conversation_id is None or project.conversation_id == conversation_id):
+                    return project
     return None
 
 
 def list_projects(conversation_id: str) -> list[Project]:
     """A conversation's projects, the most recently changed first."""
     folder = _path(conversation_id, "x").parent
-    found = [project for path in folder.glob("vid-*.json") if (project := _load(path)) is not None] \
-        if folder.is_dir() else []
+    with _LOCK:  # As get: a file being replaced would be left out.
+        found = [project for path in folder.glob("vid-*.json") if (project := _load(path)) is not None] \
+            if folder.is_dir() else []
     return sorted(found, key=lambda project: -project.latest.at)
+
+
+def using(conversation_id: str, refs: frozenset[str]) -> str:
+    """The title of a video that one of these files of the chat is part of (its footage, stills, covers, voice,
+    narration or music, in any version kept), or "". Each is found as making the video finds it."""
+    from row_bot.media_sources import SourceError, find
+
+    found: dict[str, bool] = {}
+    for project in list_projects(conversation_id):
+        for version in project.versions:
+            for name in dict.fromkeys([version.music, version.narration, *(
+                    name for scene in version.scenes for name in (
+                        scene.source, scene.frame, scene.voice, *scene.effects,
+                        *(str(shot.get("source") or "") for shot in scene.cover)))]):
+                if not name:
+                    continue
+                if name not in found:
+                    try:
+                        media = find(name, conversation_id, kinds=None, allowed=frozenset())
+                    except (SourceError, OSError, ValueError):  # Not a file of the chat, or one gone already.
+                        media = []
+                    found[name] = any(ref in refs for item in media for ref in (item.ref, *item.later_parts))
+                if found[name]:
+                    return project.title
+    return ""
 
 
 def delete_conversation(conversation_id: str) -> int:
     """Forget a deleted conversation's projects (their videos are its files and go with it)."""
     import shutil
 
+    from row_bot import cloud_narration
+
     folder = _path(conversation_id, "x").parent
-    if not folder.is_dir():
-        return 0
-    shutil.rmtree(folder, ignore_errors=True)
+    stop_conversation(conversation_id, timeout=0)
+    with _LOCK, cloud_narration._LOCK:  # Never between another thread's look at the chat and its write.
+        if not folder.is_dir():
+            return 0
+        shutil.rmtree(folder, ignore_errors=True)
     return 1
 
 
@@ -582,6 +635,8 @@ def scenes_from_beats(recording_id: str, conversation_id: str) -> list[dict[str,
     record = recordings.get(recording_id)
     if record is None or record.conversation_id != conversation_id:
         raise ProjectError(f"{recording_id} isn't a recording in this chat.")
+    if record.problem == "deleted":
+        raise ProjectError(f"{recording_id}'s video was deleted.")
     if record.status != "saved":
         raise ProjectError(f"{recording_id} has no saved video yet.")
     marks = sorted((float(at), str(kind), str(note), str(line[0]) if line else "")
@@ -712,7 +767,31 @@ def finish_of(version: Version) -> Any:
                   transition=version.transitions or kind.get("transitions", "cut"))
 
 
+_CHANGED = ("This video was changed since you last saw it (it's version {number} now), so nothing was changed. See it "
+            "with action status, then make your change on the scenes as they are there.")
+
+
+def _seen_scenes(project: Project) -> bool:
+    """Whether the latest version's scenes are the ones the chat last saw."""
+    known = project.version(project.seen)
+    return known is not None and [scene.scene_id for scene in known.scenes] == [
+        scene.scene_id for scene in project.latest.scenes] and all(map(_same, known.scenes, project.latest.scenes))
+
+
+def show_chat(project: Project, number: int) -> None:
+    """The chat was shown this version, so it may change its scenes."""
+    with _LOCK:
+        fresh = get(project.project_id, project.conversation_id)
+        if fresh is not None and fresh.seen < number:
+            fresh.seen = number
+            _save(fresh)
+
+
 def _add_version(project: Project, version: Version) -> Version:
+    # The chat knows its own version, unless it was made on one it hasn't seen: other calls of the same step were
+    # written before it could have.
+    if version.by == "row-bot" and (not project.versions or project.seen == project.latest.number):
+        project.seen = version.number
     project.versions.append(version)
     del project.versions[:-MAX_VERSIONS]
     _save(project)
@@ -796,11 +875,11 @@ def create(conversation_id: str, title: str, scenes: list[Any], *, music: str = 
            by: By = "row-bot", note: str = "", voice: str = "", voice_speed: float | None = None,
            logline: str = "", approvals: list[str] | None = None, cast: dict[str, Any] | None = None,
            music_mood: str = "", on_beat: bool = False, kept: list[str] | None = None,
-           look: dict[str, Any] | None = None) -> Project:
+           look: dict[str, Any] | None = None, silent: bool = False) -> Project:
     """A new project with its first version; the approval lines of reading files outside the workspace join
     *approvals*, and the characters whose voice was kept with them in Library › Media join *kept*. *look*: its
     recipe, grade, grain, letterbox, transitions and caption style (C5, C7), each left out for the recipe's; its
-    captions, None for the recipe's."""
+    captions, None for the recipe's. *silent*: made with no sound at all, whatever else it's given."""
     conversation = str(conversation_id or "").strip()
     if not conversation:
         raise ProjectError("Video projects belong to a conversation.")
@@ -821,7 +900,7 @@ def create(conversation_id: str, title: str, scenes: list[Any], *, music: str = 
         version = Version(number=1, at=time.time(), by=by, note=_text(note, MAX_NOTE) or "First version",
                           scenes=cleaned, music=_music(music),
                           music_volume=_volume(music_volume), narration=_text(narration, 200), captions=bool(captions),
-                          voice_lines=bool(voice_lines), aspect=_aspect(aspect), brand=bool(brand),
+                          voice_lines=bool(voice_lines), silent=bool(silent), aspect=_aspect(aspect), brand=bool(brand),
                           voice=chosen, voice_speed=_voice_speed(voice_speed),
                           logline=_text(logline, MAX_LOGLINE), music_mood=_mood(music_mood), on_beat=bool(on_beat),
                           cast=_cast(cleaned, cast, {}, chosen, kept), **finish)
@@ -864,11 +943,15 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
            brand: bool | None = None, voice: str | None = None, voice_speed: float | None = None,
            logline: str | None = None, approvals: list[str] | None = None, cast: dict[str, Any] | None = None,
            music_mood: str | None = None, on_beat: bool | None = None, kept: list[str] | None = None,
-           look: dict[str, Any] | None = None) -> Version:
+           look: dict[str, Any] | None = None, silent: bool | None = None) -> Version:
     """A new version with these changes; ``base`` is the version they were made on (refused when it isn't the
-    latest, so two editors never overwrite each other). Approval lines and kept voices join *approvals* and *kept*,
-    as in ``create``; *look* changes the choices it names (C5)."""
+    latest, so two editors never overwrite each other). Row-Bot's scenes are refused when they were changed since the
+    chat last saw them; anything else it changes lands on the latest version. Approval lines and kept voices join
+    *approvals* and *kept*, as in ``create``; *look* changes the choices it names (C5). *silent* left out, giving the
+    video music, a narration or its voice lines is asking to hear them."""
     finish = _look(look or {})
+    if silent is None and (music or narration or voice_lines):
+        silent = False
     with _LOCK:
         fresh = get(project.project_id, project.conversation_id)
         if fresh is None:
@@ -877,6 +960,8 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
         if base is not None and base != latest.number:
             raise ProjectError(f"The video changed meanwhile (now version {latest.number}): look again, then change "
                                "it.", stale=True)
+        if by == "row-bot" and scenes is not None and not _seen_scenes(fresh):
+            raise ProjectError(_CHANGED.format(number=latest.number), stale=True)
         if title is not None and _text(title, MAX_TITLE):
             fresh.title = _text(title, MAX_TITLE)
         allowed = {item["path"]: item["by"] for item in fresh.outside}
@@ -890,6 +975,7 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
             narration=latest.narration if narration is None else _text(narration, 200),
             captions=latest.captions if captions is None else bool(captions),
             voice_lines=latest.voice_lines if voice_lines is None else bool(voice_lines),
+            silent=latest.silent if silent is None else bool(silent),
             aspect=latest.aspect if aspect is None else _aspect(aspect),
             brand=latest.brand if brand is None else bool(brand),
             voice=latest.voice if voice is None else _voice(voice),
@@ -907,16 +993,19 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
 
 
 def restore(project: Project, number: int, *, by: By) -> Version:
-    """Back to an earlier version, as a new version (so going back can be undone too)."""
+    """Back to an earlier version, as a new version (so going back can be undone too). Row-Bot goes back only from a
+    version the chat has seen."""
     old = project.version(number)
     if old is None:
         raise ProjectError(f"Version {number} isn't kept any more.")
     with _LOCK:
         fresh = get(project.project_id, project.conversation_id) or project
+        if by == "row-bot" and fresh.seen != fresh.latest.number:
+            raise ProjectError(_CHANGED.format(number=fresh.latest.number), stale=True)
         version = Version(number=fresh.latest.number + 1, at=time.time(), by=by, note=f"Back to version {number}",
                           scenes=[Scene(**asdict(scene)) for scene in old.scenes], music=old.music,
                           music_volume=old.music_volume, narration=old.narration, captions=old.captions,
-                          voice_lines=old.voice_lines,
+                          voice_lines=old.voice_lines, silent=old.silent,
                           aspect=old.aspect, exports=dict(old.exports), brand=old.brand, voice=old.voice,
                           voice_speed=old.voice_speed, logline=old.logline, cast=dict(old.cast),
                           music_mood=old.music_mood, on_beat=old.on_beat,
@@ -1004,6 +1093,18 @@ def _update(project: Project, number: int, **changes: Any) -> None:
         _save(fresh)
 
 
+def _voiced(project: Project, number: int, scene: Scene) -> None:
+    """Keep one scene's voice as soon as it is made: a line paid for is there whatever happens to the next."""
+    with _LOCK:
+        fresh = get(project.project_id, project.conversation_id)
+        version = fresh.version(number) if fresh is not None else None
+        kept = next((item for item in version.scenes if item.scene_id == scene.scene_id), None) if version else None
+        if fresh is None or kept is None or kept.line != scene.line:
+            return
+        kept.voice, kept.voiced, kept.voiced_as = scene.voice, scene.voiced, scene.voiced_as
+        _save(fresh)
+
+
 def _set_export(project: Project, number: int, shape: str, *, edit_id: str = "", problem: str = "",
                 reason: str = "") -> None:
     """One shape's export, its problem (and the *reason* the person reads), or neither; the other shapes' stay, also when two end at once."""
@@ -1028,8 +1129,9 @@ def narrator(version: Version) -> tuple[str, float]:
     return version.voice or kit.voice, version.voice_speed or kit.voice_speed
 
 
-def _said_as(voice: str, speed: float) -> str:
-    return f"{voice or 'settings'}@{speed:g}"
+def _said_as(voice: str, speed: float, cloud: Any = None) -> str:
+    """Who a line is said by: *cloud* is the cloud voice chosen in Settings, which says what no voice is named for."""
+    return cloud.said_as(speed) if cloud is not None and not voice else f"{voice or 'settings'}@{speed:g}"
 
 
 def voice_of(version: Version, scene: Scene, narrated: tuple[str, float] | None = None) -> tuple[str, float]:
@@ -1042,12 +1144,75 @@ def voice_of(version: Version, scene: Scene, narrated: tuple[str, float] | None 
 def needs_voice(version: Version) -> list[Scene]:
     """The scenes whose line must be voiced: none yet, its words changed, or another voice or speed chosen (the
     narrator's, or its character's)."""
+    from row_bot import sound
+
     if not _says_lines(version):
         return []
     narrated = narrator(version)
+    cloud = sound.cloud_voice()
     return [scene for scene in version.scenes
             if scene.line and (not scene.voice or scene.voiced != scene.line
-                               or scene.voiced_as not in ("given", _said_as(*voice_of(version, scene, narrated))))]
+                               or scene.voiced_as not in ("given", _said_as(*voice_of(version, scene, narrated), cloud)))]
+
+
+@dataclass(frozen=True)
+class CloudLines:
+    """The lines of a version that a cloud voice still has to say (5.6): what its card or dialog asks about."""
+
+    voice: Any  # sound.CloudVoice
+    lines: list[tuple[str, float]]
+    characters: int
+    # Its characters' lines keep their own voices, on this computer.
+    others: bool
+
+
+def cloud_lines(project: Project, version: Version) -> CloudLines | None:
+    """What making *version* would send to the cloud voice chosen in Settings; None when no line of it goes there."""
+    from row_bot import cloud_narration, sound
+
+    voice = sound.cloud_voice()
+    if voice is None:
+        return None
+    narrated = narrator(version)
+    spoken = [(scene, *voice_of(version, scene, narrated)) for scene in needs_voice(version)]
+    lines = [(scene.line, speed) for scene, named, speed in spoken if not named]
+    if not lines:
+        return None
+    return CloudLines(voice, lines, cloud_narration.to_send(project.conversation_id, voice, lines),
+                      any(scene.speaker and scene.speaker in version.cast for scene in version.scenes))
+
+
+def voice_ask(project: Project, version: Version) -> CloudLines | None:
+    """What the person must agree to before *version* is made in the Video panel; None when nothing: no line goes to a
+    cloud voice, all are paid for, an earlier yes covers them, or it couldn't speak anyway (making it says why)."""
+    from row_bot import cloud_narration, sound
+
+    cloud = cloud_lines(project, version)
+    if (cloud is None or not cloud.characters
+            or cloud_narration.agreed(project.conversation_id, cloud.voice, cloud.characters)
+            or sound.cloud_problem(cloud.voice, [text for text, _speed in cloud.lines])):
+        return None
+    return cloud
+
+
+def _voice_ask_view(project: Project, version: Version) -> dict[str, Any] | None:
+    from row_bot import cloud_narration
+
+    asked = voice_ask(project, version)
+    return None if asked is None else {
+        "company": asked.voice.company, "voice": asked.voice.voice_name, "characters": asked.characters,
+        "scenes": len(asked.lines), "covers": cloud_narration.covers(asked.characters), "others": asked.others}
+
+
+def own_voice_lines(version: Version) -> bool:
+    """Whether a line of *version* still to voice is said by one of Row-Bot's own voices, on this computer."""
+    from row_bot import sound
+
+    waiting = needs_voice(version)
+    if sound.cloud_voice() is None:
+        return bool(waiting)
+    narrated = narrator(version)
+    return any(voice_of(version, scene, narrated)[0] for scene in waiting)
 
 
 def render_of(version: Version, shape: str = "") -> tuple[Any, bool]:
@@ -1064,9 +1229,171 @@ def render_of(version: Version, shape: str = "") -> tuple[Any, bool]:
     return edit, not edit.active
 
 
+# ── Making, until its edit starts, and stopping it ──────────────────────────
+
+
+CLOSED = "Row-Bot closed before this was made."
+_EXPORT_STOPPED = "It was stopped before it was made."
+
+
+class _Stopped(Exception):
+    """What was being made isn't wanted any more."""
+
+
+@dataclass(eq=False)
+class _Making:
+    """A version (or its export in *shape*) from its make until its edit starts: while its lines are said."""
+
+    project_id: str
+    conversation_id: str
+    number: int
+    shape: str = ""
+    cloud: Any = None  # The cloud voice its lines go to (sound.CloudVoice), None none.
+    agreed: bool = False
+    saying: bool = False  # Lines are still to say.
+    by: str = ""  # Who stopped it (``StoppedBy``), "" nobody.
+    done: threading.Event = field(default_factory=threading.Event)
+
+    @property
+    def key(self) -> tuple[str, int, str]:
+        return self.project_id, self.number, self.shape
+
+
+_MAKING: dict[tuple[str, int, str], _Making] = {}
+
+
+@functools.cache
+def _run() -> str:
+    """This Row-Bot process, told from an earlier one that had its number."""
+    import psutil
+
+    return f"{os.getpid()}:{psutil.Process().create_time()}"
+
+
+def _alive(run: str) -> bool:
+    import psutil
+
+    if run == _run():
+        return True
+    try:
+        pid, _, birth = run.partition(":")
+        return psutil.Process(int(pid)).create_time() == float(birth)
+    except (ValueError, psutil.Error):
+        return False
+
+
+def _begin(making: _Making) -> _Making:
+    with _LOCK:
+        _MAKING[making.key] = making
+    return making
+
+
+def _over(making: _Making) -> None:
+    with _LOCK:
+        if _MAKING.get(making.key) is making:
+            del _MAKING[making.key]
+    making.done.set()
+    if making.by == "conversation" and _chat_gone(making.conversation_id):
+        delete_conversation(making.conversation_id)  # Whatever its last step still wrote.
+
+
+def _chat_gone(conversation_id: str) -> bool:
+    from row_bot.application.attachments import conversation_open
+
+    return not conversation_open(conversation_id)
+
+
+def _go_on(making: _Making) -> None:
+    """Before each line, and before its edit: nothing more is said for a version nobody waits for any more."""
+    with _LOCK:
+        project = None if making.by else get(making.project_id, making.conversation_id)
+        if project is None or project.version(making.number) is None:
+            raise _Stopped
+
+
+def _end(making: _Making, by: StoppedBy, instead: int = 0) -> None:
+    """Say no more of its lines (under the lock). The one being said ends and is kept, since it's paid for; the
+    version says at once that it was stopped, and what its thread still finds out changes nothing."""
+    from row_bot import cloud_narration
+
+    if making.by:
+        return
+    making.by = by
+    project = get(making.project_id, making.conversation_id)
+    if project is None or by == "conversation":
+        return
+    if making.shape:
+        _set_export(project, making.number, making.shape, problem=_EXPORT_STOPPED, reason=_EXPORT_STOPPED)
+        return
+    _update(project, making.number, status="stopped", edit_id="",
+            problem=CLOSED if by == "quit" else f"Stopped: version {instead} is being made instead." if instead else "")
+    if by == "you" and making.cloud is not None:  # Stop takes their yes back: the rest is asked about again.
+        cloud_narration.take_back(making.conversation_id, making.cloud)
+
+
+def stop(project: Project, number: int | None = None, *, shape: str = "", by: StoppedBy = "you",
+         wait: float = 0.0) -> Any:
+    """Stop making a version, or its export in *shape*: its lines or its edit (which is returned). *wait*: seconds
+    for the line being said to end, so what it cost is counted."""
+    from row_bot import video_edits
+
+    with _LOCK:
+        project = get(project.project_id, project.conversation_id) or project
+        version = project.version(number)
+        if version is None:
+            return None
+        edit = render_of(version, shape)[0]
+        making = _MAKING.get((project.project_id, version.number, shape)) if edit is None or not edit.active else None
+        if making is not None:
+            _end(making, by)
+    if making is None:
+        return video_edits.stop(edit.edit_id, by="you") if edit is not None and edit.active else None
+    making.done.wait(wait)
+    return None
+
+
+def finishing(project: Project, number: int) -> bool:
+    """A stopped version's last line is still being said."""
+    with _LOCK:
+        making = _MAKING.get((project.project_id, number, ""))
+        return making is not None and bool(making.by)
+
+
+def _stop_each(makings: list[_Making], timeout: float | None) -> int:
+    deadline = time.monotonic() + (LINE_SECONDS if timeout is None else timeout)
+    for making in makings:
+        making.done.wait(max(0.0, deadline - time.monotonic()))
+    return len(makings)
+
+
+def stop_conversation(conversation_id: str, *, timeout: float | None = None) -> int:
+    """A chat being deleted: none of its videos' lines is said after the one under way."""
+    with _LOCK:
+        makings = [making for making in _MAKING.values() if making.conversation_id == conversation_id]
+        for making in makings:
+            _end(making, "conversation")
+    return _stop_each(makings, timeout)
+
+
+def stop_all(*, timeout: float | None = None) -> int:
+    """Row-Bot is closing: each video still being voiced stops, and says so when it's next opened."""
+    with _LOCK:
+        makings = list(_MAKING.values())
+        for making in makings:
+            _end(making, "quit")
+    return _stop_each(makings, timeout)
+
+
 def _says_lines(version: Version) -> bool:
-    """Its scenes' lines are said one by one: voice lines on, and no narration said over the whole video."""
-    return version.voice_lines and not version.narration
+    """Its scenes' lines are said one by one: voice lines on, no narration said over the whole video, and not made
+    without sound."""
+    return version.voice_lines and not version.narration and not version.silent
+
+
+def _nothing_planned(version: Version) -> bool:
+    """No voice, music or effects: whatever is heard is its clips' own sound, when they have any."""
+    return not (_says_lines(version) and any(scene.line for scene in version.scenes)
+                or version.narration or version.music or any(scene.effects for scene in version.scenes))
 
 
 def export(project: Project, shape: str, number: int | None = None, *, download: bool = False) -> Version:
@@ -1117,29 +1444,49 @@ def _start_export(project: Project, version: Version, made: Any, shape: str, dow
         _set_export(project, version.number, shape, edit_id=edit.edit_id)
         _EXPORTS_STARTING.discard(starting)
     else:
+        making = _begin(_Making(project.project_id, project.conversation_id, version.number, shape))
+
         def run() -> None:
             try:
-                _make(project.project_id, project.conversation_id, version.number, download, shape)
+                _make(project.project_id, project.conversation_id, version.number, download, shape, making=making)
             finally:
                 _EXPORTS_STARTING.discard(starting)
 
         threading.Thread(target=run, daemon=True, name=f"row-bot-{project.project_id}-{shape}").start()
 
 
-def make(project: Project, number: int | None = None, *, download: bool = False) -> Version:
-    """Make a version's video in the background: voice the lines that need it, then one edit with the checks."""
+def make(project: Project, number: int | None = None, *, download: bool = False,
+         cloud_agreed: bool = False) -> Version:
+    """Make a version's video in the background: voice the lines that need it, then one edit with the checks.
+    *cloud_agreed*: the person agreed to its lines going to the cloud voice they chose (``cloud_lines``). One being
+    made already isn't made twice, and another version of it still saying its lines stops: this one replaces it."""
     version = project.version(number)
     if version is None:
         raise ProjectError("That version isn't kept any more.")
     missing = planned(version)
     if missing:
         raise ProjectError(planned_words(missing))
-    _update(project, version.number, status="voicing" if needs_voice(version) else "rendering", edit_id="",
-            problem="")
-    _free_old_videos(project, version.number)
-    thread = threading.Thread(target=_make, args=(project.project_id, project.conversation_id, version.number,
-                                                  download), daemon=True, name=f"row-bot-{project.project_id}")
-    thread.start()
+    saying, cloud = bool(needs_voice(version)), cloud_lines(project, version)
+    with _LOCK:
+        running = _MAKING.get((project.project_id, version.number, ""))
+        if running is not None and not running.by and (running.agreed or not cloud_agreed):
+            return (get(project.project_id, project.conversation_id) or project).version(version.number) or version
+        for other in list(_MAKING.values()):
+            if other.project_id == project.project_id and not other.shape and other.saying:
+                _end(other, "newer", version.number)
+        making = _begin(_Making(project.project_id, project.conversation_id, version.number,
+                                cloud=cloud.voice if cloud is not None else None, agreed=cloud_agreed, saying=saying))
+        _update(project, version.number, status="voicing" if saying else "rendering", edit_id="", problem="",
+                run=_run())
+    try:
+        _free_old_videos(project, version.number)
+        threading.Thread(target=_make, args=(project.project_id, project.conversation_id, version.number, download),
+                         kwargs={"cloud_agreed": cloud_agreed, "making": making}, daemon=True,
+                         name=f"row-bot-{project.project_id}").start()
+    except BaseException:  # Nothing makes it, so it must not look as if something did.
+        _record_failure(making, "Something went wrong while making the video.", EXPORT_REASON)
+        _over(making)
+        raise
     return project.version(version.number) or version
 
 
@@ -1189,10 +1536,21 @@ def _free_old_videos(project: Project, making: int) -> None:
                     removed.add(ref)
             except attachments.AttachmentError:
                 logger.debug("An old video draft was already gone", exc_info=True)
-    for item in others:
+    _let_go(project, others, removed, NOT_KEPT)
+
+
+def videos_deleted(conversation_id: str, refs: frozenset[str]) -> None:
+    """Files of this chat are gone for good: a version whose made video was one of them can be made again."""
+    for project in list_projects(conversation_id):
+        _let_go(project, project.versions, refs, DELETED)
+
+
+def _let_go(project: Project, versions: list[Version], removed: set[str] | frozenset[str], why: str) -> None:
+    """Each version whose video, or an export of it, was one of the *removed* files no longer has it."""
+    for item in versions:
         if _video(item.edit_id) in removed:
             _update(project, item.number, status="", edit_id="", exports={}, export_problems={}, export_reasons={},
-                    problem=NOT_KEPT)
+                    problem=why)
         elif any(_video(edit_id) in removed for edit_id in item.exports.values()):
             _update(project, item.number, exports={shape: edit_id for shape, edit_id in item.exports.items()
                                                    if _video(edit_id) not in removed})
@@ -1362,9 +1720,21 @@ def scene_footage(source: str, ref: str) -> Any:
                    look=media_library.look_of(ref) if ref else "")
 
 
-def _make(project_id: str, conversation_id: str, number: int, download: bool, shape: str = "") -> None:
-    """Voice what needs it, then make the version's video (or, with ``shape``, the same in that shape)."""
-    from row_bot import sound, video_brand, video_edits
+def _make(project_id: str, conversation_id: str, number: int, download: bool, shape: str = "",
+          cloud_agreed: bool = False, making: _Making | None = None) -> None:
+    """Voice what needs it, then make the version's video (or, with ``shape``, the same in that shape), until it's
+    stopped (``_end``)."""
+    making = making or _begin(_Making(project_id, conversation_id, number, shape))
+    try:
+        _make_until_stopped(making, download, cloud_agreed)
+    except _Stopped:
+        logger.info("Making a video project's video was stopped (%s)", making.by or "its version is gone")
+    finally:
+        _over(making)
+
+
+def _make_until_stopped(making: _Making, download: bool, cloud_agreed: bool) -> None:
+    from row_bot import cloud_narration, sound, video_brand, video_edits
     from row_bot.media_sources import SourceError
     from row_bot.tools.sound_tool import _save as save_sound
     from row_bot.tools.sound_tool import _source as sound_source
@@ -1374,19 +1744,37 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
     from row_bot.video_editing import SCORE, Look, SceneCut, Step
     from row_bot.video_sound import EFFECTS
 
+    project_id, number, shape = making.key
+    conversation_id = making.conversation_id
     project = get(project_id, conversation_id)
     version = project.version(number) if project is not None else None
     if project is None or version is None:
         return
+    muted = version.silent
+    if muted:  # As if it had none of them, in this make only.
+        version = replace(version, music="", narration="", on_beat=False, voice_lines=False, clean_voice=False,
+                          scenes=[replace(scene, effects=[]) for scene in version.scenes])
     reason = ""
     try:
         narrated = narrator(version)
-        for scene in needs_voice(version):  # Each line in its speaker's voice, with the person's pronunciations.
+        cloud = sound.cloud_voice()  # One narrator for the whole film, also when Settings change meanwhile.
+        # An export is the made version in another shape: it keeps that version's own voices.
+        waiting = [scene for scene in needs_voice(version)
+                   if not shape or not scene.voice or scene.voiced != scene.line]
+        for scene in waiting:  # Each line in its speaker's voice, with the person's pronunciations.
+            _go_on(making)
             voice, speed = voice_of(version, scene, narrated)
-            speech = sound.speak(scene.line, voice=voice, speed=speed)
-            scene.voice = save_sound(_file_name(project.title, ".wav", scene.scene_id), speech.wav,
-                                     conversation_id)
-            scene.voiced, scene.voiced_as = scene.line, _said_as(voice, speed)
+            named = _file_name(project.title, ".wav", scene.scene_id)
+            if cloud is not None and not voice:
+                kept, _speech = cloud_narration.say(conversation_id, named, scene.line, voice=cloud, speed=speed,
+                                                    agreed_to=cloud_agreed, go_on=lambda: _go_on(making))
+                scene.voice = str(kept["name"])
+            else:
+                scene.voice = save_sound(named, sound.speak(scene.line, voice=voice, speed=speed).wav, conversation_id)
+            scene.voiced, scene.voiced_as = scene.line, _said_as(voice, speed, cloud)
+            _voiced(project, number, scene)
+        making.saying = False
+        _go_on(making)
         lasts: dict[str, float] = {}
         sounds: dict[str, tuple[Any, bytes, str]] = {}
         for scene in version.scenes if _says_lines(version) else []:
@@ -1396,7 +1784,9 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
             sounds[scene.voice] = (path, data or b"", suffix)
             lasts[scene.voice] = _voice_seconds(path, data, suffix)
         if _says_lines(version) and not shape:
-            _update(project, number, scenes=version.scenes, status="rendering")
+            with _LOCK:
+                _go_on(making)
+                _update(project, number, status="rendering")
         found, missing, refused = footage(project, version)
         if missing or refused:
             reason = _footage_reason(missing, refused)
@@ -1458,12 +1848,13 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
                               volume=version.music_volume))
         if clean:  # The clips' own speech cleaned, then brought to the video's loudness (C4).
             steps.append(Step(op="sound", role="original", clean=True))
+        _go_on(making)
         kit = video_brand.load()
         known = {value: scene_footage(value, item.ref or "") for value, item in zip(sources, media, strict=True)}
         edit = video_edits.start(video_edits.Request(
             conversation_id=conversation_id, kind="video", sources=media, steps=steps,
             output_name=_file_name(project.title, ".mp4", shape.replace(":", "x")),
-            download=download, sounds=sounds, check=True,
+            download=download, sounds=sounds, check=True, mute=muted,
             silent=not (version.voice_lines or version.narration or version.music
                         or any(scene.effects for scene in version.scenes)),
             footage=[known.get(scene.source, Footage()) for scene in version.scenes],
@@ -1471,19 +1862,23 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
             score=(version.music_mood or kit.music_mood) if fitted else "", on_beat=version.on_beat,
             loudness=kit.loudness if version.brand else None, covers=covers,
         ))
-        if shape:
-            _set_export(project, number, shape, edit_id=edit.edit_id)
-        else:
-            _update(project, number, status="rendering", edit_id=edit.edit_id)
+        with _LOCK:
+            if not making.by and shape:
+                _set_export(project, number, shape, edit_id=edit.edit_id)
+            elif not making.by:
+                _update(project, number, status="rendering", edit_id=edit.edit_id)
+        if making.by:  # Stopped just as it started.
+            video_edits.stop(edit.edit_id, by="you")
+    except _Stopped:
+        raise
     except (SourceError, ValueError) as error:
         reason = reason or (str(error) if isinstance(error, sound.SoundError)
                             else SOUND_REASON if isinstance(error, SourceError) else EXPORT_REASON)
-        _record_failure(project_id, conversation_id, number, shape, str(error)[:300], reason[:300])
+        _record_failure(making, str(error)[:300], reason[:300])
         logger.info("A video project's video couldn't be made: %s", error)
     except Exception:
         logger.warning("A video project's video couldn't be made", exc_info=True)
-        _record_failure(project_id, conversation_id, number, shape, "Something went wrong while making the video.",
-                        EXPORT_REASON)
+        _record_failure(making, "Something went wrong while making the video.", EXPORT_REASON)
 
 
 def caption_words(project: Project, version: Version, sounds: dict[str, tuple[Any, bytes, str]],
@@ -1582,16 +1977,17 @@ def scene_cache(project: Project) -> Path:
     return _path(project.conversation_id, project.project_id).with_name(f"{project.project_id}-scenes")
 
 
-def _record_failure(project_id: str, conversation_id: str, number: int, shape: str, words: str, reason: str) -> None:
+def _record_failure(making: _Making, words: str, reason: str) -> None:
     """A version's video that didn't come out says why; so does an export in another shape (R5), with the *reason*
     its row in the Video panel shows."""
-    project = get(project_id, conversation_id)
-    if project is None:
-        return
-    if not shape:
-        _update(project, number, status="failed", problem=words)
-        return
-    _set_export(project, number, shape, problem=words, reason=reason)
+    with _LOCK:
+        project = get(making.project_id, making.conversation_id)
+        if project is None or making.by:  # Stopped already: that's what it says.
+            return
+        if not making.shape:
+            _update(project, making.number, status="failed", problem=words)
+            return
+        _set_export(project, making.number, making.shape, problem=words, reason=reason)
 
 
 # ── Reading ─────────────────────────────────────────────────────────────────
@@ -1687,6 +2083,7 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
         "narration": version.narration,
         "captions": version.captions,
         "voice_lines": version.voice_lines,
+        "silent": version.silent,
         "status": _status(version, edit),
         "problem": version.problem or (edit.detail if edit is not None and edit.status == "failed" else ""),
         "edit": None if edit is None else video_edits.view(edit),
@@ -1696,6 +2093,11 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
         "brand": version.brand,
         "voice": version.voice,
         "voice_speed": version.voice_speed,
+        # What making it would send to the person's cloud voice, for their yes first (5.6); None nothing to ask.
+        "voice_ask": (_voice_ask_view(project, version) if _status(version, edit) in {"draft", "failed", "stopped"}
+                      else None),
+        # It stopped with lines the cloud voice hasn't said: Row-Bot's own voice can say the film instead.
+        "own_voice_instead": version.status == "failed" and cloud_lines(project, version) is not None,
         # Its look as it's made (C5): its own choices, else its recipe's.
         "recipe": version.recipe,
         "grade": finish.grade,
@@ -1764,7 +2166,7 @@ def scene_frame(project: Project, scene_id: str, number: int | None = None) -> b
 
 
 def _status(version: Version, edit: Any) -> str:
-    if version.status in {"voicing", "failed"}:
+    if version.status in {"voicing", "failed", "stopped"}:
         return version.status
     if edit is None:
         return "rendering" if version.status == "rendering" and not version.edit_id else "draft"
@@ -1795,7 +2197,8 @@ def summary(project: Project, number: int | None = None) -> str:
     words = {"draft": "nothing made yet", "voicing": "voicing the lines", "rendering": "making the video",
              "made": "made", "failed": "not made", "stopped": "stopped"}[data["status"]]
     made = data["edit"] if data["status"] == "made" and data["edit"] else None
-    freed = data["problem"] == NOT_KEPT  # Made before; its video was let go (S4), so not a storyboard to make.
+    # Made before; its video was let go (S4) or deleted, so not a storyboard to make.
+    freed = data["problem"] in (NOT_KEPT, DELETED)
     from row_bot.media_sources import identity, identity_of
 
     # A made version leads with its output (W4): history masking keeps a result's first line.
@@ -1839,6 +2242,9 @@ def summary(project: Project, number: int | None = None) -> str:
         extra = ", ".join(item for item in extras if item)
         line = f" — \"{scene['line']}\"" if scene["line"] else ""
         lines.append(f"{index}. [{scene['scene_id']}] {what} {span}{', ' + extra if extra else ''}{line}")
+    if data["status"] == "stopped" and data["edit"] is None:
+        lines.append("Stopped before it was made; the lines already said are kept. Make it again only when the person "
+                     "asks.")
     if data["status"] == "draft" and shown is not None and not freed:
         lines.append("Storyboard, nothing made yet: show it to the person (the Video panel shows each scene as a "
                      "card to approve, change or comment on). Make it with action make once they approve, or now when "
@@ -1850,7 +2256,13 @@ def summary(project: Project, number: int | None = None) -> str:
         drawn = makes.count("new")
         lines.append(f"Drew {drawn} changed scene{'s' if drawn != 1 else ''} again and reused "
                      f"{makes.count('reused')} unchanged.")
-    if data["narration"]:
+    if data["silent"]:
+        lines.append("Sound: none, as asked. Its lines, music and effects are kept, not heard; silent false brings "
+                     "them back.")
+    elif data["status"] == "draft" and shown is not None and not freed and _nothing_planned(shown):
+        lines.append("Sound: no voice, music or effects planned. If the person asked for no sound, change it now with "
+                     "silent true; if they didn't, a video to watch needs lines or music.")
+    if data["narration"] and not data["silent"]:
         lines.append(f"Narration: {data['narration']}, said over the whole video (the lines above aren't said "
                      "one by one).")
     from row_bot import video_brand
@@ -1858,7 +2270,9 @@ def summary(project: Project, number: int | None = None) -> str:
     if data["cast"]:
         lines.append("Voices: " + ", ".join(f"{item['name']} {item['voice']}" for item in data["cast"])
                      + " (each character's lines in its own voice).")
-    if data["music"] == FIT:
+    if data["silent"]:
+        pass
+    elif data["music"] == FIT:
         lines.append(f"Music: made to fit the cut, {data['music_mood']}, its sections changing where the music cue does"
                      + (", with the cuts on its beat." if data["on_beat"] else "."))
     elif data["music"] and data["on_beat"]:
@@ -1901,6 +2315,10 @@ def summary(project: Project, number: int | None = None) -> str:
         lines.append(f"Checks {verdict}:\n" + "\n".join(f"- {line}" for line in data["checks"]))
     if data["review_sheet"]:
         lines.append(REVIEW.format(sheet=data["review_sheet"]))
+    if data["checks"] and made:
+        from row_bot.video_check import closer
+
+        lines.append(closer(made["edit_id"]))
     for item in data["exports"]:
         made = item["edit"]
         state = {"saved": f"made: {made['output_name']}", "failed": f"not made: {made.get('detail') or 'it failed'}",

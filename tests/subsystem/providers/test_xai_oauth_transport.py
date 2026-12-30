@@ -297,7 +297,7 @@ def test_xai_oauth_refreshes_once_after_401(tmp_path, monkeypatch):
     monkeypatch.setattr(
         transport.xai_auth,
         "refresh_xai_oauth_token",
-        lambda refresh_token: XAIOAuthTokenSet(access_token=new_token, refresh_token=refresh_token),
+        lambda refresh_token, **_kw: XAIOAuthTokenSet(access_token=new_token, refresh_token=refresh_token),
     )
     model = ChatXAIOAuthResponses(model_name="grok-4", http_client=client)
     try:
@@ -360,3 +360,26 @@ def test_xai_oauth_403_is_actionable_without_runtime_fallback(tmp_path, monkeypa
     assert "xAI OAuth access denied" in message
     assert "separate xAI API key provider" in message
     assert "fallback" not in message.lower()
+
+
+def test_a_grok_rate_limit_says_it_resets_and_never_asks_to_sign_in_again(tmp_path, monkeypatch):
+    from langchain_core.messages import HumanMessage
+    from row_bot.agent import _friendly_api_error
+    from row_bot.goals import provider_limit_wait
+    from row_bot.providers.transports.xai_oauth_responses import ChatXAIOAuthResponses
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _set_backend_for_tests(_MemoryKeyring())
+    limited = {"error": "Too many requests"}
+    try:
+        save_xai_oauth_tokens(XAIOAuthTokenSet(access_token=_valid_token(), refresh_token="refresh-token"))
+        model = ChatXAIOAuthResponses(model_name="grok-4", http_client=_HttpClient([
+            _SSETextResponse(status_code=429, payload=limited, text=json.dumps(limited))]))
+        with pytest.raises(RuntimeError) as refused:
+            model.invoke([HumanMessage(content="hello")])
+    finally:
+        _set_backend_for_tests(None)
+    shown = _friendly_api_error(str(refused.value))
+    assert shown.startswith("⚠️ Grok's usage limit is reached for now; it resets on its own")
+    assert "reconnect" not in shown.lower() and "sign in" not in shown.lower()
+    assert provider_limit_wait(str(refused.value)) is not None  # A goal waits for it instead of failing.

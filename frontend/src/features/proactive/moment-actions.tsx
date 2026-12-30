@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Check, Clock, Info, Settings, ThumbsDown } from 'lucide-react';
 import type {
   ProactiveAction,
+  ProactiveDraftView,
   ProactiveMomentDetail,
   ProactiveMomentView,
 } from '../../api/types';
@@ -20,7 +21,7 @@ export type MomentGo = {
   conversation(id: string): void;
   /** An in-app path such as `/?tab=monitor`. */
   path(to: string): void;
-  /** Open a prepared draft or brief (`prepared_ref`). */
+  /** Open a prepared draft or brief (`prepared_ref`), which settles its moment once it shows. */
   draft(draftId: string): void;
   /** Explain the moment ("Why this?"). */
   why(moment: ProactiveMomentView): void;
@@ -37,7 +38,8 @@ export function sourcePath(detail: ProactiveMomentDetail): string | null {
     if (item.type === 'conversation')
       return `/conversations/${encodeURIComponent(item.id)}`;
     if (item.type === 'workflow_run') return '/?tab=workflows';
-    if (item.type === 'memory') return '/?tab=knowledge';
+    if (item.type === 'memory')
+      return `/?tab=knowledge&memory=${encodeURIComponent(item.id)}`;
     if (item.type === 'check') return '/?tab=monitor';
   }
   return null;
@@ -49,7 +51,8 @@ export const FOR_YOU_PATH = '/?tab=overview#for-you';
  * Do one of a moment's actions. The client performs the navigation, then
  * reports `act` with that action's id; only `continue_in_chat` and
  * `make_workflow` do something on the server, which names the chat or the
- * draft workflow to open.
+ * draft workflow to open. A draft reports it itself once it is on screen
+ * (`useMomentActions`), so one that can't open leaves its moment waiting.
  */
 export async function performMoment(
   store: ProactiveStore,
@@ -75,7 +78,6 @@ export async function performMoment(
     case 'open_brief':
       if (!moment.prepared_ref) break;
       go.draft(moment.prepared_ref);
-      await act();
       return;
     case 'open_fix':
       go.path('/?tab=monitor');
@@ -217,21 +219,37 @@ export function useMomentActions(
   menu(moment: ProactiveMomentView, withDone?: boolean): MenuAction[];
   why(moment: ProactiveMomentView, less?: boolean): void;
   less(moment: ProactiveMomentView, scope: LessScope): Promise<void>;
-  drafts(draftId?: string | null): void;
+  /** Open Drafts, or one; `settles` when a moment's own action opens it. */
+  drafts(draftId?: string | null, settles?: boolean): void;
   sheets: ReactNode;
 } {
   const notify = useNotify();
   const less = useLessLikeThis(store);
   const [sheet, setSheet] = useState<Sheet>(null);
-  const openDraft = (draftId: string | null) => {
-    if (draftsInPlace) setSheet({ kind: 'drafts', draftId });
-    else
+  // The draft a moment's action opens: showing it is what settles the moment.
+  const settling = useRef<string | null>(null);
+  const openDraft = (draftId: string | null, settles = false) => {
+    if (draftsInPlace) {
+      settling.current = settles ? draftId : null;
+      setSheet({ kind: 'drafts', draftId });
+    } else
       navigate(`/?tab=overview&draft=${encodeURIComponent(draftId ?? 'all')}`);
+  };
+  const draftOpened = (draft: ProactiveDraftView) => {
+    if (settling.current !== draft.draft_id) return;
+    settling.current = null;
+    if (!store || !draft.moment_id) return;
+    store
+      .feedback(draft.moment_id, {
+        action: 'act',
+        action_id: draft.kind === 'reply' ? 'open_draft' : 'open_brief',
+      })
+      .catch((cause) => notify(actionProblem(cause), 'warning'));
   };
   const go: MomentGo = {
     conversation: (id) => navigate(`/conversations/${encodeURIComponent(id)}`),
     path: navigate,
-    draft: openDraft,
+    draft: (draftId) => openDraft(draftId, true),
     why: (moment) => setSheet({ kind: 'why', moment, less: false }),
   };
   const feedback = (
@@ -263,7 +281,7 @@ export function useMomentActions(
       less(moment, scope).catch((cause) =>
         notify(actionProblem(cause), 'warning'),
       ),
-    drafts: (draftId = null) => openDraft(draftId),
+    drafts: (draftId = null, settles = false) => openDraft(draftId, settles),
     sheets: store && (
       <>
         <WhyThisSheet
@@ -280,7 +298,11 @@ export function useMomentActions(
           open={sheet?.kind === 'drafts'}
           draftId={sheet?.kind === 'drafts' ? sheet.draftId : null}
           onOpenDraft={(draftId) => setSheet({ kind: 'drafts', draftId })}
-          onClose={() => setSheet(null)}
+          onOpened={draftOpened}
+          onClose={() => {
+            settling.current = null;
+            setSheet(null);
+          }}
         />
       </>
     ),

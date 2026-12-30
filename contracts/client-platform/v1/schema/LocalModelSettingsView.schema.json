@@ -438,6 +438,17 @@
       "title": "Engine Name",
       "type": "string"
     },
+    "execution_location": {
+      "default": "unknown",
+      "enum": [
+        "local",
+        "remote",
+        "cloud",
+        "unknown"
+      ],
+      "title": "Execution Location",
+      "type": "string"
+    },
     "model_ref": {
       "maxLength": 647,
       "minLength": 1,
@@ -490,6 +501,12 @@
       ],
       "default": null,
       "title": "Sees Images"
+    },
+    "server_name": {
+      "default": "",
+      "maxLength": 128,
+      "title": "Server Name",
+      "type": "string"
     },
     "thinking": {
       "$ref": "#/$defs/LocalModelThinkingSettings"

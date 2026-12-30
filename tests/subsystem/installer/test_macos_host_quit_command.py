@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -373,3 +374,70 @@ def test_serve_beside_a_row_bot_on_the_same_data_folder_is_the_launchers_to_refu
 
     assert (result.stdout, result.returncode) == ("5.5.2 host= serve\n", 1)
     assert _everything(server.install) == before
+
+
+@pytest.mark.parametrize("given, started", [
+    # A port of its own (a test profile): still no menu of the launcher's, beside this app's own.
+    (["--port", "8192"], ["--no-tray", "--port", "8192"]),
+    (["--tray"], ["--tray"]),
+    (["--server", "--port", "8192"], ["--server", "--port", "8192"]),
+    (["--no-tray", "--native"], ["--no-tray", "--native"]),
+], ids=" ".join)
+def test_words_after_the_separator_keep_one_menu_bar_item(host, tmp_path, given, started) -> None:
+    """`Row-Bot -- --port 8192` started a launcher in tray mode: two Row-Bot icons in the menu bar (S13)."""
+    program, install, env = _app(host, tmp_path, "5.5.1")
+    _with_launcher(program, install)
+    _saved_state(install, "5.5.1", "5.5.2", 0)
+
+    with subprocess.Popen([str(program), "--", *given], env={**env, "ROW_BOT_TEST_WAIT": "1"},
+                          stdout=subprocess.PIPE, text=True) as app:
+        try:
+            words = []
+            for line in app.stdout:
+                if line == "ready\n":
+                    break
+                if line.startswith("<"):
+                    words.append(line.strip()[1:-1])
+            app.terminate()
+            app.wait(timeout=30)
+        finally:
+            app.kill()
+
+    assert words[-len(started):] == started
+    assert words.count("--no-tray") <= 1
+
+
+@pytest.mark.slow
+def test_a_newer_app_keeps_a_downloaded_version_that_still_runs_until_a_later_start(host, tmp_path) -> None:
+    """A dragged-in app deletes the downloaded versions it replaces; one that is still open would lose its files (U39)."""
+    program, install, env = _app(host, tmp_path, "5.6.0")
+    (program.parents[1] / "Resources" / "python" / "bin" / "python3").write_text(SERVER, encoding="utf-8")
+    layout.write_state(install, layout.InstallState(active="5.5.2"))
+    folder = install / "versions" / "5.5.2"
+    code = tmp_path / "busy.c"
+    code.write_text("#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n", encoding="utf-8")
+    subprocess.run(["xcrun", "clang", str(code), "-o", str(folder / "busy")], check=True)
+
+    def start_until(done) -> bool:
+        (tmp_path / "args.txt.list").write_text("wait\n", encoding="utf-8")
+        with subprocess.Popen([str(program), "serve"], env=env, stdout=subprocess.PIPE, text=True) as running:
+            try:
+                assert any(line == "ready\n" for line in running.stdout)
+                deadline = time.monotonic() + 15
+                while not done() and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                return done()
+            finally:
+                running.terminate()
+                running.wait(timeout=30)
+
+    log = tmp_path / "data" / "launcher-host.log"
+    busy = subprocess.Popen([str(folder / "busy")])
+    try:
+        assert start_until(lambda: log.exists() and "kept_staged_version version=5.5.2" in log.read_text(encoding="utf-8"))
+        assert (folder / "busy").exists()
+    finally:
+        busy.kill()
+        busy.wait()
+    assert layout.read_state(install).active == "5.6.0"
+    assert start_until(lambda: not folder.exists())

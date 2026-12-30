@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import threading
 import uuid
 from contextlib import closing
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.proactive.model import Candidate, Evidence
@@ -70,6 +71,7 @@ def _conn() -> sqlite3.Connection:
     global _SCHEMA_READY
     _DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(_DB_PATH, timeout=10)
+    conn.execute("PRAGMA secure_delete=ON")  # A row that goes takes its words along.
     with _SCHEMA_LOCK:
         if _SCHEMA_READY != str(_DB_PATH):
             conn.executescript(_SCHEMA)
@@ -364,6 +366,113 @@ def prune_drafts(now: float) -> int:
     if removed:
         _publish()
     return int(removed)
+
+
+def forget_sources(sources: Iterable[str], *, before: float | None = None) -> dict[str, Any]:
+    """What Proactive holds from the watchers' *sources* (Google's ``gmail`` and ``google_calendar``, A1): their
+    moments (all, or those created before *before*) with their drafts, the person's edits to those drafts and their
+    Activity rows, and the drafts prepared ahead for them. Without *before* (the source was disconnected) the
+    watchers' cursor entries from them go too. Returns ``{"moments", "drafts", "threads"}``: the hidden preparation
+    threads that held them, for the caller to delete."""
+
+    names = {str(source) for source in sources}
+    done: dict[str, Any] = {"moments": 0, "drafts": 0, "threads": set()}
+    if not names or not exists():
+        return done
+    with closing(_conn()) as conn, conn:
+        row = conn.execute("SELECT cursor FROM cursors WHERE watcher = 'calendar'").fetchone()
+        events: dict[str, Any] = (json.loads(row[0]) if row else {}).get("events") or {}
+        moments = {str(moment_id) for moment_id, evidence, created in conn.execute(
+            "SELECT id, evidence, created_at FROM moments")
+            if (before is None or created < before)
+            and names & {str(item.get("source") or "") for item in json.loads(evidence or "[]")}}
+        drafts = [(str(draft_id), str(thread_id)) for draft_id, moment_id, ref, thread_id, created in conn.execute(
+            "SELECT id, moment_id, ref, thread_id, created_at FROM drafts")
+            if moment_id in moments or (not moment_id and (before is None or created < before)
+                                        and _ref_from(str(ref or ""), names, events))]
+        for table, column, values in (("moments", "id", moments), ("activity", "moment_id", moments),
+                                      ("draft_edits", "draft_id", [draft for draft, _ in drafts]),
+                                      ("drafts", "id", [draft for draft, _ in drafts])):
+            if values and (table != "draft_edits" or _has_table(conn, table)):
+                marks = ", ".join("?" for _ in values)
+                conn.execute(f"DELETE FROM {table} WHERE {column} IN ({marks})", list(values))  # noqa: S608
+        if before is None:
+            _forget_cursor_entries(conn, names)
+    done.update(moments=len(moments), drafts=len(drafts), threads={thread for _, thread in drafts if thread})
+    if moments or drafts:
+        _publish()
+    return done
+
+
+MEMORY_GONE = "A memory deleted since"
+LEFT_OUT_GONE = f"Left out “{MEMORY_GONE}”: one of your rules."
+BRIEF_GONE = "This named a memory that was deleted since."
+
+
+def forget_deleted_memories(gone: Callable[[str], bool]) -> int:
+    """A reminder made from a memory that is gone (5.6 F2): one still waiting goes, and one that was shown keeps
+    when and how it went, without its words (nothing is ever drafted for one). Its title leaves the briefs and
+    Activity lines that repeat it too. The person's rules stay: Settings › Proactive lists them."""
+    if not exists():
+        return 0
+    with closing(_conn()) as conn, conn:
+        about = [(str(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in conn.execute(
+            "SELECT id, title, evidence, topic FROM moments WHERE evidence LIKE '%\"memory\"%' AND title <> ?",
+            (MEMORY_GONE,)) if any(item.get("source") == "memory" and gone(str(item.get("id") or ""))
+                                   for item in json.loads(row[2] or "[]"))]
+        for moment_id, title, evidence, topic in about:
+            for table, columns in (("moments", ("title", "body", "summary")), ("activity", ("summary",))):
+                for column in columns:
+                    conn.execute(f"UPDATE {table} SET {column} = replace({column}, ?, ?) "  # noqa: S608 - fixed names
+                                 f"WHERE instr({column}, ?)", (title, MEMORY_GONE, title))
+            if topic:  # A brief is written by the model, and a step's line may name the memory without the title.
+                named = re.compile(rf"(?<!\w){re.escape(topic)}(?!\w)", re.IGNORECASE)
+                conn.executemany("UPDATE moments SET body = ? WHERE id = ?", [
+                    (BRIEF_GONE, str(row[0])) for row in conn.execute(
+                        "SELECT id, body FROM moments WHERE kind = 'brief' AND created_at >= "
+                        "(SELECT created_at FROM moments WHERE id = ?)", (moment_id,)).fetchall()
+                    if named.search(str(row[1] or ""))])
+                conn.execute("UPDATE activity SET summary = replace(summary, ?, ?) WHERE moment_id = ?",
+                             (topic, MEMORY_GONE, moment_id))
+            blank = json.dumps([{**item, "label": "", "seen": ""} for item in json.loads(evidence)])
+            conn.execute("DELETE FROM moments WHERE id = ? AND state = 'pending'", (moment_id,))
+            conn.execute("UPDATE moments SET title = ?, body = '', summary = '', topic = '', evidence = ?, state = "
+                         "CASE WHEN state = 'shown' THEN 'dropped_stale' ELSE state END WHERE id = ?",
+                         (MEMORY_GONE, blank, moment_id))
+        # One a rule left out never became a moment: its line says which memory it was.
+        left_out = [(int(row[0]),) for row in conn.execute(
+            "SELECT id, detail FROM activity WHERE detail LIKE '%\"memories\"%' AND summary <> ?", (LEFT_OUT_GONE,))
+            if any(gone(str(identifier)) for identifier in json.loads(row[1] or "{}").get("memories") or [])]
+        conn.executemany("UPDATE activity SET summary = ? WHERE id = ?", [(LEFT_OUT_GONE, *row) for row in left_out])
+    if about or left_out:
+        _publish()
+    return len(about)
+
+
+def _ref_from(ref: str, names: set[str], events: dict[str, Any]) -> bool:
+    """Whether a draft prepared ahead (keyed by its candidate's dedupe key) came from *names*: a mail thread's key
+    names its source; a meeting's names its event, whose source the calendar watcher's cursor keeps."""
+    kind, _, rest = ref.partition(":")
+    if kind == "meeting":
+        event_id = rest.rpartition(":")[0]
+        return str((events.get(event_id) or {}).get("source") or "") in names
+    return rest.partition(":")[0] in names
+
+
+def _forget_cursor_entries(conn: sqlite3.Connection, names: set[str]) -> None:
+    rows = dict(conn.execute("SELECT watcher, cursor FROM cursors WHERE watcher IN ('mail', 'calendar')").fetchall())
+    for watcher, raw in rows.items():
+        value = json.loads(raw or "{}")
+        if watcher == "mail":
+            value["emitted"] = [key for key in value.get("emitted") or [] if not _ref_from(str(key), names, {})]
+        else:
+            value["events"] = {event_id: event for event_id, event in (value.get("events") or {}).items()
+                               if str(event.get("source") or "") not in names}
+        conn.execute("UPDATE cursors SET cursor = ? WHERE watcher = ?", (json.dumps(value), watcher))
+
+
+def _has_table(conn: sqlite3.Connection, table: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
 
 def draft_threads() -> set[str]:

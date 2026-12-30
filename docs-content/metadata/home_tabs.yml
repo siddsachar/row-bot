@@ -9,17 +9,17 @@ tabs:
     source: frontend/src/features/home/OverviewHome.tsx
   workflows:
     title: Workflows
-    docs_route: /docs/home/workflows
+    docs_route: /docs/guides/workflows
     screenshot_id: home-workflows
     source: frontend/src/features/tasks/TaskLibrary.tsx
   knowledge:
     title: Knowledge
-    docs_route: /docs/home/knowledge
+    docs_route: /docs/knowledge/
     screenshot_id: knowledge-graph
     source: frontend/src/features/home/KnowledgeHome.tsx
   monitor:
     title: Monitor
-    docs_route: /docs/home/monitor
+    docs_route: /docs/monitor/
     screenshot_id: home-monitor
     source: frontend/src/features/home/MonitorHome.tsx
   insights:
@@ -28,8 +28,7 @@ tabs:
     screenshot_id: home-insights
     source: frontend/src/features/home/InsightsHome.tsx
   learning:
-    # Shown while Learning is on. The Home overview until Learning has its own
-    # guide pages.
+    # Shown while Learning is on.
     title: Learning
-    docs_route: /docs/home/
+    docs_route: /docs/learning/
     source: frontend/src/features/learning/LearningHome.tsx

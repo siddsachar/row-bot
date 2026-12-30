@@ -7,14 +7,18 @@ window shows it prints ``button L T R B`` and ``field L T R B`` (where its
 controls really are on screen, in physical pixels) and then ``ready``; then
 ``clicked N`` after each click on Count and ``typed TEXT`` as the field
 changes. Its colours let a test find the controls in a screenshot, as a model
-would see them. It closes itself after a minute, or when its stdin closes.
+would see them. It closes itself after a minute, or when its stdin closes. If
+its window's event loop has stopped by then, it ends anyway, with exit code 3,
+so no window of it is left on the screen.
 """
 
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import threading
+import time
 import tkinter as tk
 from ctypes import wintypes
 
@@ -63,12 +67,28 @@ def main() -> None:
         print(f"field {_on_screen(root, field)}", flush=True)
         print("ready", flush=True)
 
+    closing = threading.Event()
+
     def watch_stdin() -> None:
         sys.stdin.read()
-        root.after(0, root.destroy)
+        closing.set()  # Tk is called from its own thread only: close() looks for this.
+
+    def close() -> None:
+        if closing.is_set():
+            root.destroy()
+        else:
+            root.after(100, close)
+
+    def watchdog() -> None:
+        # The process ends once the window does; this runs only if Tk stopped handling its own events.
+        closing.wait(timeout=60)
+        time.sleep(5)
+        os._exit(3)
 
     threading.Thread(target=watch_stdin, daemon=True).start()
-    root.after(60_000, root.destroy)
+    threading.Thread(target=watchdog, daemon=True).start()
+    root.after(60_000, closing.set)
+    root.after(100, close)
     root.after(300, ready)
     root.mainloop()
 

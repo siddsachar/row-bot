@@ -30,6 +30,7 @@ class FakeReviewModel:
     def __init__(self) -> None:
         self.prompts: list[str] = []
         self.fail = False
+        self.replaced: list[dict] = []
 
     def __call__(self, purpose, messages, *, answer=None, **_how) -> str:
         assert purpose == "dream"  # the default chat model's unattended purpose
@@ -40,6 +41,8 @@ class FakeReviewModel:
         if "Memories (JSON):\n" in prompt:
             return json.dumps({"decisions": [self._decide(item) for item in json.loads(
                 _between(prompt, "Memories (JSON):\n", "\n\nReply with only"))]})
+        if "\nSentences:\n" in prompt:  # the person's short record: what a later sentence replaced, by number
+            return json.dumps({"replaced": self.replaced})
         if "\nLines:\n" in prompt:  # the profile written once: each line once, in order
             lines = _between(prompt, "\nLines:\n", "\n\nReply with only").splitlines()
             return json.dumps({"profile": list(dict.fromkeys(line.removeprefix("- ") for line in lines))})
@@ -106,7 +109,7 @@ def memory_review_stack(tmp_path, monkeypatch, reload_for_data_dir):
     kg._skip_reindex = True
     pairs: dict[frozenset, float] = {}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         """Memories are close only when a test says so (``near(a, b)``); the mean is 0.40."""
         if stats is not None:
             stats["mean"] = 0.40
@@ -119,7 +122,7 @@ def memory_review_stack(tmp_path, monkeypatch, reload_for_data_dir):
                     other = kg.get_entity(other_id)
                     if other is not None:
                         hits.append({**other, "score": score})
-        return sorted(hits, key=lambda hit: -hit["score"])[:top_k]
+        return sorted(filter(accept, hits), key=lambda hit: -hit["score"])[:top_k]
 
     def near(first: dict, second: dict, score: float = 0.92) -> None:
         pairs[frozenset((first["id"], second["id"]))] = score
@@ -128,7 +131,7 @@ def memory_review_stack(tmp_path, monkeypatch, reload_for_data_dir):
     model = FakeReviewModel()
     monkeypatch.setattr("row_bot.providers.background.invoke_background", model)
     monkeypatch.setattr(service, "_model", lambda: {"name": "fixture-model", "provider": "Local",
-                                                    "on_this_computer": True})
+                                                    "execution_location": "local"})
     service.close_runs()
     yield SimpleNamespace(kg=kg, memory=memory, evolution=evolution, dream=dream, service=service, model=model,
                           near=near, root=tmp_path / "data" / service.FOLDER, data=tmp_path / "data")

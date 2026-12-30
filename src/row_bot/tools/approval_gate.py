@@ -43,6 +43,7 @@ import logging
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Callable, Literal
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import decision_for_action, normalize_approval_mode
 
 logger = logging.getLogger(__name__)
@@ -223,6 +224,47 @@ def _activity_note(stage: str, payload: dict[str, Any], mode: object, **fields: 
         logger.debug("The activity log did not see an approval decision (%s)", type(exc).__name__)
 
 
+# Where a tool result keeps who refused its call, for the chat's row (``refused_by``).
+REFUSED_KEY = "platform_refused"
+# What the chat's row says of a call whose last decision was a no (``refused_by``): the note's outcome, in the closed
+# set the transcript carries. A person who took over themself (``take_over``) refused nothing.
+_REFUSED_OUTCOMES = {"block": "block", "deny": "denied", "changed": "changed", "refuse": "policy"}
+
+
+def refused_by(notes: Iterable[dict[str, Any]]) -> str:
+    """Who refused one tool call, from its decisions (``collect_activity``), never from its result's words:
+    "block" (the chat's level), "denied" (the person), "changed" (what they approved changed since), "nobody" (a
+    headless run) or "policy"; "" when it ran. The last decision counts: a no ends its call."""
+
+    notes = list(notes)
+    if refused_for_nobody(notes):
+        return "nobody"
+    decided = [note for note in notes if note.get("stage") == "decided"]
+    if not decided or decided[-1].get("settled"):  # Settled elsewhere: the result says so in its own words.
+        return ""
+    return _REFUSED_OUTCOMES.get(str(decided[-1].get("outcome") or ""), "")
+
+
+def refused_by_check(payload: dict[str, Any], reason: str) -> str:
+    """*reason*, the result of an action refused without asking by a check of its own (the Developer tools' policy),
+    noted as the gate notes its refusals: the activity log and the chat's row say it was refused. In a chat on Block
+    the level refused it; elsewhere it is something that never runs."""
+
+    mode = normalize_approval_mode(current_approval_mode())
+    _scope_var.set(None)
+    if mode == "block":
+        _activity_note("decided", payload, mode, outcome="block", by="block", reason="")
+    else:
+        _activity_note("decided", payload, mode, outcome="refuse", by="policy", reason=str(reason or ""))
+    return reason
+
+
+def note_changed_since(payload: dict[str, Any], *, by: str) -> None:
+    """What *by* approved changed before it ran, so it didn't: noted as the person's changed approvals are."""
+
+    _activity_note("decided", payload, current_approval_mode(), outcome="changed", by=by)
+
+
 def _decided_by(who: str, reason: str = "", rule_id: str = "") -> None:
     _decider_var.set((who, str(reason or ""), str(rule_id or "")))
 
@@ -343,6 +385,11 @@ def _bound_outcome(response: Any, binding: str) -> str:
 _approved_call_var: contextvars.ContextVar[str] = contextvars.ContextVar("approved_call", default="")
 
 
+def in_approved_call() -> bool:
+    """Whether the person approved this whole call by its arguments: a card it would show itself isn't shown."""
+    return bool(_approved_call_var.get())
+
+
 @contextlib.contextmanager
 def approved_by_person(binding: str) -> Iterator[None]:
     """While one call the person approved runs: what it asks inside is already approved by them."""
@@ -389,7 +436,8 @@ def approval_not_used(payload: dict[str, Any]) -> None:
     decisions = _decisions_var.get()
     if decisions and decisions[-1] in {APPROVAL_GIVEN, APPROVAL_DENIED}:
         decisions.pop()
-    _activity_note("decided", {**payload, "person_only": True}, current_approval_mode(), outcome="changed", by="person")
+    _activity_note("decided", {**payload, "person_only": True}, current_approval_mode(), outcome="changed", by="person",
+                   settled=True)
 
 
 def note_sandbox_use(sandbox: str, what: str) -> str:
@@ -514,8 +562,32 @@ def _has_record(ledger: "_Ledger", payload: dict[str, Any]) -> bool:
     return any(_is_record(entry) and entry.get(_RECORD_KEY) == question for entry in ledger.kept)
 
 
+def card_was_shown(payload: dict[str, Any] | None = None) -> bool:
+    """Whether this tool call already put a card (*payload*'s, or any) to the person: it runs again now that they
+    have answered.
+
+    A tool that lets an action through before it reaches the gate (a new file under Auto) must not on such a
+    re-run: the person may have changed the level while the card waited, and their answer decides.
+    """
+
+    ledger = _ledger()
+    question = question_id(payload) if payload is not None else ""
+    return ledger is _UNKNOWN_LEDGER or (isinstance(ledger, _Ledger) and _person_was_asked(ledger, question))
+
+
+def answers_card(payload: dict[str, Any]) -> bool:
+    """Whether this tool call runs again after putting *payload*'s card to the person. False when that can't be told."""
+
+    ledger = _ledger()
+    return isinstance(ledger, _Ledger) and _person_was_asked(ledger, question_id(payload))
+
+
+def _person_was_asked(ledger: "_Ledger", question: str = "") -> bool:
+    return any(_asked_the_person(entry) and question in {"", entry.get(_RECORD_KEY)} for entry in ledger.kept)
+
+
 def _asked_the_person(record: Any) -> bool:
-    return _is_record(record) and record.get("review") != "approve"
+    return _is_record(record) and record.get("review") not in {"approve", "hands_off"}
 
 
 class _Ledger:
@@ -600,10 +672,13 @@ def _record_of(payload: dict[str, Any], review: str | None, reason: str = "") ->
             **({"bound": str(payload.get("tool") or "")} if payload.get("binding") else {})}
 
 
-def _with_review(payload: dict[str, Any], reason: str) -> dict[str, Any]:
+def _with_review(payload: dict[str, Any], reason: str, mode: str) -> dict[str, Any]:
     """The card the person is asked with: the reviewer's reason, and the scope a rule from it would cover."""
 
     card = {**payload, "review": {"decision": "ask", "reason": reason}} if reason else payload
+    if reason and mode != "auto" and not payload.get("person_only"):
+        # Only Auto has a reviewer: at another level the card never says one asked.
+        card["review"]["by"] = "rule"
     scope = _scope_var.get()
     return {**card, "always_allow": scope.card()} if scope is not None else card
 
@@ -662,6 +737,43 @@ def _allowance(payload: dict[str, Any], mode: str, risks: tuple[str, ...]) -> st
     return ""
 
 
+def first_in_chat(payload: dict[str, Any]) -> dict[str, Any]:
+    """The card of an app tool that uses credits: a yes covers it for the rest of this chat, and the card says so.
+
+    The card stays an ordinary one (a yes covers that call alone) where nothing may be allowed for a chat: its kind
+    always asks, other people share the conversation, or a workflow runs in it with nobody there.
+    """
+
+    card = {**payload, "grant_kind": f"spends:{payload.get('tool') or ''}"}
+    try:
+        from row_bot.agent import is_background_workflow
+        from row_bot.application.approval_grants import approval_kinds
+        from row_bot.approval_rules import shared_here
+
+        if is_background_workflow() or not _conversations_here() or shared_here() or not approval_kinds(card):
+            return payload
+    except Exception as exc:
+        logger.debug("No chat to allow this for; asking each time (%s)", type(exc).__name__)
+        return payload
+    said = "If you approve, Row-Bot won't ask again for this in this chat."
+    return {**card, "first_in_chat": True, "description": f"{payload.get('description') or ''}\n{said}".strip()}
+
+
+def approved_first(payload: dict[str, Any]) -> None:
+    """The person approved a ``first_in_chat`` card: the same tool runs without asking for the rest of the chat.
+
+    Only the person's own answer counts: the reviewer's covers its one call, and Hands-off asks nothing."""
+
+    if payload.get("first_in_chat") is not True or decided_by() != "person":
+        return
+    from row_bot.application import approval_grants
+
+    # The chat itself, also when a helper of it asked: the chat's other helpers don't ask again.
+    kinds, conversations = approval_grants.approval_kinds(payload), _conversations_here()
+    if kinds and conversations:
+        approval_grants.grant(conversations[-1], kinds, "chat")
+
+
 def _decide(
     payload: dict[str, Any],
     *,
@@ -688,25 +800,28 @@ def _decide(
     if not person_only and _approved_call_var.get():
         _decided_by("person")
         return True, APPROVAL_GIVEN  # Inside a call the person approved with its exact details.
-    if mode == "full" and not person_only:
+    ledger = _ledger()
+    if mode == "full" and not person_only and ledger is None:
         _decided_by("hands_off")
-        return True, APPROVAL_FULL_AUTONOMY
-    if mode in {"approve", "auto"}:
+        return True, APPROVAL_FULL_AUTONOMY  # No call that could run again: nothing to keep.
+    # Once this call put a card to the person, their answer decides that card at every level: Hands-off turned on
+    # while it waited covers only what comes after it (``_decide_in_graph``).
+    answered = isinstance(ledger, _Ledger) and _person_was_asked(ledger)
+    if mode in {"approve", "auto"} or answered:
         _scope_var.set(_rule_scope(payload, risks, person_only))
     ask = approval_callback or _interrupt
-    ledger = _ledger()
     if ledger is _UNKNOWN_LEDGER:
         # LangGraph changed how it keeps answers: the person decides every question, in order, so
         # none can take another's answer.
         logger.warning("Approval answers can't be bound to their questions here; asking the person")
         _asking(payload, mode, person_only)
-        response = ask(_with_review(payload, person_only))
+        response = ask(_with_review(payload, person_only, mode))
         return response, _person_line(mode, response, person_only)
     if not person_only and not (isinstance(ledger, _Ledger) and _has_record(ledger, payload)):
-        # The person's own allowance, before the reviewer. Like Hands-off it is never kept in the answer list,
-        # so one switched off while the call waits is decided afresh; and a question already put to the
-        # reviewer or the person keeps that answer.
-        line = _allowance(payload, mode, risks)
+        # The person's own allowance, before the reviewer. It is never kept in the answer list, so one switched
+        # off while the call waits is decided afresh; and a question already put to the reviewer or the person
+        # keeps that answer.
+        line = _allowance(payload, "approve" if mode == "full" and answered else mode, risks)
         if line:
             return True, line
     if isinstance(ledger, _Ledger):
@@ -721,6 +836,7 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
 
     question = question_id(payload)
     kept = ledger.kept
+    passed = False  # Whether a card this run hasn't reached was passed over.
     bound = payload.get("binding") and str(payload.get("tool") or "")
     index = ledger.advance()
     while index < len(kept):
@@ -728,18 +844,24 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
         if _is_record(entry) and entry.get(_RECORD_KEY) == question:
             reason = str(entry.get("reason") or "")
             if entry.get("review") == "approve":
-                if mode == "auto" and not person_only:
+                if mode in {"auto", "full"} and not person_only:
                     _decided_by("reviewer", reason)
                     return True, approved_by_reviewer(reason)  # The reviewer's verdict, never asked again.
                 # The level is stricter now than when the reviewer approved it: ask afresh.
+            elif entry.get("review") == "hands_off":
+                if mode == "full" and not person_only:
+                    _decided_by("hands_off")
+                    return True, APPROVAL_FULL_AUTONOMY
+                # The level is stricter now: ask afresh.
             elif index + 1 >= len(kept) or not _is_record(kept[index + 1]):
                 # The person was asked: their answer is the next entry (or waiting), and is this question's.
                 _asking(payload, mode, reason)
-                response = ask(_with_review(payload, reason))
+                response = ask(_with_review(payload, reason, mode))
                 if _is_record(response):  # Never another question's record taken as an answer.
                     response = False
                 return response, _person_line(mode, response, reason)
         # Another question's entry (one this run didn't ask again), or an answer kept for none: pass it.
+        passed = passed or _asked_the_person(entry)
         if bound and _asked_the_person(entry) and entry.get("bound") == bound:
             payload = {**payload, "changed": True}  # This question as it was when they answered: its card says so.
         index = ledger.advance()
@@ -749,6 +871,12 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
         logger.warning("Approval answers are out of step with this tool call; asking afresh")
         ledger.take_waiting_answer()
         return _decide_afresh(payload, mode=mode, risks=risks, ask=ask, ledger=None, person_only=person_only)
+    if mode == "full" and not person_only and not passed:
+        # Every card so far has had its answer; this is what comes after them, which Hands-off covers. (One passed
+        # over asked about something else: this may be that action, changed, so the person is asked again below.)
+        ledger.append(_record_of(payload, "hands_off"))
+        _decided_by("hands_off")
+        return True, APPROVAL_FULL_AUTONOMY
     if kept and _asked_the_person(kept[-1]):
         # The run paused at that question and hasn't reached it this time: the answer given since is
         # that question's own, so it goes right after it, where that question will find it.
@@ -772,8 +900,12 @@ CALENDAR_GUESTS_RISK = ("invites other people to an event, or tells its guests o
                         "which only the person approves")
 PAYMENT_RISK = "pays, buys, books or moves money, which only the person approves"
 PAYMENT_REASON = "Only you can approve payments."
-# Row-Bot starting a download because the person asked in a chat (row_bot_update_setting's download rows). A
-# download a task needs on the way (ffmpeg, Whisper for a transcript) keeps its own words and the level's rules.
+# Row-Bot downloading or installing one of its own tools on the way (Python, ffmpeg, its browser, a voice, an update
+# of itself): the owner's "Always ask", 29 Dec 2026. Under Auto the reviewer never answers it; Hands-off runs it.
+# What the model's own command installs in its folder (pip install) is the command's, and stays with the reviewer.
+OWN_DOWNLOAD_RISK = "downloads or installs one of Row-Bot's own tools on this computer, which only the person decides"
+OWN_DOWNLOAD_REASON = "Only you can decide what Row-Bot downloads for itself."
+# Row-Bot starting a download because the person asked in a chat (row_bot_update_setting's download rows).
 ASKED_DOWNLOAD_RISK = "downloads software or models to this computer, which only the person approves"
 ASKED_DOWNLOAD_REASON = "Only you can approve a download."
 # Payments are approved in Row-Bot's own app only (D3): a chat app's "yes" could come from whoever holds the phone
@@ -790,6 +922,7 @@ _PERSON_ONLY_RISKS = {GIT_IDENTITY_RISK: "Only you can choose the name and email
                       SECURITY_CAPABILITY_RISK: "Only you can turn on a tool that acts on this computer.",
                       CALENDAR_GUESTS_RISK: "Only you can approve what your calendar sends to other people.",
                       PAYMENT_RISK: PAYMENT_REASON,
+                      OWN_DOWNLOAD_RISK: OWN_DOWNLOAD_REASON,
                       ASKED_DOWNLOAD_RISK: ASKED_DOWNLOAD_REASON}
 # Of those, the ones no level answers for the person, Hands-off included.
 _PERSON_EVERY_LEVEL = {PAYMENT_RISK: PAYMENT_REASON, ASKED_DOWNLOAD_RISK: ASKED_DOWNLOAD_REASON}
@@ -823,7 +956,7 @@ def _decide_afresh(payload: dict[str, Any], *, mode: str, risks: Iterable[str], 
     elif ledger is not None:
         ledger.append(_record_of(payload, None))
     _asking(payload, mode, reason)
-    response = ask(_with_review(payload, reason))
+    response = ask(_with_review(payload, reason, mode))
     return response, _person_line(mode, response, reason)
 
 
@@ -958,7 +1091,7 @@ def approval_check(
     label = str(payload.get("label") or payload.get("tool") or "Action")
     if decision == "block":
         return blocked_message or (
-            f"BLOCKED: {label} is unavailable while this thread is in Block approval mode."
+            f"{BLOCKED_PREFIX}{label} is unavailable while this thread is in Block approval mode."
         ), ""
     return with_approval(line, cancelled_message), line
 

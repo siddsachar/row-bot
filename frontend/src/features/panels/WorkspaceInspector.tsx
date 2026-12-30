@@ -11,6 +11,7 @@ import * as Popover from '@radix-ui/react-popover';
 import {
   ArrowLeft,
   ChevronRight,
+  Code,
   Columns2,
   File as FileIcon,
   Folder,
@@ -37,7 +38,8 @@ import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
 import '../../ui/styles/phone-panels.css';
 import {
   onWorkspaceFileRequest,
-  takeWorkspaceFile,
+  requestedWorkspaceFile,
+  settleWorkspaceFile,
 } from './workspace-file-requests';
 type WorkspaceChangeSet = WorkspaceChangeSetPage['items'][number];
 import { humanizeToken } from '../../ui/format';
@@ -61,6 +63,8 @@ import {
   type WorkspaceEditScopeState,
 } from './workspace-edit-sessions';
 import CodeView from '../developer/CodeView';
+import { FileMarkdown } from '../shell/FileMarkdown';
+import { languageForFile, resolveLanguage } from '../shell/syntax-languages';
 import DiffView, { type DiffMode } from '../developer/DiffView';
 import { parseTracking } from '../developer/git-status';
 import { suggestCommit, type Suggestion } from '../developer/commit-suggestion';
@@ -155,6 +159,8 @@ export type WorkspaceInspectorProps = {
   undo?: ReactNode;
   /** Sandbox changes waiting to be imported, shown in Changes. */
   imports?: ReactNode;
+  /** The imports still have something to say (a result, an error, one to recover). */
+  importsHaveNews?: boolean;
 };
 
 function scopeUnavailable(error: unknown): boolean {
@@ -327,6 +333,8 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   const [filter, setFilter] = useState('');
   const [preview, setPreview] = useState<WorkspaceFile | null>(null);
   const [filePath, setFilePath] = useState('');
+  // The Markdown file shown as its text; any other opens formatted.
+  const [textPath, setTextPath] = useState('');
   const [fileOffsets, setFileOffsets] = useState<number[]>([]);
   const [fileOffset, setFileOffset] = useState(0);
   const [diffPreview, setDiffPreview] = useState<WorkspaceDiff | null>(null);
@@ -403,6 +411,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
     lane: string,
     operation: (signal: AbortSignal) => Promise<T>,
     accept: (result: T) => void,
+    refused?: () => void,
   ) {
     if (!callbacks.current.visible) return;
     requests.current[lane]?.abort();
@@ -424,6 +433,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
       if (current()) accept(result);
     } catch (error) {
       if (!current()) return;
+      refused?.();
       if (scopeUnavailable(error)) {
         cancelQueries();
         clearPages();
@@ -506,6 +516,10 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   ) {
     if (nextPath !== filePath) setPreview(null);
     setFilePath(nextPath);
+    // A file asked for from outside waits until it is shown or can't be; one
+    // the person picks here takes its place.
+    const settle = () => settleWorkspaceFile(props.resourceId);
+    if (requestedWorkspaceFile(props.resourceId) !== nextPath) settle();
     return query(
       'file',
       (signal) => callbacks.current.file(nextPath, offset, revision, signal),
@@ -516,7 +530,9 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           setFileOffsets((value) => [...value, fileOffset].slice(-32));
         setFileOffset(offset);
         setPreview(result);
+        settle();
       },
+      settle,
     );
   }
 
@@ -640,7 +656,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   // A file asked for from outside (the details card's project notes) opens
   // in the Files tab once the summary is read.
   function openRequestedFile() {
-    const path = takeWorkspaceFile(callbacks.current.resourceId);
+    const path = requestedWorkspaceFile(callbacks.current.resourceId);
     if (!path) return;
     setTab({
       owner: callbacks.current.resourceId,
@@ -824,6 +840,14 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
       (complete || !Object.values(setPaths).flat().includes(item.path)),
   );
   const policy = current.policy;
+  // Commands on this computer write straight to the folder: there is nothing to import, so the
+  // container's rows stay out of the way unless an earlier container run left changes (X9), or an
+  // import still has its outcome to tell: the last import leaves none waiting.
+  const inContainer = policy.execution_mode === 'docker';
+  const showImports =
+    inContainer ||
+    !!props.importsHaveNews ||
+    (props.repository?.sandbox?.pending_imports ?? 0) > 0;
   // A sandbox with its network on runs without it while its network gate can't start.
   const networkNote =
     policy.execution_mode === 'docker' ? current.sandbox_network_note : '';
@@ -1227,7 +1251,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
             </ul>
           </Disclosure>
         )}
-        {props.imports}
+        {showImports && props.imports}
       </div>
       {diffPath && (
         <div className="dev-detail">
@@ -1458,6 +1482,11 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
     );
   }
   const fileChanged = !!filePath && !!stats[filePath];
+  const markdown =
+    preview?.status === 'text' &&
+    resolveLanguage(languageForFile(splitPath(filePath).name, '')) ===
+      'markdown';
+  const asText = !markdown || textPath === filePath;
   const filesTab = (
     <div
       className="dev-split"
@@ -1564,6 +1593,16 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                 {preview.size_bytes.toLocaleString()} bytes
               </span>
             )}
+            {markdown && (
+              <IconButton
+                size="sm"
+                label="Show as text"
+                pressed={asText}
+                onClick={() => setTextPath(asText ? '' : filePath)}
+              >
+                <Code size={15} aria-hidden />
+              </IconButton>
+            )}
             {fileChanged && (
               <Button
                 variant="ghost"
@@ -1648,13 +1687,24 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           )}
           {preview?.status === 'text' && (
             <>
-              <div className="dev-code-scroll">
-                <CodeView
-                  path={filePath}
-                  text={preview.text ?? ''}
-                  firstLine={fileOffset === 0 ? 1 : 0}
-                />
-              </div>
+              {asText ? (
+                <div className="dev-code-scroll">
+                  <CodeView
+                    path={filePath}
+                    text={preview.text ?? ''}
+                    firstLine={fileOffset === 0 ? 1 : 0}
+                  />
+                </div>
+              ) : (
+                <div
+                  className="dev-markdown message-text"
+                  role="region"
+                  aria-label="File text"
+                  tabIndex={0}
+                >
+                  <FileMarkdown text={preview.text ?? ''} />
+                </div>
+              )}
               {(fileOffset > 0 || preview.next_offset != null) && (
                 <div className="dev-pager">
                   {fileOffsets.length > 0 && (
@@ -1769,9 +1819,13 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
         )}
         <span
           className="dev-strip-item"
-          title={`Network in the sandbox: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`}
+          title={
+            inContainer
+              ? `Network in the container: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`
+              : `Commands run ${place.on}`
+          }
         >
-          {policy.execution_mode === 'docker' ? 'Docker sandbox' : 'Local'}
+          {policy.execution_mode === 'docker' ? 'Container' : place.label}
           {policy.execution_mode === 'docker'
             ? ` · network ${sandboxNetwork}`
             : ''}
@@ -1806,14 +1860,24 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                     {APPROVAL_WORDS[policy.approval_mode] ??
                       policy.approval_mode}
                   </dd>
+                  <dt>File edits</dt>
+                  <dd>
+                    {policy.approval_mode === 'block'
+                      ? 'Blocked'
+                      : 'Made without asking'}
+                  </dd>
                   <dt>Runs in</dt>
                   <dd>
                     {policy.execution_mode === 'docker'
-                      ? 'Docker sandbox'
+                      ? 'A container (Docker)'
                       : place.label}
                   </dd>
-                  <dt>Sandbox network</dt>
-                  <dd>{humanizeToken(policy.sandbox_network)}</dd>
+                  {inContainer && (
+                    <>
+                      <dt>Container network</dt>
+                      <dd>{humanizeToken(policy.sandbox_network)}</dd>
+                    </>
+                  )}
                   {(
                     [
                       ['developer.repository.clone', 'Clone'],
@@ -1831,17 +1895,17 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                     ) : null;
                   })}
                 </dl>
-                <p className="muted dev-safety-network">
-                  {policy.execution_mode === 'docker'
-                    ? policy.sandbox_network === 'off'
-                      ? 'The sandbox’s network is off, as it is by default: commands there can’t reach the internet.'
-                      : `The sandbox’s network is ${humanizeToken(policy.sandbox_network).toLowerCase()} for this folder (it is off by default).`
-                    : 'In the Docker sandbox, commands run with the network off by default.'}{' '}
-                  Prepare sandbox turns it on only while it installs the
-                  project’s test tools (from pyproject.toml, requirements files
-                  or package.json), then turns it off again. It follows your
-                  Approvals, like any install.
-                </p>
+                {inContainer && (
+                  <p className="muted dev-safety-network">
+                    {policy.sandbox_network === 'off'
+                      ? 'The container’s network is off, as it is by default: commands there can’t reach the internet.'
+                      : `The container’s network is ${humanizeToken(policy.sandbox_network).toLowerCase()} for this folder (it is off by default).`}{' '}
+                    Prepare container turns it on only while it installs the
+                    project’s test tools (from pyproject.toml, requirements
+                    files or package.json), then turns it off again. It follows
+                    your Approvals, like any install.
+                  </p>
+                )}
                 <p className="muted">
                   This inspector reads files; it never changes them. Commits,
                   branches and commands go through a review first, and pushing

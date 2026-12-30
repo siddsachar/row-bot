@@ -33,11 +33,13 @@ keeps long Agent and Chat Only conversations bounded and recoverable.
 - [Dream Cycle](#dream-cycle)
 - [Document Knowledge Extraction](#document-knowledge-extraction)
 - [Brain Model & Providers](#brain-model--providers)
+- [Run On This Computer](#run-on-this-computer)
 - [Embeddings & Vector Indexing](#embeddings--vector-indexing)
 - [Voice Input & Text-to-Speech](#voice-input--text-to-speech)
 - [Shell Access](#shell-access)
 - [Browser Automation](#browser-automation)
 - [Native Computer Use (Beta)](#native-computer-use-beta)
+- [Payments (Preview)](#payments-preview)
 - [Google Calendar](#google-calendar)
 - [Vision](#vision)
 - [Workflows & Scheduling](#workflows--scheduling)
@@ -47,6 +49,8 @@ keeps long Agent and Chat Only conversations bounded and recoverable.
 - [Row-Bot Status & Identity](#row-bot-status--identity)
 - [Self-Knowledge & Insights](#self-knowledge--insights)
 - [Controlled Self-Evolution](#controlled-self-evolution)
+- [Proactive Row-Bot](#proactive-row-bot)
+- [Learning (Preview)](#learning-preview)
 - [Messaging Channels](#messaging-channels)
 - [Tunnel Manager](#tunnel-manager)
 - [X (Twitter) Tool](#x-twitter-tool)
@@ -461,7 +465,7 @@ The knowledge graph can be exported as a structured **Obsidian-compatible markdo
 - **Live export** — entities are exported on save, deleted on entity removal, and rebuilt on batch operations
 - **Search** — full-text search across all `.md` files with title, snippet, and entity ID results
 - **Conversation export** — any thread can be exported as a vault-compatible markdown file
-- **Agent tools** — `wiki_read`, `wiki_rebuild`, `wiki_stats`, and `wiki_export_conversation` let the agent interact with the vault directly
+- **Agent tools** — `wiki_read` and `wiki_export_conversation` let the agent read an article and export a conversation; the vault's numbers are in `row_bot_status` (`memory`), and a full rebuild is the person's, in Settings › Memory & documents › ⋯ › Rebuild vault files
 - **Settings UI** — enable/disable toggle, vault path configuration, stats display, rebuild, and open-folder actions in the Knowledge tab
 
 ---
@@ -667,6 +671,14 @@ Claude Subscription's Settings card includes a runtime diagnostic that exercises
 
 ---
 
+## Run On This Computer
+
+Row-Bot runs models on this computer through any local runtime, with equal weight: Ollama, LM Studio, vLLM, a llama.cpp server of the person's own, and **Download with Row-Bot (llama.cpp)** (E1) for a person with none of them. The full review is `docs/LOCAL_RUNTIME.md`.
+
+- **Finding servers already running** — only when Setup's **On this computer** opens (or **Check again**), `application/client_local_servers.py` asks 127.0.0.1 on each runtime's usual port with a 0.8 s timeout; Row-Bot's own port is never asked, nothing is polled in the background
+- **Row-Bot's own download** — `src/row_bot/local_runtime/` fetches one official llama.cpp release build and one model file that fits the computer (Qwen3.8 27B at the quantization that fits the graphics card, or Qwen3.5 9B or 4B), only after the person presses a button that names the size, into the data folder's `runtimes/llamacpp/` and `local_models/`; neither ships in the installers or Row-Bot's environment
+- **The server** — a loopback `llama-server` behind the `llamacpp` endpoint, started and stopped with Row-Bot; it imports nothing from Learning
+
 ## Embeddings & Vector Indexing
 
 Embeddings are configured separately from chat models so users can choose the privacy/performance tradeoff that fits document search, memory recall, and knowledge graph rebuilds.
@@ -711,9 +723,11 @@ installed FunASR/SenseVoice runtime, from cache only.
   persisted in `voice_settings.json`; FunASR receives the verified local path,
   `device="cpu"`, and `disable_update=True`
 - **Platform and disclosure boundary** — Intel macOS remains on Whisper because
-  matching CPU PyTorch/Torchaudio wheels are unavailable. The UI discloses the
-  ModelScope request, SDK user-agent, size, and Apache-2.0 model license before
-  install; audio, prompts, and usage data are never sent
+  matching CPU PyTorch/Torchaudio wheels are unavailable. Before
+  install, the UI shows the size and links the Apache-2.0 model license on
+  ModelScope; audio and prompts are never sent. ModelScope's SDK sends its own and
+  Python's versions, the system's version and the processor, with a new session ID
+  for each request
 - **Neural TTS** — high-quality text-to-speech via Kokoro, fully offline
 - **10 voice options** — US and British English, male and female variants
 - **Streaming TTS** — responses are spoken sentence-by-sentence as they stream in
@@ -807,6 +821,16 @@ telemetry and security decision is documented in
 - **Ephemeral privacy** — pictures are not written to media, checkpoints or logs; typed values are excluded from logs, histories, tool traces, approval payloads, memory, and durable state
 
 ---
+
+## Payments (Preview)
+
+Payments lets Row-Bot pay a shop for the person, only with their OK and within limits they set. It is in a Row-Bot started with `ROW_BOT_PAYMENTS_PREVIEW=1`, and then only once the person turns it on. The person's page is `docs-site/docs/settings/payments.mdx`; the code is `src/row_bot/payments/`.
+
+- **Holds nothing** — Row-Bot never sees or keeps card or bank numbers and holds no money; it pays on the shop's own page (the person picks or enters the card there) or through Link by Stripe's one-time cards, approved in the Link app
+- **The person's own call** — every payment that no allowance covers shows Row-Bot's own payment card, which only the person approves, in Row-Bot's own app (`person_only`, `app_only`): no level, reviewer or chat app approves one, and a model-drawn surface can never answer it
+- **Limits and allowances** — `policy.py`: a monthly limit, a never-pay list, and allowances for one shop up to an amount, for a time the person chooses; a higher total, a changed shop address or the monthly limit asks again
+- **Never twice** — the money model and `payments.db` keep each payment's state (paid, not paid, not sure it went through), so a payment that may have gone through is never sent again without the person checking
+- **Pause** — **Pause payments** stops every payment not yet sent at once; only the person resumes
 
 ## Google Calendar
 
@@ -1069,7 +1093,7 @@ Row-Bot now has a formal self-inspection and self-management surface: a tool for
 - **`row_bot_update_setting`** — approved mutations for Brain and Vision model switching, assistant name, personality, context caps, dream-cycle controls, skill toggles, skill pins, tool toggles, image-generation model, video-generation model, manual dream-cycle trigger, and self-improvement toggle
 - **Agent and media diagnostics** — status output includes Agent Profile/child-run summaries and provider-aware media rows so xAI Grok OAuth, direct xAI, Google, and OpenAI media availability can be diagnosed without opening Settings
 - **Interrupt-gated writes** — all state-changing operations route through explicit user confirmation before they are applied
-- **Controlled proposal tools** — when self-improvement is enabled, `row_bot_create_skill`, `row_bot_patch_skill`, `row_bot_send_feedback`, `row_bot_apply_proposal`, `row_bot_reject_proposal`, `row_bot_verify_proposal`, and `row_bot_review_skill_library` operate through the controlled self-evolution store instead of directly mutating state
+- **Controlled proposal tools** — when self-improvement is enabled, `row_bot_create_skill`, `row_bot_patch_skill`, `row_bot_send_feedback`, `row_bot_proposal` (apply, reject or verify), and `row_bot_review_skill_library` operate through the controlled self-evolution store instead of directly mutating state
 - **Skill patch safety** — bundled skills are patched via user-space overrides, not in-place mutation; old versions are backed up under `~/.row-bot/skill_versions/`
 
 ### Identity & Preferences
@@ -1118,6 +1142,25 @@ Controlled self-evolution turns insights, repeated user workflows, and explicit 
 - **Rejection memory** — rejected proposals are remembered with fingerprints so similar future proposals can cite the prior rejection instead of recreating the same suggestion blindly
 
 ---
+
+## Proactive Row-Bot
+
+Proactive Row-Bot speaks first when something is worth the person's attention (a reply still awaited, a meeting about to start, a date coming up, a meeting that moved), gets things ready in the background, and tells them at a good moment. The person's guide is `docs-site/docs/guides/proactive.mdx`; the code is `src/row_bot/proactive/`, and the client's API `application/client_proactive.py`.
+
+- **Watchers and moments** — watchers read mail, the calendar, saved dates, pages and workflow runs; each thing worth saying is a **moment** (one line, what was prepared, at most two actions) in the moment store, `proactive.db`
+- **Reads only** — background work only reads and prepares (a draft saved, not sent; a brief); anything that would send, post or change goes through the same approval card as a chat, at the person's level
+- **Attention budget and timing** — a budget and, with **Use desktop activity for timing**, whether the person is away, locked, in a call or in Focus decide whether and when a moment shows, in the quietest place that fits: Buddy's glance, Buddy's bubble, Home; most of the time it stays silent
+- **Checked again before it shows** — a moment whose reason has gone (the meeting was cancelled, the reply arrived) is dropped unseen
+- **Feedback rules and the Activity log** — "Why this?", the person's own rules, the four levels, and **Settings › Proactive › Activity**, which lists every check for 30 days, the silent ones included; no telemetry about Proactive; the restraint suite is `tests/subsystem/proactive/`
+
+## Learning (Preview)
+
+Learning lets Row-Bot learn from the person's corrections, with records the person can see and undo. The person's pages are `docs-site/docs/learning/`; the code is `src/row_bot/learning/`, its surfaces `frontend/src/features/learning/` and `application/client_learning.py`.
+
+- **The switch** — `learning.is_enabled`; on by default for learning from corrections. Its experimental parts (practice, the quick question, the strategy trials) and the personal model stay off until the person turns them on (O195). Turned off or paused, each seam costs one check and Learning creates no file beyond its setting
+- **Records and store** — versioned records in `learning.db` and its blobs; scope says what may be recorded, and capture (the seams' queue and writer) redacts before anything is kept
+- **Evaluation** — replay, task packs in throwaway sandboxes and equal-budget arms; the sealed audit vault is read only by `evaluation`
+- **The training engine** — its own locked project (`src/row_bot/learning_engine/`), downloaded only when the person agrees, into the data folder's `runtimes/learning/`, with every library's usage reporting switched off and a network guard (`docs/LEARNING_ENGINE_TELEMETRY.md`)
 
 ## Messaging Channels
 
@@ -1367,9 +1410,9 @@ and `application/client_integrations.py` serves it as the typed
 [`INTEGRATIONS.md`](INTEGRATIONS.md); catalog contracts, the Registry mirror
 and the network rules are in [`INTEGRATION_SOURCES.md`](INTEGRATION_SOURCES.md).
 
-- **App identities** — `integrations/apps.py` and `apps.json` hold 104 curated apps (98 featured and ranked) with jobs, synonyms, links and vendor domains. A record attaches to an app only through a reviewed reference, and the vendor badge comes only from rules, never from a name
+- **App identities** — `integrations/apps.py` and `apps.json` hold 265 curated apps (100 featured and ranked) with jobs, synonyms, links, vendor domains and, where reviewed, the vendor's own ways to connect (regions, what each permission does, lifecycle and successor). A way that names a recipe nobody wrote by hand has it written from the entry (`integrations/recipes.py`), so an address lives in one place. A record attaches to an app only through a reviewed reference, and the vendor badge comes only from rules, never from a name
 - **Catalog sources** — `integrations/sources.py` has one adapter per catalog with server-side eligibility and one ranking key: vendor recipes, the Official MCP Registry mirror, Hermes MCP recipes and packages, featured skills, ClawHub and GitHub skills, built-in ways, Windows connectors, the Composio broker, the Row-Bot marketplace and explicit examples. Glama, PulseMCP, Smithery, skills.sh and other unavailable catalogs are listed with their reasons but never contacted
-- **Local search first** — the shipped `mcp_client/registry_snapshot.jsonl.xz` (every latest Registry record) is indexed at start into a SQLite FTS5 mirror under `catalogs/`. The library searches local data as you type; only **Search online catalogs**, an explicit catalog **Update** in Apps › Advanced › Catalogs, or a schedule the person turns on (off by default) contacts a catalog
+- **Local search first** — the shipped `mcp_client/registry_snapshot.jsonl.xz` (every latest Registry record) is indexed at start into a SQLite FTS5 mirror under `catalogs/`. The library searches local data as you type; only **Refresh catalogs** (for skills, **Search online catalogs**), an explicit catalog **Update** in Apps › Advanced › Catalogs, or a schedule the person turns on (off by default) contacts a catalog
 - **Built-in ways** — `integrations/builtin.py` lists Google, GitHub, X, the channels and key-based tools as ways to connect an app, read from their owners without contacting a service or starting a program; each opens its owner's page, and an account's token is never another app's key
 - **Owner facts and status** — `integrations/facts.py` projects the owners into typed facts with a lifecycle, a readiness, blockers and exactly one next action; unfinished owner commands are reconciled on read, never repeated
 - **Install plans** — `integrations/plans.py` computes typed steps (consent, runtimes and packages, inputs, sign-in, connection test, access, enable) and runs them server-side through the existing owner commands, only after a consent token bound to the plan's digest. Each owner command is recorded before it is sent, plans are kept as admission receipts in `tasks.db`; anything that puts code on the host (plugin and MCP packages, Hermes recipes, Registry bundles) takes the same consent from any of the owner's signed-in devices
@@ -1397,7 +1440,7 @@ Row-Bot includes a guarded Model Context Protocol client that can connect extern
 - **Global enable switch** — `enabled` in MCP config is the top-level kill switch (Apps › Advanced › **Use apps**). Turning it off stops active sessions, clears the discovered catalog, removes dynamic MCP tools from the agent, and keeps saved server definitions for later
 - **Per-server runtime** — each enabled server gets its own `McpServerRuntime` session tracked by status (`connecting`, `connected`, `failed`, `dependency_missing`, `stopped`, `global_disabled`), tool counts, timestamps, transport, and last error
 - **Transport support** — stdio, Streamable HTTP, and SSE are supported through the Python MCP SDK. Each server can set command, args, cwd, env, URL, headers, connect timeout, tool timeout, and output limit; declared inputs are filled into headers, variables, arguments, or the URL only at launch
-- **Sign-in** — hosted servers sign in with OAuth through MCP SDK 1.29 (PKCE, issuer and endpoint checks, public-address-only discovery per RFC 9728/RFC 8414). The client is the person's own OAuth app when they give one; otherwise Row-Bot's published client ID metadata document (`https://row-bot.ai/oauth/client-metadata.json`, loopback redirects, no secret) when the authorization server supports it, else dynamic client registration for that connection. The callback `GET /api/v1/settings/mcp/auth/callback` needs no session: a one-time state binds it to the waiting flow, and its query is kept out of access logs. A read-only connection asks only for the read scopes a server lists
+- **Sign-in** — hosted servers sign in with OAuth through MCP SDK 1.29 (PKCE, issuer and endpoint checks, public-address-only discovery per RFC 9728/RFC 8414, one same-origin redirect allowed for a metadata read only). A sign-in begins when a server answers 401, or 200 at an address the app directory itself says signs in (`apps.signs_in_at`), and only when the person connects or signs in, never on a background connection. The client is the person's own OAuth app when they give one; otherwise Row-Bot's published client ID metadata document (`https://row-bot.ai/oauth/client-metadata.json`, loopback redirects, no secret) when the authorization server supports it, else dynamic client registration for that connection. The callback `GET /api/v1/settings/mcp/auth/callback` needs no session: a one-time state binds it to the waiting flow, and its query is kept out of access logs. A read-only connection asks only for the read scopes a server lists
 - **Locked packages** — `mcp_client/packages.py` resolves an exact lock for review without running package code: npm (registry tarballs with SHA-512 integrity, from the publisher's shrinkwrap or a lock-only `--ignore-scripts` resolution), PyPI (prebuilt wheels only, installed by uv with `--require-hashes`), container images (pulled once and run by digest with no folders, ports, or host network), and MCP bundles (`bundles.py`: manifest, paths, and signature checked, unpacked into a private folder). The reviewed tree under `mcp_packages/` is bound to the connection, a changed tree is refused at launch, install scripts never run, and nothing is installed globally
 - **Non-blocking startup** — `app.py` discovers enabled servers during startup in a guarded path. Exceptions are logged as warnings and do not stop Row-Bot from launching
 - **Failed-until-refresh state** — a failed enabled server is not restarted on every discovery pass; it remains failed until the user explicitly refreshes it or changes configuration

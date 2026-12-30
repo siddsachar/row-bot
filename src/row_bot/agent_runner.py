@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, normalize_approval_mode
 from row_bot.runtime.executions import generation_registry
@@ -401,12 +401,46 @@ def _developer_workspace_supports_auto_worktree(workspace_id: str) -> bool:
     if not str(workspace_id or "").strip():
         return False
     try:
-        from row_bot.developer.storage import get_workspace, is_git_repository_root
+        from row_bot.developer.storage import get_workspace
+        from row_bot.developer.worktrees import no_copy_reason
 
         workspace = get_workspace(workspace_id)
-        return bool(workspace and is_git_repository_root(workspace.path))
+        return bool(workspace and not no_copy_reason(workspace.path))
     except Exception:
         return False
+
+
+OWN_COPY_BLOCKED = ("This chat is on Block, so nothing gets its own copy of the code folder: that makes a new folder and "
+                    "a new Git branch.")
+
+
+def _run_workspace_mode(profile_snapshot: Mapping[str, Any], workspace_mode: str, *, use_worktree: bool,
+                        orchestrated: bool, level: str, in_repository: Callable[[], bool]) -> str:
+    """How a helper works in its code folder: its own mode, else its profile's."""
+    mode = _normalize_workspace_mode(
+        workspace_mode, default=_normalize_workspace_mode(_profile_workspace_mode(profile_snapshot)))
+    if use_worktree or mode == "worktree":
+        return "worktree"
+    # Parallel automatic writers must not share a Git checkout. Ordinary folders retain the profile's single-writer
+    # lock instead, and on Block, where nothing is written, no copy is made.
+    if orchestrated and level != "block" and _profile_requires_write_lock(profile_snapshot) and in_repository():
+        return "worktree"
+    return mode
+
+
+def gets_own_copy(*, profile: str, workspace_mode: str, orchestrated: bool, level: str, folder: str) -> bool:
+    """Whether a helper started so would get its own Git copy of *folder* (:func:`spawn_agent_run`)."""
+    from row_bot.agent_profiles import resolve_profile_for_run
+    from row_bot.developer.worktrees import no_copy_reason
+
+    try:
+        resolved = resolve_profile_for_run(str(profile or "worker").strip(), parent_approval_mode=level)
+        return bool(folder) and _run_workspace_mode(
+            resolved["profile_snapshot"], workspace_mode, use_worktree=False, orchestrated=orchestrated,
+            level=normalize_approval_mode(resolved["effective_approval_mode"], level),
+            in_repository=lambda: not no_copy_reason(folder)) == "worktree"
+    except (ValueError, OSError, AgentRunnerError):
+        return False  # It can't start: that says why.
 
 
 def _parent_thread_defaults(parent_thread_id: str) -> dict[str, Any]:
@@ -580,12 +614,16 @@ def _build_child_config(
     profile_snapshot: Mapping[str, Any],
     app_scope: Mapping[str, Any] | None = None,
     person_rules: Mapping[str, Any] | None = None,
+    turn_kind: str = "",
+    level_limit: str = "",
 ) -> dict[str, Any]:
     configurable = {
         "thread_id": child_thread_id,
         "runtime_surface": "agent_child",
         "runtime_mode": "agent",
         "approval_mode": approval_mode,
+        # A choice of a level counts for the agent from when it counted for the turn that starts it.
+        "approval_turn": {"since": _delegating_since()},
         "agent_profile_id": str(profile_snapshot.get("id") or ""),
         "agent_profile_snapshot": dict(profile_snapshot),
         "parent_thread_id": parent_thread_id,
@@ -602,7 +640,19 @@ def _build_child_config(
         configurable["app_scope"] = dict(app_scope)
     if person_rules:  # A workflow's "Always ask me" goes with every agent it starts (N9).
         configurable["person_rules"] = dict(person_rules)
+    if turn_kind:  # What a workflow's run starts is the run's too: nobody is there.
+        configurable["turn_kind"] = turn_kind
+    if level_limit:  # So is the level another conversation's message holds that turn to.
+        configurable["level_limit"] = level_limit
     return {"configurable": configurable}
+
+
+def _delegating_since() -> int:
+    from row_bot import turn_approval
+
+    reader = getattr(sys.modules.get("row_bot.agent"), "get_active_runtime_context", None)
+    turn = (reader().get("approval_turn") if callable(reader) else None) or {}
+    return turn["since"] if isinstance(turn.get("since"), int) else turn_approval.number()
 
 
 def _delegating_person_rules(given: Mapping[str, Any] | None) -> dict | None:
@@ -611,6 +661,24 @@ def _delegating_person_rules(given: Mapping[str, Any] | None) -> dict | None:
         return dict(given) if given else None
     reader = getattr(sys.modules.get("row_bot.agent"), "current_person_rules", None)
     return reader() if callable(reader) else None
+
+
+def _delegating_turn_kind(given: str | None) -> str:
+    """What started the turn an agent works for: the one given (a retry's own turn), else the running turn's."""
+    if given is not None:
+        return str(given)
+    reader = getattr(sys.modules.get("row_bot.agent"), "current_turn_kind", None)
+    return str(reader() or "") if callable(reader) else ""
+
+
+def _delegating_level_limit(given: str | None) -> str:
+    """The limit of the turn an agent works for: the one given (a retry's own turn), else the running turn's; both,
+    when both have one, is the stricter."""
+    from row_bot.approval_policy import stricter_approval_mode
+
+    reader = getattr(sys.modules.get("row_bot.agent"), "current_level_limit", None)
+    limits = [limit for limit in (str(given or ""), str(reader() or "") if callable(reader) else "") if limit]
+    return stricter_approval_mode(limits[0], limits[-1]) if limits else ""
 
 
 def spawn_agent_run(
@@ -640,9 +708,12 @@ def spawn_agent_run(
     wait: bool = False,
     timeout: float | None = None,
     person_rules: Mapping[str, Any] | None = None,
+    turn_kind: str | None = None,
+    level_limit: str | None = None,
 ) -> dict[str, Any]:
     """Create and start a single child Agent run. ``app_scope``: what an earlier run of this work left out
-    of the apps (a retry or resume), kept as well as anything the chat leaves out now."""
+    of the apps (a retry or resume), kept as well as anything the chat leaves out now. ``person_rules`` and
+    ``turn_kind``: the rules and the kind of the turn it works for, when that isn't the one running now."""
     objective = str(objective or "").strip()
     if not objective:
         raise AgentRunnerError("Child Agent objective cannot be empty.")
@@ -683,24 +754,13 @@ def spawn_agent_run(
     parent_developer_workspace_id = str(
         developer_workspace_id or parent_defaults["developer_workspace_id"] or ""
     )
-    profile_workspace_mode = _normalize_workspace_mode(_profile_workspace_mode(profile_snapshot))
-    effective_workspace_mode = _normalize_workspace_mode(
-        workspace_mode,
-        default=profile_workspace_mode,
-    )
-    if use_worktree:
-        effective_workspace_mode = "worktree"
     requires_write_lock = _profile_requires_write_lock(profile_snapshot)
-    if (
-        orchestration_id
-        and requires_write_lock
-        and parent_developer_workspace_id
-        and effective_workspace_mode != "worktree"
-        and _developer_workspace_supports_auto_worktree(parent_developer_workspace_id)
-    ):
-        # Parallel automatic writers must not share a Git checkout. Ordinary
-        # folders retain the profile's single-writer lock instead.
-        effective_workspace_mode = "worktree"
+    effective_workspace_mode = _run_workspace_mode(
+        profile_snapshot, workspace_mode, use_worktree=use_worktree, orchestrated=bool(orchestration_id),
+        level=effective_approval,
+        in_repository=lambda: _developer_workspace_supports_auto_worktree(parent_developer_workspace_id))
+    if effective_workspace_mode == "worktree" and parent_approval == "block":
+        raise AgentRunnerError(OWN_COPY_BLOCKED)
 
     from row_bot.agent_context import build_child_agent_prompt
     from row_bot.agent_runs import (
@@ -711,6 +771,7 @@ def spawn_agent_run(
     )
     from row_bot.agent_settings import load_agent_runtime_settings
     from row_bot.threads import create_thread, incognito_state, set_thread_skills_override
+    from row_bot.chat_projects import project_of
 
     run_id = uuid.uuid4().hex[:12]
     parent_run = get_agent_run(parent_run_id) if parent_run_id else None
@@ -790,6 +851,8 @@ def spawn_agent_run(
         seed_default_skills=False,
         # A helper started from an incognito chat is incognito too (N11).
         incognito=bool(parent_thread_id) and incognito_state(parent_thread_id).incognito,
+        # A helper works in its chat's project (5.6), as a goal's agents do.
+        chat_project_id=project_of(parent_thread_id) if parent_thread_id else "",
     )
     if child_model_ref and not thinking.selection.is_default:
         from row_bot.threads import set_thread_reasoning_selection
@@ -798,8 +861,11 @@ def spawn_agent_run(
     child_skills = _profile_child_skills(parent_defaults["skills_override"], profile_snapshot)
     set_thread_skills_override(child_thread_id, child_skills)
     if parent_thread_id:
+        from row_bot import conversation_documents
         from row_bot.conversation_resources import inherit_bindings, list_bindings
         try:
+            # It searches only the documents its chat is about (5.6 H3).
+            conversation_documents.inherit(parent_thread_id, child_thread_id)
             parent_resources = list_bindings(parent_thread_id)
             child_resources = list_bindings(child_thread_id)
             inherit_bindings(parent_thread_id, child_thread_id,
@@ -848,6 +914,8 @@ def spawn_agent_run(
         profile_snapshot=profile_snapshot,
         app_scope=app_scope,
         person_rules=_delegating_person_rules(person_rules),
+        turn_kind=_delegating_turn_kind(turn_kind),
+        level_limit=_delegating_level_limit(level_limit),
     )
     run = create_agent_run(
         run_id=run_id,
@@ -959,7 +1027,14 @@ def spawn_agent_run(
         }
     thread.start()
     if wait:
+        # The turn that waits owns this helper, which is in no group: a Stop ends both, also after the wait's timeout.
+        from row_bot.cancellation import current_cancellation_scope
+
+        scope = current_cancellation_scope()
+        keep_going = scope.register(lambda: stop_agent_run(run_id), "waited-for helper") if scope else None
         thread.join(timeout=timeout)
+        if keep_going is not None and not thread.is_alive():
+            keep_going()
         return wait_for_agent_run(run_id, timeout=0)
     return run
 
@@ -1337,7 +1412,7 @@ def resume_agent_run(
     the question asks again for itself. A card only the person answers (an incognito memory write, N11) is
     answered for itself the same way when other actions wait beside it.
     """
-    from row_bot.agent_runs import append_agent_event, finish_agent_run, get_agent_run
+    from row_bot.agent_runs import append_agent_event, finish_agent_run, get_agent_run, level_to_resume_on
     from row_bot.tools.approval_gate import asked_alone, bound_answer
 
     run = get_agent_run(run_id)
@@ -1419,6 +1494,8 @@ def resume_agent_run(
     configurable["external_discovery_active"] = bool(
         resume_state.get("external_discovery_active")
     )
+    configurable["approval_mode"] = level_to_resume_on(
+        str(run.get("parent_thread_id") or ""), configurable.get("approval_mode"))
     config["configurable"] = configurable
     append_agent_event(
         run_id,

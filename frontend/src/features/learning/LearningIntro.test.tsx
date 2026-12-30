@@ -109,6 +109,28 @@ it('with a default model on this computer it names no token cap (FL10)', () => {
   );
 });
 
+it('names the server of a default model on another computer', () => {
+  show(
+    fakeIO(
+      introduced({
+        spending: {
+          ...learningSnapshot().spending,
+          model_name: 'qwen3.8:27b',
+          model_local: true,
+          model_server: '192.168.1.30',
+        },
+      }),
+    ),
+  );
+  expect(
+    screen.getByRole('region', {
+      name: 'Row-Bot learns from your corrections',
+    }),
+  ).toHaveTextContent(
+    'Finding and testing fixes uses qwen3.8:27b (your default model), on 192.168.1.30.',
+  );
+});
+
 it('says where Row-Bot runs, not "this computer", on a server', () => {
   setPlace({ kind: 'hosted' });
   try {

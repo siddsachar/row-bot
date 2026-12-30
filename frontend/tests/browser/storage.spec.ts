@@ -26,6 +26,7 @@ async function fixture(page: Page, path: string) {
 test.afterEach(async ({ page }) => {
   await fixture(page, '/__l31_fixture/downloads/restore');
   await fixture(page, '/__l33_fixture/leftovers/clear');
+  await fixture(page, '/__r11_fixture/document-copies/clear');
 });
 
 const phone = (info: TestInfo) =>
@@ -97,8 +98,11 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await expect(
     list.getByRole('status', { name: 'Working out the size' }),
   ).toHaveCount(0, { timeout: 15_000 });
-  // Six areas, and the duplicate received files while there are some.
-  await expect(list.getByRole('listitem')).toHaveCount(7);
+  // Seven areas, and the duplicate received files while there are some. (Document copies show only while
+  // there are some, which another spec's documents may leave.)
+  await expect(
+    list.getByRole('listitem').filter({ hasNotText: 'Document copies' }),
+  ).toHaveCount(8);
   await section.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-areas');
 
@@ -135,6 +139,100 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await expect(tidy).toContainText('Received Files stay');
   await tidy.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-duplicates-check');
+});
+
+// Settings › Storage › Document copies (R11): processing copies are set aside
+// for 30 days and each can be put back; what Row-Bot keeps of removed
+// documents is listed with its own date and can be deleted sooner.
+test('document processing copies are set aside for 30 days and can be put back', async ({
+  page,
+}, info) => {
+  await fixture(page, '/__r11_fixture/document-copies/old');
+  await page.goto('/app-v2/settings/storage');
+  const list = page
+    .locator('[data-setting-anchor="storage-areas"]')
+    .getByRole('list', { name: 'What Row-Bot keeps' });
+  const copies = list
+    .getByRole('listitem')
+    .filter({ hasText: 'Document copies' });
+  // Its size, once summed: another spec's finished documents may add theirs.
+  await expect(copies).toContainText(/\d+ MB/, { timeout: 15_000 });
+
+  await copies
+    .getByRole('button', { name: 'Free up document copies…' })
+    .click();
+  const check = copies.getByRole('group', {
+    name: 'Free up document copies',
+  });
+  await expect(check).toContainText(
+    /processing cop(y|ies) of (a )?finished documents?/,
+  );
+  const removed = check.getByRole('group', { name: 'Removed documents' });
+  await expect(removed).toContainText(
+    'Row-Bot keeps a copy for 30 days, then deletes it. For documents you removed before this update, the 30 days started with the update.',
+  );
+  const budget = removed
+    .getByRole('listitem')
+    .filter({ hasText: 'old-budget.xlsx · 4 MB' });
+  await expect(budget).toContainText(/Will be deleted on \d+ \w+ \d{4}/);
+  await check.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-document-copies-check');
+
+  await check.getByRole('button', { name: /^Set aside \d+ MB$/ }).click();
+  await expect(check).toContainText(/Set aside until \d+ \w+ \d{4}/);
+  await expect(check).toContainText(
+    /Then (it’s|they’re) deleted; until then you can put (it|each one) back below\./,
+  );
+  const ours = check
+    .getByRole('group', { name: 'Set aside' })
+    .getByRole('listitem')
+    .filter({ hasText: 'field-guide.pdf · processing copy · 6 MB' });
+  await expect(ours).toHaveCount(1);
+  await expect(ours).toContainText('Will be deleted on');
+  await shoot(page, info, 'storage-document-copies-held');
+
+  // Delete now asks first; Keep them deletes nothing.
+  await check.getByRole('button', { name: 'Delete now' }).click();
+  await expect(check).toContainText(/(It|They) can’t be put back after this\./);
+  await shoot(page, info, 'storage-document-copies-delete-confirm');
+  await check.getByRole('button', { name: /^Keep (it|them)$/ }).click();
+  await expect(check).not.toContainText(/can’t be put back/);
+  await expect(ours).toHaveCount(1);
+
+  await ours.first().getByRole('button', { name: 'Put back' }).click();
+  await expect(ours).toHaveCount(0);
+
+  // A removed document's copy: asked about in its row, and only it goes.
+  // An earlier search index with text that is nowhere else has no day, and
+  // says so before it asks.
+  const index = removed.getByRole('listitem').first();
+  await expect(index).toContainText(
+    'Earlier search index: has the text of 3 documents that are no longer in search',
+  );
+  await expect(index).toContainText('Stays until you delete it.');
+  await index.getByRole('button', { name: 'Delete the copy now' }).click();
+  await expect(index).toContainText(
+    'It may be the only place that has this text.',
+  );
+  await index.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-earlier-index-confirm');
+  await index.getByRole('button', { name: 'Keep it' }).click();
+  await expect(index).toHaveCount(1);
+
+  await budget.getByRole('button', { name: 'Delete the copy now' }).click();
+  await expect(budget).toContainText('You can’t get it back after this.');
+  await budget.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-removed-documents-confirm');
+  await budget.getByRole('button', { name: 'Delete the copy' }).click();
+  await expect(budget).toHaveCount(0);
+  await expect(
+    removed.getByRole('listitem').filter({ hasText: 'Lease for the shop' }),
+  ).toHaveCount(1);
+  // Its copy in the wiki vault was edited since: that one is the person's.
+  await expect(check).toContainText(
+    /You edited a copy in your wiki vault, so it stays there: raw\/\.row-bot-retired\/[a-f0-9]{32}\/old-budget-0123456789\.xlsx/,
+  );
+  await shoot(page, info, 'storage-removed-documents-edited');
 });
 
 // Settings › Voice › Advanced › Voice models (L3-3: S10): each downloaded
@@ -196,15 +294,21 @@ test('a command needing Python asks once to install it, and Storage shows and re
     '/__l31_fixture/downloads/restore',
   );
   expect(size).toMatch(/^about \d+ MB$/);
-  await newConversation(page);
-  await composer(page).fill('l35 python fixture');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
   const card = page.getByRole('complementary', {
     name: 'Approval required: Install Python for your projects?',
   });
-  await expect(card).toContainText(
-    `Row-Bot downloads Python 3.13 (${size}), checks it, and keeps it in its models folder.`,
-  );
+  // Where Row-Bot already has uv, only Python; else uv too, which comes first.
+  for (const [said, downloads] of [
+    ['l35 python with uv fixture', ''],
+    ['l35 python fixture', ' and uv, the tool that installs it (about 17 MB),'],
+  ] as const) {
+    await newConversation(page);
+    await composer(page).fill(said);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(card).toContainText(
+      `Row-Bot downloads Python 3.13 (${size})${downloads} from GitHub, checks it, and keeps it in its models folder.`,
+    );
+  }
   await expect(card).toContainText('This happens once.');
   await card.scrollIntoViewIfNeeded();
   await shoot(page, info, 'python-ask');

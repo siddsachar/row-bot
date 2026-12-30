@@ -86,7 +86,8 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         box = _sandbox(client)
         refs = ["workflow:Email replies", "skill:order_notes", "agent:shop_helper", "channel:mailer"]
         assert sandbox_items.bring(BOX, refs, lambda _id, act: act(box)) == [
-            'Brought workflow "Email replies" (paused there: send "run the Email replies workflow now" to try it).',
+            'Brought workflow "Email replies" (paused there: to try it, send "switch the Email replies workflow on, '
+            'run it now, then switch it off again").',
             'Brought skill "Order notes".',
             'Brought agent "Shop helper".',
             'channel:mailer: "channel:mailer" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, '
@@ -96,7 +97,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         fields = get_task_editor(made["id"]).fields
         assert fields.prompts == ("Read the new orders.", "Draft a reply to each.")
         assert fields.schedule == "daily:09:00" and fields.enabled is False, "paused: it never runs there by itself"
-        assert fields.channels == ("made-up-telegram-owner",), "a made-up target, none of this Row-Bot's"
+        assert fields.channels == ("outbox-telegram-owner",), "an outbox target, none of this Row-Bot's"
         skills.load_skills()
         assert skills.get_skill("order_notes").instructions.strip() == "Write one line per new order: who, what, when."
         agent = agent_profiles.get_agent_profile("shop_helper", enabled_only=False)
@@ -106,6 +107,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         host["workflow"] = _host_workflow(("Read the new orders.", "Draft a reply to each, signed by the shop."))
         host["agent"] = _host_agent("Answer from the order list; never promise a refund.")
         host_skill.instructions = "One line per order."
+        box = _sandbox(client)  # Each bring signs in afresh, so its commands have their own lane.
         assert sandbox_items.bring(BOX, refs[:3], lambda _id, act: act(box)) == [
             'Workflow "Email replies" was there already: updated it to this Row-Bot\'s copy.',
             'Skill "Order notes" was there already: updated it to this Row-Bot\'s copy.',
@@ -124,7 +126,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
                           expected_revision=get_task_editor(again["id"]).revision, validate=lambda: None)
         assert skills.update_skill("order_notes", instructions="Changed in the sandbox.") is not None
         agent_profiles.save_agent_profile({**agent, "instructions": "Changed in the sandbox."})
-        box = _sandbox(client)  # Each bring signs in afresh, so its commands have their own lane.
+        box = _sandbox(client)
         assert sandbox_items.bring(BOX, refs[:3], lambda _id, act: act(box)) == [
             'Workflow "Email replies" was there already, with changes of its own: replaced them with this '
             "Row-Bot's copy.",
@@ -199,6 +201,33 @@ def test_a_skill_proposed_here_or_a_skill_folder_in_the_workspace_is_brought_wit
         # Kept back while its proposal still waits here: the card says so, so it isn't used twice.
         keep = sandbox_items.keep_preview(BOX, "skill:order_notes", lambda _id, act: act(_sandbox(client)))
         assert "The proposal for it is still waiting here; dismiss it if this replaces it." in keep.notes
+
+
+@pytest.mark.parametrize(("own", "sandbox_starts_at", "there", "says"), [
+    ("approve", "auto", "approve", ""), ("block", "auto", "block", ""), ("auto", "approve", "auto", ""),
+    ("", "auto", "block", ""),
+    ("full", "approve", "auto", " Its approval level in the sandbox: Auto (yours stays at Hands-off)."),
+])
+def test_a_workflow_is_brought_at_its_own_level(
+        service, library, monkeypatch, own, sandbox_starts_at, there, says):  # noqa: F811
+    from row_bot import full_autonomy, tasks
+
+    monkeypatch.setattr(tasks, "get_global_approval_mode", lambda: "block")
+    monkeypatch.setattr(full_autonomy, "new_level", lambda: sandbox_starts_at)
+    monkeypatch.setattr(sandbox_items, "_host_workflow", lambda _name: replace(_host_workflow(), approval_mode=own))
+    with _client(service) as client:
+        box = _sandbox(client)
+        [said] = sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box))
+        [made] = tasks.list_tasks()
+        assert said.startswith("Brought workflow") and said.endswith('off again").' + says)
+        assert (made["safety_mode"], made["enabled"]) == (there, False)
+
+        # A level chosen in the sandbox since stays, and bring says it isn't the one here.
+        tasks.update_task(made["id"], safety_mode="approve" if there != "approve" else "block")
+        box = _sandbox(client)
+        [again] = sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box))
+        kept = "Ask" if there != "approve" else "Block"
+        assert again.startswith("Workflow") and f" Its approval level in the sandbox: {kept} (yours stays at" in again
 
 
 def test_text_with_a_key_in_it_is_never_brought_or_kept(service, library, monkeypatch):  # noqa: F811
@@ -321,6 +350,32 @@ def test_keep_shows_each_changed_step_in_full_and_writes_only_that_leaving_on_of
         sandbox_items.write(keep)  # Its revision moved on: the card it showed is out of date.
 
 
+@pytest.mark.parametrize("new", [False, True])
+@pytest.mark.parametrize("chat", ["approve", "auto"])
+def test_a_chat_keeps_what_the_person_approved_and_the_card_names_a_looser_level(
+        service, library, chat, new):  # noqa: F811
+    from row_bot import agent, tasks
+    from row_bot.application.task_controls import create_saved_task, get_task_editor
+
+    create_saved_task(replace(_host_workflow().fields, channels=None), stable_task_id="host-email",
+                      validate=lambda: None)
+    tasks.update_task("host-email", safety_mode="full")
+    there = {**vars(get_task_editor("host-email").fields), "prompts": ["Count them."], "channels": None}
+    box = _workflow_box({**there, "name": "Another"} if new else there)
+    if new:
+        box.answers["/api/v1/tasks?"] = {"items": [{"id": "box-email", "name": "Another"}]}
+    running = agent._approval_action_var.set(chat)
+    try:
+        keep = _keep(box, "workflow:Another" if new else "workflow:Email replies")
+        sandbox_items.write(keep)
+    finally:
+        agent._approval_action_var.reset(running)
+    [kept] = [task for task in tasks.list_tasks() if task["name"] == keep.name]
+    assert (kept["prompts"], kept["safety_mode"]) == (["Count them."], chat if new else "full")
+    looser = "“Email replies” runs by itself on Hands-off here, which is looser than this chat."
+    assert (looser in keep.notes) is not new
+
+
 def test_keep_says_when_it_changed_here_since_it_was_brought_and_a_new_scheduled_one_arrives_off(
         service, library):  # noqa: F811
     from row_bot.application.task_controls import create_saved_task, get_task_editor, update_saved_task
@@ -349,6 +404,32 @@ def test_keep_says_when_it_changed_here_since_it_was_brought_and_a_new_scheduled
 
     [stock] = [task for task in tasks.list_tasks() if task["name"] == "Stock check"]
     assert get_task_editor(stock["id"]).fields.enabled is False
+
+
+def test_a_workflows_project_stays_each_row_bots_own(service, library, monkeypatch):  # noqa: F811
+    """5.6 P7: projects aren't shared with a sandbox; bring leaves the project out, keep leaves this one's."""
+    from row_bot import chat_projects
+    from row_bot.application.task_controls import create_saved_task, get_task_editor
+
+    writing = chat_projects.create_project("Writing")
+    create_saved_task(replace(_host_workflow().fields, channels=None, chat_project_id=writing["id"]),
+                      stable_task_id="host-email", validate=lambda: None)
+    there = {**vars(get_task_editor("host-email").fields), "prompts": ["Read the new orders."],
+             "chat_project_id": "a-project-of-the-sandbox", "channels": None}
+    sandbox_items.write(_keep(_workflow_box(there), "workflow:Email replies"))
+    kept = get_task_editor("host-email").fields
+    assert kept.prompts == ("Read the new orders.",) and kept.chat_project_id == writing["id"]
+
+    sent: list[dict] = []
+
+    class _Empty(_Box):
+        def command(self, _path: str, _kind: str, payload: dict) -> dict:
+            sent.append(payload)
+            return {}
+
+    monkeypatch.setattr(sandbox_items, "_host_workflow", lambda name: get_task_editor("host-email"))
+    sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(_Empty({"/api/v1/tasks?": {"items": []}})))
+    assert sent and "chat_project_id" not in sent[0]["fields"]
 
 
 def test_keep_brings_a_new_skill_and_an_agents_instructions_never_its_level_or_what_it_can_do(
@@ -534,12 +615,12 @@ def test_a_brought_workflow_delivers_to_a_made_up_target_for_each_of_its_channel
         box = _sandbox(client)
         sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box))
     [made] = tasks.list_tasks()
-    assert get_task_editor(made["id"]).fields.channels == ("made-up-telegram", "made-up-slack")
+    assert get_task_editor(made["id"]).fields.channels == ("outbox-telegram", "outbox-slack")
     tasks.delete_task(made["id"])
     monkeypatch.setattr(sandbox_items, "_host_workflow", own)  # Keep reads this Row-Bot's own workflow.
 
     create_saved_task(host.fields, stable_task_id="host-email", validate=lambda: None)
-    there = {**vars(host.fields), "prompts": ["Read the new orders."], "channels": ["made-up-telegram"]}
+    there = {**vars(host.fields), "prompts": ["Read the new orders."], "channels": ["outbox-telegram"]}
     keep = _keep(_workflow_box(there), "workflow:Email replies")
     assert keep.fields["channels"] == ["telegram", "slack"], "where it delivers stays this Row-Bot's"
     sandbox_items.write(keep)
@@ -549,7 +630,7 @@ def test_a_brought_workflow_delivers_to_a_made_up_target_for_each_of_its_channel
     box = _Box({"/api/v1/tasks?": {"items": [{"id": "box-stock", "name": "Stock check"}]},
                 "/api/v1/tasks/box-stock/editing": {"fields": fresh},
                 "/api/v1/tasks/box-stock/settings": {"fields": {"approval_mode": "", "model_override": None}}})
-    assert _keep(box, "workflow:Stock check").fields["channels"] is None, "a new one arrives with no made-up target"
+    assert _keep(box, "workflow:Stock check").fields["channels"] is None, "a new one arrives with no outbox target"
 
 
 class _Pages:

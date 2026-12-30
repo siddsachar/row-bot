@@ -13,6 +13,7 @@ import logging
 import pathlib
 import re
 import time
+import uuid
 from collections.abc import Callable, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -256,6 +257,12 @@ async def handle_plugin_channel_approval(
     try:
         from row_bot.channels import runtime as channel_runtime
 
+        if approved:
+            whole, refusal = _waits_whole(_safe_thread_id(thread_id), interrupt_ids)
+            if not whole:
+                await _send_text(callbacks, refusal)  # It still waits: only a no is taken here.
+                return ChannelRunResult(thread_id=_safe_thread_id(thread_id), handled=True, interrupted=True,
+                                        error="approval_not_shown_whole")
         config = _runtime_config(
             thread_id=_safe_thread_id(thread_id),
             channel_name=channel_name,
@@ -569,7 +576,7 @@ def _runtime_config(
     stream: bool,
     approval_context: dict[str, Any] | None,
 ) -> dict:
-    from row_bot.channels.runtime import approval_mode_for_config
+    from row_bot.channels.runtime import level_for_config
 
     runtime_surface = "approval" if purpose == "approval" else "channel"
     runtime_mode = "agent" if purpose == "approval" else "auto"
@@ -585,7 +592,7 @@ def _runtime_config(
     }
     if approval_context:
         config["configurable"]["approval_context"] = dict(approval_context)
-    config["configurable"]["approval_mode"] = approval_mode_for_config(config)
+    config["configurable"].update(level_for_config(config, purpose))
     return config
 
 
@@ -679,7 +686,8 @@ async def _consume_stream_events(
     update_interval_seconds: float = 1.5,
     min_update_chars: int = 40,
 ) -> _AgentTurn:
-    from row_bot.channels.agent_output import assemble_agent_answer
+    from row_bot.channels.agent_output import assemble_agent_answer, break_before_tool
+    from row_bot.channels.media_capture import left_out_note
 
     stream_active = bool(use_stream and callbacks.start_stream and callbacks.update_stream)
     used_vision = False
@@ -719,6 +727,9 @@ async def _consume_stream_events(
                 async for event_type, payload in events:
                     _track_generated_media(event_type, payload)
                     yield event_type, payload
+            note = left_out_note(config)
+            if note:
+                yield "token", note
 
         delivery = await consumer.consume_events(_tracked_events())
         if delivery.error == "cancelled":
@@ -738,6 +749,7 @@ async def _consume_stream_events(
             if event_type == "token":
                 answer_tokens.append(str(payload))
             elif event_type == "tool_call":
+                break_before_tool(answer_tokens)
                 label = str(payload)
                 tool_reports.append(f"Using {label}...")
             elif event_type == "tool_done":
@@ -749,6 +761,7 @@ async def _consume_stream_events(
                 answer_tokens.append(f"\nWarning: Error: {payload}")
             elif event_type == "done" and payload and not answer_tokens:
                 answer_tokens.append(str(payload))
+        answer_tokens.append(left_out_note(config))
         answer = assemble_agent_answer("".join(answer_tokens), tool_reports).strip()
 
     if not answer and not interrupt_data:
@@ -793,25 +806,29 @@ def _capture_generated_files(
     used_video_gen: bool,
 ) -> list[str]:
     files: list[str] = []
+
+    def save(data: bytes, filename: str) -> None:
+        try:
+            files.append(_save_channel_output(data, filename))
+        except OSError:  # The others still go.
+            log.warning("A picture for a plugin channel's reply couldn't be saved, so it isn't sent", exc_info=True)
+
     try:
         from row_bot.channels.media_capture import (
-            grab_generated_image,
-            grab_generated_video,
+            grab_generated_images,
+            grab_generated_videos,
             grab_vision_capture,
         )
 
         if used_vision:
             image = grab_vision_capture(config)
             if image:
-                files.append(_save_channel_output(image, "vision.png"))
+                save(image, "vision.png")
         if used_image_gen:
-            image = grab_generated_image(config)
-            if image:
-                files.append(_save_channel_output(image, "generated-image.png"))
+            for image in grab_generated_images(config):
+                save(image, "generated-image.png")
         if used_video_gen:
-            video_path = grab_generated_video(config)
-            if video_path:
-                files.append(str(video_path))
+            files.extend(grab_generated_videos(config))
     except Exception:
         log.debug("Plugin channel media capture skipped", exc_info=True)
     return files
@@ -834,8 +851,11 @@ def _save_channel_output(data: bytes, filename: str) -> str:
         except OSError:
             log.debug("An old channel output couldn't be deleted", exc_info=True)
     safe_name = pathlib.Path(filename).name or "output.bin"
-    path = output_dir / f"{int(time.time() * 1000)}_{safe_name}"
-    path.write_bytes(data)
+    # Every plugin channel and chat saves here, often at the same moment: a name of its own, never written over, so
+    # no chat is sent another's picture.
+    path = output_dir / f"{int(time.time() * 1000)}_{uuid.uuid4().hex}_{safe_name}"
+    with path.open("xb") as output:
+        output.write(data)
     return str(path)
 
 
@@ -862,19 +882,46 @@ async def _send_approval_request(
     interrupt_data: Any,
     config: dict,
 ) -> str | None:
+    """Ask for a turn's approval through the plugin. Its own card is told all the request says and whether that is
+    ``whole``; Approve is refused in ``handle_plugin_channel_approval`` when it isn't, whatever the card shows."""
+    from row_bot.channels import approval as approval_helpers
+
+    if approval_helpers.question_of(interrupt_data) is not None:
+        text, whole = approval_helpers.interrupt_prompt(interrupt_data, ""), True
+        told: dict[str, Any] = config
+    else:
+        words = approval_helpers.asked_words(interrupt_data)
+        messages = approval_helpers.approval_messages(words.text, words.whole, limit=approval_helpers.PLUGIN_CHARS,
+                                                      most=1)
+        whole = messages.approve
+        text = f"{messages.last}\n\n" + ("Reply yes or no." if whole else "Reply no to deny it.")
+        told = {**config, "approval": {"text": messages.last, "whole": whole}}
     if callbacks.send_approval_request:
         try:
-            ref = await _maybe_await(callbacks.send_approval_request(interrupt_data, config))
+            ref = await _maybe_await(callbacks.send_approval_request(interrupt_data, told))
             if ref:
                 return str(ref)
         except Exception:
             log.debug("Plugin channel approval callback failed", exc_info=True)
 
-    from row_bot.channels.approval import format_interrupt_text
-
-    detail = format_interrupt_text(interrupt_data)
-    await _send_text(callbacks, f"{detail}\n\nReply yes or no.")
+    await _send_text(callbacks, text)
     return None
+
+
+def _waits_whole(thread_id: str, interrupt_ids: list[str] | None) -> tuple[bool, str]:
+    """Whether what a plugin's chat waits on could be shown there whole, read from the paused turn itself, so it
+    depends neither on the plugin nor on Row-Bot having run since it asked. With why not, for the person."""
+    from row_bot.channels import approval as approval_helpers
+    from row_bot.threads import waiting_interrupts
+
+    waiting = waiting_interrupts(thread_id)
+    # An id that names none of them (an older card's) answers for all that wait.
+    asked = [item for item in waiting if item["__interrupt_id"] in (interrupt_ids or ())] or waiting
+    if not asked or approval_helpers.question_of(asked) is not None:
+        return True, ""
+    words = approval_helpers.asked_words(asked)
+    messages = approval_helpers.approval_messages(words.text, words.whole, limit=approval_helpers.PLUGIN_CHARS, most=1)
+    return messages.approve, messages.refusal
 
 
 async def _run_goal_loop(

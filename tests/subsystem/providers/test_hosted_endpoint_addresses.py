@@ -19,7 +19,7 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from row_bot.application import provider_configuration_controls as controls
-from row_bot.providers import auth_store, config, custom
+from row_bot.providers import auth_store, config, custom, runtime
 from row_bot.providers.endpoint_addresses import EndpointAddressRefused
 from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
 from tests.subsystem.providers import test_provider_configuration_controls as configuration
@@ -228,6 +228,24 @@ def test_a_name_that_answers_differently_after_the_check_is_refused_before_anyth
         chat().invoke([HumanMessage(content="hi")])
     assert network.received == []
     assert custom.get_custom_endpoint("office")["last_probe"]["classification"] == "unavailable"
+
+
+def test_a_gateway_with_anthropics_format_is_held_to_the_same_addresses(store, hosted, network):
+    answers = iter([["93.184.216.34"]])
+    network.dns["models.example.com"] = lambda: next(answers, ["10.1.2.3"])
+    execute(command("provider.endpoint.create", endpoint("http://models.example.com") | {"api_format": "anthropic"}))
+    custom.declare_endpoint_model("office", "office-model")
+
+    with refusal("endpoint_private_address"):
+        execute(command("provider.endpoint.refresh", {"endpoint_id": "office"}))
+    with pytest.raises(Exception) as turn:
+        runtime.create_chat_model("office-model", provider_id="custom_openai_office").invoke("hi")
+    captured = runtime.capture_chat_runtime("model:custom_openai_office:office-model")
+    with pytest.raises(Exception) as reading, runtime.captured_chat_model(captured, validate=lambda: None) as reader:
+        reader.invoke([HumanMessage(content="hi")])
+    for refused in (turn, reading):
+        assert "private network" in f"{refused.value} {refused.value.__cause__}"
+    assert network.received == []
 
 
 def test_a_cloud_metadata_address_is_never_reached_even_when_allowed(store, hosted, network):

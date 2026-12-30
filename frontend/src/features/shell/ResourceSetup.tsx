@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -16,6 +17,7 @@ import type {
   ResourceChoice,
   ResourceChoicePage,
 } from '../../api/types';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import { useClientState, useRuntime } from '../../runtime';
@@ -32,8 +34,16 @@ import {
   Skeleton,
   Toggle,
 } from '../../ui/primitives';
-import { Code2, Palette, X } from 'lucide-react';
-import { setupSessions, type SetupDraft } from './setup-state';
+import { Code2, FileText, Palette, X } from 'lucide-react';
+import { ChatDocumentPicker } from '../knowledge/ChatDocuments';
+import { useOnceBack } from './unanswered';
+import {
+  askSetup,
+  letGo,
+  setupSessions,
+  setupsOut,
+  type SetupDraft,
+} from './setup-state';
 import { APPROVAL_LABELS, approvalLevel } from './approval-levels';
 import { FolderBrowser, cloneName, gitSignIn } from './FolderBrowser';
 
@@ -48,11 +58,22 @@ function cloneHost(url: string) {
   }
 }
 
+type ResourceType = 'artifact' | 'workspace' | 'document';
+
 export type ResourceSetupEntry = {
   kind: 'artifact' | 'workspace';
   mode: 'create' | 'existing';
   resource?: ResourceChoice;
 };
+/** What New design, New code folder or a resource's own button set up. */
+const entryChoice = (entry: ResourceSetupEntry): Partial<SetupDraft> => ({
+  kind: entry.kind,
+  mode: entry.mode,
+  selected:
+    entry.mode === 'existing' && entry.resource?.kind === entry.kind
+      ? entry.resource
+      : null,
+});
 
 const resourceTypes = (place: PlaceWords) =>
   [
@@ -68,20 +89,31 @@ const resourceTypes = (place: PlaceWords) =>
       hint: `A folder or repository on ${place.name}`,
       icon: <Code2 size={20} aria-hidden />,
     },
+    {
+      value: 'document',
+      label: 'Document',
+      hint: 'Something in Knowledge to ask about',
+      icon: <FileText size={20} aria-hidden />,
+    },
   ] as const;
 
 /** Type tiles: a radio group with roving focus, one tile per resource kind. */
 function ResourceTypeTiles({
   value,
+  documents,
   disabled,
   onChange,
 }: {
-  value: ResourceSetupEntry['kind'];
+  value: ResourceType;
+  /** Documents belong to a chat, so without one they aren't offered. */
+  documents: boolean;
   disabled: boolean;
-  onChange: (value: ResourceSetupEntry['kind']) => void;
+  onChange: (value: ResourceType) => void;
 }) {
   const place = usePlace();
-  const types = resourceTypes(place);
+  const types = resourceTypes(place).filter(
+    (type) => documents || type.value !== 'document',
+  );
   return (
     <div
       className="setup-type-tiles"
@@ -108,7 +140,10 @@ function ResourceTypeTiles({
             )
               return;
             event.preventDefault();
-            const next = types[(index + 1) % types.length].value;
+            const step = ['ArrowRight', 'ArrowDown'].includes(event.key)
+              ? 1
+              : types.length - 1;
+            const next = types[(index + step) % types.length].value;
             onChange(next);
             (
               event.currentTarget.parentElement?.querySelector(
@@ -139,14 +174,18 @@ export default function ResourceSetup({
   conversationId,
   onPanel,
   initialEntry,
+  startWithDocuments = false,
 }: {
   conversationId: string | null;
   onPanel: (panel: PanelDescriptor, options?: { wide?: boolean }) => void;
   initialEntry?: ResourceSetupEntry;
+  startWithDocuments?: boolean;
 }) {
   const place = usePlace();
   const { controller, platform } = useRuntime();
-  const client = useClientState('handshake');
+  const seen = useClientState('handshake', 'lastHandshake', 'status');
+  // What is written here stays its Row-Bot's while the line is down.
+  const client = { status: seen.status, handshake: lastKnown(seen) };
   const overlay = useOverlay();
   const navigate = useNavigate();
   const location = useLocation();
@@ -205,6 +244,8 @@ export default function ResourceSetup({
   // A clone under Ask waits for the person to confirm the download.
   const [confirmClone, setConfirmClone] = useState(false);
   const [repoUrl, setRepoUrl] = useState('');
+  // Document is picked and done in one step: nothing of it is a setup draft.
+  const [documents, setDocuments] = useState(startWithDocuments);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -247,6 +288,13 @@ export default function ResourceSetup({
   useEffect(() => {
     if (!initialEntry || appliedEntry.current) return;
     appliedEntry.current = true;
+    // One that is done holds nothing back: its chat has it (U22).
+    try {
+      if (setupSessions.read(scope).receipt?.status === 'completed')
+        setupSessions.reset(scope);
+    } catch {
+      // Its first draft may still be starting: said below.
+    }
     const current = setupSessions.read(scope);
     if (current.commandId || current.generationId) {
       setError(
@@ -255,21 +303,19 @@ export default function ResourceSetup({
       return;
     }
     try {
-      setupSessions.update(scope, {
-        kind: initialEntry.kind,
-        mode: initialEntry.mode,
-        selected:
-          initialEntry.mode === 'existing' &&
-          initialEntry.resource?.kind === initialEntry.kind
-            ? initialEntry.resource
-            : null,
-      });
+      setupSessions.update(scope, entryChoice(initialEntry));
     } catch {
       setError(
         'Setup recovery could not be saved in this tab. Allow session storage before submitting.',
       );
     }
   }, [initialEntry, scope]);
+  /** The earlier setup never reached Row-Bot: nothing is in the way of what was pressed now. */
+  const neverArrived = useEffectEvent(() => {
+    setConfirmed(true);
+    setError('');
+    if (initialEntry) update(entryChoice(initialEntry));
+  });
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -318,8 +364,10 @@ export default function ResourceSetup({
           setupSessions.confirm(scope, current.commandId!, result);
           setConfirmed(true);
         })
-        .catch(() => {
-          if (!abort.signal.aborted)
+        .catch((cause) => {
+          if (abort.signal.aborted) return;
+          if (letGo(scope, current.commandId!, cause)) neverArrived();
+          else
             setError(
               "The earlier setup didn't finish. Check it before trying again.",
             );
@@ -332,8 +380,11 @@ export default function ResourceSetup({
           if (!abort.signal.aborted)
             setupSessions.confirm(scope, current.generationId!, result, true);
         })
-        .catch(() => {
-          if (!abort.signal.aborted)
+        .catch((cause) => {
+          if (
+            !abort.signal.aborted &&
+            !letGo(scope, current.generationId!, cause, true)
+          )
             setError(
               "Row-Bot couldn't confirm the first draft started. Check it.",
             );
@@ -551,16 +602,26 @@ export default function ResourceSetup({
       if (alive.current) setError(clientError(cause).message);
     }
   }
+  /** Done, and shown: the window closes and the next one starts fresh (U22). */
+  function finish() {
+    overlay.close();
+    try {
+      setupSessions.reset(scope);
+    } catch {
+      // Not settled after all: opened again, it still says how it went.
+    }
+  }
+  /** Opens what was set up; true when the person sees it now. */
   function present(
     result: CommandReceipt,
     initiating: ReturnType<typeof capturePresentation>,
-  ) {
+  ): boolean {
     if (
       result.status !== 'completed' ||
       !result.conversation_id ||
       !result.binding_id
     )
-      return;
+      return false;
     const focused = controller.getSnapshot().selectedConversationId;
     if (
       !alive.current ||
@@ -574,7 +635,7 @@ export default function ResourceSetup({
       overlay.notify(
         'Resource setup completed. Open its conversation when ready.',
       );
-      return;
+      return false;
     }
     if (!conversationId) openConversation(result.conversation_id);
     // A design that was just made opens wide (U36).
@@ -598,6 +659,7 @@ export default function ResourceSetup({
       },
       made ? { wide: true } : undefined,
     );
+    return true;
   }
   async function reviewGeneration() {
     if (!receipt?.conversation_id || !confirmed || operation.current) return;
@@ -648,14 +710,20 @@ export default function ResourceSetup({
     operation.current = true;
     setBusy(true);
     setError('');
-    const identity = crypto.randomUUID();
+    // Pressed again after it was lost on its way: the same first draft, never a second one.
+    const { commandId: identity, submissionId } = askSetup(
+      scope,
+      JSON.stringify([target.conversation_id, brief, selectedReview.revision]),
+      true,
+    );
     try {
       setupSessions.reserve(scope, identity, true);
+      setupsOut.add(identity);
       const result = await controller.intent(
         target.conversation_id,
         'conversation.submit',
         {
-          submission_id: crypto.randomUUID(),
+          submission_id: submissionId,
           text: brief,
           attachment_refs: [],
           model_selection: selectedReview.controls.model_selection,
@@ -678,6 +746,7 @@ export default function ResourceSetup({
       if (alive.current) setError(clientError(cause).message);
       return false;
     } finally {
+      setupsOut.delete(identity);
       operation.current = false;
       if (alive.current) setBusy(false);
     }
@@ -702,7 +771,7 @@ export default function ResourceSetup({
     operation.current = true;
     setBusy(true);
     setError('');
-    const commandId = crypto.randomUUID();
+    let commandId = '';
     const initiating = capturePresentation();
     let draftNow: CommandReceipt | null = null;
     try {
@@ -775,7 +844,12 @@ export default function ResourceSetup({
                 : {}),
             };
       setConfirmClone(false);
+      commandId = askSetup(
+        scope,
+        JSON.stringify([conversationId, payload, current?.revision ?? '0']),
+      ).commandId;
       setupSessions.reserve(scope, commandId);
+      setupsOut.add(commandId);
       const result = await controller.intent(
         conversationId,
         'resource.setup',
@@ -791,7 +865,7 @@ export default function ResourceSetup({
             'The resource was retained, but setup is incomplete. Review the confirmed stages before continuing.',
           );
       }
-      present(result, initiating);
+      const shown = present(result, initiating);
       draftNow =
         mode === 'create' &&
         kind === 'artifact' &&
@@ -801,9 +875,11 @@ export default function ResourceSetup({
         !!result.conversation_id
           ? result
           : null;
+      if (shown && !draftNow) finish();
     } catch (cause) {
       if (alive.current) setError(clientError(cause).message);
     } finally {
+      setupsOut.delete(commandId);
       operation.current = false;
       if (alive.current) setBusy(false);
     }
@@ -814,7 +890,7 @@ export default function ResourceSetup({
       try {
         const ready = await controller.workspaceFor(draftNow.conversation_id);
         if (alive.current) setReview(ready);
-        if (await firstDraft(ready, draftNow)) overlay.close();
+        if (await firstDraft(ready, draftNow)) finish();
       } catch (cause) {
         if (alive.current) setError(clientError(cause).message);
       }
@@ -868,7 +944,7 @@ export default function ResourceSetup({
             'Setup is still incomplete. Review the current resource and confirmed stages.',
           );
       }
-      present(result, initiating);
+      if (present(result, initiating)) finish();
     } catch (cause) {
       if (alive.current) setError(clientError(cause).message);
     } finally {
@@ -889,11 +965,27 @@ export default function ResourceSetup({
         setError(`Request ${result.status}. Confirmed resources are retained.`);
       }
     } catch (cause) {
-      if (alive.current) setError(clientError(cause).message);
+      const free = letGo(scope, identity, cause, generation);
+      if (alive.current) {
+        if (free && !generation) setConfirmed(true);
+        setError(
+          free
+            ? 'The connection was lost before this reached Row-Bot, so nothing was made. What you chose is kept: try again.'
+            : clientError(cause).message,
+        );
+      }
     } finally {
       if (alive.current) setBusy(false);
     }
   }
+  // Lost with the connection: once Row-Bot is back, how it went is found out without a press.
+  useOnceBack(
+    client.status === 'ready',
+    unknown ?? (generationId && !generationReceipt ? generationId : ''),
+    () => {
+      if (!operation.current && !busy) void recover(!unknown);
+    },
+  );
   function reset() {
     try {
       setupSessions.reset(scope);
@@ -1148,378 +1240,406 @@ export default function ResourceSetup({
       ) : (
         <>
           <ResourceTypeTiles
-            value={kind}
+            value={documents ? 'document' : kind}
+            documents={Boolean(conversationId)}
             disabled={busy}
             onChange={(next) => {
-              if (next === kind) return;
+              setDocuments(next === 'document');
+              if (next === 'document' || next === kind) return;
               setKind(next);
               setSelected(null);
               setLibrary(null);
             }}
           />
-          <Segmented
-            size="sm"
-            className="setup-mode"
-            label="Choose resource"
-            value={mode}
-            onChange={(next) => {
-              if (next === mode) return;
-              setMode(next);
-              setSelected(null);
-            }}
-            options={[
-              { value: 'create', label: 'Create new', disabled: busy },
-              { value: 'existing', label: 'Open saved', disabled: busy },
-            ]}
-          />
-          {mode === 'existing' ? (
-            <div className="stack" role="group" aria-label="Saved resources">
-              {kind === 'workspace' && removed && (
-                <p role="status" className="setup-removed">
-                  Removed {removed.name} from the list
-                  <span aria-hidden> · </span>
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void listSaved(removed, true)}
-                  >
-                    Undo
-                  </Button>
-                </p>
-              )}
-              {library ? (
-                <>
-                  {library.items.map((item) => (
-                    <div key={item.resource_id} className="setup-saved-item">
-                      <Button
-                        className="setup-saved-choice"
-                        disabled={!item.available || busy}
-                        aria-pressed={
-                          selected?.resource_id === item.resource_id
-                        }
-                        onClick={() => setSelected(item)}
-                      >
-                        <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                          {item.name}
-                          <small style={{ display: 'block' }}>
-                            Resource ID: {item.resource_id}
-                          </small>
-                        </span>
-                        {item.origin_status === 'repair_required'
-                          ? ' · Original conversation missing'
-                          : ''}
-                        {!item.available ? ' · Unavailable in this client' : ''}
-                      </Button>
-                      {kind === 'workspace' && (
-                        <Hint label="Remove from list — files stay on disk">
-                          <Button
-                            iconOnly
-                            variant="ghost"
-                            className="icon-action icon-action-sm"
-                            aria-label={`Remove ${item.name} from this list`}
-                            disabled={busy}
-                            onClick={() => void listSaved(item, false)}
-                          >
-                            <X size={14} aria-hidden />
-                          </Button>
-                        </Hint>
-                      )}
-                    </div>
-                  ))}
-                  {library.next_cursor && (
-                    <Button onClick={() => void moreResources()}>
-                      More saved resources
-                    </Button>
-                  )}
-                </>
-              ) : (
-                <Skeleton label="Loading saved resources" />
-              )}
-            </div>
-          ) : kind === 'artifact' ? (
+          {documents && conversationId ? (
+            <ChatDocumentPicker conversation={conversationId} />
+          ) : (
             <>
-              <Field label="Design type">
-                <Select
-                  disabled={busy}
-                  value={artifactMode}
-                  onChange={(event) => {
-                    if (event.target.value === artifactMode) return;
-                    update({
-                      artifactMode: event.target
-                        .value as SetupDraft['artifactMode'],
-                      template: '',
-                      canvas: '',
-                    });
-                    setOptions(null);
-                    setError('');
-                  }}
+              <Segmented
+                size="sm"
+                className="setup-mode"
+                label="Choose resource"
+                value={mode}
+                onChange={(next) => {
+                  if (next === mode) return;
+                  setMode(next);
+                  setSelected(null);
+                }}
+                options={[
+                  { value: 'create', label: 'Create new', disabled: busy },
+                  { value: 'existing', label: 'Open saved', disabled: busy },
+                ]}
+              />
+              {mode === 'existing' ? (
+                <div
+                  className="stack"
+                  role="group"
+                  aria-label="Saved resources"
                 >
-                  {Object.entries(artifactLabels).map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {currentOptions && (
-                // Templates are a first choice, not an advanced one.
-                <Field label="Template">
-                  <Select
-                    disabled={busy}
-                    value={template}
-                    onChange={(e) => {
-                      // A template brings its own canvas (a desktop
-                      // dashboard, a square post); Advanced can change it.
-                      const own = currentOptions.templates.find(
-                        (item) => item.id === e.target.value,
-                      )?.canvas;
-                      update({
-                        template: e.target.value,
-                        ...(own ? { canvas: own } : {}),
-                      });
-                    }}
-                  >
-                    {currentOptions.templates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              )}
-              <Field label="Name (optional)">
-                <Input
-                  disabled={busy}
-                  value={name}
-                  maxLength={120}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={
-                    currentOptions?.default_name ?? `Untitled ${artifactLabel}`
-                  }
-                />
-              </Field>
-              <Field label="Brief (optional)">
-                <textarea
-                  className="input"
-                  disabled={busy}
-                  value={brief}
-                  maxLength={16000}
-                  onChange={(e) => setBrief(e.target.value)}
-                />
-              </Field>
-              <label className="checkbox-row">
-                <Toggle
-                  label="Draft it now"
-                  checked={generate && !!brief.trim()}
-                  disabled={busy || !brief.trim()}
-                  onChange={(e) => setGenerate(e.target.checked)}
-                />
-                Draft it now: Row-Bot writes the first draft from the brief with
-                your chosen model, and you watch it in the panel
-              </label>
-              {currentOptions ? (
-                <Disclosure className="setup-options" summary="Advanced">
-                  <div className="setup-grid">
-                    <Field label="Canvas">
+                  {kind === 'workspace' && removed && (
+                    <p role="status" className="setup-removed">
+                      Removed {removed.name} from the list
+                      <span aria-hidden> · </span>
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void listSaved(removed, true)}
+                      >
+                        Undo
+                      </Button>
+                    </p>
+                  )}
+                  {library ? (
+                    <>
+                      {library.items.map((item) => (
+                        <div
+                          key={item.resource_id}
+                          className="setup-saved-item"
+                        >
+                          <Button
+                            className="setup-saved-choice"
+                            disabled={!item.available || busy}
+                            aria-pressed={
+                              selected?.resource_id === item.resource_id
+                            }
+                            onClick={() => setSelected(item)}
+                          >
+                            <span
+                              style={{ minWidth: 0, overflowWrap: 'anywhere' }}
+                            >
+                              {item.name}
+                              <small style={{ display: 'block' }}>
+                                Resource ID: {item.resource_id}
+                              </small>
+                            </span>
+                            {item.origin_status === 'repair_required'
+                              ? ' · Original conversation missing'
+                              : ''}
+                            {!item.available
+                              ? ' · Unavailable in this client'
+                              : ''}
+                          </Button>
+                          {kind === 'workspace' && (
+                            <Hint label="Remove from list — files stay on disk">
+                              <Button
+                                iconOnly
+                                variant="ghost"
+                                className="icon-action icon-action-sm"
+                                aria-label={`Remove ${item.name} from this list`}
+                                disabled={busy}
+                                onClick={() => void listSaved(item, false)}
+                              >
+                                <X size={14} aria-hidden />
+                              </Button>
+                            </Hint>
+                          )}
+                        </div>
+                      ))}
+                      {library.next_cursor && (
+                        <Button onClick={() => void moreResources()}>
+                          More saved resources
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Skeleton label="Loading saved resources" />
+                  )}
+                </div>
+              ) : kind === 'artifact' ? (
+                <>
+                  <Field label="Design type">
+                    <Select
+                      disabled={busy}
+                      value={artifactMode}
+                      onChange={(event) => {
+                        if (event.target.value === artifactMode) return;
+                        update({
+                          artifactMode: event.target
+                            .value as SetupDraft['artifactMode'],
+                          template: '',
+                          canvas: '',
+                        });
+                        setOptions(null);
+                        setError('');
+                      }}
+                    >
+                      {Object.entries(artifactLabels).map(([id, label]) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  {currentOptions && (
+                    // Templates are a first choice, not an advanced one.
+                    <Field label="Template">
                       <Select
                         disabled={busy}
-                        value={canvas}
-                        onChange={(e) => setCanvas(e.target.value)}
+                        value={template}
+                        onChange={(e) => {
+                          // A template brings its own canvas (a desktop
+                          // dashboard, a square post); Advanced can change it.
+                          const own = currentOptions.templates.find(
+                            (item) => item.id === e.target.value,
+                          )?.canvas;
+                          update({
+                            template: e.target.value,
+                            ...(own ? { canvas: own } : {}),
+                          });
+                        }}
                       >
-                        {currentOptions.canvases.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.label}
+                        {currentOptions.templates.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label}
                           </option>
                         ))}
                       </Select>
                     </Field>
-                  </div>
-                  <p className="muted">{currentOptions.default_brand}</p>
-                </Disclosure>
+                  )}
+                  <Field label="Name (optional)">
+                    <Input
+                      disabled={busy}
+                      value={name}
+                      maxLength={120}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={
+                        currentOptions?.default_name ??
+                        `Untitled ${artifactLabel}`
+                      }
+                    />
+                  </Field>
+                  <Field label="Brief (optional)">
+                    <textarea
+                      className="input"
+                      disabled={busy}
+                      value={brief}
+                      maxLength={16000}
+                      onChange={(e) => setBrief(e.target.value)}
+                    />
+                  </Field>
+                  <label className="checkbox-row">
+                    <Toggle
+                      label="Draft it now"
+                      checked={generate && !!brief.trim()}
+                      disabled={busy || !brief.trim()}
+                      onChange={(e) => setGenerate(e.target.checked)}
+                    />
+                    Draft it now: Row-Bot writes the first draft from the brief
+                    with your chosen model, and you watch it in the panel
+                  </label>
+                  {currentOptions ? (
+                    <Disclosure className="setup-options" summary="Advanced">
+                      <div className="setup-grid">
+                        <Field label="Canvas">
+                          <Select
+                            disabled={busy}
+                            value={canvas}
+                            onChange={(e) => setCanvas(e.target.value)}
+                          >
+                            {currentOptions.canvases.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      </div>
+                      <p className="muted">{currentOptions.default_brand}</p>
+                    </Disclosure>
+                  ) : (
+                    <Skeleton label={`Loading ${artifactLabel} defaults`} />
+                  )}
+                </>
               ) : (
-                <Skeleton label={`Loading ${artifactLabel} defaults`} />
-              )}
-            </>
-          ) : (
-            <div className="stack">
-              <Field label="Folder setup">
-                <Select
-                  value={workspaceMode}
-                  disabled={busy}
-                  onChange={(event) => {
-                    update({
-                      workspaceMode: event.target
-                        .value as SetupDraft['workspaceMode'],
-                    });
-                    setFolder(null);
-                    setBrowsing(false);
-                    setConfirmClone(false);
-                  }}
-                >
-                  <option value="draft_folder">
-                    New draft in the configured workspace
-                  </option>
-                  <option value="existing_folder">
-                    Register an existing folder
-                  </option>
-                  <option value="empty_folder">
-                    Create a new empty folder
-                  </option>
-                  <option value="clone_repository">Clone a repository</option>
-                </Select>
-              </Field>
-              {workspaceMode === 'draft_folder' && (
-                <Field label="Name (optional)">
-                  <Input
-                    value={name}
-                    maxLength={120}
-                    disabled={busy}
-                    placeholder="Tiny date app"
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </Field>
-              )}
-              {workspaceMode === 'empty_folder' && (
-                <Field label="New folder name">
-                  <Input
-                    value={name}
-                    maxLength={120}
-                    disabled={busy}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </Field>
-              )}
-              {workspaceMode === 'clone_repository' && (
-                <Field label="Repository URL">
-                  <Input
-                    value={repoUrl}
-                    maxLength={2048}
-                    disabled={busy}
-                    placeholder="https://example.com/team/repository.git"
-                    onChange={(event) => {
-                      setRepoUrl(event.target.value);
-                      setConfirmClone(false);
-                    }}
-                  />
-                </Field>
-              )}
-              <p>
-                {workspaceMode === 'draft_folder'
-                  ? 'Create an empty folder under Drafts in your workspace folder, named as above or “Code folder”. It stays on disk if this conversation is deleted.'
-                  : workspaceMode === 'empty_folder'
-                    ? foldersNeedDesktop
-                      ? 'Choose where in Row-Bot’s workspace folder. Create one empty folder with the name above and save it as a coding workspace.'
-                      : 'Choose a parent folder on this computer. Create one empty folder with the name above and save it as a coding workspace.'
-                    : workspaceMode === 'clone_repository'
-                      ? foldersNeedDesktop
-                        ? 'Choose where in Row-Bot’s workspace folder. Cloning downloads the repository into a new named folder there. An interrupted clone is retained for inspection and is never run again automatically.'
-                        : 'Choose a parent folder on this computer. Cloning downloads the repository into a new named folder there. An interrupted clone is retained for inspection and is never run again automatically.'
-                      : foldersNeedDesktop
-                        ? 'Choose a folder in Row-Bot’s workspace folder, on the computer Row-Bot runs on. Registration saves its name and location. Source files and Git state remain unchanged.'
-                        : 'Choose an existing folder on this computer. Registration saves its name and location. Source files and Git state remain unchanged.'}
-              </p>
-              <p className="muted">
-                Tools follow the conversation’s approval policy. The Inspector
-                is read-only.
-              </p>
-              {workspaceMode !== 'draft_folder' &&
-                (browsing && !receipt ? (
-                  folderBrowser(
-                    workspaceMode === 'existing_folder' ? 'folder' : 'parent',
-                  )
-                ) : (
-                  <Button disabled={busy} onClick={() => void pickFolder()}>
-                    {folder
-                      ? 'Change folder'
-                      : workspaceMode === 'empty_folder' ||
-                          workspaceMode === 'clone_repository'
-                        ? 'Choose parent folder'
-                        : 'Choose existing folder'}
-                  </Button>
-                ))}
-              {folder && !browsing && (
-                <p>Selected: {folder.label ?? folder.name}</p>
-              )}
-            </div>
-          )}
-          {browsing &&
-          kind === 'workspace' &&
-          mode === 'create' ? null : selected?.origin_status ===
-              'repair_required' && !conversationId ? (
-            <Button disabled={busy} onClick={() => void perform('repair')}>
-              Repair missing origin
-            </Button>
-          ) : confirmingClone ? (
-            <div
-              ref={confirmRef}
-              className="folder-browser-confirm"
-              role="group"
-              aria-label="Confirm the download"
-            >
-              <p>
-                <strong>Clone {cloneName(repoUrl)}?</strong> Row-Bot downloads
-                it
-                {cloneHost(repoUrl)
-                  ? ` from ${cloneHost(repoUrl)}`
-                  : ''} into {folder?.label ?? 'the folder you chose'}, with{' '}
-                {gitSignIn(place)}.
-              </p>
-              {cloneFooter ? (
-                createPortal(cloneActions, cloneFooter)
-              ) : (
-                <div className="action-cluster">{cloneActions}</div>
-              )}
-            </div>
-          ) : (
-            <Button
-              variant="primary"
-              disabled={
-                busy ||
-                (mode === 'existing'
-                  ? !selected
-                  : kind === 'artifact'
-                    ? !currentOptions
-                    : (workspaceMode !== 'draft_folder' && !folder) ||
-                      (workspaceMode === 'empty_folder' && !name.trim()) ||
-                      (workspaceMode === 'clone_repository' && !repoUrl.trim()))
-              }
-              className="setup-submit"
-              onClick={() => void perform()}
-            >
-              {busy
-                ? 'Setting up…'
-                : mode === 'existing'
-                  ? conversationId
-                    ? 'Add to this conversation'
-                    : 'Open resource'
-                  : kind === 'artifact'
-                    ? `Create ${artifactLabel}`
-                    : workspaceMode === 'draft_folder'
-                      ? 'Create draft code folder'
+                <div className="stack">
+                  <Field label="Folder setup">
+                    <Select
+                      value={workspaceMode}
+                      disabled={busy}
+                      onChange={(event) => {
+                        update({
+                          workspaceMode: event.target
+                            .value as SetupDraft['workspaceMode'],
+                        });
+                        setFolder(null);
+                        setBrowsing(false);
+                        setConfirmClone(false);
+                      }}
+                    >
+                      <option value="draft_folder">
+                        New draft in the configured workspace
+                      </option>
+                      <option value="existing_folder">
+                        Register an existing folder
+                      </option>
+                      <option value="empty_folder">
+                        Create a new empty folder
+                      </option>
+                      <option value="clone_repository">
+                        Clone a repository
+                      </option>
+                    </Select>
+                  </Field>
+                  {workspaceMode === 'draft_folder' && (
+                    <Field label="Name (optional)">
+                      <Input
+                        value={name}
+                        maxLength={120}
+                        disabled={busy}
+                        placeholder="Tiny date app"
+                        onChange={(event) => setName(event.target.value)}
+                      />
+                    </Field>
+                  )}
+                  {workspaceMode === 'empty_folder' && (
+                    <Field label="New folder name">
+                      <Input
+                        value={name}
+                        maxLength={120}
+                        disabled={busy}
+                        onChange={(event) => setName(event.target.value)}
+                      />
+                    </Field>
+                  )}
+                  {workspaceMode === 'clone_repository' && (
+                    <Field label="Repository URL">
+                      <Input
+                        value={repoUrl}
+                        maxLength={2048}
+                        disabled={busy}
+                        placeholder="https://example.com/team/repository.git"
+                        onChange={(event) => {
+                          setRepoUrl(event.target.value);
+                          setConfirmClone(false);
+                        }}
+                      />
+                    </Field>
+                  )}
+                  <p>
+                    {workspaceMode === 'draft_folder'
+                      ? 'Create an empty folder under Drafts in your workspace folder, named as above or “Code folder”. It stays on disk if this conversation is deleted.'
                       : workspaceMode === 'empty_folder'
-                        ? 'Create empty workspace'
+                        ? foldersNeedDesktop
+                          ? 'Choose where in Row-Bot’s workspace folder. Create one empty folder with the name above and save it as a coding workspace.'
+                          : 'Choose a parent folder on this computer. Create one empty folder with the name above and save it as a coding workspace.'
                         : workspaceMode === 'clone_repository'
-                          ? 'Clone repository'
-                          : 'Register folder'}
-            </Button>
-          )}
-          {!conversationId && kind === 'workspace' && mode === 'existing' && (
-            <div className="stack">
-              <p className="muted">
-                Start a separate conversation. The workspace’s original
-                conversation stays unchanged.
-              </p>
-              <Button
-                disabled={busy || !selected?.available}
-                onClick={() => void perform('new_conversation')}
-              >
-                New conversation with this workspace
-              </Button>
-            </div>
+                          ? foldersNeedDesktop
+                            ? 'Choose where in Row-Bot’s workspace folder. Cloning downloads the repository into a new named folder there. An interrupted clone is retained for inspection and is never run again automatically.'
+                            : 'Choose a parent folder on this computer. Cloning downloads the repository into a new named folder there. An interrupted clone is retained for inspection and is never run again automatically.'
+                          : foldersNeedDesktop
+                            ? 'Choose a folder in Row-Bot’s workspace folder, on the computer Row-Bot runs on. Registration saves its name and location. Source files and Git state remain unchanged.'
+                            : 'Choose an existing folder on this computer. Registration saves its name and location. Source files and Git state remain unchanged.'}
+                  </p>
+                  <p className="muted">
+                    Tools follow the conversation’s approval policy. The
+                    Inspector is read-only.
+                  </p>
+                  {workspaceMode !== 'draft_folder' &&
+                    (browsing && !receipt ? (
+                      folderBrowser(
+                        workspaceMode === 'existing_folder'
+                          ? 'folder'
+                          : 'parent',
+                      )
+                    ) : (
+                      <Button disabled={busy} onClick={() => void pickFolder()}>
+                        {folder
+                          ? 'Change folder'
+                          : workspaceMode === 'empty_folder' ||
+                              workspaceMode === 'clone_repository'
+                            ? 'Choose parent folder'
+                            : 'Choose existing folder'}
+                      </Button>
+                    ))}
+                  {folder && !browsing && (
+                    <p>Selected: {folder.label ?? folder.name}</p>
+                  )}
+                </div>
+              )}
+              {browsing &&
+              kind === 'workspace' &&
+              mode === 'create' ? null : selected?.origin_status ===
+                  'repair_required' && !conversationId ? (
+                <Button disabled={busy} onClick={() => void perform('repair')}>
+                  Repair missing origin
+                </Button>
+              ) : confirmingClone ? (
+                <div
+                  ref={confirmRef}
+                  className="folder-browser-confirm"
+                  role="group"
+                  aria-label="Confirm the download"
+                >
+                  <p>
+                    <strong>Clone {cloneName(repoUrl)}?</strong> Row-Bot
+                    downloads it
+                    {cloneHost(repoUrl)
+                      ? ` from ${cloneHost(repoUrl)}`
+                      : ''}{' '}
+                    into {folder?.label ?? 'the folder you chose'}, with{' '}
+                    {gitSignIn(place)}.
+                  </p>
+                  {cloneFooter ? (
+                    createPortal(cloneActions, cloneFooter)
+                  ) : (
+                    <div className="action-cluster">{cloneActions}</div>
+                  )}
+                </div>
+              ) : (
+                <Button
+                  variant="primary"
+                  disabled={
+                    busy ||
+                    (mode === 'existing'
+                      ? !selected
+                      : kind === 'artifact'
+                        ? !currentOptions
+                        : (workspaceMode !== 'draft_folder' && !folder) ||
+                          (workspaceMode === 'empty_folder' && !name.trim()) ||
+                          (workspaceMode === 'clone_repository' &&
+                            !repoUrl.trim()))
+                  }
+                  className="setup-submit"
+                  onClick={() => void perform()}
+                >
+                  {busy
+                    ? 'Setting up…'
+                    : mode === 'existing'
+                      ? conversationId
+                        ? 'Add to this conversation'
+                        : 'Open resource'
+                      : kind === 'artifact'
+                        ? `Create ${artifactLabel}`
+                        : workspaceMode === 'draft_folder'
+                          ? 'Create draft code folder'
+                          : workspaceMode === 'empty_folder'
+                            ? 'Create empty workspace'
+                            : workspaceMode === 'clone_repository'
+                              ? 'Clone repository'
+                              : 'Register folder'}
+                </Button>
+              )}
+              {!conversationId &&
+                kind === 'workspace' &&
+                mode === 'existing' && (
+                  <div className="stack">
+                    <p className="muted">
+                      Start a separate conversation. The workspace’s original
+                      conversation stays unchanged.
+                    </p>
+                    <Button
+                      disabled={busy || !selected?.available}
+                      onClick={() => void perform('new_conversation')}
+                    >
+                      New conversation with this workspace
+                    </Button>
+                  </div>
+                )}
+            </>
           )}
         </>
       )}
-      {!record.commandId && (
+      {!record.commandId && !documents && (
         <Button disabled={busy} onClick={reset}>
           Discard setup inputs
         </Button>

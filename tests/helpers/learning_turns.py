@@ -1,7 +1,7 @@
 """Real Agent turns with a fake model and fake tools, for Learning's capture tests.
 
 The graph is the one ``agent.get_agent_graph`` builds (the Agent's own model call, the pre-model
-hook, the budget hook, the platform tool wrapper, the checkpointer); only the provider and the
+hook, the hook after it, the platform tool wrapper, the checkpointer); only the provider and the
 tools are fakes, and turns go through ``agent.stream_agent`` and its resume.
 """
 
@@ -31,6 +31,28 @@ class ScriptedModel(FakeMessagesListChatModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
+class ChatModels(ScriptedModel):
+    """Each chat's own replies in order, by its id or name; an exception is raised, a function makes the reply.
+    Requests are kept by chat."""
+
+    replies: dict[str, list[Any]] = {}
+    asked: dict[str, list[list[Any]]] = {}
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        from row_bot import linked_conversations
+        from row_bot.runtime.executions import current_execution
+
+        chat = current_execution().conversation_id
+        name = chat if chat in self.replies else linked_conversations._name(chat)
+        self.asked.setdefault(name, []).append(list(messages))
+        reply = self.replies[name].pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatResult(generations=[ChatGeneration(message=reply() if callable(reply) else reply)])
+
+
 def call(tool_name: str, call_id: str, /, **args: Any) -> dict[str, Any]:
     return {"name": tool_name, "args": args, "id": call_id, "type": "tool_call"}
 
@@ -55,7 +77,7 @@ class AgentTurns:
         from langgraph.prebuilt import ToolNode
 
         from row_bot import threads
-        from row_bot.agent_budget import RowBotAgentState, post_model_budget_hook
+        from row_bot.agent_budget import RowBotAgentState
         from tests.helpers.agent_requests import MODEL_REF, AgentConversation
 
         self.agent = agent
@@ -68,7 +90,7 @@ class AgentTurns:
         bound = list(tool_node.tools_by_name.values()) if tool_node is not None else []
         self.graph = agent.create_react_agent(
             model=agent._AgentModelCall(model, bound), tools=tool_node if tool_node is not None else [],
-            prompt=None, pre_model_hook=agent._pre_model_trim, post_model_hook=post_model_budget_hook,
+            prompt=None, pre_model_hook=agent._pre_model_trim, post_model_hook=agent._post_model_hook,
             checkpointer=threads.checkpointer, name="row_bot_agent", state_schema=RowBotAgentState, version="v2",
         )
         self.canonical_tools = tuple(convert_to_openai_tool(tool) for tool in bound)
@@ -139,4 +161,4 @@ def model_call_in_turn(conversation: Any, model: Any) -> AIMessage:
     return contextvars.copy_context().run(run)
 
 
-__all__ = ["AgentTurns", "ScriptedModel", "asks", "call", "model_call_in_turn", "says"]
+__all__ = ["AgentTurns", "ChatModels", "ScriptedModel", "asks", "call", "model_call_in_turn", "says"]

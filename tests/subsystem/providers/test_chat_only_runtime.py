@@ -247,6 +247,43 @@ def test_stream_chat_only_reasoning_only_returns_error_without_persisting(tmp_pa
     assert persisted == []
 
 
+@pytest.mark.parametrize("second", ["Hello.", ""], ids=["answers", "thinks again"])
+def test_chat_only_gives_a_reply_cut_off_while_thinking_one_next_try(tmp_path, monkeypatch, second):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / ".row-bot"))
+    from langchain_core.messages import AIMessageChunk
+    import row_bot.agent as agent
+    import row_bot.providers.readiness as readiness
+    import row_bot.threads as threads
+
+    asked = []
+
+    class FakeLLM:
+        def stream(self, messages, config=None):
+            asked.append(list(messages))
+            answer = second if len(asked) == 2 else ""
+            yield AIMessageChunk(content=answer, additional_kwargs={"reasoning_content": f"thought {len(asked)}"},
+                                 response_metadata={"finish_reason": "stop" if answer else "length"})
+
+    persisted = []
+    monkeypatch.setattr(readiness, "evaluate_chat_readiness", lambda model_label: _chat_ready_result())
+    monkeypatch.setattr(agent, "_chat_only_llm", lambda model_label: FakeLLM())
+    monkeypatch.setattr(threads, "get_latest_checkpoint_messages", lambda thread_id: [])
+    monkeypatch.setattr(threads, "append_checkpoint_messages",
+                        lambda thread_id, messages: persisted.extend(messages) or True)
+
+    events = list(agent.stream_chat_only(
+        "hi", {"configurable": {"thread_id": "thread-chat", "model_override": "model:custom_openai_lab:chat"}}))
+
+    assert len(asked) == 2
+    assert asked[1][:-1] == asked[0] and asked[1][-1].content == agent.THINKING_LIMIT_NOTE
+    if second:
+        assert events[-1] == ("done", "Hello.")
+        assert [message.content for message in persisted] == ["hi", "Hello."]
+    else:
+        assert events[-1][0] == "error" and "used its whole reply limit on thinking" in events[-1][1]
+        assert persisted == []
+
+
 def test_chat_only_context_overflow_is_never_replayed(tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / ".row-bot"))
     import row_bot.agent as agent
@@ -553,8 +590,10 @@ def test_row_bot_status_model_labels_endpoint_types(monkeypatch):
     import row_bot.providers.resolution as resolution
     import row_bot.tools.row_bot_status_tool as row_bot_status_tool
 
+    addresses = {"custom_openai_gateway": "https://gateway.example.com/v1"}
     cases = [
         ("model:ollama:qwen", "ollama", "Ollama Local", "local", "local_private", "Local (Ollama)"),
+        ("model:custom_openai_gateway:qwen", "custom_openai_gateway", "Gateway", "local", "local_private", "Custom endpoint"),
         ("model:custom_openai_lm-studio:qwen", "custom_openai_lm-studio", "LM Studio", "local", "local_private", "Local custom endpoint"),
         ("model:custom_openai_proxy:qwen", "custom_openai_proxy", "Proxy", "remote", "custom_endpoint", "Custom endpoint"),
         ("model:openai:gpt-5", "openai", "OpenAI", "remote", "api_key", "Provider (OpenAI)"),
@@ -582,12 +621,13 @@ def test_row_bot_status_model_labels_endpoint_types(monkeypatch):
                 provider_display_name=provider_label,
                 execution_location=execution_location,
                 risk_label=risk_label,
+                base_url=addresses.get(provider_id, ""),
             ),
         )
 
         output = row_bot_status_tool._query_model()
 
-        assert f"Type: {expected_type}" in output
+        assert f"Type: {expected_type}\n" in output
 
 
 def test_ollama_parameter_schema_error_is_agent_mode_failure():

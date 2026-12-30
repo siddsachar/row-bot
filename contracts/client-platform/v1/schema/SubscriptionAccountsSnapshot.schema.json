@@ -28,9 +28,29 @@
           "title": "Has Recovery",
           "type": "boolean"
         },
+        "notice": {
+          "anyOf": [
+            {
+              "enum": [
+                "plan_notice",
+                "plan_usage_off",
+                "not_eligible",
+                "usage_limited",
+                "sign_out_unconfirmed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        },
         "provider_id": {
           "enum": [
             "codex",
+            "chatgpt_siwc",
             "xai_oauth"
           ],
           "title": "Provider Id",
@@ -76,7 +96,7 @@
       "items": {
         "$ref": "#/$defs/SubscriptionAccountSnapshot"
       },
-      "maxItems": 2,
+      "maxItems": 3,
       "minItems": 2,
       "title": "Accounts",
       "type": "array"

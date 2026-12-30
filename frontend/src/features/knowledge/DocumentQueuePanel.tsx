@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, type ComponentProps } from 'react';
+import { personBehind, someoneElse } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import {
   createDocumentJobsSession,
@@ -8,7 +9,6 @@ import {
   type DocumentControlReview,
   type DocumentJobAction,
   type DocumentQueuePage,
-  type DocumentQueueItem,
 } from './DocumentJobs';
 
 export type DocumentQueueController = Pick<
@@ -33,16 +33,7 @@ export type DocumentQueueController = Pick<
 export function createDocumentQueueSession(
   controller: DocumentQueueController,
 ) {
-  const identity = () => {
-    const handshake = controller.getSnapshot().handshake;
-    return handshake
-      ? JSON.stringify([
-          handshake.instance_id,
-          handshake.server_epoch,
-          handshake.client_session_id,
-        ])
-      : '';
-  };
+  const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
   let disposed = false;
   let initialRequested = false;
@@ -86,7 +77,7 @@ export function createDocumentQueueSession(
     session.purge();
   };
   const unsubscribe = controller.subscribe(() => {
-    if (identity() !== authentication) purge();
+    if (someoneElse(controller.getSnapshot(), authentication)) purge();
   });
   const hasRetained = () => {
     const state = session.getSnapshot();
@@ -127,13 +118,12 @@ export type DocumentQueueOwner = ReturnType<typeof createDocumentQueueSession>;
 
 export function DocumentQueuePanel({
   owner,
-  onProcess,
+  ...actions
 }: {
   owner: DocumentQueueOwner;
-  onProcess?: (batch: DocumentQueueItem) => void;
-}) {
+} & Omit<ComponentProps<typeof DocumentJobs>, 'session'>) {
   useEffect(() => {
     owner.loadInitial();
   }, [owner]);
-  return <DocumentJobs session={owner.session} onProcess={onProcess} />;
+  return <DocumentJobs session={owner.session} {...actions} />;
 }

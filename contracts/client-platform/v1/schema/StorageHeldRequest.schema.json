@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "hold_id": {
+      "pattern": "^\\d{8}-(finished|removed|interrupted|recovery)-[A-Za-z0-9_-]{1,200}$",
+      "title": "Hold Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "hold_id"
+  ],
+  "title": "StorageHeldRequest",
+  "type": "object"
+}

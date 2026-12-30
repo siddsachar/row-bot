@@ -73,10 +73,11 @@ def test_f_r03_cancel_waiter_unregisters_without_capacity(monkeypatch):
 def test_f_r04_user_transition_wins_delayed_verifier(tmp_path, reload_for_data_dir, action, expected):
     fresh_tasks_module(tmp_path, reload_for_data_dir)
     from row_bot import goals
-    goal = goals.start_goal("fixture-goal", "Keep synthetic state", max_turns=10)
+    goal = goals.start_goal("fixture-goal", "Keep synthetic state")
     def verifier(_goal, _context):
         getattr(goals, action)("fixture-goal")
         return {"verdict": "complete", "reason": "stale completion"}
+    goals.update_goal_progress(thread_id="fixture-goal", status="completed", progress="Says it's done.")
     result = goals.after_turn(thread_id="fixture-goal", turn_id="turn-a", verifier=verifier)
     assert not result.should_continue
     assert goals.get_goal(goal["id"])["status"] == expected
@@ -85,7 +86,7 @@ def test_f_r04_user_transition_wins_delayed_verifier(tmp_path, reload_for_data_d
 def test_f_r04_logical_turn_a_b_a_claims_once(tmp_path, reload_for_data_dir):
     fresh_tasks_module(tmp_path, reload_for_data_dir)
     from row_bot import goals
-    goal = goals.start_goal("fixture-turns", "Process synthetic turns", max_turns=10)
+    goal = goals.start_goal("fixture-turns", "Process synthetic turns")
     assert goals._claim_turn("fixture-turns", "A")
     assert goals._claim_turn("fixture-turns", "B")
     assert goals._claim_turn("fixture-turns", "A") is None

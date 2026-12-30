@@ -12,11 +12,12 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import FileChange
+from row_bot.developer.git_places import folder_prefix, own_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
 from row_bot.process_cancellation import run_cancellable_subprocess
@@ -61,18 +62,15 @@ class ManagedProcess:
 
 
 _SHELL_CONTROL_OPERATORS = ("&&", "||", "|", ">", "<")
-# Outside quotes these chain, redirect or (in PowerShell arguments) evaluate; inside double quotes sh and
-# PowerShell still run "$(...)" and backticks, so those count anywhere.
-_UNQUOTED_METACHARACTERS = ("&", "|", ";", "<", ">", "(", ")")
-_SUBSTITUTIONS = ("$(", "`", "\n", "\r")
-# Read-only commands that run without approval. Everything else that executes is "run_command".
+# Read-only commands that run without approval, with the options ``tools.reading_commands`` lists for them.
+# Everything else that executes is "run_command".
 _READ_ONLY_COMMANDS = {"ls", "dir", "pwd", "cat", "type", "get-content", "gc", "rg", "grep", "findstr",
                        "head", "tail", "wc", "tree"}
 _READ_ONLY_GIT = {"status", "log", "diff", "show", "branch"}
-_GIT_BRANCH_LISTING_FLAGS = {"-a", "-r", "-v", "-vv", "-l", "--all", "--remotes", "--list", "--show-current"}
-_WRITING_FLAGS = ("--output", "--pre", "--ext-diff", "--textconv")
 _VERSION_COMMANDS = {"node", "python", "python3", "py", "npm", "pnpm", "yarn", "bun", "git", "cargo", "go",
                      "deno", "uv", "rustc", "java", "dotnet"}
+# "version" is a command of these; the others would run or build a file of that name, or change the project's version.
+_VERSION_WORD_COMMANDS = {"npm", "pnpm", "git", "cargo", "go", "uv"}
 _ACTIVE_PROCESSES: dict[str, list[subprocess.Popen]] = {}
 _PROCESS_LOCK = threading.RLock()
 _PROCESS_LIMIT = 32
@@ -379,6 +377,28 @@ def _read_bootstrap_errors(state: TrackedProcess) -> None:
 
 
 def _watch_tracked_process(state: TrackedProcess) -> None:
+    """Follow the process to its end and end its record. The record always ends: a watcher that failed would leave
+    the process "running" for the person for good, and a Stop waiting on it for ever."""
+    try:
+        _follow_tracked_process(state)
+    except BaseException:  # noqa: BLE001 -- the record must end, whatever stopped the watcher
+        logger.exception("The Developer process watcher failed; the process is stopped and its record ended")
+        if state.quiesced:  # Only its history was left to write.
+            with state.lock:
+                state.code = "process_history_incomplete"
+        else:
+            try:
+                _close_process_containment(state)
+            except BaseException:  # noqa: BLE001
+                logger.exception("The Developer process could not be stopped after its watcher failed")
+            with state.lock:
+                state.state, state.code = "cleanup_incomplete", "process_cleanup_incomplete"
+    finally:
+        state.ready.set()
+        state.done.set()
+
+
+def _follow_tracked_process(state: TrackedProcess) -> None:
     while True:
         try:
             state.process.wait(timeout=0.25)
@@ -387,7 +407,7 @@ def _watch_tracked_process(state: TrackedProcess) -> None:
             if state.guard and not state.stop_requested:
                 try:
                     state.guard()
-                except Exception:
+                except BaseException:  # noqa: BLE001 -- any guard failure revokes, never kills the watcher
                     with state.lock:
                         state.code = "process_revoked"
                     stop_tracked_process(state)
@@ -425,7 +445,6 @@ def _watch_tracked_process(state: TrackedProcess) -> None:
             with state.lock:
                 state.code = "process_history_incomplete"
             logger.exception("Developer process history finalization failed")
-    state.done.set()
 
 
 def _worker_interpreter() -> str:
@@ -452,16 +471,18 @@ def launch_tracked_process(root: pathlib.Path, argv: list[str], command: str, *,
         env: dict[str, str] | None = None,
         on_output: Callable[[str, str], None] | None = None,
         release_on_exit: bool = False,
-        registry_key: str | None = None) -> TrackedProcess:
+        registry_key: str | None = None, contained: bool = True) -> TrackedProcess:
     """Start only after trusted bootstrap containment and current admission.
 
     ``env`` adds variables to the command's environment (Row-Bot's own, without its keys);
     ``on_output`` sees each piece of output as it arrives; ``release_on_exit`` lets what a
     command that ended on its own launched keep running (Stop still ends the whole tree);
     ``registry_key`` keeps the owner in its own bucket of the one registry (default: the folder).
+    ``contained=False`` does without Linux's supervised owner, for a caller whose contained launch this computer
+    refused (``process_containment_unavailable``): the process has its own group, as on a Mac, and Stop ends that.
     """
     identity = process_id or str(uuid.uuid4())
-    if bootstrap_argv is None and sys.platform.startswith("linux"):
+    if contained and bootstrap_argv is None and sys.platform.startswith("linux"):
         if verify_receipt is None:
             # Callers without a durable client command receipt use the same
             # supervised owner. No detached-child group fallback.
@@ -549,9 +570,12 @@ def launch_tracked_process(root: pathlib.Path, argv: list[str], command: str, *,
         finally:
             if not verify_receipt:
                 _close_owned_stream(process.stdin)
-    state.threads = [threading.Thread(target=target, args=args, daemon=True, name="row-bot-developer-process")
-                     for target, args in ((_read_process_frames, (state,)), (_read_bootstrap_errors, (state,)), (admit, ()))]
-    for thread in state.threads:
+    threads = tuple(threading.Thread(target=target, args=args, daemon=True, name="row-bot-developer-process")
+                    for target, args in ((_read_process_frames, (state,)), (_read_bootstrap_errors, (state,)), (admit, ())))
+    state.threads = list(threads)
+    # Not over state.threads: a stop adds its own thread there, even before this ends (output refused at once).
+    # Started twice, it raised here, the watcher below never ran and the process stayed on "stopping" for good.
+    for thread in threads:
         thread.start()
     threading.Thread(target=_watch_tracked_process, args=(state,), daemon=True,
                      name="row-bot-developer-lifetime").start()
@@ -653,14 +677,27 @@ def _command_environment() -> dict[str, str]:
     return command_environment()
 
 
+def _workspace_environment(*, reads: bool, lookalike: bool) -> dict[str, str]:
+    """The same for a command that only *reads* and that the person didn't approve themself: Git uses no folder that
+    only looks like its own. A ValueError says why it can't run: a Git too old to be told that."""
+    from row_bot.tools.shell_tool import unasked_git
+
+    env = _command_environment()
+    return {**env, **unasked_git(lookalike, env)} if reads else env
+
+
 def command_environment() -> dict[str, str]:
     """A workspace command's environment (the agent's shell, Developer Studio): Row-Bot's, without saved keys
-    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself).
+    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself) or
+    browsers (a project's own Playwright is another version, and looked for its browsers among Row-Bot's).
     On a Mac without Apple's command-line tools, ``python3``/``pip3`` say there is no Python instead of opening
     the tools' install dialog (G17)."""
     from row_bot.api_keys import child_environment
+    from row_bot.sandbox_places import github_variables
 
-    env = child_environment()
+    env = {**child_environment(), **github_variables()}
+    if _is_own_browsers(env.get("PLAYWRIGHT_BROWSERS_PATH", "")):
+        del env["PLAYWRIGHT_BROWSERS_PATH"]
     key = next((name for name in env if name.upper() == "PATH"), "PATH")
     own = _own_python_folders()
     if own:
@@ -684,6 +721,19 @@ def _with_projects_python(env: dict[str, str], key: str) -> dict[str, str]:
     parts = [current, *folders] if python_runtime.on_path(current) else [*folders, current]
     env[key] = os.pathsep.join(part for part in parts if part)
     return env
+
+
+def _is_own_browsers(folder: str) -> bool:
+    """Whether *folder* is where Row-Bot keeps the Playwright browsers it uses itself: installed with it, in the
+    hosted image, or in its data folder. The launchers name it in Row-Bot's environment."""
+    if not folder:
+        return False
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    prefix = pathlib.Path(sys.prefix)  # The installed app's Python, or the image's venv beside its browsers.
+    named = os.path.normcase(os.path.realpath(folder))
+    return any(named == os.path.normcase(os.path.realpath(place / "playwright-browsers"))
+               for place in (prefix, prefix.parent, get_row_bot_data_dir()))
 
 
 def _own_python_folders() -> set[str]:
@@ -747,34 +797,52 @@ def split_command(command: str) -> list[str]:
     return shlex.split(command, posix=True)
 
 
-def _unquoted_text(command: str) -> str:
-    chars: list[str] = []
-    in_single = False
-    in_double = False
-    escaped = False
+def _command_shells() -> tuple[str, ...]:
+    """The shells a command for a code folder may run in: this computer's, and sh in the container (which also splits
+    words as a command run without a shell gets them)."""
+    from row_bot.tools.reading_commands import SH, shells_here
+
+    return tuple(dict.fromkeys((*shells_here(), SH)))
+
+
+def _marked(command: str, shell: str = "sh") -> list[tuple[str, str]]:
+    """Each character of *command* and how *shell* reads it: "" as it is, "quoted", "escaped", or "mark" for the
+    quotes themselves. In a line whose quotes don't end, what follows the last one counts as it is."""
+    escape = "`" if shell == "powershell" else "\\"
+    marked: list[tuple[str, str]] = []
+    quote, opened, escaped = "", 0, False
     for char in command:
         if escaped:
             escaped = False
-            if not in_single and not in_double:
-                chars.append(char)
-            continue
-        if char == "\\" and in_double:
+            marked.append((char, "quoted" if quote else "escaped"))
+        elif char == escape and quote != "'":
             escaped = True
-            continue
-        if char == "'" and not in_double:
-            in_single = not in_single
-            continue
-        if char == '"' and not in_single:
-            in_double = not in_double
-            continue
-        if not in_single and not in_double:
-            chars.append(char)
-    return "".join(chars)
+            marked.append((char, "quoted" if quote else ""))
+        elif quote:
+            marked.append((char, "mark" if char == quote else "quoted"))
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote, opened = char, len(marked)
+            marked.append((char, "mark"))
+        else:
+            marked.append((char, ""))
+    if quote:
+        marked[opened + 1:] = [(char, "") for char, _how in marked[opened + 1:]]
+    return marked
 
 
-def has_shell_control_operator(command: str) -> bool:
-    text = _unquoted_text(command)
-    return any(operator in text for operator in _SHELL_CONTROL_OPERATORS)
+def _unquoted_text(command: str, shell: str = "sh") -> str:
+    return "".join(char for char, how in _marked(command, shell) if how in ("", "escaped"))
+
+
+def has_shell_control_operator(command: str, shells: Iterable[str] | None = None) -> bool:
+    """Whether *command* chains, pipes or redirects, as any of *shells* reads it: ("sh",) for one that runs without a
+    shell, whose words are split as sh splits them."""
+    for shell in shells or _command_shells():
+        text = "".join(char for char, how in _marked(command, shell) if not how)
+        if any(operator in text for operator in _SHELL_CONTROL_OPERATORS):
+            return True
+    return False
 
 
 def detect_project_commands(workspace_path: str) -> list[CommandSpec]:
@@ -831,56 +899,59 @@ _ACTION_SEVERITY = ("run_install", "run_network", "git_push", "git_pr", "git_com
                     "start_server", "run_command", "run_safe_command")
 
 
-def _command_parts(command: str) -> list[str]:
-    """The commands a line chains with ``&&``, ``||``, ``|``, ``;`` or a new line, outside quotes."""
+def _command_parts(command: str, shell: str = "sh") -> list[str]:
+    """The commands a line chains with ``&&``, ``||``, ``|``, ``;``, ``&`` or a new line, outside quotes."""
     parts: list[str] = []
     current: list[str] = []
-    in_single = in_double = escaped = False
-    index = 0
-    while index < len(command):
-        char = command[index]
-        if escaped:
-            escaped = False
-        elif char == "\\" and in_double:
-            escaped = True
-        elif char == "'" and not in_double:
-            in_single = not in_single
-        elif char == '"' and not in_single:
-            in_double = not in_double
-        elif not in_single and not in_double and char in "&|;\n":
-            if char in "&|" and command[index:index + 2] in ("&&", "||"):
-                index += 1
-            elif char == "&":
-                current.append(char)
-                index += 1
-                continue
+    marked = _marked(command, shell)
+    for index, (char, how) in enumerate(marked):
+        # An "&" beside a "<" or ">" belongs to a redirect ("2>&1").
+        joins = char == "&" and (index > 0 and marked[index - 1][0] in "<>" or marked[index + 1:index + 2] == [(">", "")])
+        if not how and char in "&|;\n" and not joins:
             parts.append("".join(current))
             current = []
-            index += 1
-            continue
-        current.append(char)
-        index += 1
+        else:
+            current.append(char)
     parts.append("".join(current))
     return [part.strip() for part in parts if part.strip()]
 
 
-def classify_command_action(command: str) -> str:
+def classify_command_action(command: str, shells: Iterable[str] | None = None,
+                            folder: str | os.PathLike[str] | None = None) -> str:
+    """What *command* does, as the most serious reading of the *shells* that may run it (any that can when not given):
+    a chained command counts for its most serious part. *folder* is where it runs, when that is known."""
     raw_text = str(command or "")
-    if has_shell_control_operator(raw_text):
+    shells = tuple(shells or _command_shells())
+    actions: set[str] = set()
+    for shell in shells:
         # Each chained command for what it does (5.3.1 A1): "pytest | tee out.txt" is not network use.
         # A redirect can write, so the chain is at least an ordinary command.
-        parts = _command_parts(raw_text)
-        actions = {_classify_one_action(part) for part in parts} if len(parts) > 1 else {
-            _classify_one_action(raw_text, chained=True)}
-        actions.add("run_command")
-        return next(action for action in _ACTION_SEVERITY if action in actions)
-    return _classify_one_action(raw_text)
+        parts = _command_parts(raw_text, shell)
+        operator = any(sign in "".join(char for char, how in _marked(raw_text, shell) if not how)
+                       for sign in _SHELL_CONTROL_OPERATORS)
+        if len(parts) > 1 or operator:
+            actions |= {_classify_one_action(part, shell) for part in parts}
+            actions.add("run_command")
+        else:
+            actions.add(_classify_one_action(parts[0] if parts else raw_text, shell))
+    if actions == {"run_safe_command"} and not _is_read_only_command(raw_text, shells, folder):
+        return "run_command"
+    return next(action for action in _ACTION_SEVERITY if action in actions)
 
 
-def _classify_one_action(command: str, *, chained: bool = False) -> str:
-    raw_text = str(command or "")
-    text = raw_text.lower()
-    unquoted = _unquoted_text(raw_text).lower()
+def classify_workspace_command(command: str, workspace: object | None, root: pathlib.Path) -> str:
+    """``classify_command_action`` for a command as ``run_workspace_shell_command`` runs it: in this computer's shell,
+    or in the container's sh."""
+    from row_bot.tools.reading_commands import SH, shells_here
+
+    in_container = getattr(workspace, "execution_mode", "") == "docker"
+    return classify_command_action(command, (SH,) if in_container else shells_here(), root)
+
+
+def _classify_one_action(command: str, shell: str) -> str:
+    """What one command does; "run_safe_command" when nothing here says it does more than read."""
+    text = command.lower()
+    unquoted = _unquoted_text(command, shell).lower()
     try:
         tokens = [token.lower() for token in shlex.split(unquoted, posix=True)]
     except ValueError:
@@ -925,9 +996,7 @@ def _classify_one_action(command: str, *, chained: bool = False) -> str:
         return "run_network"
     if any(token in unquoted for token in (" run dev", " start", "serve", "uvicorn", "flask run")):
         return "start_server"
-    if not chained and _is_read_only_command(raw_text):
-        return "run_safe_command"
-    return "run_command"
+    return "run_safe_command"
 
 
 _GIT_IDENTITY_KEYS = ("user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email")
@@ -949,11 +1018,13 @@ _SYSTEM_INSTALLERS = {
 def installs_system_software(command: str) -> bool:
     """Whether a command installs software on the computer for everyone (winget, Homebrew, apt, an MSI…): only
     the person may decide that. A project's own packages (pip, npm into the project) are not that."""
-    for part in _command_parts(str(command or "")) or [str(command or "")]:
+    text = str(command or "")
+    for shell, part in [(shell, part) for shell in _command_shells() for part in _command_parts(text, shell) or [text]]:
+        unquoted = _unquoted_text(part, shell).lower()
         try:
-            tokens = [token.lower() for token in shlex.split(_unquoted_text(part), posix=True)]
+            tokens = shlex.split(unquoted, posix=True)
         except ValueError:
-            tokens = _unquoted_text(part).lower().split()
+            tokens = unquoted.split()
         tokens = [token.removesuffix(".exe") for token in tokens if token not in {"sudo", "doas"}]
         for index, token in enumerate(tokens):
             verbs = _SYSTEM_INSTALLERS.get(token)
@@ -969,7 +1040,7 @@ def sets_git_identity(command: str) -> bool:
     GIT_AUTHOR_*/GIT_COMMITTER_* variables all choose who a commit says it is from: only the
     person can choose that. Reading them (``git config --get user.name``) does not.
     """
-    text = _unquoted_text(str(command or "")).lower()
+    text = " ".join(_unquoted_text(str(command or ""), shell) for shell in _command_shells()).lower()
     try:
         tokens = [token.lower() for token in shlex.split(str(command or ""), posix=True)]
     except ValueError:
@@ -997,29 +1068,22 @@ def reviewed_command_action(command: str) -> str:
     return "run_safe_command" if action == "run_command" else action
 
 
-def _is_read_only_command(raw_text: str) -> bool:
-    unquoted = _unquoted_text(raw_text)
-    if any(char in unquoted for char in _UNQUOTED_METACHARACTERS) or any(
-            char in raw_text for char in _SUBSTITUTIONS):
-        return False
-    try:
-        tokens = [token.lower() for token in shlex.split(raw_text, posix=True)]
-    except ValueError:
-        return False
-    if not tokens:
-        return False
-    if any(token.startswith(_WRITING_FLAGS) for token in tokens):
-        return False
-    first, rest = tokens[0], tokens[1:]
-    if first in _READ_ONLY_COMMANDS:
-        return True
-    if rest in (["--version"], ["-v"], ["version"]) and first in _VERSION_COMMANDS:
-        return True
-    if first == "git" and rest and rest[0] in _READ_ONLY_GIT:
-        if rest[0] == "branch":
-            return all(flag in _GIT_BRANCH_LISTING_FLAGS for flag in rest[1:])
-        return True
-    return False
+def _is_read_only_command(command: str, shells: Iterable[str], folder: str | os.PathLike[str] | None = None) -> bool:
+    from row_bot.tools.reading_commands import only_reads, pipeline
+
+    for shell in shells:
+        parts = pipeline(command, shell, folders=True)
+        if not parts or len(parts) > 1:
+            return False
+        first, rest = parts[0][0].lower(), parts[0][1:]
+        if first in _VERSION_COMMANDS and (rest in (["--version"], ["-v"], ["-V"]) or (
+                rest == ["version"] and first in _VERSION_WORD_COMMANDS)):
+            continue
+        if first not in _READ_ONLY_COMMANDS and not (first == "git" and rest and rest[0] in _READ_ONLY_GIT):
+            return False
+        if not only_reads(command, shells=(shell,), folder=folder, folders=True):
+            return False
+    return True
 
 
 def _records_checks(func):
@@ -1060,7 +1124,7 @@ def run_workspace_command(
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace_path}")
-    action = reviewed_command_action(command) if reviewed_tool else classify_command_action(command)
+    action = reviewed_command_action(command) if reviewed_tool else classify_command_action(command, folder=root)
     workspace = None
     if workspace_id:
         try:
@@ -1074,11 +1138,17 @@ def run_workspace_command(
                 root=root,
                 workspace_id=workspace_id,
             )
-    if refused := _outside_refusal(command, workspace, root):
+    if refused := refused_first(command, workspace, root, approval_mode, confirmed=confirmed):
         return refused
+    reads, lookalike = action == "run_safe_command", False
+    if action == "run_safe_command" and not reviewed_tool and getattr(workspace, "execution_mode", "") != "docker":
+        from row_bot.tools.shell_tool import git_reads_a_lookalike
+
+        lookalike = git_reads_a_lookalike(command, root)
+        action = "run_command" if lookalike else action
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     if decision.requires_approval and detected_test and getattr(workspace, "execution_mode", "") == "docker":
-        decision = ApprovalDecision("allow", "The project's detected commands run in the sandbox without asking.")
+        decision = ApprovalDecision("allow", "The project's detected commands run in the container without asking.")
     if decision.requires_approval and confirmed:
         decision = ApprovalDecision("allow", "User explicitly approved this command.")
     decision = _apply_docker_network_policy(workspace, action, decision)
@@ -1111,13 +1181,19 @@ def run_workspace_command(
             sandbox_backend=outcome.sandbox_backend,
             sandbox_pending_change_id=outcome.pending_change_id,
         )
-    args = split_command(command)
+    args = local_argv(command, root, own_folder=root if workspace is not None else None)
+    try:
+        env = _workspace_environment(reads=reads and not reviewed_tool and not (lookalike and confirmed),
+                                     lookalike=lookalike)
+    except ValueError as exc:
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=str(exc),
+                             decision=ApprovalDecision("block", str(exc)))
     completed = run_cancellable_subprocess(
         args,
         cwd=str(root),
         timeout=timeout,
         text=True,
-        env=_command_environment(),
+        env=env,
     )
     if completed.timed_out:
         return CommandResult(
@@ -1147,11 +1223,34 @@ def run_workspace_command(
     )
 
 
-def _outside_refusal(command: str, workspace: object | None, root: pathlib.Path) -> CommandResult | None:
-    """In a sandbox, a command that reaches the Row-Bot that made it, as the shell tool refuses one."""
-    from row_bot.tools.shell_tool import outside_refusal
+def local_argv(command: str, root: pathlib.Path, *, own_folder: pathlib.Path | None = None,
+               shell: bool = False) -> list[str]:
+    """What runs *command* in *root* on this computer, through its shell or as one program. A command that would
+    delete the workspace or a code folder raises ``DeleteRefused``, whatever was asked before. *own_folder*: the code
+    folder whose own chat runs it."""
+    from row_bot.tools.workspace_delete import refuse_delete
 
-    refused = outside_refusal(command, container=getattr(workspace, "execution_mode", "") == "docker")
+    refuse_delete(command, root, split=not shell, own_folder=own_folder)
+    return _platform_shell_args(command) if shell else split_command(command)
+
+
+def refused_first(command: str, workspace: object | None, root: pathlib.Path, approval_mode: str, *,
+                  confirmed: bool = False, shell: bool = False) -> CommandResult | None:
+    """What never runs, whatever anyone approves, refused before its card: in a sandbox, a command that reaches the
+    Row-Bot that made it; and one that would delete the workspace, a code folder or a folder that holds one. In a
+    container the real folder is out of reach (it works on a copy). On Hands-off, where nobody is asked, a recursive
+    delete whose target can't be read doesn't run either."""
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.tools.shell_tool import outside_refusal
+    from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, delete_check, split_delete_check
+
+    container = getattr(workspace, "execution_mode", "") == "docker"
+    refused = outside_refusal(command, container=container)
+    if not refused and not container:
+        refused, unread = (delete_check if shell else split_delete_check)(
+            command, root, own_folder=root if workspace is not None else None)
+        if unread and not refused and not confirmed and normalize_approval_mode(approval_mode) == "full":
+            refused = UNREAD_DELETE_REFUSAL
     return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
                          decision=ApprovalDecision("block", refused)) if refused else None
 
@@ -1166,21 +1265,23 @@ def run_workspace_shell_command(
     thread_id: str,
     timeout: int = 120,
     confirmed: bool = False,
+    by_person: bool | None = None,
 ) -> CommandResult:
     """Run a shell command in the workspace and ledger file side effects.
 
     This is the Developer-native escape hatch for repo-specific commands.
-    Action-capable commands follow the shared thread approval mode.
+    Action-capable commands follow the shared thread approval mode. *by_person*: whether the person themself
+    *confirmed* it (as when it isn't given), not the reviewer or a standing rule.
     """
     from row_bot.data_paths import is_private_data_path
     from row_bot.tools.command_paths import Reach
-    from row_bot.tools.shell_tool import private_data_reach, private_data_refusal
+    from row_bot.tools.shell_tool import (git_reads_a_lookalike, outside_workspace_reach, private_data_reach,
+                                          private_data_refusal)
 
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace_path}")
 
-    action = classify_command_action(command)
     workspace = None
     if workspace_id:
         try:
@@ -1194,14 +1295,19 @@ def run_workspace_shell_command(
             root=root,
             workspace_id=workspace_id,
         )
-    if refused := _outside_refusal(command, workspace, root):
+    if refused := refused_first(command, workspace, root, approval_mode, confirmed=confirmed, shell=True):
         return refused
+    action = classify_workspace_command(command, workspace, root)
+    reads, lookalike = action == "run_safe_command", False
     if getattr(workspace, "execution_mode", "") != "docker":
         reach = Reach.NO if is_private_data_path(root) else private_data_reach(command, root)
         if reach is Reach.YES and (refused := private_data_refusal()):
             return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
                                  decision=ApprovalDecision("block", refused))
-        if reach is not Reach.NO and action == "run_safe_command":
+        # A read outside the code folder asks, as the file tools do (5.6 run_cmd); in the container it can't reach.
+        lookalike = action == "run_safe_command" and git_reads_a_lookalike(command, root)
+        if action == "run_safe_command" and (lookalike or reach is not Reach.NO
+                                            or outside_workspace_reach(command, root, root)):
             action = "run_command"
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     decision = _apply_docker_network_policy(workspace, action, decision)
@@ -1239,13 +1345,20 @@ def run_workspace_shell_command(
             sandbox_pending_change_id=outcome.pending_change_id,
         )
 
+    try:
+        by_person = confirmed if by_person is None else by_person
+        env = _workspace_environment(reads=reads and not (action != "run_safe_command" and by_person),
+                                     lookalike=lookalike)
+    except ValueError as exc:
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=str(exc),
+                             decision=ApprovalDecision("block", str(exc)))
     before = _snapshot_changed_files(root)
     completed = run_cancellable_subprocess(
-        _platform_shell_args(command),
+        local_argv(command, root, own_folder=root if workspace is not None else None, shell=True),
         cwd=str(root),
         timeout=timeout,
         text=True,
-        env=_command_environment(),
+        env=env,
     )
     if completed.timed_out:
         return CommandResult(
@@ -1318,7 +1431,7 @@ def _apply_docker_network_policy(workspace, action: str, decision: ApprovalDecis
         label = "package install" if action == "run_install" else "network command"
         return ApprovalDecision(
             "block",
-            f"Docker Sandbox network is Off. Switch the sandbox network policy to Ask or On before running this {label}.",
+            f"The container network is Off. Switch the container network to Ask or On before running this {label}.",
         )
     return decision
 
@@ -1358,36 +1471,40 @@ def _snapshot_changed_files(root: pathlib.Path) -> dict[str, str | None]:
 
 def _git_status_paths(root: pathlib.Path) -> set[str]:
     try:
+        # Unquoted names, each ended by a NUL: a space or a letter outside ASCII reads as it is.
         proc = subprocess.run(
-            ["git", "status", "--porcelain", "-uall"],
+            ["git", "status", "--porcelain", "-z", "-uall"],
             cwd=str(root),
+            env=own_git_environment(root),
             capture_output=True,
-            text=True,
             timeout=10,
             check=False,
         )
     except Exception:
         return set()
     paths: set[str] = set()
-    for line in proc.stdout.splitlines():
-        if not line.strip():
+    entries = iter(proc.stdout.decode("utf-8", errors="surrogateescape").split("\0"))
+    for entry in entries:
+        if len(entry) < 4:
             continue
-        rel = line[3:].strip()
-        if " -> " in rel:
-            old_path, new_path = rel.split(" -> ", 1)
-            paths.add(old_path.strip())
-            rel = new_path.strip()
-        paths.add(rel)
-    return paths
+        paths.add(entry[3:])
+        if set(entry[:2]) & {"R", "C"} and (old := next(entries, "")):  # The name it had comes after it.
+            paths.add(old)
+    # Git counts these from the top of the repository; the code folder may be a folder inside it.
+    prefix = folder_prefix(root) if paths else ""
+    return set() if prefix is None else {path.removeprefix(prefix) for path in paths if path.startswith(prefix)}
 
 
 def _head_text(root: pathlib.Path, rel_path: str) -> str | None:
     try:
         proc = subprocess.run(
-            ["git", "show", f"HEAD:{rel_path}"],
+            ["git", "show", f"HEAD:./{rel_path}"],
             cwd=str(root),
+            env=own_git_environment(root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )
@@ -1430,12 +1547,7 @@ def start_workspace_process(
     action = classify_command_action(command)
     if action in {"run_safe_command", "run_command"}:
         action = "start_server"
-    decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
-    if decision.requires_approval and confirmed:
-        decision = ApprovalDecision("allow", "User explicitly approved this server command.")
-    if decision.decision != "allow":
-        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=decision.reason, decision=decision)
-
+    workspace = None
     if workspace_id:
         try:
             from row_bot.developer.storage import get_workspace
@@ -1448,26 +1560,30 @@ def start_workspace_process(
                 root=root,
                 workspace_id=workspace_id,
             )
-        if workspace is not None and workspace.execution_mode == "docker":
-            from row_bot.developer.sandbox_runtime import start_docker_sandbox_process
-
-            if refused := _outside_refusal(command, workspace, root):
-                return refused
-            outcome = start_docker_sandbox_process(workspace, command, thread_id=thread_id)
-            return CommandResult(
-                command=command,
-                cwd=outcome.cwd,
-                returncode=outcome.returncode,
-                stdout=outcome.stdout,
-                stderr=outcome.stderr,
-                decision=decision,
-                execution_mode="docker",
-                sandbox_backend=outcome.sandbox_backend,
-            )
-
-    if refused := _outside_refusal(command, None, root):
+    if refused := refused_first(command, workspace, root, approval_mode, confirmed=confirmed):
         return refused
-    state = launch_tracked_process(root, split_command(command), command)
+    decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
+    if decision.requires_approval and confirmed:
+        decision = ApprovalDecision("allow", "User explicitly approved this server command.")
+    if decision.decision != "allow":
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=decision.reason, decision=decision)
+    if workspace is not None and workspace.execution_mode == "docker":
+        from row_bot.developer.sandbox_runtime import start_docker_sandbox_process
+
+        outcome = start_docker_sandbox_process(workspace, command, thread_id=thread_id)
+        return CommandResult(
+            command=command,
+            cwd=outcome.cwd,
+            returncode=outcome.returncode,
+            stdout=outcome.stdout,
+            stderr=outcome.stderr,
+            decision=decision,
+            execution_mode="docker",
+            sandbox_backend=outcome.sandbox_backend,
+        )
+
+    argv = local_argv(command, root, own_folder=root if workspace is not None else None)
+    state = launch_tracked_process(root, argv, command)
     return CommandResult(command=command, cwd=str(root), returncode=0 if not state.code else None,
         stdout=f"Started PID {state.process.pid}" if not state.code else "", decision=decision,
         process_id=state.process_id, code=state.code)

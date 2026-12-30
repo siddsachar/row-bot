@@ -18,33 +18,23 @@ from langchain_core.tools import tool
 import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
-from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+from tests.helpers.learning_turns import AgentTurns, ChatModels, asks, call, says
 from tests.subsystem.agents.test_linked_conversations import settle
 
 pytestmark = pytest.mark.subsystem
 HERE, OTHER = "conversation-a", "conversation-b"
+# How long a step may take before the test gives up. Several chats run their turns at once, and the whole suite on
+# many workers slows them a lot: a step that passes returns as soon as it is done, so the limit costs nothing.
+WAIT = 60.0
 
 
-class ChatModels(ScriptedModel):
-    """Each chat's own replies in order, by its id or name; an exception is raised, a function makes the reply.
-    Requests are kept by chat."""
-
-    replies: dict[str, list[Any]] = {}
-    asked: dict[str, list[list[Any]]] = {}
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        from langchain_core.outputs import ChatGeneration, ChatResult
-
-        from row_bot import linked_conversations
-        from row_bot.runtime.executions import current_execution
-
-        chat = current_execution().conversation_id
-        name = chat if chat in self.replies else linked_conversations._name(chat)
-        self.asked.setdefault(name, []).append(list(messages))
-        reply = self.replies[name].pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return ChatResult(generations=[ChatGeneration(message=reply() if callable(reply) else reply)])
+def _until(done: Any, failure: str) -> None:
+    deadline = time.monotonic() + WAIT
+    while time.monotonic() < deadline:
+        if done():
+            return
+        time.sleep(0.025)
+    raise AssertionError(failure)
 
 
 @pytest.fixture
@@ -52,6 +42,7 @@ def chats(platform, monkeypatch):  # noqa: F811
     """conversation-a and conversation-b with the real conversation tools, and a ``work`` tool that waits."""
     from row_bot import agent, linked_conversations as linked, threads
     from row_bot.application import client_platform, conversation_followups
+    from row_bot.tools.goal_tool import GoalTool
     from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
 
     monkeypatch.setattr(client_platform, "client_platform_service", platform)
@@ -66,11 +57,12 @@ def chats(platform, monkeypatch):  # noqa: F811
     def work() -> str:
         """Work for a while."""
         working.set()
-        assert go_on.wait(20)
+        assert go_on.wait(WAIT)
         return "Worked."
 
     model = ChatModels(responses=[], seen=[], replies={}, asked={})
-    AgentTurns(monkeypatch, model, [work, *LinkedConversationsTool().as_langchain_tools()], thread_id=HERE)
+    AgentTurns(monkeypatch, model, [work, *LinkedConversationsTool().as_langchain_tools(),
+                                     *GoalTool().as_langchain_tools()], thread_id=HERE)
     for chat in (HERE, OTHER):
         threads._set_thread_model_override(chat, "fixture/model")
     platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
@@ -91,7 +83,8 @@ def chats(platform, monkeypatch):  # noqa: F811
         def came(self, chat: str, count: int = 1) -> list[str]:
             """The messages from other chats that *chat* shows, once there are *count*."""
             found: list[str] = []
-            for _ in range(800):
+            deadline = time.monotonic() + WAIT
+            while time.monotonic() < deadline:
                 found = [row["blocks"][0]["text"] for row in platform.snapshot(chat)["rows"]
                          if row.get("note") == "linked"]
                 if len(found) >= count:
@@ -100,21 +93,17 @@ def chats(platform, monkeypatch):  # noqa: F811
             return found
 
         def queued(self, chat: str, count: int) -> None:
-            for _ in range(800):
+            def waiting() -> bool:
                 with closing(linked._conn()) as conn:
-                    if conn.execute("SELECT COUNT(*) FROM conversation_links WHERE target_id = ? AND status = 'queued'",
-                                    (chat,)).fetchone()[0] == count:
-                        return
-                time.sleep(0.025)
-            raise AssertionError(f"{count} messages never waited for {chat}")
+                    return conn.execute("SELECT COUNT(*) FROM conversation_links WHERE target_id = ? AND "
+                                        "status = 'queued'", (chat,)).fetchone()[0] == count
+
+            _until(waiting, f"{count} messages never waited for {chat}")
 
         def idle(self, chat: str, steps: int) -> None:
             """Until *chat*'s model was asked *steps* times and its turn is over, whatever others still owe it."""
-            for _ in range(400):
-                if len(model.asked.get(chat, [])) == steps and not platform.registry.active(chat):
-                    return
-                time.sleep(0.025)
-            raise AssertionError(f"{chat} never came to rest after {steps} steps")
+            _until(lambda: len(model.asked.get(chat, [])) == steps and not platform.registry.active(chat),
+                   f"{chat} never came to rest after {steps} steps")
 
         def as_tool_of(self, chat: str) -> None:
             """What follows runs as a tool in a turn of *chat* would."""
@@ -169,7 +158,7 @@ def test_a_chat_the_person_stops_says_so(chats):
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 was stopped.")],
                            "Part 1": [asks(call("work", "w1")), says("Never said.")]}
     chats.person(HERE, "Coordinate this")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     [card] = chats.linked.links(HERE)
     assert not card["stopping"]
     chats.platform.stop_conversation(card["conversation_id"])
@@ -186,7 +175,7 @@ def test_a_chat_the_person_deletes_while_it_works_says_so(chats):
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 was stopped.")],
                            "Part 1": [asks(call("work", "w1")), says("Never said.")]}
     chats.person(HERE, "Coordinate this")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     part = chats.linked.links(HERE)[0]["conversation_id"]
     threading.Timer(0.5, chats.go_on.set).start()
     delete_thread(part)
@@ -209,7 +198,7 @@ def test_a_busy_chat_reads_a_message_at_its_next_step_and_its_reply_goes_back(ch
                            HERE: [asks(call("conversation_send", "s1", conversation=OTHER, message="Use blue.")),
                                   says("Told it."), says("It used blue.")]}
     chats.person(OTHER, "Draw the chart")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     chats.person(HERE, "Tell the other chat to use blue")
     chats.queued(OTHER, 1)
     chats.go_on.set()
@@ -228,14 +217,16 @@ def test_a_coordinator_waits_for_its_chats_and_is_not_told_to_carry_on(chats, mo
 
     monkeypatch.setattr(conversation_followups, "_still_working", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "complete", "reason": "Done."})
+    # With a goal, the step that reads the answer says it's done (5.6 K2).
+    done = [asks(call("goal_update", "g1", status="completed", progress="Part 1 is in."))] if goal else []
     chats.model.replies = {
         HERE: [asks(start("Part 1")), says("Part 1 is being written. Then I'll check the file."),
-               says("Part 1 is in.")],
+               *done, says("Part 1 is in.")],
         "Part 1": [asks(call("work", "w1")), says("Part 1 is in part1.md.")]}
     if goal:
-        goals.start_goal(HERE, "Get the guide written", max_turns=5)
+        goals.start_goal(HERE, "Get the guide written")
     chats.person(HERE, "Coordinate this")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     chats.idle(HERE, 2)
     time.sleep(0.5)
     assert len(chats.model.asked[HERE]) == 2, "nothing to do until the chat answers"
@@ -261,12 +252,14 @@ def test_a_result_is_read_once_though_the_persons_message_and_a_due_goal_step_wa
         return says("Part 1 is in part1.md.")
 
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), asks(call("work", "w1")),
-                                  says("The title is set."), says("Part 1 is in.")], "Part 1": [part]}
-    goal = goals.start_goal(HERE, "Get the guide written", max_turns=5)
+                                  says("The title is set."),
+                                  asks(call("goal_update", "g1", status="completed", progress="Part 1 is in.")),
+                                  says("Part 1 is in.")], "Part 1": [part]}
+    goal = goals.start_goal(HERE, "Get the guide written")
     chats.person(HERE, "Coordinate this")
     chats.idle(HERE, 2)
     chats.person(HERE, "Change the title")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     schedule(HERE, Followup(kind="goal", prompt="Take the step that was due", note="Goal", goal_id=goal["id"]))
     if during:
         written.set()
@@ -282,17 +275,26 @@ def test_a_result_is_read_once_though_the_persons_message_and_a_due_goal_step_wa
     assert goals.get_goal(goal["id"])["status"] == "completed"
     assert "Part 1 is in part1.md." in chats.read(HERE, 3 if during else 4)
     assert "Take the step that was due" not in str(chats.model.asked[HERE])
-    assert len(chats.model.asked[HERE]) == (4 if during else 5)
+    # One more step either way: the one that says it's done with goal_update (5.6 K2).
+    assert len(chats.model.asked[HERE]) == 6
 
 
 def test_results_that_arrive_while_the_coordinator_works_are_read_together(chats):
     parts = ["Part 1", "Part 2", "Part 3"]
+
+    def written(part: str) -> Any:
+        # Only once the coordinator works: it reads one that is in by its step before, so three would never wait.
+        def reply() -> Any:
+            assert chats.working.wait(WAIT)
+            return says(f"{part} is written.")
+        return reply
+
     chats.model.replies = {
         HERE: [asks(*(start(part, f"c{n}") for n, part in enumerate(parts))), asks(call("work", "w1")),
                says("All three are in.")],
-        **{part: [says(f"{part} is written.")] for part in parts}}
+        **{part: [written(part)] for part in parts}}
     chats.person(HERE, "Coordinate this")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     chats.queued(HERE, 3)
     chats.go_on.set()
     settle(chats.platform, HERE)
@@ -400,8 +402,8 @@ def test_after_a_restart_a_goal_that_cannot_go_on_still_answers_who_asked(chats,
         step()
 
     assert goals.get_goal(goal["id"])["status"] == "paused"
-    assert chats.came(HERE) == ["Its goal isn't finished (paused): The goal couldn't start. Choose a model, then "
-                                "resume it." if first == "recovery" else CUT_OFF]
+    assert chats.came(HERE) == ["Keep going isn't finished (paused): It couldn't start. Choose a model, "
+                                "then press Keep going." if first == "recovery" else CUT_OFF]
     settle(chats.platform, HERE, OTHER)
     assert len(chats.came(HERE)) == 1, "once"
 
@@ -436,13 +438,13 @@ def test_closing_row_bot_is_not_the_persons_stop(chats):
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started.")],
                            "Part 1": [asks(call("work", "w1")), says("Never said.")]}
     chats.person(HERE, "Coordinate this")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     part = chats.linked.links(HERE)[0]["conversation_id"]
     goal = goals.start_goal(OTHER, "Finish the film")
     chats.model.replies[OTHER] = [asks(call("work", "w2")), says("Never said.")]
     chats.working.clear()
     chats.person(OTHER, "Work on the goal")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     at_work = [*chats.platform.registry.active(part), *chats.platform.registry.active(OTHER)]
     assert len(at_work) == 2
 
@@ -464,19 +466,21 @@ def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monk
     from row_bot import goals
     from row_bot.application import conversation_followups
 
-    verdicts = ["continue", "complete"]
-    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": verdicts.pop(0), "reason": "So."})
+    # The verifier judges only the step that says the goal is done (5.6 K2).
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "complete", "reason": "So."})
     if ends != "done":  # The next step can't start yet (a provider limit): the person pauses the goal meanwhile.
         monkeypatch.setattr(conversation_followups, "start", lambda service, chat, followup, start=(
             conversation_followups.start), **kwargs: start(service, chat, followup, **kwargs)
             if followup.kind != "goal" else None)
         monkeypatch.setattr(conversation_followups, "schedule", lambda *_args: None)
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 is in.")],
-                           "Part 1": [asks(call("work", "w1")), says("The outline is there."), says("All written.")]}
+                           "Part 1": [asks(call("work", "w1")), says("The outline is there."),
+                                      asks(call("goal_update", "g1", status="completed", progress="All written.")),
+                                      says("All written.")]}
     chats.person(HERE, "Coordinate this")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     part = chats.linked.links(HERE)[0]["conversation_id"]
-    goal = goals.start_goal(part, "Write part 1", max_turns=5)
+    goal = goals.start_goal(part, "Write part 1")
     if ends == "paused as the turn ends":
         began = chats.linked._goal_began
 
@@ -504,7 +508,7 @@ def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monk
     [said] = chats.came(HERE)
     settle(chats.platform, HERE, part)
     assert said == ("All written." if ends == "done" else
-                    "The outline is there.\n\nIts goal isn't finished (paused): You paused it.")
+                    "The outline is there.\n\nKeep going isn't finished (paused): You paused it.")
     assert len(chats.came(HERE)) == 1, "once"
 
 
@@ -530,7 +534,7 @@ def test_a_chat_another_one_started_starts_none_until_the_person_writes_there(ch
 def test_a_working_chat_is_read_with_the_step_it_is_on_and_its_last_messages(chats):
     chats.model.replies = {OTHER: [asks(call("work", "w1"), content="On it."), says("Drawn.")]}
     chats.person(OTHER, "Draw the chart")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     chats.as_tool_of(HERE)
 
     for _ in range(400):  # Its turn saves in the background: the step can start before its line is there.
@@ -544,6 +548,43 @@ def test_a_working_chat_is_read_with_the_step_it_is_on_and_its_last_messages(cha
     assert "working since" in seen and "using work" in seen
     assert seen.endswith("Person: Draw the chart\n\nRow-Bot: On it.")
     assert chats.linked.read(OTHER, 1).endswith("\n\nRow-Bot: Drawn.") and ": done since" in chats.linked.read(OTHER, 1)
+
+
+def test_a_chat_that_waits_for_its_code_folder_says_so(chats):
+    from row_bot.agent_runs import acquire_agent_write_lock, create_agent_run, release_agent_write_lock
+    from row_bot.application.conversation_writer import hold_folder, waiting_for_folder, writer_run
+
+    linked = chats.linked
+    chats.as_tool_of(HERE)
+    chats.model.replies = {"Menu": [asks(call("work", "w1")), says("Done.")]}
+    menu = linked.start("Menu", "Write the menu.")["conversation_id"]
+    assert chats.working.wait(WAIT)
+
+    def row():
+        return chats.platform.get_conversation(menu)
+
+    create_agent_run(run_id="holder", status="running", thread_id="other-chat", prompt="Other work")
+    assert acquire_agent_write_lock("developer:site", "holder")
+    stop = threading.Event()
+
+    def turn():
+        with writer_run(menu, "site", "menu-turn", stop) as run_id:
+            hold_folder(run_id)
+
+    held = threading.Thread(target=turn)
+    held.start()
+    try:
+        _until(lambda: menu in waiting_for_folder(), "it never waited for the folder")
+        [shown] = linked.links(HERE)
+        assert shown["state"] == "working" and shown["folder_wait"] and row()["folder_wait"]
+        assert "waiting for its code folder" in linked.read(menu)
+    finally:
+        release_agent_write_lock(run_id="holder")
+        held.join(WAIT)
+    assert not held.is_alive() and not row()["folder_wait"]
+    assert not linked.links(HERE)[0]["folder_wait"]
+    chats.go_on.set()
+    settle(chats.platform, menu)
 
 
 def test_nothing_of_an_incognito_chat_is_read_and_it_takes_no_message(chats):
@@ -568,7 +609,7 @@ def test_a_chat_stops_one_it_started_at_once_and_hears_nothing_more_of_it(chats,
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started.")],
                            "Part 1": [asks(call("work", "w1")), says("Never said.")]}
     chats.person(HERE, "Coordinate this")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     chats.as_tool_of(HERE)
     part = chats.linked.links(HERE)[0]["conversation_id"]
     for _ in range(400):
@@ -590,7 +631,7 @@ def test_a_chat_stopped_while_it_waits_for_the_person_reads_stopped(chats):
                            OTHER: [asks(call("work", "w1")), says("Drawn.")],
                            "Part 1": [asks(call("conversation_stop", "s1", conversation=OTHER))]}
     chats.person(OTHER, "Draw the chart")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     chats.person(HERE, "Coordinate this")
 
     def part_1() -> str:
@@ -617,7 +658,7 @@ def test_stopping_a_chat_it_did_not_start_needs_an_approval(chats, monkeypatch, 
     monkeypatch.setattr(approval_gate, "gate_action", lambda payload, **_: asked.append(payload) or refusal)
     chats.model.replies = {OTHER: [asks(call("work", "w1")), says("Drawn.")]}
     chats.person(OTHER, "Draw the chart")
-    assert chats.working.wait(10)
+    assert chats.working.wait(WAIT)
     chats.as_tool_of(HERE)
 
     said = chats.linked.stop(OTHER, "It's the wrong chart")
@@ -675,8 +716,12 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     from row_bot.developer import storage
     from row_bot.developer.storage import add_or_update_local_workspace, get_workspace
     from row_bot.thread_cleanup import delete_thread
+    from row_bot.tools import approval_gate
     from row_bot.tools.linked_conversations_tool import _start
 
+    level, cards, answer = "block", [], [False]
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: level)
+    monkeypatch.setattr(approval_gate, "_interrupt", lambda card: cards.append(card) or answer[0])
     monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
     monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
     folder = tmp_path_factory.mktemp("s") / "site"  # Short: Git limits a worktree's path on Windows.
@@ -690,22 +735,39 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     chats.model.replies = {"Menu": [says("Done.")], "Footer": [says("Done.")]}
     chats.as_tool_of(HERE)
 
+    # A copy makes a folder and a branch: refused on Block, and one card on Ask before anything starts.
+    refused = _start("Header", "Write the header.", report=False, own_copy=True)
+    assert refused.startswith("BLOCKED: ") and "is on Block" in refused and not cards
+    level = "approve"
+    chats.linked._STARTS["turn"] = chats.linked.MAX_STARTS_PER_TURN
+    assert "A turn starts at most" in _start("Header", "Write the header.", report=False, own_copy=True) and not cards
+    chats.linked._STARTS.clear()
+    assert "nothing was started" in _start("Header", "Write the header.", report=False, own_copy=True)
+    [card] = cards
+    assert card["question"] == "Start “Header” in its own copy of site?"
+    assert str(folder.parent / ".row-bot-worktrees") in card["description"]
+    assert not (folder.parent / ".row-bot-worktrees").exists() and not chats.linked.links(HERE)
+    answer[0] = True
+
     with monkeypatch.context() as without_git:
         without_git.setenv("PATH", str(tmp_path))
         refused = _start("Header", "Write the header.", report=False, own_copy=True)
     assert "Git isn't installed on this computer." in refused
 
+    cards.clear()
     same = chats.linked.start("Menu", "Write the menu.", report=False)["conversation_id"]
-    answer = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
-    own = answer["conversation_id"]
+    assert not cards, "a chat in the same folder makes nothing there"
+    started = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
+    own = started["conversation_id"]
     settle(chats.platform, same, own)
+    assert len(cards) == 1
 
     [shared], [copied] = list_bindings(same).bindings, list_bindings(own).bindings
     assert shared.resource_id == workspace.id
     copy = get_workspace(copied.resource_id)
     assert copy.path != workspace.path and (Path(copy.path) / "index.html").is_file()
     branch = git(copy.path, "branch", "--show-current")
-    assert branch and answer["own_copy"] == {"folder": copy.path, "branch": branch}
+    assert branch and started["own_copy"] == {"folder": copy.path, "branch": branch}
 
     # Deleting the chat never takes work with it: its folder stays while something in it isn't committed.
     deleted = delete_thread(own)

@@ -291,12 +291,12 @@ const busy: Staged = {
       status: 'warn',
       detail: 'Rebuild recommended',
       checked_at: NOW / 1000 - 600,
-      settings_tab: 'Documents',
+      settings_tab: 'Memory & documents',
       network: false,
       stale: false,
       fix: {
         kind: 'open',
-        href: '/settings/documents#embedding',
+        href: '/?tab=knowledge&view=documents',
         target: null,
         name: 'Documents',
       },
@@ -397,6 +397,25 @@ test('empty profile: the greeting, "All quiet", the Ask box and quick starts', a
   page,
 }, info) => {
   await stage(context, page, {});
+  // Earlier specs in the same backend save memories and documents, and this
+  // server has no search model, which the row would say.
+  await page.route('**/api/v1/knowledge/at-a-glance', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        memories: 0,
+        documents: 0,
+        search: {
+          schema_version: 1,
+          state: 'ready',
+          line: 'Search ready · on this computer',
+          detail: '',
+          percent: null,
+          action: null,
+        },
+      },
+    }),
+  );
   const { home, summary } = await openHome(page);
   await expect(summary).toHaveText('All quiet.');
   await expect(
@@ -409,7 +428,18 @@ test('empty profile: the greeting, "All quiet", the Ask box and quick starts', a
     await expect(
       quickStarts.getByRole('button', { name: 'New workflow' }),
     ).toBeVisible();
-  await expect(home.getByRole('list')).toHaveCount(0);
+  // Nothing to list, but a phone has no Home tabs: Knowledge is a row there.
+  const lists = home.getByRole('list');
+  if (phone(info)) {
+    await expect(lists).toHaveCount(1);
+    await expect(lists.getByRole('listitem')).toHaveCount(1);
+    await expect(
+      lists.getByRole('button', {
+        name: 'Open Knowledge: 0 memories',
+        exact: true,
+      }),
+    ).toHaveText('Knowledge0 memories');
+  } else await expect(lists).toHaveCount(0);
   await shoot(page, info, 'empty');
 });
 

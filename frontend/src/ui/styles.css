@@ -594,6 +594,8 @@ svg {
 }
 .search-results .button {
   display: grid;
+  /* The button's own centring would centre the grid's one track. */
+  justify-content: stretch;
   justify-items: start;
   text-align: start;
   white-space: normal;
@@ -857,6 +859,7 @@ hr {
   left: 16px;
   z-index: 200;
   background: var(--surface);
+  min-height: 44px;
   padding: 12px 16px;
 }
 .skip-link:focus {
@@ -964,14 +967,15 @@ h1 {
   line-height: 32px;
   font-weight: 600;
 }
+/* A phone's large text raises many a heading's size but not this line. */
 h2 {
   font-size: 20px;
-  line-height: 28px;
+  line-height: max(28px, 1.2em);
   font-weight: 600;
 }
 h3 {
   font-size: 16px;
-  line-height: 24px;
+  line-height: max(24px, 1.2em);
   font-weight: 600;
 }
 small {
@@ -1000,8 +1004,8 @@ small {
   border-radius: var(--radius-control);
   background: var(--surface-raised);
   color: var(--text-primary);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--text-14);
+  line-height: calc(20 * var(--text-px));
   font-weight: 500;
   text-decoration: none;
   box-shadow: inset 0 1px 0 var(--surface-highlight);
@@ -1064,8 +1068,8 @@ small {
 .field {
   display: grid;
   gap: 4px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--text-14);
+  line-height: calc(20 * var(--text-px));
 }
 .field > span {
   font-size: var(--type-size-label);
@@ -1267,8 +1271,8 @@ small {
   flex-shrink: 0;
 }
 .dialog-title {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: var(--text-20);
+  line-height: var(--leading-20);
   font-weight: 600;
 }
 .dialog-header > div {
@@ -1279,11 +1283,14 @@ small {
   flex-shrink: 0;
 }
 .dialog-description {
-  font-size: 14px;
+  font-size: var(--text-14);
   color: var(--text-secondary);
   margin-top: 8px;
 }
+/* What is placed in it (a label only a screen reader hears) scrolls with it:
+   outside it, the whole dialog could scroll and take its Close away. */
 .dialog-body {
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px 24px 24px;
@@ -1337,7 +1344,17 @@ small {
   );
   position: fixed;
   z-index: 66;
-  bottom: max(var(--notice-floor), calc(var(--composer-clearance, 0px) + 8px));
+  /* Between the top of the screen and what they clear, however little that
+     leaves. Each keeps its height: where not all fit, the list scrolls. */
+  top: max(8px, env(safe-area-inset-top));
+  bottom: min(
+    max(var(--notice-floor), calc(var(--composer-clearance, 0px) + 8px)),
+    calc(100% - 128px)
+  );
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  container-type: size;
   inset-inline: 0;
   width: min(420px, calc(100vw - 32px));
   margin-inline: auto;
@@ -1386,13 +1403,33 @@ html[data-pwa-status] .notification-layer {
 }
 /* While it shows, the composer sits above it: the notice never covers the
    message field or its Send button. PwaStatus publishes its height. */
+/* Settings scroll their last row clear of it too. */
+html[data-pwa-status] .settings-page-content {
+  padding-bottom: calc(
+    var(--pwa-status-height, 0px) + 32px + env(safe-area-inset-bottom)
+  );
+}
 html[data-pwa-status] .composer {
   padding-bottom: calc(
     var(--pwa-status-height, 0px) + 12px + 8px + env(safe-area-inset-bottom)
   );
 }
+/* The region the toast library wraps the list in: scrolled to its end, where
+   the newest is. Only where not all fit, as scrolling cuts their shadows. */
+.notification-layer > [role='region'] {
+  display: flex;
+  flex-direction: column-reverse;
+  min-height: 0;
+}
+.notification-layer[data-crowded] > [role='region'] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
 .toast-viewport {
-  display: grid;
+  display: flex;
+  flex: none;
+  flex-direction: column;
   gap: 8px;
   width: 100%;
   padding: 0;
@@ -1403,9 +1440,12 @@ html[data-pwa-status] .composer {
   pointer-events: auto;
   animation: toast-in var(--motion-popover, 160ms) var(--ease-out, ease-out);
   display: flex;
-  /* A grid item: it may be narrower than its longest word (a path, a link),
-     which wraps, so a notice never runs off a zoomed phone screen. */
+  /* It may be narrower than its longest word (a path, a link), which wraps,
+     so a notice never runs off a zoomed phone screen. */
   min-width: 0;
+  flex: none;
+  /* Taller than all the room there is, its words scroll beside its buttons. */
+  max-height: 100cqh;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1429,6 +1469,9 @@ html[data-pwa-status] .composer {
   }
 }
 .toast-message {
+  align-self: stretch;
+  align-content: safe center;
+  overflow-y: auto;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1604,7 +1647,7 @@ progress {
     top: auto;
     bottom: 0;
     max-height: min(85dvh, 85%);
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--phone-radius-sheet) var(--phone-radius-sheet) 0 0;
   }
   .dialog-header {
     padding: 20px 16px 12px;
@@ -3319,10 +3362,10 @@ progress {
   padding: 2px 4px;
   border-bottom: 1px solid var(--border-subtle);
 }
-.settings-document-result > details {
+.settings-document-body > details {
   min-width: 0;
 }
-.settings-document-result > details > summary {
+.settings-document-body > details > summary {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
@@ -3331,10 +3374,10 @@ progress {
   list-style: none;
   overflow-wrap: anywhere;
 }
-.settings-document-result > details > summary::-webkit-details-marker {
+.settings-document-body > details > summary::-webkit-details-marker {
   display: none;
 }
-.settings-document-result > details > summary::marker {
+.settings-document-body > details > summary::marker {
   content: '';
 }
 .settings-document-detail {
@@ -3353,7 +3396,6 @@ progress {
 .settings-snapshot-page {
   gap: 12px;
 }
-.settings-documents-flow,
 .settings-document-embedding-owner {
   gap: 12px;
 }
@@ -4249,6 +4291,13 @@ details[open] > summary > .settings-disclosure-chevron {
   padding: 12px;
   border-radius: var(--radius-control);
   background: var(--surface-sunken);
+}
+/* A message reads as it was written, inside its box: long lines wrap. */
+.draft-comparison {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .thinking-option {
   justify-content: flex-start;

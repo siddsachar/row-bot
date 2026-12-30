@@ -12,11 +12,11 @@ from row_bot.application import capability_configuration_controls as configurati
 from row_bot.application import capability_policy_controls as policy
 from row_bot.integrations import brokers, presets
 from row_bot.mcp_client import config, targets
-from row_bot.mcp_client.safety import is_destructive_tool, saved_hints, schema_digest
+from row_bot.mcp_client.safety import is_destructive_tool, saved_hints, schema_digest, server_title
 from row_bot.runtime import admissions
 
 Error = configuration.CapabilityConfigurationError
-_SNAPSHOT_BYTES = 128 * 1024  # Leaves the existing 256 KiB receipt budget intact.
+_SNAPSHOT_BYTES = 768 * 1024  # Every tool runtime._list_pages keeps; within admissions._RECEIPT_BYTES.
 _TOOL_LIMIT = 1000
 
 
@@ -94,6 +94,8 @@ def capture_tested_catalog(tested: dict) -> dict:
                 "effect": effect}
             if annotations:
                 row["annotations"] = annotations  # The policy weighs them again when it reads this catalog (B307).
+            if tool.get("spends") and not destructive:
+                row["spends"] = True  # Its app's reviewed way says it uses credits: accepted as that.
             row.update(brokers.tool_rules(name))  # A broker's remote code and acting tools: only ever stricter.
             # A test's result says "ui" and "visibility"; a stored record (read back to be checked) "view" and
             # "view_only": both read the same, or an app with views could never be accepted.
@@ -146,7 +148,7 @@ def _captured(owner_id, server_id, test_command_id, saved):
         {**row, "prefixed_name": str(index)} if type(row) is dict else row for index, row in enumerate(rows)]})
     if normalized != catalog:
         raise Error("mcp_catalog_unavailable")
-    return catalog
+    return {**catalog, "server_title": server_title(private.get("server_title"))}
 
 
 def _document(saved, server_id, captured, preset=None, overrides=None):
@@ -161,15 +163,19 @@ def _document(saved, server_id, captured, preset=None, overrides=None):
     policy._tool_policies(server_id, tools)  # Retain strict existing safety shapes.
     enabled, catalog = tools.setdefault("enabled", {}), tools.setdefault("catalog", {})
     tools["accepted_names"] = [row["name"] for row in captured["tools"]]
+    tools.pop("server_title", None)
+    if captured["server_title"]:
+        tools["server_title"] = captured["server_title"]  # What the server calls itself: only ever a name to show.
     approvals = set(tools.get("require_approval", []))
     for row in captured["tools"]:
         tool_name = row["name"]
         old = catalog.get(tool_name, {})
         if type(old) is not dict:
             raise Error("mcp_policy_unavailable")
-        # Hints are only ever the latest test's, so one the server dropped never lingers to relax a tool; a whole
-        # schema an older acceptance kept gives way to its digest.
-        updated = {**{key: value for key, value in old.items() if key not in {"annotations", "input_schema"}}, **row}
+        # Hints, and whether it uses credits, are only ever the latest test's, so one dropped never lingers to relax
+        # a tool; a whole schema an older acceptance kept gives way to its digest.
+        updated = {**{key: value for key, value in old.items()
+                      if key not in {"annotations", "input_schema", "spends"}}, **row}
         updated["requires_approval"] = (row["requires_approval"] or old.get("requires_approval") is not False and "requires_approval" in old
             or old.get("destructive") is not False and "destructive" in old or tool_name in approvals)
         updated["destructive"] = row["destructive"] or old.get("destructive") is True
@@ -177,7 +183,8 @@ def _document(saved, server_id, captured, preset=None, overrides=None):
         if updated["requires_approval"] and presets.locked(updated):  # A routine change asks until it is allowed.
             approvals.add(tool_name)
         if tool_name not in enabled and preset is None:
-            enabled[tool_name] = not (updated["destructive"] or row["effect"] in {"unknown", "mutation"})
+            enabled[tool_name] = not (updated["destructive"] or row["effect"] in {"unknown", "mutation"}
+                                      or presets.spends(updated))
     tools["require_approval"] = sorted(approvals)
     added = [row["name"] for row in captured["tools"] if row["name"] not in enabled]
     if preset is not None:
@@ -200,7 +207,8 @@ def tested_tools(*, owner_id: str, server_id: str, test_command_id: str, target:
     document, names = _document(saved, server_id, captured)
     catalog = document["servers"][names[0]]["tools"]["catalog"]
     return [{"name": row["name"], **{key: catalog[row["name"]].get(key) for key in
-             ("description", "input_schema_digest", "effect", "destructive", "requires_approval")}} for row in captured["tools"]]
+             ("description", "input_schema_digest", "effect", "destructive", "requires_approval")},
+             **({"spends": True} if presets.pays(catalog[row["name"]]) else {})} for row in captured["tools"]]
 
 
 def _intent(server_id, test_command_id, preset=None, overrides=None):

@@ -8,7 +8,8 @@ import pytest
 from PIL import Image
 
 from row_bot.video_editing import (
-    InputVideo, Look, SceneCut, Step, VideoInfo, aligned_words, build_plan, caption_pages, estimated_words,
+    SAFE_AREAS, InputVideo, Look, SceneCut, Step, VideoInfo, aligned_words, build_plan, caption_pages, estimated_words,
+    lower_third,
 )
 
 pytestmark = pytest.mark.subsystem
@@ -98,3 +99,81 @@ def test_a_scene_whose_live_ui_is_at_the_bottom_has_its_title_and_captions_at_th
 
     assert top("title") == [True, False], "its title at the top, the next scene's in the lower third"
     assert top("caption") == [True, False], "the narration's caption over each scene follows that scene"
+
+
+LONG_TITLE = "Pick the plan that fits your whole team and every other one after it"
+LONG_LINE = "Extraordinarily straightforward onboarding, then pick the three orders that never shipped to anyone."
+SHAPES = {"9:16": (360, 640), "1:1": (480, 480), "4:5": (480, 600), "16:9": (640, 360)}
+
+
+def _titled(shape: str, *, title: str = LONG_TITLE, captions: str = "word", titles: str = "studio", font: str = "sans",
+            high: bool = False, footage: bool = True, narration: bool = False):
+    width, height = SHAPES[shape]
+    info = VideoInfo(duration=10.0, width=width, height=height, fps=30.0, has_audio=True)
+    words = estimated_words(LONG_LINE, 5.5)
+    scene = SceneCut(input=0 if footage else None, end=6, card=title, line=LONG_LINE, high=high)
+    step = Step(op="scenes", style="caption" if captions else "", scenes=[scene], words=words if narration else (),
+                look=Look(captions=captions or "box", titles=titles, font=font))
+    return build_plan([InputVideo("input-1.mp4", info)], [step], "output.mp4")
+
+
+def _met(plan) -> int:
+    """How many captions a title (or a title card's words) shares its place and time with."""
+    return sum(title.start < caption.end and caption.start < title.end
+               and title.x < caption.x + caption.width and caption.x < title.x + title.width
+               and title.y < caption.y + caption.height and caption.y < title.y + title.height
+               for title in plan.texts if title.kind in {"title", "card"}
+               for caption in plan.texts if caption.kind == "caption")
+
+
+@pytest.mark.parametrize(("shape", "options"), [
+    ("9:16", {"captions": "word"}),
+    ("9:16", {"captions": "box", "titles": "bold", "font": "display"}),
+    ("9:16", {"captions": "box", "title": "Sign up"}),
+    ("9:16", {"captions": "word", "titles": "minimal", "title": "שלום לכל הצוות שלנו"}),
+    ("9:16", {"captions": "box", "narration": True}),
+    ("9:16", {"captions": "box", "high": True}),
+    ("1:1", {"captions": "word", "titles": "bold", "font": "serif"}),
+    ("4:5", {"captions": "word", "font": "modern"}),
+    ("4:5", {"captions": "bold", "high": True, "titles": "bold"}),
+    ("16:9", {"captions": "word", "high": True}),
+    ("16:9", {"captions": "title", "titles": "bold", "footage": False}),
+], ids=lambda value: value if isinstance(value, str) else "-".join(map(str, value.values())))
+def test_a_title_moves_clear_of_the_captions_which_keep_their_place(shape, options):
+    plan = _titled(shape, **options)
+    assert any(box.kind in {"title", "card"} for box in plan.texts) and any(
+        box.kind == "caption" for box in plan.texts)
+    assert _met(plan) == 0, "both can be read at once"
+    left, top, right, bottom = SAFE_AREAS.get(shape, (0, 0, 0, 0))
+    for box in plan.texts:
+        if box.kind == "title":
+            assert box.y >= top * plan.height - 1 and box.y + box.height <= (1 - bottom) * plan.height + 1, \
+                "clear of what the apps lay over a video's top and bottom"
+    bare = _titled(shape, **{**options, "title": ""})
+    assert [box for box in plan.texts if box.kind == "caption"] == [
+        box for box in bare.texts if box.kind == "caption"], "the captions are where they'd be without a title"
+
+
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_a_narrations_captions_never_cover_the_intro_or_the_end_card(shape):
+    width, height = SHAPES[shape]
+    info = VideoInfo(duration=10.0, width=width, height=height, fps=30.0, has_audio=True)
+    logo = io.BytesIO()
+    Image.new("RGBA", (90, 60), (200, 30, 30, 255)).save(logo, "PNG")
+    look = Look(captions="title", intro=LONG_TITLE, outro=LONG_TITLE, logo=logo.getvalue())
+    step = Step(op="scenes", style="caption", scenes=[SceneCut(input=0, end=4)], look=look,
+                words=estimated_words(LONG_LINE, 8.0))
+    plan = build_plan([InputVideo("input-1.mp4", info)], [step], "output.mp4")
+    ending = [box for box in plan.texts if box.kind == "card"][-1]
+    above = next(box for box in plan.texts if box.kind == "logo" and box.start == ending.start)
+    assert _met(plan) == 0
+    assert above.y + above.height <= ending.y, "the end card's logo above its words"
+
+
+@pytest.mark.parametrize(("shape", "captions"), [("16:9", "box"), ("16:9", "word"), ("1:1", "box"), ("4:5", "box"),
+                                                 ("9:16", ""), ("1:1", "")])
+def test_a_title_no_caption_covers_is_where_it_always_was(shape, captions):
+    plan = _titled(shape, captions=captions)
+    usual = lower_third(LONG_TITLE, Look().colour, plan.width, plan.height)
+    title = next(box for box in plan.texts if box.kind == "title")
+    assert (title.x - usual.inset, title.y - usual.inset) == (usual.x, usual.y)

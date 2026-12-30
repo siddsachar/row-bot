@@ -209,9 +209,11 @@ class VoiceService:
         *,
         allow_download: bool = False,
         language: str | None,
+        prompt: str = "",
     ) -> str:
         """Transcribe 16 kHz mono signed-16 PCM in *language*; None detects it."""
-        return self.transcribe_pcm16_heard(audio_bytes, allow_download=allow_download, language=language)[0]
+        return self.transcribe_pcm16_heard(audio_bytes, allow_download=allow_download, language=language,
+                                           prompt=prompt)[0]
 
     def transcribe_pcm16_heard(
         self,
@@ -219,10 +221,12 @@ class VoiceService:
         *,
         allow_download: bool = False,
         language: str | None,
+        prompt: str = "",
     ) -> tuple[str, str | None]:
         """The words in 16 kHz mono signed-16 PCM and the language they are in: *language*, or with None
         the one Whisper detects. When detection can't tell (under half sure, or under 1.5 s of audio) it
-        keeps the last language it heard clearly (else the interface's), on the same model."""
+        keeps the last language it heard clearly (else the interface's), on the same model. *prompt* is
+        words it should expect (Talk's Say to run phrases), passed as Whisper's ``initial_prompt``."""
         from row_bot.voice import languages
 
         # Keep this call's model: a saved size change may drop the shared one.
@@ -231,14 +235,15 @@ class VoiceService:
         sure = False
         if language is None and languages.too_short(audio_bytes):
             language = languages.kept_language()
-        segs, info = model.transcribe(f32, beam_size=5, language=language, vad_filter=True)
+        hint = {"initial_prompt": prompt} if prompt else {}
+        segs, info = model.transcribe(f32, beam_size=5, language=language, vad_filter=True, **hint)
         if language is None:
             # Detection happens before any decoding: an unsure guess is dropped and the audio read again.
             heard = str(getattr(info, "language", "") or "")
             sure = bool(heard) and float(getattr(info, "language_probability", 0.0)) >= languages.SURE_PROBABILITY
             language = heard if sure else languages.kept_language()
             if not sure:
-                segs, info = model.transcribe(f32, beam_size=5, language=language, vad_filter=True)
+                segs, info = model.transcribe(f32, beam_size=5, language=language, vad_filter=True, **hint)
         text = " ".join(s.text.strip() for s in segs).strip()
         if sure and text:
             languages.note_heard(language)

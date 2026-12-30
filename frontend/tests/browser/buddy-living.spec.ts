@@ -112,9 +112,9 @@ test('the Minimal look puts an orb where Buddy stands, and back', async ({
   try {
     await leaveDocument(page, () => page.goto('/app-v2/settings/buddy'));
     const looks = page.getByRole('group', { name: 'Buddy looks' });
-    await looks.getByRole('button', { name: /^Minimal · Ready$/ }).click();
+    await looks.getByRole('button', { name: 'Minimal', exact: true }).click();
     await expect(
-      looks.getByRole('button', { name: /^Minimal · Ready$/ }),
+      looks.getByRole('button', { name: 'Minimal', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
     // Saved when chosen; with no chat open the sidebar reads the global Buddy when the page loads.
     await expect(

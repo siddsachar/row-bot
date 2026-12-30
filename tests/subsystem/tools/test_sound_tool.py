@@ -228,7 +228,7 @@ def test_without_rowbots_voice_speaking_asks_once_to_download_it(chat, voice, mo
 
     assert _speak("Hello").startswith("The person didn't allow downloading Row-Bot's voice")
     assert downloads == [] and voice == []
-    assert cards[0]["question"] == "Speaking needs Row-Bot's voice (Kokoro, about 206 MB) from GitHub. Download it now?"
+    assert cards[0]["question"] == "To speak, Row-Bot needs a one-time 206 MB voice download."
     assert "check both against the fingerprints saved in Row-Bot" in cards[0]["description"]
 
     answer["value"] = (None, "Approval: asked; approved by you")
@@ -333,8 +333,7 @@ def test_without_the_speech_model_transcribing_asks_once_to_download_it(chat, mo
 
     assert _transcribe("memo.wav").startswith("The person didn't allow downloading the speech model")
     assert not installed["value"]
-    assert cards[0]["question"] == ("Transcribing needs the speech model (Whisper small, about 486 MB) from "
-                                    "Hugging Face. Download it now?")
+    assert cards[0]["question"] == "To transcribe this, Row-Bot needs a one-time 486 MB speech download."
 
     answer["value"] = (None, "Approval: asked; approved by you")
     assert _transcribe("memo.wav").startswith('Approval: asked; approved by you\nOutput "memo-subtitles" v1')
@@ -383,15 +382,16 @@ def test_transcribing_says_what_it_cannot_read(chat, monkeypatch):
     assert _transcribe("nothing.mp3").startswith("Not transcribed: Couldn't find nothing.mp3")
 
 
-def test_voices_made_together_share_one_model_and_never_overlap(monkeypatch, tmp_path):
+def test_voices_made_together_share_one_model_and_never_overlap(monkeypatch, tmp_path, request):
     """30 Oct demo run 3: seven voice files asked for at once traded lines in Kokoro's phonemizer ("number of lines
-    in input and output must be equal"), and each loaded its own copy of the model."""
+    in input and output must be equal"), and each loaded its own copy of the model. One worker loads it once."""
     import sys
     import threading
     import time
     from concurrent.futures import ThreadPoolExecutor
 
     from row_bot import sound, tts
+    from tests.helpers.kokoro_worker import in_thread
 
     loads: list[str] = []
     busy = threading.Lock()
@@ -410,7 +410,7 @@ def test_voices_made_together_share_one_model_and_never_overlap(monkeypatch, tmp
                 busy.release()
 
     monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=Model))
-    monkeypatch.setattr(tts, "_SHARED_KOKORO", [])
+    worker = in_thread(monkeypatch, request)
     monkeypatch.setattr(tts.TTSService, "is_installed", lambda self: True)
     monkeypatch.setattr(tts.TTSService, "reload_settings", lambda self: None)
 
@@ -418,7 +418,7 @@ def test_voices_made_together_share_one_model_and_never_overlap(monkeypatch, tmp
         made = list(pool.map(lambda n: sound.speak(f"Line {n}. And another sentence."), range(14)))
 
     assert all(speech.seconds > 0 for speech in made)
-    assert loads == ["kokoro"], "one model for every voice file"
+    assert loads == ["kokoro"] and len(worker.workers) == 1, "one model for every voice file"
 
 
 @pytest.mark.parametrize(("sound", "heard"), [(True, True), ("silence", False), (False, False)])

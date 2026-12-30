@@ -8,7 +8,7 @@ memory still says that date).
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from row_bot.proactive import sources as proactive_sources
@@ -114,6 +114,27 @@ def _on(year: int, month: int, day: int) -> date:
 
 def _days_words(days: int, occurrence: date) -> str:
     return "today" if days == 0 else "tomorrow" if days == 1 else f"on {occurrence:%A %d %B}"
+
+
+def day_of(moment: dict[str, Any]) -> float | None:
+    """The day a date's moment is about, at noon (so a phone in another time zone still counts the same days);
+    None for any other moment."""
+    if moment["kind"] != "date":
+        return None
+    try:
+        return datetime.combine(date.fromisoformat(moment["dedupe_key"].rsplit(":", 1)[-1]), time(12)).timestamp()
+    except ValueError:
+        return None
+
+
+def remembered(moments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*moments* without the reminders whose memory isn't saved any more: a Forget keeps their words until its Undo
+    ends, but nothing shows them meanwhile."""
+    from row_bot import knowledge_graph
+
+    return [moment for moment in moments if all(
+        knowledge_graph.get_entity(str(item.get("id") or "")) is not None
+        for item in moment["evidence"] if item.get("source") == "memory")]
 
 
 class DatesWatcher(Watcher):

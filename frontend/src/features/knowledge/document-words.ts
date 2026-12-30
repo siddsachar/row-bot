@@ -27,14 +27,14 @@ const FAILURES: Record<string, string> = {
   search_unreachable:
     "Row-Bot couldn't reach the search model's provider. Check your internet connection, then try again.",
   search_model_missing:
-    "The search model isn't available with your API key. Choose another in Settings › Documents › Advanced, then try again.",
+    "The search model isn't available with your API key. Choose another in Settings › Models › Search model, then try again.",
   search_service_failed:
     "The search model's provider had a problem. Wait a few minutes, then try again.",
   // {on}: where Row-Bot runs ("on this computer", "on the computer Row-Bot runs on").
   local_model_missing:
-    "The search model isn't {on}. Download it in Settings › Documents › Advanced, then try again.",
+    "The search model isn't {on}. Download it in Settings › Models › Search model, then try again.",
   local_model_failed:
-    "The search model {on} didn't load. Repair it in Settings › Documents › Advanced, then try again.",
+    "The search model {on} didn't load. Repair it in Settings › Models › Search model, then try again.",
   local_runtime_import_failed:
     "The search model {on} didn't load. Try again; if this stays, restart Row-Bot.",
   index_commit_failed: "Row-Bot couldn't save this file to search. Try again.",
@@ -110,3 +110,8 @@ export function batchTitle(item: {
   if (!item.name) return item.id.startsWith('client_') ? 'Upload' : 'Documents';
   return count && count > 1 ? `${item.name} and ${count - 1} more` : item.name;
 }
+
+/** Knowledge › Documents, where the library lives (C1). */
+export const KNOWLEDGE_DOCUMENTS_HREF = '/?tab=knowledge&view=documents';
+/** Where the search model is chosen and downloaded. */
+export const SEARCH_MODEL_HREF = '/settings/models#search-model';

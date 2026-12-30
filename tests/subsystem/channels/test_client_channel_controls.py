@@ -432,6 +432,15 @@ def test_pair_and_revoke_use_canonical_auth_without_exposing_raw_identity(
     assert revoked["channel"]["paired_identities"] == []
 
 
+def test_telegram_pairs_like_the_other_chat_apps(environment) -> None:
+    """EC-T1: Telegram's user-ID step is optional; the person pairs their account with a code instead."""
+    _slack, owners = environment
+    telegram = FakeChannel(name="telegram", display_name="Telegram", capabilities=ChannelCapabilities())
+    owners["registry_owner"] = RegistryOwner(telegram)
+
+    assert snapshot((telegram, owners))["availability"]["pairing"] == "available"
+
+
 def test_plugin_pairing_is_explicitly_unavailable(environment) -> None:
     channel, owners = environment
     owners["registry_owner"] = RegistryOwner(

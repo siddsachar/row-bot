@@ -28,6 +28,8 @@ vi.mock('../../runtime', () => ({
     controller: runtime.controller ?? mock,
     platform: { writeClipboard: mock.writeClipboard },
   }),
+  // A drawn reply's pin (HomeBoard) reads the runtime when there is one.
+  useOptionalRuntime: () => null,
 }));
 
 function encode(text: string) {
@@ -81,12 +83,14 @@ it('shows a follow-up as a quiet note, not as the person’s message', () => {
     message_id: 'note-1',
     role: 'user',
     note: 'continuation',
-    blocks: [{ id: 'b', type: 'markdown', text: 'Goal · turn 2 of 10' }],
+    blocks: [{ id: 'b', type: 'markdown', text: 'Keep going · turn 2 of 10' }],
     tool_call_ids: [],
     tool_call_id: '',
   } as unknown as TranscriptRow;
   render(<TranscriptMessage row={row} conversationId="conversation-a" />);
-  expect(screen.getByRole('note')).toHaveTextContent('Goal · turn 2 of 10');
+  expect(screen.getByRole('note')).toHaveTextContent(
+    'Keep going · turn 2 of 10',
+  );
   expect(screen.queryByRole('article')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull();
 });
@@ -664,7 +668,13 @@ it('opens a message’s actions on a long-press, and Select text makes its text 
       .getAllByRole('menuitem')
       .map((item) => item.textContent),
   ).toEqual(['Copy message', 'Select text', 'Edit and resend']);
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Select text' }));
+  const select = within(menu).getByRole('menuitem', { name: 'Select text' });
+  // The finger lifts over the menu, then taps.
+  fireEvent.touchEnd(article);
+  fireEvent.click(select);
+  expect(menu).toBeVisible();
+  fireEvent.pointerDown(select);
+  fireEvent.click(select);
   await waitFor(() =>
     expect(article).toHaveAttribute('data-selecting', 'true'),
   );
@@ -843,4 +853,81 @@ it('Fork from here sits in a reply’s actions and its long-press menu, only whe
   expect(
     within(menu).queryByRole('menuitem', { name: 'Edit and resend' }),
   ).toBeNull();
+});
+
+it('shows the person’s message from an editor as theirs, saying which editor (E4)', () => {
+  const row = {
+    id: 'user:submission:editor-1',
+    message_id: 'editor-1',
+    role: 'user',
+    from_editor: { id: 'claude-code', name: 'Claude Code' },
+    blocks: [{ id: 'b', type: 'markdown', text: 'Where are the tests?' }],
+    tool_call_ids: [],
+    tool_call_id: '',
+  } as unknown as TranscriptRow;
+  render(<TranscriptMessage row={row} conversationId="conversation-a" />);
+  const message = screen.getByRole('article', { name: 'You message' });
+  expect(message).toHaveTextContent('From Claude Code');
+  expect(message).toHaveTextContent('Where are the tests?');
+  expect(screen.queryByRole('note')).toBeNull();
+});
+
+it('toggles a drawn reply to its JSON with a quiet button, and back (F22)', async () => {
+  const tree = {
+    surfaceId: 'note',
+    title: 'Packing',
+    catalogId: 'https://row-bot.ai/a2ui/catalogs/rowbot/v1',
+    components: [{ id: 'root', component: 'Text', text: 'Pack the charger' }],
+  };
+  const row = {
+    id: 'row-drawn',
+    message_id: 'message-drawn',
+    role: 'assistant',
+    blocks: [
+      {
+        id: 'block:surface-note',
+        type: 'surface',
+        surface_id: 'note',
+        title: 'Packing',
+        surface_json: JSON.stringify(tree),
+        text: 'Packing',
+        state_key: 'state-note',
+      },
+    ],
+  } as unknown as TranscriptRow;
+  const { container } = render(
+    <MemoryRouter>
+      <TranscriptMessage row={row} conversationId="conversation-a" />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('Pack the charger')).toBeVisible();
+
+  const show = screen.getByRole('button', { name: 'Show the JSON' });
+  expect(show).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(show);
+  const code = container.querySelector('.message-text pre')!;
+  expect(code.textContent).toContain('"surfaceId": "note"');
+  expect(screen.queryByText('Pack the charger')).toBeNull();
+
+  const back = screen.getByRole('button', { name: 'Show the drawing' });
+  expect(back).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(back);
+  expect(await screen.findByText('Pack the charger')).toBeVisible();
+  expect(container.querySelector('.message-text pre')).toBeNull();
+});
+
+it('offers no JSON button on a reply with nothing drawn', () => {
+  const row = {
+    id: 'row-words',
+    message_id: 'message-words',
+    role: 'assistant',
+    blocks: [{ id: 'b', type: 'markdown', text: 'Just words.' }],
+  } as unknown as TranscriptRow;
+  render(
+    <MemoryRouter>
+      <TranscriptMessage row={row} conversationId="conversation-a" />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('button', { name: 'Copy message' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Show the JSON' })).toBeNull();
 });

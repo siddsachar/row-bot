@@ -21,7 +21,7 @@ Row-Bot can learn a procedure, gain a tool, load code, connect a server, or auth
 
 A Skill or profile can tell the model when to use a capability, but it does not create credentials or bypass Row-Bot's tool and approval policy. Conversely, connecting an app or adding a package can add real executable capability even when no Skill mentions it. Review both the guidance layer and the execution layer.
 
-When you connect an app, you choose what it may do: **Read only**, **Ask before changes** (the default) or **Full access**. Deleting, sending, paying, publishing, running code and unknown actions always ask, whichever you choose; Full access only lets routine changes run without asking.
+When you connect an app, you choose what it may do: **Read only**, **Ask before changes** (the default) or **Full access**. Deleting, sending, paying, publishing, running code and unknown actions always need approval, whichever you choose; Full access only lets routine changes run without asking. The chat's **Approvals** level decides who approves: you under **Ask**, a reviewer for what you clearly asked for under **Auto**.
 
 Progressive discovery preserves this separation. Loading a skill adds instructions to one task; it cannot make a profile-denied tool callable. Searching an enabled external-tool catalog does not enable a tool, change its provider schema, or bypass its approval classification.
 

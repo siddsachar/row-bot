@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import SkillsSettings, {
@@ -459,6 +466,26 @@ it('keeps the exact unconfirmed command and performs receipt-only recovery', asy
   expect(api.execute).toHaveBeenCalledTimes(1);
 });
 
+it('after a new sign-in keeps a new skill as typed, and never saves it again by itself', async () => {
+  const session = createSkillsSettingsSession();
+  const api = io({ execute: vi.fn(() => Promise.reject(Error('lost'))) });
+  render(<SkillsSettings session={session} io={api} />);
+  const row = within(
+    (await screen.findByText('✨ Sample skill')).closest('li')!,
+  );
+  fireEvent.click(row.getByRole('button', { name: 'Pin for new work' }));
+  await screen.findByText(/couldn't confirm that change/);
+  act(() => session.update({ importText: 'Typed skill' }));
+  act(() => session.signedOut());
+  expect(await screen.findByText(/This may already be saved/)).toBeVisible();
+  expect(session.getSnapshot()).toMatchObject({
+    importText: 'Typed skill',
+    pending: null,
+  });
+  expect(api.list).toHaveBeenCalledTimes(2);
+  expect(api.execute).toHaveBeenCalledOnce();
+});
+
 it('redacts failures, rejects mismatched receipts, and aborts reads on disposal', async () => {
   let reject!: (reason: unknown) => void;
   const pending = new Promise<SkillPage>((_resolve, no) => {
@@ -481,4 +508,32 @@ it('redacts failures, rejects mismatched receipts, and aborts reads on disposal'
   );
   expect(screen.queryByText(/private|Users\\secret/)).toBeNull();
   expect(screen.getByText('Sign in again to manage skills.')).toBeVisible();
+});
+
+it('opens the page of a new skill once it is saved, and keeps a half-written one off other pages', async () => {
+  const user = userEvent.setup();
+  const api = io();
+  const session = createSkillsSettingsSession();
+  const onMade = vi.fn();
+  const on = (integrationId: string) => (
+    <SkillsSettings
+      integrationId={integrationId}
+      onMade={onMade}
+      session={session}
+      io={api}
+    />
+  );
+  const view = render(on('create'));
+  await user.type(await screen.findByLabelText('Display name'), 'Tea notes');
+  // Another skill's page has no form for it; back here, it is as it was.
+  view.rerender(on('sample'));
+  expect(
+    await screen.findByRole('button', { name: 'Edit skill' }),
+  ).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Create skill' })).toBeNull();
+  view.rerender(on('create'));
+  expect(screen.getByLabelText('Display name')).toHaveValue('Tea notes');
+  await user.type(screen.getByLabelText('Instructions'), 'Write three lines.');
+  await user.click(screen.getByRole('button', { name: 'Save new skill' }));
+  await waitFor(() => expect(onMade).toHaveBeenCalledOnce());
 });

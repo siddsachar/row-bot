@@ -125,7 +125,7 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/shell/CommandPalette.tsx, frontend/src/features/shell/palette-intents.ts, frontend/src/features/shell/palette-switches.ts]
   goals_and_agents:
-    title: Goal and delegated agents in the conversation details card
+    title: Keep going row and delegated agents in a conversation
     app_route: /app-v2/conversations/<conversation id>
     state: active demo goal with parent and child agents
     scenario: configured
@@ -133,7 +133,7 @@ surfaces:
     screenshot_id: goal-and-agents
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/shell/ContextGoal.tsx, frontend/src/features/shell/DelegatedActivity.tsx, frontend/src/features/shell/AgentStubs.tsx]
+    source_files: [frontend/src/features/shell/KeepGoing.tsx, frontend/src/features/shell/DelegatedActivity.tsx, frontend/src/features/shell/AgentStubs.tsx]
   agents_dialog:
     title: Agents dialog with the profile library
     app_route: /app-v2/ (sidebar All agents)
@@ -149,7 +149,7 @@ surfaces:
     app_route: /app-v2/?tab=workflows
     state: complete, failed, and approval-pending demo runs
     scenario: configured
-    docs_page: /docs/home/workflows
+    docs_page: /docs/guides/workflows
     screenshot_id: home-workflows
     capture_type: automated
     status: ready
@@ -246,11 +246,11 @@ surfaces:
     source_files: [frontend/src/features/home/InsightsHome.tsx]
   wiki_vault:
     title: Wiki vault output and provenance repair
-    app_route: Memory settings (/app-v2/settings/knowledge#wiki-vault) and isolated generated vault
+    app_route: Memory & documents settings (/app-v2/settings/knowledge#wiki-vault) and isolated generated vault
     state: deterministic pages generated under capture data directory
     scenario: configured
     docs_page: /docs/knowledge/wiki-vault
-    no_image_reason: The graph and Knowledge settings screenshots already show the relevant controls; generated files are better explained as a task flow.
+    no_image_reason: The graph and Memory & documents settings screenshots already show the relevant controls; generated files are better explained as a task flow.
     capture_type: automated
     status: ready
     source_files: [frontend/src/features/knowledge/WikiSettings.tsx, src/row_bot/wiki_vault.py, src/row_bot/knowledge_graph.py]
@@ -275,9 +275,9 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/settings/ModelsPanel.tsx]
   settings_knowledge:
-    title: Memory settings
+    title: Memory & documents settings
     app_route: /app-v2/settings/knowledge
-    state: isolated index and Wiki vault
+    state: isolated index and Markdown copy
     scenario: configured
     docs_page: /docs/settings/knowledge
     screenshot_id: settings-knowledge
@@ -345,15 +345,15 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/settings/Phase4RetainedSettings.tsx]
   settings_documents:
-    title: Documents settings
-    app_route: /app-v2/settings/documents
+    title: Documents in Knowledge
+    app_route: /app-v2/?tab=knowledge&view=documents
     state: two fictional indexed documents
     scenario: configured
     docs_page: /docs/settings/documents
     screenshot_id: settings-documents
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/settings/DocumentsCatalog.tsx, frontend/src/features/knowledge/DocumentUploadPanel.tsx, src/row_bot/documents.py]
+    source_files: [frontend/src/features/home/KnowledgeDocuments.tsx, frontend/src/features/knowledge/DocumentsCatalog.tsx, src/row_bot/documents.py]
   settings_tools:
     title: Tools settings
     app_route: /app-v2/settings/tools
@@ -465,15 +465,15 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/apps/Library.tsx, src/row_bot/mcp_client/marketplace.py]
   mobile_chat_list:
-    title: Phone sidebar and conversations
-    app_route: /app-v2/ at phone width
+    title: Phone Chats
+    app_route: /app-v2/library at phone width
     state: paired fictional device and demo threads
     scenario: mobile
     docs_page: /docs/mobile-native/
     screenshot_id: mobile-chat-list
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/shell/Navigation.tsx, frontend/src/features/shell/layout.ts]
+    source_files: [frontend/src/features/shell/ConversationLibrary.tsx, frontend/src/features/shell/PhoneTabBar.tsx]
   mobile_chat_detail:
     title: Phone conversation
     app_route: /app-v2/conversations/<conversation id> at phone width
@@ -513,11 +513,11 @@ surfaces:
     screenshot_id: mobile-knowledge
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/home/KnowledgeHome.tsx]
+    source_files: [frontend/src/features/home/PhoneKnowledge.tsx]
   mobile_settings:
     title: Phone settings
-    app_route: /app-v2/settings/providers at phone width
-    state: authenticated owner session and inert provider configuration in compact presentation
+    app_route: /app-v2/settings at phone width
+    state: authenticated owner session in compact presentation
     scenario: mobile
     docs_page: /docs/mobile-native/
     screenshot_id: mobile-settings
@@ -654,3 +654,63 @@ surfaces:
     capture_type: manual
     status: ready
     source_files: [frontend/src/features/tasks/AppTemplates.tsx, src/row_bot/integrations/workflow_templates.py]
+  projects_overview:
+    title: Projects in the window
+    app_route: /app-v2/projects/<id>
+    state: fictional projects in the sidebar, nothing waiting on the person
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-overview
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/NavProjects.tsx, frontend/src/features/projects/ProjectPage.tsx]
+  project_page:
+    title: A project's page
+    app_route: /app-v2/projects/<id>
+    state: fictional Community Workshop project with a coordinator, four chats, instructions and an Auto default
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-page
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/ProjectPage.tsx, frontend/src/features/projects/ProjectDefaults.tsx, src/row_bot/chat_projects.py]
+  project_move:
+    title: Move a chat to a project
+    app_route: /app-v2/projects/<id>
+    state: Move to project dialog for a chat already in the project
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-move
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/project-actions.tsx, src/row_bot/application/chat_project_commands.py]
+  project_delete:
+    title: Delete a project
+    app_route: /app-v2/projects/<id>
+    state: Delete dialog for a project that holds chats
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-delete
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/project-actions.tsx, src/row_bot/chat_projects.py]
+  mobile_projects_chips:
+    title: Projects on a phone
+    app_route: /app-v2/library at phone width
+    state: fictional projects as chips above the conversation list
+    scenario: mobile
+    docs_page: /docs/projects/
+    screenshot_id: mobile-projects-chips
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/PhoneProjects.tsx, frontend/src/features/shell/LibraryPage.tsx]
+  mobile_project_page:
+    title: A project on a phone
+    app_route: /app-v2/projects/<id> at phone width
+    state: fictional Community Workshop project in one column
+    scenario: mobile
+    docs_page: /docs/projects/
+    screenshot_id: mobile-project-page
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/ProjectPage.tsx, frontend/src/features/projects/PhoneProjects.tsx]

@@ -24,7 +24,7 @@ pytestmark = pytest.mark.subsystem
 ROTA = "1. Open the rota file.\n2. Say who is on shift."
 DRAFTED = "1. Open the newest approved rota file.\n2. Say who is on shift and which file you read."
 PERSON = "1. Open the rota file.\n2. Say who is on shift.\n3. Mention anyone on call."
-PLAN = changes.TestPlan(own=0, other=0, visible_own=1, visible_other=0, hidden_own=0, harder_own=0,
+PLAN = changes.TestPlan(own=0, other=0, visible_own=6, visible_other=0, hidden_own=0, harder_own=0,
                         repeats=1, runtime=False)
 
 
@@ -73,7 +73,7 @@ def _draft(work, store, clock) -> str:
 
 
 def _tested(store, change: str) -> changes.Result:
-    """Its test, on a document lookup it hadn't seen: right with the change, wrong without it."""
+    """Its test, on six document lookups it hadn’t seen (enough to tell): right with the change, wrong without it."""
 
     tasks = [task for task in visible_tasks() if task.verifier.kind != "code_tests"]
 

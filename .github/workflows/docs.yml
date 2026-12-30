@@ -120,16 +120,25 @@ jobs:
           ROW_BOT_DOCS_PUBLISH: ${{ steps.change.outputs.publish }}
         run: pytest tests/docs tests/marketing -q
 
+      # The committed reference pages trail the code until a release publishes them; the build below uses
+      # them as the code makes them now (not committed), so a link to one of their anchors is checked
+      # against what readers will get. A publish has just checked that they are current.
+      - name: Generate reference pages for the build
+        if: steps.change.outputs.publish != 'true'
+        run: python scripts/docs/generate_mdx.py --inventory docs-build/inventory
+
       # Every change builds the site, so a broken page is caught where it's made; a publish also checks
-      # that the committed site is exactly that build.
+      # that the committed site is exactly that build. The strict build fails on a broken anchor.
       - name: Build and verify published docs in canonical container
         env:
           PUBLISH: ${{ steps.change.outputs.publish }}
+          ROW_BOT_DOCS_STRICT: "1"
         run: |
           docker run --rm \
             --platform "$DOCS_NODE_PLATFORM" \
             --mount "type=bind,src=${GITHUB_WORKSPACE},dst=/repo" \
             --env NO_UPDATE_NOTIFIER \
             --env PUBLISH \
+            --env ROW_BOT_DOCS_STRICT \
             "$DOCS_NODE_IMAGE" \
             bash -lc "ln -sf /usr/bin/python3 /usr/local/bin/python && cd /repo/docs-site && npm ci && npm run build:ci && cd /repo && if [ \"\$PUBLISH\" = true ]; then python scripts/docs/sync_github_pages.py --check; fi"

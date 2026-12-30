@@ -71,3 +71,27 @@ def test_ffmpeg_override_must_be_an_existing_file(tmp_path, monkeypatch) -> None
     monkeypatch.setenv(cli.FFMPEG_ENV, str(tmp_path / "missing.exe"))
     monkeypatch.setattr(cli.shutil, "which", lambda _name: None)
     assert cli._ffmpeg_executable() == ""
+
+
+def test_the_captured_app_is_never_counted_as_an_installation(tmp_path, monkeypatch) -> None:
+    started: dict[str, object] = {}
+
+    class Ended:
+        def poll(self):
+            return 0
+
+    def start(*_args, **kwargs):
+        started.update(kwargs)
+        return Ended()
+
+    monkeypatch.setenv("ROW_BOT_INSTALL_COUNT", "1")
+    monkeypatch.setattr(cli, "require_profile_quiescent", lambda _profile: None)
+    monkeypatch.setattr(cli, "_wait_ready", lambda *_args: None)
+    monkeypatch.setattr(cli.subprocess, "Popen", start)
+    run = tmp_path / "run"
+    run.mkdir()
+
+    with cli._owned_app(tmp_path / "profile", run, network_enabled=False):
+        pass
+
+    assert started["env"]["ROW_BOT_INSTALL_COUNT"] == "0"

@@ -354,6 +354,22 @@ time {
   padding: 1px 8px;
   font-size: var(--text-12);
 }
+/* A count beside an option's name ("Review 3"). */
+.segmented-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+  font-size: var(--text-12);
+  line-height: 1;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
 @media (pointer: coarse) {
   .segmented-option,
   .segmented-sm .segmented-option {

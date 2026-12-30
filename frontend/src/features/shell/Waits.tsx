@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CalendarPlus,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Hourglass,
   Pause,
@@ -20,12 +28,19 @@ import { clientError } from '../../api/errors';
 import type { LiveUpdates } from '../../api/live-updates';
 import { useLive } from '../../live';
 import { useRuntime } from '../../runtime';
-import { clockTime } from '../../ui/format';
-import { IconButton } from '../../ui/primitives';
+import { absoluteTime, clockTime } from '../../ui/format';
+import { usePhone } from '../../ui/on-your-computer';
+import { Button, IconButton } from '../../ui/primitives';
+import NewWorkflowSheet, {
+  type NewWorkflowDraft,
+} from '../tasks/NewWorkflowSheet';
+import type { TaskEditEntry } from '../tasks/task-edit-sessions';
 
 /** One list for the window: the sidebar, Home and the open chat show the same. */
 class WaitStore {
   items: WaitView[] = [];
+  /** Waits whose stop failed: still running, their card says so. */
+  unstopped = new Set<string>();
   private listeners = new Set<() => void>();
   private reading = false;
   private again = false;
@@ -87,8 +102,10 @@ function waitStore(controller: ClientController) {
 export function useWaits(): {
   waits: WaitView[];
   ended: WaitView[];
-  stop: (waitId: string) => Promise<void>;
+  /** Whether it stopped; one that didn't keeps its card, which says so. */
+  stop: (waitId: string, keepalive?: boolean) => Promise<boolean>;
   control: (waitId: string, action: WatchControl['action']) => Promise<string>;
+  unstopped: ReadonlySet<string>;
 } {
   const { controller } = useRuntime();
   const live = useLive();
@@ -97,13 +114,28 @@ export function useWaits(): {
   useEffect(() => store.watch(live), [live, store]);
 
   const stop = useCallback(
-    async (waitId: string) => {
-      const page = await controller.stopWait(waitId).catch(() => null);
-      store.show(
-        page
-          ? page.items
-          : store.items.filter((wait) => wait.wait_id !== waitId),
-      );
+    async (waitId: string, keepalive = false) => {
+      try {
+        const page = await controller.stopWait(waitId, keepalive);
+        store.unstopped.delete(waitId);
+        store.show(
+          page
+            ? page.items
+            : store.items.filter((wait) => wait.wait_id !== waitId),
+        );
+        return true;
+      } catch (cause) {
+        // Already gone is stopped. Otherwise it still runs: its card stays,
+        // and says so (it disappeared, though the watch went on).
+        if (clientError(cause).code.endsWith('not_found')) {
+          store.unstopped.delete(waitId);
+          store.show(store.items.filter((wait) => wait.wait_id !== waitId));
+          return true;
+        }
+        store.unstopped.add(waitId);
+        store.show([...store.items]);
+        return false;
+      }
     },
     [controller, store],
   );
@@ -125,11 +157,12 @@ export function useWaits(): {
     ended: items.filter((wait) => wait.status === 'ended'),
     stop,
     control,
+    unstopped: store.unstopped,
   };
 }
 
 /**
- * How a wait looks: "checks every 5 min", "every 10 min", or a time wait's
+ * How a wait looks: "checks every 5 minutes", "every day", or a time wait's
  * "at 4:25 PM", written in this device's zone and clock style (M5).
  */
 export function waitHow(wait: WaitView) {
@@ -141,10 +174,13 @@ function tokens(count: number) {
   return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k tokens`;
 }
 
-/** "every 10 min · 2 of 20 changes · 12k tokens · $0.04". */
+/** "Every 10 minutes · 2 of 20 changes · 12k tokens · $0.04". */
 function watchMeta(wait: WaitView) {
   const watch = wait.watch!;
-  const parts = wait.status === 'ended' ? [] : [wait.how];
+  const parts =
+    wait.status === 'ended'
+      ? []
+      : [wait.how.charAt(0).toUpperCase() + wait.how.slice(1)];
   if (watch.changes)
     parts.push(`${watch.changes} of ${watch.max_changes} changes`);
   if (watch.tokens) parts.push(tokens(watch.tokens));
@@ -163,24 +199,43 @@ function watchResult(wait: WaitView) {
         : 'Its time ran out.'
     } A workflow can keep checking.`;
   if (watch.checking) return 'Checking now…';
-  if (!watch.checked_at) return 'First check soon.';
+  if (!watch.checked_at)
+    return wait.status === 'paused' ? 'Not checked yet.' : 'First check soon.';
   return `Checked ${clockTime(watch.checked_at)}: ${watch.result || 'No change'}`;
+}
+
+/** What a stop that never arrived left: the watch still runs. */
+function stopProblem(wait: WaitView) {
+  return `Couldn’t ${wait.status === 'ended' ? 'put this watch away' : 'stop this watch'}. Try again.`;
+}
+
+/** A watch's state in a word, for a phone's one-line row. */
+function watchWord(wait: WaitView) {
+  if (wait.status === 'ended') return 'Stopped';
+  if (wait.status === 'paused') return 'Paused';
+  if (wait.watch!.checking) return 'Checking…';
+  return 'Watching';
 }
 
 /** The workflow editor's fields for "Make this a workflow". */
 export function workflowFields(wait: WaitView): TaskEditableFields {
   const draft = wait.watch!.workflow;
+  const hours = draft.every_minutes / 60;
   return {
     name: draft.name,
     description: '',
     icon: '⚡',
     prompts: [draft.prompt],
     enabled: true,
-    schedule: `interval_minutes:${draft.every_minutes}`,
+    // Whole hours open as hours in the editor, not as 1440 minutes.
+    schedule: Number.isInteger(hours)
+      ? `interval:${hours}`
+      : `interval_minutes:${draft.every_minutes}`,
     at: null,
     notify_only: false,
     notify_label: '',
     channels: null,
+    chat_project_id: draft.chat_project_id ?? '',
   };
 }
 
@@ -188,13 +243,20 @@ export function WatchCard({
   wait,
   stop,
   control,
+  stopFailed = false,
+  bare = false,
 }: {
   wait: WaitView;
-  stop: (waitId: string) => Promise<void>;
+  stop: (waitId: string, keepalive?: boolean) => Promise<boolean>;
+  /** Its stop failed: it still runs. */
+  stopFailed?: boolean;
   control: (waitId: string, action: WatchControl['action']) => Promise<string>;
+  /** Under its own line on a phone (CompactWatch): no icon or name again. */
+  bare?: boolean;
 }) {
-  const { taskEditSessions } = useRuntime();
+  const { controller, taskEditSessions } = useRuntime();
   const navigate = useNavigate();
+  const phone = usePhone();
   const watch = wait.watch!;
   const ended = wait.status === 'ended';
   const paused = wait.status === 'paused';
@@ -209,30 +271,77 @@ export function WatchCard({
     if (code === 'watch_lifetime_max') setAtLimit(true);
     else setProblem(code ? clientError({ code }).message : '');
   };
-  const makeWorkflow = () => {
-    // The person reviews it in the workflow editor; nothing is made until
-    // they save, and saving stops the watch.
-    const opened = taskEditSessions?.open('task', '', watch.workflow.name, {
-      key: `watch:${wait.wait_id}`,
-      fields: workflowFields(wait),
-      afterCreate: () => void stop(wait.wait_id),
+  const [draft, setDraft] = useState<NewWorkflowDraft | null>(null);
+  const opening = useRef(false);
+  // The person reviews it first; nothing is made until they save, and saving
+  // stops the watch.
+  const openDraft = (from: WaitView) =>
+    taskEditSessions?.open('task', '', from.watch!.workflow.name, {
+      key: `watch:${from.wait_id}`,
+      fields: workflowFields(from),
+      // Kept alive: the page may close straight after Save.
+      afterCreate: () => stop(from.wait_id, true),
     });
-    if (opened) navigate('/?tab=workflows');
+  /** A phone has no editor: the same draft in a sheet, here in the chat. */
+  const reviewOnPhone = async (): Promise<TaskEditEntry | null> => {
+    opening.current = true;
+    setProblem('');
+    try {
+      // As it is now: the chat's project and the approval level may have
+      // changed since this card was read.
+      const now = (await controller.waits()).items.find(
+        (item) => item.wait_id === wait.wait_id,
+      );
+      const entry = now?.watch && openDraft(now);
+      // Held by the sheet, not by the Workflows page.
+      taskEditSessions?.close();
+      if (entry) {
+        setDraft({ entry, approval: now.watch!.workflow.approval_mode });
+        return entry;
+      }
+      setProblem('Couldn’t open this. Try again.');
+    } catch (cause) {
+      setProblem(clientError(cause).message);
+    } finally {
+      opening.current = false;
+    }
+    return null;
+  };
+  const makeWorkflow = () => {
+    if (phone) {
+      // Never disabled meanwhile: that drops its focus, so the sheet would
+      // open with a focus ring and closing it would lead nowhere.
+      if (!opening.current) void reviewOnPhone();
+      return;
+    }
+    const opened = openDraft(wait);
+    // Eight drafts already open: Workflows says so, and which to continue.
+    if (opened || taskEditSessions?.getSnapshot().refused === 'full')
+      navigate('/?tab=workflows');
+    else setProblem('Couldn’t open the workflow editor. Try again.');
   };
   const offerWorkflow = (ended || atLimit) && !!taskEditSessions;
   const note = atLimit
     ? 'A watch lasts at most 7 days. Make it a workflow to keep checking.'
-    : problem;
+    : problem || (stopFailed ? stopProblem(wait) : '');
+  const Card = bare ? 'div' : 'li';
   return (
-    <li
-      className={`waits-item watch-card${watch.trouble ? ' is-trouble' : ''}${ended ? ' is-ended' : ''}`}
+    <Card
+      className={`waits-item watch-card${watch.trouble ? ' is-trouble' : ''}${ended ? ' is-ended' : ''}${bare ? ' is-bare' : ''}`}
     >
-      {paused ? <Pause size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+      {!bare &&
+        (paused ? (
+          <Pause size={14} aria-hidden />
+        ) : (
+          <Eye size={14} aria-hidden />
+        ))}
       <span className="watch-body">
-        <span className="waits-label">
-          {ended ? 'Stopped watching ' : paused ? 'Paused: ' : 'Watching '}
-          <strong>{wait.label}</strong>
-        </span>
+        {!bare && (
+          <span className="waits-label">
+            {ended ? 'Stopped watching ' : paused ? 'Paused: ' : 'Watching '}
+            <strong>{wait.label}</strong>
+          </span>
+        )}
         <span className="watch-meta">{watchMeta(wait)}</span>
         <span className="watch-result" title={watch.result || undefined}>
           {watchResult(wait)}
@@ -293,13 +402,26 @@ export function WatchCard({
           <X size={14} aria-hidden />
         </IconButton>
       </span>
-    </li>
+      {draft && (
+        <NewWorkflowSheet
+          draft={draft}
+          description={`It runs on its own until you turn it off${ended ? '' : ', and this watch ends'}.`}
+          onClose={() => setDraft(null)}
+          onRefresh={reviewOnPhone}
+          onCreated={(taskId) => {
+            // Its own sheet, where it can be turned off.
+            navigate(`/?tab=workflows&workflow=${encodeURIComponent(taskId)}`);
+            void draft.entry.session.afterCreate?.();
+          }}
+        />
+      )}
+    </Card>
   );
 }
 
 /**
  * Above the composer, one quiet line per wait: "Waiting for CI on PR 590 is
- * green · checks every 2 min" with a Stop. Nothing runs while it waits; when
+ * green · checks every 2 minutes" with a Stop. Nothing runs while it waits; when
  * it happens the conversation carries on by itself. A watch shows as a card:
  * its last check, its changes and what it used, with Check now, Pause,
  * Extend and Stop, and "Make this a workflow" once it ends.
@@ -350,27 +472,217 @@ export function WaitingChip({
   );
 }
 
+/**
+ * A watch on one line, on a phone with more than one wait: its name and its
+ * state in a word. A tap opens its card under the line; a problem stays in
+ * sight while it's closed.
+ */
+function CompactWatch({
+  wait,
+  open,
+  onToggle,
+  stop,
+  control,
+  stopFailed,
+}: {
+  wait: WaitView;
+  open: boolean;
+  onToggle: () => void;
+  stop: (waitId: string, keepalive?: boolean) => Promise<boolean>;
+  control: (waitId: string, action: WatchControl['action']) => Promise<string>;
+  /** Its stop failed: it still runs. */
+  stopFailed: boolean;
+}) {
+  const watch = wait.watch!;
+  const Chevron = open ? ChevronUp : ChevronDown;
+  return (
+    <li
+      className={`waits-item waits-compact${watch.trouble ? ' is-trouble' : ''}`}
+    >
+      <button
+        type="button"
+        className="waits-compact-row"
+        aria-expanded={open}
+        aria-description="Its last check and controls"
+        onClick={onToggle}
+      >
+        {wait.status === 'paused' ? (
+          <Pause size={14} aria-hidden />
+        ) : (
+          <Eye size={14} aria-hidden />
+        )}
+        <span className="waits-label">
+          <strong>{wait.label}</strong>
+        </span>
+        <span className="waits-how">{watchWord(wait)}</span>
+        <Chevron size={14} aria-hidden />
+      </button>
+      {open ? (
+        <WatchCard
+          wait={wait}
+          stop={stop}
+          control={control}
+          stopFailed={stopFailed}
+          bare
+        />
+      ) : (
+        <>
+          {watch.trouble && (
+            <span className="waits-compact-problem">{watchResult(wait)}</span>
+          )}
+          {stopFailed && (
+            <span className="waits-compact-problem" role="status">
+              {stopProblem(wait)}
+            </span>
+          )}
+        </>
+      )}
+    </li>
+  );
+}
+
+/** What opens under a wait's line: its whole name, and when the chat carries on. */
+function waitDetail(wait: WaitView) {
+  if (wait.at) return 'The chat carries on by itself at that time.';
+  return `The chat carries on by itself when it happens. It stops waiting on ${absoluteTime(wait.until)}.`;
+}
+
+/** Any other wait on one line, on a phone with more than one: a tap opens the rest. */
+function CompactWait({
+  wait,
+  open,
+  onToggle,
+  stop,
+  stopFailed,
+}: {
+  wait: WaitView;
+  open: boolean;
+  onToggle: () => void;
+  stop: (waitId: string) => Promise<boolean>;
+  /** Its stop failed: it still waits. */
+  stopFailed: boolean;
+}) {
+  const Chevron = open ? ChevronUp : ChevronDown;
+  return (
+    <li className="waits-item waits-compact">
+      <button
+        type="button"
+        className="waits-compact-row"
+        aria-expanded={open}
+        aria-description="What it waits for, and Stop"
+        onClick={onToggle}
+      >
+        <Hourglass size={14} aria-hidden />
+        <span className="waits-label">
+          <strong>{wait.label}</strong>
+        </span>
+        <span className="waits-how">{waitHow(wait)}</span>
+        <Chevron size={14} aria-hidden />
+      </button>
+      {open && (
+        <div className="waits-compact-card">
+          <p>
+            Waiting for <strong>{wait.label}</strong>. {waitDetail(wait)}
+          </p>
+          <Button className="small" onClick={() => void stop(wait.wait_id)}>
+            Stop waiting
+          </Button>
+        </div>
+      )}
+      {stopFailed && (
+        <span className="waits-compact-problem" role="status">
+          Couldn’t stop waiting. Try again.
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** The ones with a time first, the soonest on top; the rest as they came. */
+function inOrder(waits: WaitView[]) {
+  const timed = waits.filter((wait) => wait.at);
+  timed.sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!));
+  return [...timed, ...waits.filter((wait) => !wait.at)];
+}
+
 export function WaitsStrip({
   conversationId,
-  waits: { waits, ended, stop, control },
+  waits: { waits, ended, stop, control, unstopped },
+  compact = false,
 }: {
   conversationId: string;
   waits: ReturnType<typeof useWaits>;
+  /** A phone: with more than one wait, each takes one line. */
+  compact?: boolean;
 }) {
-  const mine = [...waits, ...ended].filter(
+  const [open, setOpen] = useState('');
+  const [all, setAll] = useState(false);
+  const mine = [...inOrder(waits), ...ended].filter(
     (wait) => wait.conversation_id === conversationId,
   );
   if (!conversationId || mine.length === 0) return null;
+  const toggle = (waitId: string) =>
+    setOpen((current) => (current === waitId ? '' : waitId));
+  const lines = compact && mine.length > 1;
+  // More than two: one line says how many, and a problem stays in sight.
+  const folded = lines && mine.length > 2 && !all;
+  const shown = folded
+    ? mine.filter(
+        (wait) =>
+          wait.watch?.trouble ||
+          unstopped.has(wait.wait_id) ||
+          wait.wait_id === open,
+      )
+    : mine;
   return (
-    <section className="waits-strip" aria-label="Waiting">
+    <section
+      className="waits-strip"
+      aria-label="Waiting"
+      data-compact={lines || undefined}
+    >
       <ul>
-        {mine.map((wait) =>
+        {lines && mine.length > 2 && (
+          <li className="waits-item waits-count">
+            <span className="waits-label">{mine.length} waiting</span>
+            <button
+              type="button"
+              className="waits-show"
+              aria-expanded={all}
+              onClick={() => setAll((value) => !value)}
+            >
+              {all ? 'Hide' : 'Show'}
+            </button>
+          </li>
+        )}
+        {shown.map((wait) =>
           wait.kind === 'watch' && wait.watch ? (
-            <WatchCard
+            lines ? (
+              <CompactWatch
+                key={wait.wait_id}
+                wait={wait}
+                open={open === wait.wait_id}
+                onToggle={() => toggle(wait.wait_id)}
+                stop={stop}
+                control={control}
+                stopFailed={unstopped.has(wait.wait_id)}
+              />
+            ) : (
+              <WatchCard
+                key={wait.wait_id}
+                wait={wait}
+                stop={stop}
+                control={control}
+                stopFailed={unstopped.has(wait.wait_id)}
+              />
+            )
+          ) : lines ? (
+            <CompactWait
               key={wait.wait_id}
               wait={wait}
+              open={open === wait.wait_id}
+              onToggle={() => toggle(wait.wait_id)}
               stop={stop}
-              control={control}
+              stopFailed={unstopped.has(wait.wait_id)}
             />
           ) : (
             <li key={wait.wait_id} className="waits-item">

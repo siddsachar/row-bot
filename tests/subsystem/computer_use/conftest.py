@@ -9,13 +9,15 @@ re-runs a tool node when its turn resumes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import platform
 from typing import Any, Callable
 
 from langgraph.errors import GraphBubbleUp
 import pytest
 
+from row_bot import agent_budget
 from row_bot.computer_use.client import CuaClient
-from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode, acknowledge_disclosure
+from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from row_bot.computer_use.service import ComputerUseService
 from tests.fixtures.fake_desktop import FakeBar, FakeClock, FakeControl, FakeDesktop, FakeWindow
 
@@ -49,7 +51,7 @@ def homeserve() -> FakeWindow:
                     on_click=_go_to("HomeServe – Make a claim - Microsoft Edge", claim)),
     ]
     return FakeWindow(
-        pid=2501, window_id=501, process="msedge.exe", title="HomeServe – Your cover - Microsoft Edge",
+        pid=2501_0001, window_id=501, process="msedge.exe", title="HomeServe – Your cover - Microsoft Edge",
         bounds=(-2560, 40, 2400, 1300),
         controls=[
             FakeControl("TabItem", "HomeServe – Your cover", (10, 4, 300, 36)),
@@ -62,7 +64,7 @@ def homeserve() -> FakeWindow:
 
 def sign_in() -> FakeWindow:
     return FakeWindow(
-        pid=2601, window_id=601, process="Mail.exe", title="Mail – Sign in", bounds=(100, 100, 900, 700),
+        pid=2601_0001, window_id=601, process="Mail.exe", title="Mail – Sign in", bounds=(100, 100, 900, 700),
         controls=[
             FakeControl("Edit", "Email address", (100, 150, 400, 40)),
             FakeControl("Edit", "Password", (100, 220, 400, 40)),
@@ -76,25 +78,25 @@ def sign_in() -> FakeWindow:
 def desktop_windows() -> list[FakeWindow]:
     return [
         homeserve(),
-        FakeWindow(pid=3001, window_id=701, process="Notepad.exe", title="notes.txt - Notepad",
+        FakeWindow(pid=3001_0001, window_id=701, process="Notepad.exe", title="notes.txt - Notepad",
                    bounds=(200, 200, 1000, 700), controls=[FakeControl("Document", "Text editor", (0, 60, 996, 600))]),
-        FakeWindow(pid=3101, window_id=801, process="ApplicationFrameHost.exe", title="Calculator",
+        FakeWindow(pid=3101_0001, window_id=801, process="ApplicationFrameHost.exe", title="Calculator",
                    bounds=(1300, 200, 400, 600), controls=[FakeControl("Button", "Seven", (20, 300, 80, 60))]),
-        FakeWindow(pid=4001, window_id=901, process="Row-Bot.exe", title="Row-Bot", bounds=(0, 0, 1400, 900)),
-        FakeWindow(pid=4002, window_id=902, process="python.exe", title="Row-Bot computer use",
+        FakeWindow(pid=4001_0001, window_id=901, process="Row-Bot.exe", title="Row-Bot", bounds=(0, 0, 1400, 900)),
+        FakeWindow(pid=4002_0001, window_id=902, process="python.exe", title="Row-Bot computer use",
                    bounds=(800, 1000, 420, 44)),
-        FakeWindow(pid=4100, window_id=903, process="explorer.exe", title="Program Manager", bounds=(0, 0, 2560, 1440)),
-        FakeWindow(pid=4200, window_id=904, process="TextInputHost.exe", title="Windows Input Experience",
+        FakeWindow(pid=4100_0001, window_id=903, process="explorer.exe", title="Program Manager", bounds=(0, 0, 2560, 1440)),
+        FakeWindow(pid=4200_0001, window_id=904, process="TextInputHost.exe", title="Windows Input Experience",
                    bounds=(0, 0, 0, 0)),
-        FakeWindow(pid=4300, window_id=905, process="WindowsTerminal.exe", title="Windows PowerShell",
+        FakeWindow(pid=4300_0001, window_id=905, process="WindowsTerminal.exe", title="Windows PowerShell",
                    bounds=(300, 300, 900, 600)),
         sign_in(),
     ]
 
 
 def desktop_apps() -> dict[int, str]:
-    return {2501: "Microsoft Edge", 3001: "Notepad", 3101: "ApplicationFrameHost", 4001: "Row-Bot",
-            4300: "Terminal", 2601: "Mail"}
+    return {2501_0001: "Microsoft Edge", 3001_0001: "Notepad", 3101_0001: "ApplicationFrameHost", 4001_0001: "Row-Bot",
+            4300_0001: "Terminal", 2601_0001: "Mail"}
 
 
 @dataclass
@@ -192,6 +194,17 @@ class Turn:
         return {"row_bot_answer": "answered", "answers": [{"choices": [option], "other": ""}]}
 
 
+@pytest.fixture(autouse=True)
+def no_turn_left_over():
+    """Each test starts and ends with no turn active: a computer-use stop ends the turn active when it runs
+    (``agent_budget.end_turn_without_progress``), and one an earlier test left active in this worker would end
+    with it, failing other tests that run under it (#1801 nightly, 24 Dec: app-scope refusals said no_progress)."""
+
+    agent_budget.reset_agent_budget_test_state()
+    yield
+    agent_budget.reset_agent_budget_test_state()
+
+
 @pytest.fixture
 def desktop() -> FakeDesktop:
     return FakeDesktop(windows=desktop_windows(), apps=desktop_apps())
@@ -218,13 +231,17 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
     from row_bot.tools import computer_use_tool
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
-    acknowledge_disclosure()
+    # The system is the fake desktop's, not the host's: its answers are Windows' unless a test says otherwise, and a
+    # test that patches ``platform.system`` itself still wins (it does so after this).
+    monkeypatch.setattr(platform, "system", lambda: desktop.system)
     monkeypatch.setattr("row_bot.computer_use.readiness.readiness",
                         lambda **_kw: CuaReadiness(ReadinessCode.READY, "ready", executable="cua-driver"))
     FakeBar.instances.clear()
+    # The fake desktop is the driver: its process is the one Windows may let bring a window forward.
+    monkeypatch.setattr(CuaClient, "process_id", lambda client: desktop.driver_pid if client.started else 0)
     service = ComputerUseService(
         client_factory=lambda: CuaClient("cua-driver", transport_factory=lambda *_args: desktop),
-        bar_factory=FakeBar,
+        bar_factory=lambda **hears: FakeBar(**hears, leave_copies=desktop.leave_copies),
         stop_turn=stopped_turns.append,
         window_display=desktop.window_display,
         cursor_position=desktop.cursor_position, real_input=desktop,
@@ -232,7 +249,7 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
         wait=clock.wait,
         spawn=clock.spawn,
     )
-    service.SETTLE_SECONDS = 0
+    service.FIRST_LOOK_SECONDS = service.SETTLE_SECONDS = 0
     monkeypatch.setattr(computer_use_tool, "get_computer_use_service", lambda: service)
     monkeypatch.setattr(module, "_SERVICE", service)
     monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: True)

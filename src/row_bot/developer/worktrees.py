@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import re
@@ -11,7 +12,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Mapping
 
-from row_bot.developer.git import create_worktree, get_git_status, sanitize_branch_name
+from row_bot.data_paths import is_private_data_path, private_data_in
+from row_bot.developer.git import create_worktree, get_git_status, git_reason, sanitize_branch_name
+from row_bot.developer.git_places import own_git_environment
 
 
 OWNER_KINDS = {"thread", "agent_run", "workflow_run"}
@@ -91,6 +94,13 @@ def _safe_segment(value: str) -> str:
     return text[:80] or "workspace"
 
 
+def _folder_name(owner_kind: str, owner_id: str, slug: str) -> str:
+    """A copy's folder: its owner's kind and a short digest of its id, then the first words of its slug."""
+    digest = hashlib.sha256(f"{owner_kind}:{owner_id}".encode()).hexdigest()[:8]
+    words = _safe_segment(slug.replace("/", "-"))[:20].strip("-._")
+    return f"{_owner_prefix(owner_kind)[:1]}{digest}" + (f"-{words}" if words else "")
+
+
 def _branch_slug(value: str) -> str:
     text = re.sub(r"[^A-Za-z0-9._/-]+", "-", str(value or "")).strip("/.-")
     text = re.sub(r"-+", "-", text)
@@ -104,6 +114,7 @@ def _run_git_text(path: pathlib.Path, args: list[str], *, timeout: int = 10) -> 
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=own_git_environment(path),
     )
     return result.stdout.strip()
 
@@ -114,6 +125,7 @@ def _run_git_bytes(path: pathlib.Path, args: list[str], *, timeout: int = 10) ->
         check=True,
         capture_output=True,
         timeout=timeout,
+        env=own_git_environment(path),
     )
     return result.stdout
 
@@ -124,7 +136,7 @@ def _apply_patch_bytes(path: pathlib.Path, patch: bytes, *, staged: bool) -> Non
     args = ["git", "-C", str(path), "apply", "--whitespace=nowarn"]
     if staged:
         args.append("--index")
-    subprocess.run(args, input=patch, check=True, capture_output=True, timeout=30)
+    subprocess.run(args, input=patch, check=True, capture_output=True, timeout=30, env=own_git_environment(path))
 
 
 def _git_top_level(path: pathlib.Path) -> pathlib.Path:
@@ -390,11 +402,27 @@ def _owner_prefix(owner_kind: str) -> str:
     }.get(owner_kind, "worktree")
 
 
-def _project_for_source_workspace(source_workspace_id: str) -> str:
-    row = get_worktree_for_workspace(source_workspace_id)
-    if row and row.get("project_workspace_id"):
-        return str(row["project_workspace_id"])
-    return source_workspace_id
+def project_of_workspace(workspace_id: str) -> str:
+    """The code folder a copy was made from, through a copy of a copy; any other folder's own id."""
+    seen: set[str] = set()
+    while workspace_id not in seen:
+        seen.add(workspace_id)
+        workspace_id = str((get_worktree_for_workspace(workspace_id) or {}).get("project_workspace_id") or workspace_id)
+    return workspace_id
+
+
+def no_copy_reason(path: str | pathlib.Path) -> str:
+    """Why a folder can't have a copy, or "": it isn't a repository, or Row-Bot's own data is in it."""
+    from row_bot.developer.storage import is_git_repository_root
+
+    folder = pathlib.Path(path).expanduser().resolve()
+    if is_private_data_path(folder) or private_data_in(folder):
+        return f"{folder.name} can't have a copy of its own: Row-Bot's own data is in it."
+    if shutil.which("git") is None:
+        return "Git isn't installed on this computer."
+    if not is_git_repository_root(str(folder)):
+        return f"{folder.name} can't have a copy of its own: it isn't a Git repository's own folder."
+    return ""
 
 
 def _copy_workspace_settings(source, target) -> None:
@@ -405,6 +433,11 @@ def _copy_workspace_settings(source, target) -> None:
     target.sandbox_image = source.sandbox_image
     target.sandbox_env_allowlist = list(source.sandbox_env_allowlist)
     target.trusted = source.trusted
+
+
+def copies_folder(project_path: pathlib.Path) -> pathlib.Path:
+    """Where the copies of a repository go: a folder beside it."""
+    return project_path.parent / ".row-bot-worktrees"
 
 
 def allocate_worktree(
@@ -441,14 +474,20 @@ def allocate_worktree(
         raise ValueError(f"Developer source workspace not found: {source_id}")
     project_path = pathlib.Path(project.path).expanduser().resolve()
     source_path = pathlib.Path(source.path).expanduser().resolve()
+    for folder in {project_path, source_path}:
+        if is_private_data_path(folder) or private_data_in(folder):
+            raise ValueError(no_copy_reason(folder))
     _require_git_root(project_path, label="project")
     _require_git_root(source_path, label="source")
 
     seed = _capture_seed_state(source_path, seed_mode)
-    base_parent = project_path.parent / ".row-bot-worktrees" / _safe_segment(project.id)
+    base_parent = copies_folder(project_path) / _safe_segment(project.id)
     base_parent.mkdir(parents=True, exist_ok=True)
     slug = _branch_slug(branch_slug or objective or clean_owner_id)
     branch_base = sanitize_branch_name(f"row-bot/{_owner_prefix(owner_kind)}-{clean_owner_id}-{slug}")
+    # The folder's name is short: Git refuses a worktree whose admin path passes Windows' length limit, and the
+    # branch's name holds the whole owner id. A copy is found by its stored path, never by recomputing this.
+    folder_base = _folder_name(owner_kind, clean_owner_id, slug)
     row_id = uuid.uuid4().hex[:12]
     base_metadata = {
         **dict(metadata or {}),
@@ -465,12 +504,19 @@ def allocate_worktree(
     last_error = ""
     for attempt in range(1, 8):
         branch = branch_base if attempt == 1 else sanitize_branch_name(f"{branch_base}-{attempt}")
+        folder = folder_base if attempt == 1 else f"{folder_base}-{attempt}"
         try:
-            worktree_path = create_worktree(str(source_path), str(base_parent), branch)
-        except (FileExistsError, subprocess.CalledProcessError) as exc:
-            # Git's own reason ("already exists", "could not lock config"), not just the command it ran.
-            last_error = str(getattr(exc, "stderr", "") or "").strip()[-500:] or str(exc)
+            worktree_path = create_worktree(str(source_path), str(base_parent), branch, folder)
+        except FileExistsError as exc:
+            last_error = str(exc)
             continue
+        except subprocess.CalledProcessError as exc:
+            stderr = str(exc.stderr or "")
+            # Only a name in use is worth another name; any other refusal would only repeat (and its branch is gone).
+            last_error = git_reason(stderr)[:500]
+            if "already exists" in stderr:
+                continue
+            break
         except Exception as exc:
             last_error = str(exc)
             break
@@ -536,19 +582,10 @@ def allocate_agent_worktree(
     seed_mode: str = "current_changes",
     parent_thread_id: str = "",
 ) -> dict[str, Any]:
-    project_workspace_id = ""
-    if parent_thread_id:
-        try:
-            from row_bot.threads import _get_thread_project_workspace
-
-            project_workspace_id = _get_thread_project_workspace(parent_thread_id)
-        except Exception:
-            project_workspace_id = ""
-    project_workspace_id = project_workspace_id or _project_for_source_workspace(parent_workspace_id)
     return allocate_worktree(
         "agent_run",
         run_id,
-        project_workspace_id,
+        project_of_workspace(parent_workspace_id),  # The helper's folder: it needn't be the chat's.
         source_workspace_id=parent_workspace_id,
         objective=objective,
         branch_slug=branch_slug,
@@ -615,6 +652,7 @@ def worktree_diff_summary(owner_kind: str, owner_id: str | None = None) -> dict[
     try:
         status_out = subprocess.run(
             ["git", "-C", str(path), "status", "--porcelain"],
+            env=own_git_environment(path),
             check=True,
             capture_output=True,
             text=True,
@@ -746,7 +784,7 @@ def cleanup_thread_developer_state(
         if unmerged:
             reason_parts.append("worktree has commits no other branch has")
         if retained_sandbox:
-            reason_parts.append("sandbox has unimported changes")
+            reason_parts.append("container has unimported changes")
         if not bool(summary.get("ok")):
             reason_parts.append(str(summary.get("error") or "worktree status is unknown"))
         if unsafe_reason:
@@ -765,7 +803,7 @@ def cleanup_thread_developer_state(
         elif unmerged:
             result["warnings"].append("A Developer worktree with commits not merged yet was kept.")
         if retained_sandbox:
-            result["warnings"].append("A Developer sandbox with unimported changes was kept.")
+            result["warnings"].append("A Developer container with unimported changes was kept.")
         if unsafe_reason:
             result["warnings"].append("An unsafe Developer worktree path was kept.")
         result["changed"] += clear_thread_references(
@@ -778,6 +816,7 @@ def cleanup_thread_developer_state(
         if safe_worktree_path.exists():
             subprocess.run(
                 ["git", "-C", str(project_path), "worktree", "remove", str(safe_worktree_path)],
+                env=own_git_environment(project_path, reads=False),
                 check=True,
                 capture_output=True,
                 text=True,

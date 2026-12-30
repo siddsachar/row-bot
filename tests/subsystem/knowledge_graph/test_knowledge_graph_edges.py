@@ -101,7 +101,7 @@ def test_graph_stats_mermaid_vis_json_delete_all_and_consolidation(tmp_path, mon
     monkeypatch.setattr(kg, "rebuild_index", lambda: None)
     monkeypatch.setattr(kg, "_upsert_index", lambda _entity_id: None)
     monkeypatch.setattr(kg, "_remove_from_index", lambda _entity_id: None)
-    monkeypatch.setattr("row_bot.wiki_vault.clear_wiki_folder", lambda: None)
+    monkeypatch.setattr("row_bot.wiki_vault.clear_wiki_folder", lambda _deleted: None)
 
     alice_short = kg.save_entity("person", "Alice Merge", "Alice.", aliases="A1", tags="short", properties={"old": True})
     alice_long = kg.save_entity(
@@ -115,7 +115,7 @@ def test_graph_stats_mermaid_vis_json_delete_all_and_consolidation(tmp_path, mon
     project = kg.save_entity("project", "Graph Project", "Project target.")
     kg.add_relation(alice_short["id"], project["id"], "works_on", source="test")
 
-    def fake_semantic(query, top_k=5, threshold=0.9):
+    def fake_semantic(query, top_k=5, threshold=0.9, accept=None):
         if "Alice Merge" in query:
             return [{**alice_long, "score": 0.99}, {**alice_short, "score": 0.99}]
         return []

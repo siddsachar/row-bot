@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -239,17 +240,40 @@ def test_disconnect_requires_confirmation_and_removes_only_account_tokens(tmp_pa
     assert account_tokens.read("google") is not None
     receipt = owner.execute_account_auth(**_command(snapshot, "disconnect", confirmed=True))
     assert receipt["phase"] == "completed"
+    assert receipt["message"].startswith("Your Google sign-in was removed from")  # Plain words, not "tokens".
     assert account_tokens.read("google_client") is not None  # The person's client stays; only the sign-in goes.
     assert account_tokens.read("google") is None
     assert not [value for value in keychain.values.values() if "google-token" in value]
 
 
+def test_disconnecting_google_deletes_what_was_kept_from_it_and_its_memories_unless_kept(
+        tmp_path, monkeypatch, keychain):
+    # A1: nothing of Google's is kept after it is disconnected; its memories go too unless the person keeps them.
+    from row_bot import google_content
+
+    asked: list[bool] = []
+    monkeypatch.setattr(google_content, "forget_google_data", lambda *, memories=True: asked.append(memories) or {
+        "kept_results": 2, "activity_rows": 3, "learning_chats": 1, "memories": 4 if memories else 0})
+    _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
+    receipt = owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "disconnect",
+                                                    confirmed=True))
+    assert receipt["message"].endswith("4 memories from Google deleted.")
+    _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
+    owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "disconnect", confirmed=True,
+                                          keep_memories=True))
+
+    assert asked == [True, False]
+    with pytest.raises(Exception, match="invalid_account_command"):
+        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "check", keep_memories=True))
+
+
 def test_another_device_without_a_public_address_manages_an_account_but_cannot_sign_in(
         tmp_path, monkeypatch, keychain):
-    """Every signed-in device reads, disconnects and checks. Without Row-Bot's one
-    public HTTPS address, a sign-in can only return to a loopback address on the
-    computer Row-Bot runs on, so another device is told so before any flow starts."""
+    """Every signed-in device reads, disconnects and checks. A Web application client returns only to Row-Bot's
+    one public HTTPS address, so without it another device is told so before any flow starts (a Desktop app
+    client pastes the address back instead, EC-G3)."""
     _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
+    account_tokens.write("google_client", _WEB)
     flows = []
     monkeypatch.setattr(owner, "_google_flow", lambda job: flows.append("google") or {})
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
@@ -286,7 +310,10 @@ _X_CALLBACK = _ORIGIN + "/api/v1/accounts/x/auth/callback"
 _WEB = {"web": {"client_id": "fixture-web-client", "client_secret": "fixture-web-secret",
                 "auth_uri": "https://accounts.google.com/o/oauth2/auth",
                 "token_uri": "https://oauth2.googleapis.com/token", "redirect_uris": [_GOOGLE_CALLBACK]}}
+# What Google grants an earlier sign-in (full Gmail and Calendar), which still serves both; and what a first sign-in
+# asks for now: Gmail's and Calendar's own fewest scopes (G2).
 _GOOGLE_SCOPES = "https://mail.google.com/ https://www.googleapis.com/auth/calendar"
+_GOOGLE_ASKED = " ".join((*account_tokens.GOOGLE_IDENTITY, *account_tokens.GOOGLE_SCOPES))
 
 
 def _phone(origins=(_ORIGIN,)):
@@ -381,7 +408,7 @@ def test_a_phone_signs_in_to_google_through_the_public_address(tmp_path, monkeyp
         assert receipt["authorization_url"].startswith("https://accounts.google.com/o/oauth2/auth?")
         assert (page["client_id"], page["redirect_uri"], page["code_challenge_method"]) == (
             "fixture-web-client", _GOOGLE_CALLBACK, "S256")
-        assert (page["scope"], page["access_type"], page["prompt"]) == (_GOOGLE_SCOPES, "offline", "consent")
+        assert (page["scope"], page["access_type"], page["prompt"]) == (_GOOGLE_ASKED, "offline", "consent")
         # The browser Google sends back carries no session, only the one-time state.
         back = browser.get("/api/v1/accounts/google/auth/callback",
                            params={"state": page["state"], "code": "fixture-code"})
@@ -405,6 +432,54 @@ def test_a_phone_signs_in_to_google_through_the_public_address(tmp_path, monkeyp
     from google.oauth2.credentials import Credentials
     assert Credentials.from_authorized_user_info(saved).valid  # What Gmail and Calendar load.
     assert _no_files(profile) and "fixture-refresh" not in json.dumps(finished)
+
+
+def _id_token(**claims):
+    import base64
+
+    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"e30.{part}.c2ln"
+
+
+@pytest.mark.parametrize("claims, said, address", [
+    ({"email": "you@gmail.com", "email_verified": True}, "Signed in as you@gmail.com.", "you@gmail.com"),
+    ({"email": "you@gmail.com", "email_verified": False}, "Signed in.", None),  # Never an unverified address.
+    (None, "Signed in.", None),  # A grant without an id_token.
+])
+def test_a_google_sign_in_says_who_signed_in_and_a_refresh_keeps_it(tmp_path, monkeypatch, keychain, claims, said,
+                                                                    address):
+    import httpx
+    from google.oauth2.credentials import Credentials
+
+    def grant(request):
+        answer = _google_grant(request).json()
+        if claims is not None:
+            answer["id_token"] = _id_token(**claims)
+        return httpx.Response(200, json=answer)
+
+    _web_client_ready(tmp_path, monkeypatch)
+    _provider(monkeypatch, grant)
+    phone, browser, _ = _phone()
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+        receipt = _start(phone, headers, snapshot).json()
+        page = _query(receipt["authorization_url"])
+        assert page["scope"].split()[:2] == ["openid", "email"]  # Who signed in, for Settings to name the account.
+        browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"], "code": "fixture-code"})
+        finished = phone.get(f"/api/v1/accounts/google/auth/commands/{receipt['command_id']}", headers=headers).json()
+        assert (finished["phase"], finished["message"]) == ("completed", said)
+        assert finished["snapshot"]["address"] == address
+
+        def refreshed(self, request):
+            self.token, self.expiry = "fixture-access-new", datetime(2099, 1, 1)
+        saved = account_tokens.read("google")
+        account_tokens.write("google", {**saved, "expiry": _PAST})
+        monkeypatch.setattr(Credentials, "refresh", refreshed)
+        account_tokens.google_credentials()
+        assert account_tokens.read("google")["token"] == "fixture-access-new"
+        again = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+    assert again["address"] == address  # A refresh changes neither who it is nor when it ends.
 
 
 def test_a_phone_signs_in_to_x_through_the_public_address(tmp_path, monkeypatch, keychain):
@@ -565,21 +640,110 @@ def test_a_web_application_client_listing_the_callback_is_saved_and_signs_in_her
     assert gmail["callback_url"] == _GOOGLE_CALLBACK  # The guide shows the redirect URI to list.
 
 
-def test_a_desktop_app_client_cannot_return_to_another_device(tmp_path, monkeypatch, keychain):
-    """Google allows a Desktop app client only loopback redirects: the phone is told
-    to use a Web application client, and is shown the redirect URI it must list."""
+def _paste(phone, headers, command_id, address):
+    return phone.post(f"/api/v1/accounts/google/auth/commands/{command_id}/address", headers=headers,
+                      json={"address": address})
+
+
+def test_a_phone_signs_in_to_google_by_pasting_back_the_address_its_browser_ends_on(tmp_path, monkeypatch, keychain):
+    """EC-G3: with a Desktop app client, another device needs no public address or Web application client. Google
+    sends its browser to a loopback address that doesn't load there; the person pastes that address back, and
+    Row-Bot finishes the sign-in with this sign-in's own state and PKCE verifier (which never left Row-Bot)."""
     _google_ready(tmp_path, monkeypatch, token={"token": "original"})
     monkeypatch.setattr(owner, "_google_flow", lambda job: pytest.fail("no browser opens on the host"))
-    phone, _, _ = _phone()
-    with phone:
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
         _, headers = bootstrap(phone)
         snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
-        start = _start(phone, headers, snapshot)
-        gmail = phone.get("/api/v1/settings/snapshot", headers=headers).json()["accounts"]["gmail"]
-    assert (snapshot["sign_in"], snapshot["sign_in_blocker"]) == ("unavailable", "desktop_client")
-    assert start.status_code == 422 and start.json()["code"] == "account_redirect_mismatch"
-    assert gmail["callback_url"] == _GOOGLE_CALLBACK
-    assert account_tokens.read("google") == {"token": "original"}
+        started = _start(phone, headers, snapshot).json()
+        page = _query(started["authorization_url"])
+        address = f"{page['redirect_uri']}?state={page['state']}&code=fixture-code&scope=openid"
+        # Google's answer never comes through the callback route for a pasted sign-in.
+        callback = browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"],
+                                                                                 "code": "fixture-code"})
+        finished = _paste(phone, headers, started["command_id"], address)
+        again = _paste(phone, headers, started["command_id"], address)
+
+    assert (snapshot["sign_in"], snapshot["sign_in_blocker"]) == ("paste", None)
+    assert started["phase"] == "running" and "paste the address" in started["message"]
+    # Google's documented Desktop form: the loopback IP on a port of this sign-in's own.
+    redirect = urlsplit(page["redirect_uri"])
+    assert (redirect.scheme, redirect.hostname, redirect.path) == ("http", "127.0.0.1", owner.GOOGLE_PASTE_PATH)
+    assert 49152 <= redirect.port <= 65535 and page["client_id"] == _CLIENT["installed"]["client_id"]
+    assert page["code_challenge_method"] == "S256" and "code_verifier" not in started["authorization_url"]
+    assert callback.status_code == 400
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["phase"] == "completed"
+    assert account_tokens.read("google")["token"] == "fixture-access"
+    form = parse_qs(exchanges[0].content.decode())
+    assert form["redirect_uri"] == [page["redirect_uri"]] and form["code_verifier"][0]  # The verifier Row-Bot kept.
+    assert (again.status_code, again.json()["code"]) == (409, "mcp_auth_address_used")
+
+
+@pytest.mark.parametrize("address", [
+    "http://localhost:{port}{path}?state={state}&code=c",  # Another host.
+    "http://127.0.0.1:{other}{path}?state={state}&code=c",  # Another port.
+    "http://127.0.0.1{path}?state={state}&code=c",  # No port.
+    "http://127.0.0.1:{port}/api/v1/accounts/x/auth/callback?state={state}&code=c",  # Another path.
+    "https://127.0.0.1:{port}{path}?state={state}&code=c",  # Another scheme.
+    "http://127.0.0.1:{port}{path}?state={state}&code=c&code=d",  # Said twice.
+    "http://127.0.0.1:{port}{path}?state={state}&code=c&code_verifier=v",  # The exchange's.
+    "http://user@127.0.0.1:{port}{path}?state={state}&code=c",  # Credentials.
+    "http://127.0.0.1:{port}{path}?state={state}",  # No code or error.
+    "not an address",
+])
+def test_a_pasted_address_that_isnt_this_google_sign_ins_own_is_refused_and_changes_nothing(
+        tmp_path, monkeypatch, keychain, address):
+    _google_ready(tmp_path, monkeypatch, token={"token": "original"})
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
+        page = _query(started["authorization_url"])
+        port = urlsplit(page["redirect_uri"]).port
+        refused = _paste(phone, headers, started["command_id"], address.format(
+            state=page["state"], port=port, other=port + 1 if port < 65535 else port - 1, path=owner.GOOGLE_PASTE_PATH))
+        still = phone.get(f"/api/v1/accounts/google/auth/commands/{started['command_id']}", headers=headers).json()
+
+    assert (refused.status_code, refused.json()["code"]) == (422, "mcp_auth_address_invalid")
+    assert still["phase"] == "running"  # The person can paste the right one.
+    assert exchanges == [] and account_tokens.read("google") == {"token": "original"}
+
+
+def test_a_pasted_address_finishes_only_its_own_sign_in_while_it_waits(tmp_path, monkeypatch, keychain):
+    _google_ready(tmp_path, monkeypatch, token={"token": "original"})
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
+        page = _query(started["authorization_url"])
+        other = _paste(phone, headers, started["command_id"], f"{page['redirect_uri']}?state={'s' * 43}&code=c")
+        unknown = _paste(phone, headers, str(uuid4()), f"{page['redirect_uri']}?state={'s' * 43}&code=c")
+        phone.post(f"/api/v1/accounts/google/auth/commands/{started['command_id']}/cancel", headers=headers)
+        ended = _paste(phone, headers, started["command_id"], f"{page['redirect_uri']}?state={page['state']}&code=c")
+
+    assert (other.status_code, other.json()["code"]) == (409, "mcp_auth_address_other")
+    assert (unknown.status_code, unknown.json()["code"]) == (409, "mcp_auth_address_expired")
+    assert (ended.status_code, ended.json()["code"]) == (409, "mcp_auth_address_expired")
+    assert exchanges == [] and account_tokens.read("google") == {"token": "original"}
+
+
+def test_googles_refusal_pasted_back_ends_the_sign_in_and_keeps_the_old_one(tmp_path, monkeypatch, keychain):
+    _google_ready(tmp_path, monkeypatch, token={"token": "original"})
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
+        page = _query(started["authorization_url"])
+        denied = _paste(phone, headers, started["command_id"],
+                        f"{page['redirect_uri']}?state={page['state']}&error=access_denied").json()
+
+    assert denied["phase"] == "failed" and "didn't allow" in denied["message"]
+    assert exchanges == [] and account_tokens.read("google") == {"token": "original"}
 
 
 def test_the_public_callback_needs_exactly_one_https_origin():
@@ -761,12 +925,16 @@ def _check(client, headers, account):
 def test_a_healthy_check_is_what_accounts_reports_until_the_sign_in_changes(tmp_path, monkeypatch, keychain):
     # The access token has not run out, so Check passes without a refresh.
     _google_ready(tmp_path, monkeypatch, token=_google_token(_FUTURE))
+    from row_bot import google_mcp
+    servers: list[set[str]] = []
+    monkeypatch.setattr(google_mcp, "check_servers", lambda products: servers.append(set(products)))
     local, _, _ = client_app()
     with local:
         _, headers = bootstrap(local)
         assert _states(local, headers, "gmail", "calendar") == ("saved_unchecked", "saved_unchecked")
         receipt = _check(local, headers, "google")
         assert receipt["phase"] == "completed"
+        assert servers == [account_tokens.google_granted()]  # Check also asks which of their servers are off.
         assert receipt["snapshot"]["state"] == "connected"
         assert _states(local, headers, "gmail", "calendar") == ("connected", "connected")
         # Anything that replaces the saved sign-in makes it unchecked again.
@@ -877,3 +1045,141 @@ def test_signing_in_again_keeps_the_access_switches_as_they_were(tmp_path, monke
     receipt = owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start"))
     assert receipt["phase"] == "completed"
     assert _access(registry) == (True, False)
+
+
+# EC-G4: several Google accounts. The default stays where one Google sign-in always was; another is added only
+# through "Add another account", which shows Google's account chooser.
+
+
+def _google_account(subject, address, access):
+    return {"token": access, "refresh_token": f"refresh-{subject}", "client_id": "fixture-client",
+            "client_secret": "fixture-secret", "token_uri": "https://oauth2.googleapis.com/token",
+            "scopes": list(account_tokens.GOOGLE_SCOPES), account_tokens.GOOGLE_ADDRESS: address,
+            account_tokens.GOOGLE_SUBJECT: subject}
+
+
+def test_another_google_account_is_added_through_googles_account_chooser(tmp_path, monkeypatch, keychain):
+    import httpx
+
+    def grant(request):
+        answer = _google_grant(request).json()
+        answer["id_token"] = _id_token(sub="222", email="work@company.com", email_verified=True)
+        return httpx.Response(200, json=answer)
+
+    _web_client_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
+    _provider(monkeypatch, grant)
+    phone, browser, _ = _phone()
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+        command_id = str(uuid4())
+        receipt = phone.post("/api/v1/accounts/google/auth/commands", headers={**headers, "idempotency-key": command_id},
+                             json={"command_id": command_id, "account": "google", "action": "start",
+                                   "add_account": True, "expected_revision": snapshot["revision"]}).json()
+        page = _query(receipt["authorization_url"])
+        browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"], "code": "fixture-code"})
+        finished = phone.get(f"/api/v1/accounts/google/auth/commands/{command_id}", headers=headers).json()
+
+    assert [row["address"] for row in snapshot["google_accounts"]] == ["me@gmail.com"]
+    assert page["prompt"] == "select_account consent"  # Google asks which account, never takes the browser's own.
+    assert (finished["phase"], finished["message"]) == ("completed", "Added work@company.com.")
+    assert [(row["address"], row["default"], row["state"]) for row in finished["snapshot"]["google_accounts"]] == [
+        ("me@gmail.com", True, "saved_unchecked"), ("work@company.com", False, "connected")]
+    assert account_tokens.read("google")["token"] == "access-111"  # The default's sign-in is untouched.
+    assert account_tokens.read("google:222")["token"] == "fixture-access"
+    assert "access" not in json.dumps(finished["snapshot"]["google_accounts"])
+
+
+def _sign_in_again(phone, headers, *, signs_in_as, **command):
+    """One public-address Google sign-in from the phone, Google answering as ``signs_in_as`` (subject, address)."""
+    snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
+    command_id = str(uuid4())
+    receipt = phone.post("/api/v1/accounts/google/auth/commands", headers={**headers, "idempotency-key": command_id},
+                         json={"command_id": command_id, "account": "google", "action": "start",
+                               "expected_revision": snapshot["revision"], **command}).json()
+    page = _query(receipt["authorization_url"])
+    signs_in_as["now"] = signs_in_as["queue"].pop(0)
+    phone_browser = signs_in_as["browser"]
+    phone_browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"], "code": "fixture-code"})
+    return page, phone.get(f"/api/v1/accounts/google/auth/commands/{command_id}", headers=headers).json()
+
+
+def test_with_several_google_accounts_a_sign_in_is_for_one_named_account_and_never_swaps_another(
+        tmp_path, monkeypatch, keychain):
+    """EC-G4b: turning on a product for one of several accounts signs in as that account (Google is told which),
+    and a sign-in that comes back as another account is refused and keeps every sign-in as it was, the default's
+    too (before, one that named no account replaced the default's with whichever account the browser was on)."""
+    import httpx
+
+    from row_bot import google_accounts
+
+    who: dict = {}
+
+    def grant(request):
+        subject, address = who["now"]
+        who["n"] = who.get("n", 0) + 1
+        answer = {**_google_grant(request).json(), "access_token": f"grant-{who['n']}"}  # Each sign-in its own.
+        answer["id_token"] = _id_token(sub=subject, email=address, email_verified=True)
+        return httpx.Response(200, json=answer)
+
+    _web_client_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
+    google_accounts.save(_google_account("222", "work@company.com", "access-222"), add=True)
+    _provider(monkeypatch, grant)
+    phone, browser, _ = _phone()
+    who.update(browser=browser, queue=[("222", "work@company.com"), ("333", "club@example.org"),
+                                       ("222", "work@company.com")])
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        page, turned_on = _sign_in_again(phone, headers, signs_in_as=who, google_account="222",
+                                         products=["gmail", "calendar", "google_drive"])
+        _, wrong = _sign_in_again(phone, headers, signs_in_as=who, google_account="222")
+        default_page, swapped = _sign_in_again(phone, headers, signs_in_as=who)
+
+    assert (page["login_hint"], page["prompt"]) == ("work@company.com", "consent")
+    assert "drive" in page["scope"]
+    assert (turned_on["phase"], turned_on["message"]) == ("completed", "Signed in as work@company.com.")
+    for refused, want in ((wrong, "work@company.com"), (swapped, "me@gmail.com")):
+        assert refused["phase"] == "failed"
+        assert refused["message"].startswith(f"You signed in as {'club@example.org' if refused is wrong else 'work@company.com'}, not {want}, so nothing changed.")
+    assert default_page["login_hint"] == "me@gmail.com"  # Naming no account means the default while there are several.
+    assert [item.address for item in google_accounts.listed()] == ["me@gmail.com", "work@company.com"]
+    # Both refusals kept every sign-in as it was: the default's, and work@'s from its own sign-in (the first).
+    assert account_tokens.read("google")["token"] == "access-111"
+    assert account_tokens.read("google:222")["token"] == "grant-1"
+    assert account_tokens.read("google:333") is None
+
+
+def test_the_default_google_account_changes_and_removing_one_keeps_the_others(tmp_path, monkeypatch, keychain):
+    from row_bot import google_accounts, google_content
+
+    asked: list[tuple[bool, str | None]] = []
+    monkeypatch.setattr(google_content, "forget_google_data", lambda *, memories=True, account=None: asked.append(
+        (memories, account)) or {"kept_results": 0, "activity_rows": 0, "learning_chats": 0, "memories": 3})
+    _google_ready(tmp_path, monkeypatch, token=_google_account("111", "me@gmail.com", "access-111"))
+    google_accounts.save(_google_account("222", "work@company.com", "access-222"), add=True)
+
+    with pytest.raises(Exception, match="invalid_account_command"):  # Adding an account names none yet.
+        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start", google_account="222",
+                                              add_account=True))
+    with pytest.raises(Exception, match="account_changed"):  # The default is already the default.
+        owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "make_default",
+                                              google_account="111"))
+
+    made = owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "make_default",
+                                                 google_account="222"))
+    assert made["message"] == "work@company.com is now your default Google account."
+    assert [(row["address"], row["default"]) for row in made["snapshot"]["google_accounts"]] == [
+        ("work@company.com", True), ("me@gmail.com", False)]
+    assert account_tokens.read("google")["token"] == "access-222"  # Where an older Row-Bot reads it.
+
+    removed = owner.execute_account_auth(**_command(made["snapshot"], "disconnect", confirmed=True,
+                                                    google_account="111"))
+    assert removed["message"].startswith("me@gmail.com was removed from")
+    assert removed["message"].endswith(" 3 memories from it deleted.")
+    assert [row["address"] for row in removed["snapshot"]["google_accounts"]] == ["work@company.com"]
+    assert asked == [(True, "111")]  # What was kept of Google's goes, and the memories from that account.
+
+    # The last account is the whole of Google, as before: its memories go unless the person keeps them.
+    owner.execute_account_auth(**_command(removed["snapshot"], "disconnect", confirmed=True, keep_memories=True))
+    assert asked == [(True, "111"), (False, None)]
+    assert google_accounts.listed() == [] and account_tokens.read("google") is None

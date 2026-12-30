@@ -69,7 +69,8 @@ def test_the_lines_asked_for_change_and_every_other_byte_stays(files):
     assert target.read_bytes() == _policy().replace(b"pending|owner=unset", b"active|owner=platform") + b"POLICY-META|synced\n"
     assert result.startswith("Edited policy.md in the workspace (")
     assert result.endswith("Lines changed: 3, 9, 17, 24, 2003-2004. It had 2,003 lines and now has 2,004.")
-    assert files.level.asked == []  # inside the workspace a file tool doesn't ask
+    # Under Ask, editing a file there asks first, even in the workspace (#1822).
+    assert [card["question"] for card in files.level.asked] == ["Edit policy.md in the workspace?"]
     assert [path.name for path in files.workspace.iterdir()] == ["policy.md"]  # no temporary file left
 
 
@@ -292,6 +293,26 @@ def test_short_files_and_real_rewrites_are_saved_at_once(files, before, after):
 
     assert (files.workspace / "draft.md").read_bytes() == after.encode()
     assert "draft.md in the workspace" in result
+
+@pytest.mark.parametrize(("before", "after", "refused"), [
+    pytest.param("line\n" * 300, "line\n" * 200, False, id="exactly-two-thirds-lines"),
+    pytest.param("line\n" * 300, "line\n" * 199, True, id="below-two-thirds-lines"),
+    pytest.param("x" * 12_000, "y" * 4_000, True, id="exactly-8000-characters-lost"),
+    pytest.param("x" * 12_000, "y" * 4_001, False, id="7999-characters-lost"),
+])
+def test_write_safety_threshold_boundaries(files, before, after, refused):
+    target = files.workspace / "boundary.txt"
+    target.write_text(before, encoding="utf-8", newline="")
+    original = target.read_bytes()
+
+    result = files.write("boundary.txt", after)
+
+    if refused:
+        assert result.startswith("Error: nothing was written")
+        assert target.read_bytes() == original
+    else:
+        assert target.read_bytes() == after.encode()
+        assert "boundary.txt in the workspace" in result
 
 
 def test_a_long_file_of_few_lines_is_protected_by_its_size(files):

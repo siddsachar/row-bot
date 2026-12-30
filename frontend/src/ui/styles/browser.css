@@ -378,7 +378,7 @@
   color: var(--text-primary);
   font-size: var(--text-14);
   font-weight: var(--weight-semibold);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .browser-step-site {
   overflow: hidden;
@@ -393,7 +393,7 @@
   max-width: 100%;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -434,6 +434,31 @@
 .browser-step-done:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+/* J7: a Buy press left the basket ready at the shop's payment. */
+.browser-step-basket {
+  text-align: start;
+}
+/* The shop's name wraps on a phone, so Open checkout always shows. */
+.browser-step-basket .browser-step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.browser-step-checkout {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--space-2);
+  color: var(--text-link);
+  font-size: var(--text-13);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.browser-step-basket:hover .browser-step-checkout {
+  text-decoration: underline;
 }
 .browser-step-open {
   display: inline-flex;

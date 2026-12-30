@@ -56,6 +56,20 @@ if [ -f "$PWD/on_exit.sh" ]; then
 fi
 exit "$code"
 """
+# Read by every bash the wrapper starts (BASH_ENV): the wrapper gets its stop at the first test, or the first
+# wait, it makes once the app's process exists.
+STOP_ONCE = """stop_once() {
+    set +u; local made=$!; set -u
+    if builtin [ -n "$made" ] && builtin [ ! -e "$STOP_SENT" ]; then
+        : > "$STOP_SENT"
+        builtin kill -TERM $$
+    fi
+}
+case "$STOP_AT" in
+    test) function [ { stop_once; builtin [ "$@"; } ;;
+    wait) wait() { stop_once; builtin wait "$@"; } ;;
+esac
+"""
 # What an applied update does: the next release becomes active and unverified.
 SWITCH_TO = """"$REAL_PYTHON" - "$ROW_BOT_INSTALL_ROOT" {version} {remove} <<'PY'
 import json, os, shutil, sys
@@ -199,10 +213,29 @@ def test_a_second_start_while_row_bot_runs_neither_counts_nor_supervises(tmp_pat
     assert first.wait(timeout=30) == 0
 
 
-@pytest.mark.slow
+def test_an_editors_mcp_bridge_runs_the_current_release_once_and_never_supervises(tmp_path):
+    root = tmp_path / "row-bot"
+    _release(root, "1.0.0", "0")
+    _release(root, "2.0.0", "3", "3")
+    layout.set_linux_current(root, "2.0.0")
+    layout.write_state(root, layout.InstallState(active="2.0.0", previous="1.0.0", pending_verification=True))
+
+    result = _run([str(root / "current" / "bin" / "row-bot"), "mcp", "--editor", "codex"], _env(tmp_path))
+
+    # Its exit is the bridge's own: never retried, never counted toward a rollback.
+    assert result.returncode == 3
+    assert [(run[0], run[6]) for run in _runs(tmp_path)] == [("2.0.0", "mcp --editor codex")]
+    state = layout.read_state(root)
+    assert (state.active, state.pending_verification, state.unverified_launches) == ("2.0.0", True, 0)
+
+
+# --quit stays in the PR lane (under a second): taken as a launch, it rolled back an update (R20).
 @pytest.mark.parametrize("arguments", [
-    ["--version"], ["--help"], ["-h"], ["run", "--task", "Hi"], ["access", "list"],
-    ["plugins", "validate", "here"], ["--compact-chats"], ["--restore-data", "latest"], ["--restore-data=latest"],
+    pytest.param(arguments, marks=() if arguments == ["--quit"] else pytest.mark.slow) for arguments in (
+        ["--version"], ["--help"], ["-h"], ["run", "--task", "Hi"], ["access", "list"],
+        ["plugins", "validate", "here"], ["--compact-chats"], ["--restore-data", "latest"],
+        ["--restore-data=latest"], ["--quit"],
+    )
 ], ids=" ".join)
 def test_a_command_for_the_terminal_writes_nothing_and_is_no_launch(tmp_path, arguments):
     """A run that failed right after an update counted as a failed start: it was run again, then rolled back."""
@@ -352,6 +385,41 @@ def test_a_stop_while_the_app_starts_never_leaves_it_running(tmp_path):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("moment", ["test", "wait"])
+def test_a_stop_just_after_the_app_was_started_is_never_lost(tmp_path, moment):
+    """Before 5.1 (macOS, Ubuntu 20.04, RHEL 8), bash lost about half the stops passed on to a process it had
+    only just made: the app ran on and the wrapper waited for it. Eight at once keep the machine busy."""
+    (tmp_path / "stop.sh").write_text(STOP_ONCE, encoding="utf-8")
+    for attempt in range(2):
+        started = []
+        for number in range(8):
+            here = tmp_path / f"{attempt}-{number}"
+            root = here / "row-bot"
+            _release(root, "1.0.0", "sleep")
+            layout.set_linux_current(root, "1.0.0")
+            env = _env(here, BASH_ENV=str(tmp_path / "stop.sh"), STOP_AT=moment, STOP_SENT=str(here / "sent"))
+            started.append((here, subprocess.Popen([str(root / "current" / "bin" / "row-bot"), "serve"], env=env)))
+        deadline = time.monotonic() + 30
+        waiting = left = 0
+        for here, process in started:
+            try:
+                process.wait(timeout=max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                waiting += 1
+                process.kill()
+                process.wait()
+            for run in _runs(here):
+                try:
+                    os.kill(int(run[1]), signal.SIGKILL)
+                    left += 1
+                except ProcessLookupError:
+                    pass
+        assert all((here / "sent").exists() for here, _process in started)
+        assert (waiting, left) == (0, 0), "wrappers that never ended, apps left running"
+        assert not list(tmp_path.glob("*/row-bot/.launcher-stop-*"))
+
+
+@pytest.mark.slow
 @pytest.mark.skipif(sys.platform != "linux", reason="install.sh uses GNU sed")
 def test_install_sh_records_the_release_and_keeps_the_one_it_replaces(tmp_path):
     xdg = tmp_path / "xdg"
@@ -365,6 +433,9 @@ def test_install_sh_records_the_release_and_keeps_the_one_it_replaces(tmp_path):
         (package / "install.sh").chmod(0o755)
         (package / "share" / "applications").mkdir(parents=True)
         (package / "share" / "applications" / "ai.row-bot.RowBot.desktop").write_text("Exec=row-bot\n", encoding="utf-8")
+        # The row-bot:// install-link handler (EC-M1), as build_linux_app.sh writes it.
+        (package / "share" / "applications" / "ai.row-bot.RowBot.OpenLink.desktop").write_text(
+            "Exec=row-bot --open-link %u\nMimeType=x-scheme-handler/row-bot;\n", encoding="utf-8")
         (package / "install_info.json").write_text(json.dumps({"version": version}), encoding="utf-8")
         python = package / "python" / "bin" / "python3"
         python.write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
@@ -377,3 +448,5 @@ def test_install_sh_records_the_release_and_keeps_the_one_it_replaces(tmp_path):
     assert os.readlink(root / "current") == "releases/1.2.0"
     assert sorted(path.name for path in (root / "releases").iterdir()) == ["1.1.0", "1.2.0"]
     assert os.readlink(home / ".local" / "bin" / "row-bot") == str(root / "current" / "bin" / "row-bot")
+    handler = (xdg / "applications" / "ai.row-bot.RowBot.OpenLink.desktop").read_text(encoding="utf-8")
+    assert handler.startswith(f"Exec={home / '.local' / 'bin' / 'row-bot'} --open-link %u\n")

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import io
 import json
-import logging
 import pathlib
 import re
 import shutil
@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from collections.abc import Callable, Iterable, Iterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, BinaryIO
 
 from langchain_core.documents import Document
 
@@ -25,8 +25,10 @@ from row_bot.document_jobs import (
     DocumentJob,
     DocumentJobService,
 )
+from row_bot import memory_switch
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # Map windows scale with the model (WP C3, F49): a quarter of its usable input,
 # at most 60K characters, so a long document takes far fewer map calls while
@@ -304,7 +306,7 @@ def _extract_from_summary(title: str, summary: str) -> list[dict[str, Any]]:
             )
         ]
     except Exception as exc:
-        logger.warning("Document entity extraction failed for %s: %s", title, exc)
+        logger.warning("Document entity extraction failed: %s", exc)
         return []
 
 
@@ -348,6 +350,9 @@ def _copy_to_vault_raw(
 
         if not wiki_vault.is_enabled():
             return None
+        if wiki_vault.folder_is_away():
+            wiki_vault.wait_for_folder([document_id] if document_id else [])
+            return None
         raw_dir = wiki_vault.get_vault_path() / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         destination = raw_dir / stored_name
@@ -374,6 +379,60 @@ def _copy_to_vault_raw(
         return None
 
 
+def copy_waiting_document(document_id: str) -> bool:
+    """Copy a document added while the vault's folder wasn't there. False when it has to wait longer; one removed
+    since, or whose file is gone or isn't as it was added, waits for nothing."""
+    from row_bot import wiki_vault
+    from row_bot.document_jobs import DocumentJobService
+
+    service = DocumentJobService()
+    if document_id in service.removed_document_ids():
+        return True
+    try:
+        job = service.get_job(document_id)
+    except KeyError:
+        return True
+    source = service.completed_root / job.id / job.stored_name
+    if not source.is_file():
+        source = pathlib.Path(job.staged_path)
+    if not source.is_file():
+        return True
+    raw = wiki_vault.get_vault_path() / "raw"
+    details = _raw_copy_details(job.stored_name, job.original_name, job.id, job.content_sha256)
+    try:
+        # What a copy cut off when Row-Bot was closed left behind would stop every later one.
+        with source.open("rb") as whole:
+            _drop_half_made(raw / f".{job.stored_name}.{job.id}.copying", whole)
+        _drop_half_made(raw / ".metadata" / f".{job.stored_name}.{job.id}.json", io.BytesIO(details))
+        return _strict_copy_to_vault_raw(source, job.stored_name, original_name=job.original_name, document_id=job.id,
+                                         validate=lambda: None, expected_sha256=job.content_sha256) is not None
+    except OSError:
+        return False
+    except ValueError:
+        logger.warning("A document's copy for the vault couldn't be made: its file changed")
+        return True
+
+
+def _drop_half_made(path: pathlib.Path, whole: BinaryIO) -> None:
+    """Remove Row-Bot's own unfinished file: one that holds the start of *whole* and nothing else."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return
+    with path.open("rb") as half:
+        while chunk := half.read(1024**2):
+            if whole.read(len(chunk)) != chunk:
+                return
+    path.unlink()
+
+
+def _raw_copy_details(stored_name: str, original_name: str, document_id: str, content_sha256: str) -> bytes:
+    return json.dumps({"document_id": document_id, "original_name": original_name or stored_name,
+                       "stored_name": stored_name, "content_sha256": content_sha256}).encode()
+
+
 def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document_id, validate, expected_sha256):
     """Retained no-replace raw copy under the existing vault's guarded parents."""
     from row_bot import wiki_vault
@@ -385,6 +444,9 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
         raise ValueError("document_raw_source_unavailable")
     validate()
     if not wiki_vault.is_enabled():
+        return None
+    if wiki_vault.folder_is_away():
+        wiki_vault.wait_for_folder([document_id])
         return None
     root = wiki_vault.get_vault_path().absolute()
     source = pathlib.Path(file_path).absolute()
@@ -427,14 +489,36 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
                 pass
             meta = raw / ".metadata"
             with guard_directory(meta,directory_identity(meta,parent=True)) as meta_fd:
+                def describe():
+                    temp_meta = f".{stored_name}.{document_id}.json"
+                    validate()
+                    fd = os.open(leaf(meta,temp_meta,meta_fd),os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,"O_BINARY",0),0o600,dir_fd=meta_fd)
+                    try:
+                        with os.fdopen(fd,"wb",closefd=False) as output:
+                            output.write(_raw_copy_details(stored_name, original_name, document_id, expected_sha256))
+                            output.flush()
+                            os.fsync(fd)
+                        info = os.fstat(fd)
+                    finally:
+                        os.close(fd)
+                    current = os.stat(leaf(meta,temp_meta,meta_fd),dir_fd=meta_fd,follow_symlinks=False)
+                    if (current.st_dev,current.st_ino,current.st_nlink) != (info.st_dev,info.st_ino,1):
+                        raise ValueError("document_raw_copy_changed")
+                    validate()
+                    _rename_edit_no_replace(leaf(meta,temp_meta,meta_fd),leaf(meta,stored_name + ".json",meta_fd),src_dir_fd=meta_fd,dst_dir_fd=meta_fd)
+
                 destination = leaf(raw,stored_name,raw_fd)
                 try:
                     os.stat(destination,dir_fd=raw_fd,follow_symlinks=False)
                 except FileNotFoundError:
                     pass
                 else:
-                    saved = json.loads(read_owned(meta,stored_name + ".json",meta_fd,65536))
-                    if saved.get("document_id") != document_id or saved.get("content_sha256") != expected_sha256:
+                    try:
+                        saved = json.loads(read_owned(meta,stored_name + ".json",meta_fd,65536))
+                    except FileNotFoundError:
+                        saved = None  # Row-Bot was closed right after the copy was made.
+                    if saved is not None and (saved.get("document_id") != document_id
+                                              or saved.get("content_sha256") != expected_sha256):
                         raise ValueError("document_raw_copy_conflict")
                     # Hash in bounded chunks below instead of materializing a full source.
                     with guard_directory(raw,directory_identity(raw,parent=True)) as selected:
@@ -456,9 +540,11 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
                                     or (named.st_dev,named.st_ino) != (after.st_dev,after.st_ino)
                                     or digest.hexdigest() != expected_sha256):
                                 raise ValueError("document_raw_copy_conflict")
-                            return raw / stored_name
                         finally:
                             os.close(fd)
+                    if saved is None:
+                        describe()
+                    return raw / stored_name
                 temporary = f".{stored_name}.{document_id}.copying"
                 with guard_directory(source.parent,directory_identity(source.parent,parent=True)) as source_parent:
                     source_fd = os.open(leaf(source.parent,source.name,source_parent),os.O_RDONLY | getattr(os,"O_BINARY",0) | getattr(os,"O_NOFOLLOW",0),dir_fd=source_parent)
@@ -503,24 +589,7 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
                 published = os.stat(destination,dir_fd=raw_fd,follow_symlinks=False)
                 if (published.st_dev,published.st_ino,published.st_nlink) != (info.st_dev,info.st_ino,1):
                     raise ValueError("document_raw_copy_changed")
-                metadata = json.dumps({"document_id":document_id,"original_name":original_name or stored_name,
-                    "stored_name":stored_name,"content_sha256":expected_sha256}).encode()
-                temp_meta = f".{stored_name}.{document_id}.json"
-                validate()
-                fd = os.open(leaf(meta,temp_meta,meta_fd),os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,"O_BINARY",0),0o600,dir_fd=meta_fd)
-                try:
-                    with os.fdopen(fd,"wb",closefd=False) as output:
-                        output.write(metadata)
-                        output.flush()
-                        os.fsync(fd)
-                    info = os.fstat(fd)
-                finally:
-                    os.close(fd)
-                current = os.stat(leaf(meta,temp_meta,meta_fd),dir_fd=meta_fd,follow_symlinks=False)
-                if (current.st_dev,current.st_ino,current.st_nlink) != (info.st_dev,info.st_ino,1):
-                    raise ValueError("document_raw_copy_changed")
-                validate()
-                _rename_edit_no_replace(leaf(meta,temp_meta,meta_fd),leaf(meta,stored_name + ".json",meta_fd),src_dir_fd=meta_fd,dst_dir_fd=meta_fd)
+                describe()
                 return raw / stored_name
 
 
@@ -551,12 +620,15 @@ def _hierarchical_reduce(
     service: Any,
     title: str,
 ) -> str:
+    """One article from the section summaries, or "" when there is none or memory goes off meanwhile."""
     map_count = sum(1 for _ in service.iter_map_summaries(job.id))
     if map_count == 0:
         return ""
     if map_count == 1:
         if service.count_reduce_summaries(job.id, 1) == 0:
             service.raise_if_cancelled(job.id)
+            if not memory_switch.memory_on():
+                return ""
             reduced = _reduce_summaries(
                 title,
                 [_one_summary(service.iter_map_summaries(job.id))],
@@ -579,6 +651,8 @@ def _hierarchical_reduce(
             if group_index < completed_groups:
                 continue
             service.raise_if_cancelled(job.id)
+            if not memory_switch.memory_on():
+                return ""
             reduced = _reduce_summaries(title, group)
             service.raise_if_cancelled(job.id)
             service.store_reduce_summary(job.id, target_level, group_index, reduced)
@@ -653,6 +727,11 @@ def _commit_knowledge_rows(
         "summary_count": summary_count,
         "actor": "document_extraction",
     }
+    policy = _worker_policy.get()
+    read_with = getattr(policy, "read_with", None) if policy is not None else None
+    if isinstance(read_with, dict):
+        # The document's page says which model read it (C2).
+        context["read_with"] = dict(read_with)
     properties = memory_evolution.merge_properties(
         {},
         {
@@ -691,7 +770,7 @@ def _commit_knowledge_rows(
         if user_id:
             kg.add_relation(user_id, hub["id"], "uploaded", source=source_label, **strict)
 
-    extracted = _extract_from_summary(title, article)
+    extracted = _extract_from_summary(title, article) if memory_switch.memory_on() else []
     entities = [
         entry
         for entry in extracted
@@ -707,6 +786,7 @@ def _commit_knowledge_rows(
             _cross_window_dedup(entities + relations),
             source=source_label,
             source_context=context,
+            stop=lambda: not memory_switch.memory_on(),
             **strict,
             **({"invoke":_llm_call} if strict else {}),
         )
@@ -735,6 +815,14 @@ def _commit_knowledge_rows(
     return saved
 
 
+def _left_searchable(job: DocumentJob, service: Any, result: dict[str, Any]) -> dict[str, Any]:
+    """Memory is off: the document stays searchable, never "Read in full", and no memories are taken from it."""
+    logger.info("Memory is off: no memories are taken from document %s", job.id)
+    service.leave_searchable(job.id)
+    result["status"] = "completed"
+    return result
+
+
 def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | None = None,
                          original_extension: str | None = None) -> dict[str, Any]:
     """Resume bounded map/reduce extraction for one already-searchable job."""
@@ -759,6 +847,9 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             document_id=job.id,
             **({**_strict_effects(), "expected_sha256":job.content_sha256} if _worker_policy.get() is not None else {}),
         )
+        if not memory_switch.memory_on():
+            return _left_searchable(job, service, result)
+        service.leave_searchable(job.id, False)  # Left so before a restart, with memory on again since.
         completed_window = service.last_map_window(job.id)
         window_size, overlap = _job_map_window(job, service)
         window_count = 0
@@ -770,6 +861,8 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             if window_index <= completed_window:
                 continue
             service.raise_if_cancelled(job.id)
+            if not memory_switch.memory_on():
+                return _left_searchable(job, service, result)
             summary = _map_summarize_window(
                 window,
                 title,
@@ -792,11 +885,13 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
         )
         service.raise_if_cancelled(job.id)
         article = _hierarchical_reduce(job, service, title)
+        service.raise_if_cancelled(job.id)
+        if not memory_switch.memory_on():
+            return _left_searchable(job, service, result)
         if not article or len(article.strip()) < 50:
-            logger.warning("Knowledge reduction produced no substantial article for %s", job.original_name)
+            logger.warning("Knowledge reduction produced no substantial article for document %s", job.id)
             result["status"] = "completed"
             return result
-        service.raise_if_cancelled(job.id)
         summary_count = sum(
             1 for _index, summary in service.iter_map_summaries(job.id) if summary.strip()
         )
@@ -819,6 +914,8 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             current=1,
             total=1,
         )
+        if not memory_switch.memory_on():  # Off while its memories were being saved: not all of them are.
+            return _left_searchable(job, service, result)
         result["status"] = "completed"
         return result
     except DocumentCancelled:
@@ -826,7 +923,7 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
         raise
     except Exception as exc:
         result["error"] = str(exc)
-        logger.error("Document extraction failed for %s: %s", job.original_name, exc)
+        logger.error("Document extraction failed for document %s: %s", job.id, exc)
         raise
     finally:
         release_document_embedding_resources("document extraction complete")
@@ -842,6 +939,9 @@ class _CompatibilityCheckpoint:
     def raise_if_cancelled(self, _job_id: str) -> None:
         if self.stop_event and self.stop_event.is_set():
             raise DocumentCancelled("Compatibility extraction stopped")
+
+    def leave_searchable(self, _job_id: str, left: bool = True) -> None:
+        return  # It keeps no record of the document.
 
     def last_map_window(self, _job_id: str) -> int:
         return max(self.maps, default=-1)

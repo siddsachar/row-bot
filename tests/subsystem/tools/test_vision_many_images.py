@@ -146,6 +146,16 @@ def test_the_sheet_layout_and_labels():
     assert Image.open(io.BytesIO(sheet)).size[0] <= 2048
 
 
+@pytest.mark.parametrize("size", [(320, 180), (180, 320)], ids=["wide", "tall"])
+def test_a_sheet_in_one_line_has_no_rows_that_start_again(size):
+    sheet, tiles = make_sheet([(_png(size), f"0:0{index}") for index in range(8)], line=True)
+    lefts, tops = {tile.box[0] for tile in tiles}, {tile.box[1] for tile in tiles}
+    assert (len(lefts), len(tops)) == ((1, 8) if size[0] > size[1] else (8, 1))
+    assert max(Image.open(io.BytesIO(sheet)).size) <= 2048
+    width, height = tiles[0].box[2] - tiles[0].box[0], tiles[0].box[3] - tiles[0].box[1]
+    assert abs(width / height - size[0] / size[1]) < 0.02
+
+
 def test_a_video_gives_frames_with_their_times_after_asking_to_download_ffmpeg(looking, monkeypatch):
     import subprocess
 
@@ -169,15 +179,16 @@ def test_a_video_gives_frames_with_their_times_after_asking_to_download_ffmpeg(l
 
     monkeypatch.setattr(subprocess, "run", run)
 
-    result = looking.look("What happens?", files=["demo.mp4", "shots/step-01.png"], contact_sheet=True, frames=4)
+    result = looking.look("What happens?", files=["demo.mp4", "shots/step-01.png"], contact_sheet=True)
 
     [asked] = looking.asked
-    assert asked["question"] == "Looking at frames of a video needs ffmpeg (about 20 MB) from PyPI. Download it now?"
-    assert result.startswith("Approval: asked; approved by you\nLooked at a contact sheet of 5 pictures (a working")
+    assert asked["question"] == "To look at a video, Row-Bot needs a one-time 20 MB video tool download."
+    assert result.startswith("Approval: asked; approved by you\nLooked at a contact sheet of 13 pictures (a working")
+    assert result.endswith("use watch_video to look at chosen moments.")
     [[message]] = looking.model.messages
     assert len([part for part in message.content if part["type"] == "image_url"]) == 1
     [frames_run] = runs
-    assert frames_run.count("-ss") == 4 and frames_run[0] == "ffmpeg"
+    assert frames_run.count("-ss") == 12 and frames_run[0] == "ffmpeg"  # A sheet takes 12 per video.
     working = Path(os.environ["ROW_BOT_DATA_DIR"]) / "vision-frames"
     assert not working.exists() or list(working.iterdir()) == []  # The frames' working copies go.
 

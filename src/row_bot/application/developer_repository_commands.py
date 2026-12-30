@@ -553,8 +553,8 @@ def _review(action: str, payload: dict[str, Any], resource_id: str, conversation
         "developer.repository.push": ["The current branch will be sent to its configured remote."],
         "developer.repository.pull_request": ["GitHub CLI will contact GitHub and create one pull request."],
         "developer.repository.worktree.create": ["A managed Git worktree will be created with the current dirty state preserved."],
-        "developer.repository.sandbox.rebuild": ["The existing sandbox container and shadow copy will be replaced."],
-        "developer.repository.sandbox.cleanup": ["The sandbox container and shadow copy will be removed."],
+        "developer.repository.sandbox.rebuild": ["The existing container and its copy of the code folder will be replaced."],
+        "developer.repository.sandbox.cleanup": ["The container and its copy of the code folder will be removed."],
     }.get(action, ["This changes the selected Developer workspace configuration."])
     review = {
         "schema_version": 1,

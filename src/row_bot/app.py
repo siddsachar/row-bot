@@ -39,7 +39,6 @@ for _handler in logging.getLogger().handlers:
 for _noisy in ("httpx", "httpcore", "urllib3", "asyncio", "multipart",
                "watchfiles", "uvicorn.error", "uvicorn.access",
                "sentence_transformers", "transformers", "huggingface_hub",
-               "googleapiclient", "googleapiclient.discovery_cache",
                "primp", "ddgs", "ddgs.ddgs", "faster_whisper",
                "streamlit", "kaleido", "choreographer", "pyngrok",
                "pyngrok.process", "pyngrok.process.ngrok"):
@@ -316,10 +315,11 @@ async def _repair_orchestration_recovery_batch(after_id: str = "") -> None:
 
 
 async def _continue_goals_after_restart() -> None:
-    """After a restart Row-Bot caused, goals left working go on once it is ready.
+    """Keep going runs left working carry on once Row-Bot is ready, after any restart (5.6 K3), and the
+    computer is kept awake while one is going."""
+    from row_bot import keep_awake
 
-    After a normal launch they stay paused (decision D4): start-up paused them.
-    """
+    keep_awake.start()
 
     from row_bot.application.client_platform import client_platform_service
     from row_bot.application.conversation_followups import continue_goals_after_restart
@@ -493,6 +493,24 @@ async def _prewarm_apps_background() -> None:
     with _startup_phase("apps_prewarm", background=True):
         from row_bot.integrations import builtin
         await asyncio.to_thread(builtin.rows)
+
+
+def _warm_voice() -> bool:
+    from row_bot import tts
+
+    return tts.warm_at_start()
+
+
+async def _prewarm_voice_background() -> None:
+    """Kokoro loads in its own process once Talk is set up, so a first Talk starts warm (``tts_worker``).
+    The check, the start and the load all run off the event loop."""
+    with _startup_phase("voice_prewarm", background=True):
+        try:
+            warmed = await asyncio.to_thread(_warm_voice)
+        except Exception:
+            logger.warning("Warming Row-Bot's voice failed", exc_info=True)
+            return
+        logger.info("startup.voice_prewarm %s", "loaded" if warmed else "skipped=talk_not_set_up_with_kokoro")
 
 
 def _schedule_local_embedding_prewarm():
@@ -691,6 +709,12 @@ async def _run_startup_sequence():
     with _startup_phase("file_logging"):
         setup_file_logging()
 
+    # The chat and memory databases are set up on first use, not at import: here, before recovery and the
+    # first request read them (a failure is logged, as it was at import).
+    with _startup_phase("data_stores"):
+        from row_bot.application.data_stores import open_data_stores
+        await asyncio.to_thread(open_data_stores)
+
     from row_bot.application.lifecycle import application_lifecycle
     with _startup_phase("client_platform_recovery"):
         await application_lifecycle.startup()
@@ -729,6 +753,14 @@ async def _run_startup_sequence():
     except Exception:
         logger.exception("Data folder leftover sweep failed")
 
+    # Unsent text of incognito chats that Row-Bot 5.3 to 5.5 saved waits 30 days for a window to take it.
+    try:
+        from row_bot.thread_cleanup import hold_incognito_drafts
+        with _startup_phase("incognito_drafts"):
+            hold_incognito_drafts()
+    except Exception:
+        logger.exception("Unsent text of incognito chats could not be checked")
+
     # Deletes still offering Undo when the app stopped are finished (B343).
     try:
         from row_bot.thread_cleanup import resume_held_deletions
@@ -737,7 +769,15 @@ async def _run_startup_sequence():
     except Exception:
         logger.exception("Held conversation deletes could not be resumed")
 
-    # Recordings a crash cut short are marked, and their working files removed (F2).
+    # A chat's deleted files still offering Undo keep their time; a move or a delete cut short is finished.
+    try:
+        from row_bot.chat_file_delete import resume as resume_file_deletes
+        with _startup_phase("held_file_deletes"):
+            await asyncio.to_thread(resume_file_deletes)
+    except Exception:
+        logger.exception("Deleted files kept for Undo could not be checked")
+
+    # Recordings a crash cut short are marked; what they recorded is kept (F2, 5.6).
     try:
         from row_bot.recordings import sweep_leftovers
         with _startup_phase("recording_leftovers"):
@@ -890,6 +930,10 @@ async def _run_startup_sequence():
     _set("🌙 Starting dream cycle daemon…")
     with _startup_phase("dream_cycle_daemon"):
         await asyncio.to_thread(start_dream_loop)
+    # Memories saved while the search model couldn't take them are added to search by themselves.
+    from row_bot import memory_index_retry
+
+    memory_index_retry.start()
 
     # Learning: its store exists while it is on (on by default, O195); an unfinished past-chat import carries
     # on. Off: one check, nothing else.
@@ -1085,6 +1129,8 @@ async def _run_startup_sequence():
     except Exception as exc:
         logger.warning("Account sign-in migration skipped; old files stay in use: %s", exc)
     auto_start_channels = []
+    # A restart asked for in a chat (row_bot_update_setting's restart_channel) runs on this loop, as a start does.
+    _ch_registry.remember_loop(asyncio.get_running_loop())
     with _startup_phase("channel_auto_start_plan"):
         for _ch in _ch_registry.all_channels():
             auto_start = bool(_ch_config.get(_ch.name, "auto_start", False))
@@ -1197,6 +1243,17 @@ async def _run_startup_sequence():
                 max_instances=1,
                 next_run_time=datetime.now() + timedelta(minutes=20),
             )
+            from row_bot.thread_cleanup import hold_incognito_drafts
+
+            _sched.add_job(
+                hold_incognito_drafts,
+                trigger="interval",
+                hours=24,
+                id="incognito_drafts",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         _safe_console_print("[startup] 🧹 Checkpoint cleanup scheduled (idle, every 6 h; pruning hourly)")
     except Exception as exc:
         logger.warning("Could not schedule checkpoint cleanup: %s", exc)
@@ -1235,6 +1292,16 @@ async def _run_startup_sequence():
         _safe_console_print("[startup] ⏱️ Browser idle-tab eviction scheduled (every 5 min, 10 min TTL)")
     except Exception as exc:
         logger.warning("Could not schedule browser idle eviction: %s", exc)
+
+    # What the person removed is kept 30 days for Undo, then deleted, as its dialog says (5.6 F2).
+    try:
+        from row_bot import kept_copies
+        from row_bot.tasks import _get_scheduler
+        with _startup_phase("kept_copies_sweep_scheduler"):
+            kept_copies.schedule(_get_scheduler())
+            kept_copies.schedule_vault_work(_get_scheduler())
+    except Exception as exc:
+        logger.warning("Could not schedule the clean-up of kept copies: %s", exc)
 
     # Monitor's checks run by themselves and are kept (B252): local ones
     # every 15 minutes, connection ones hourly while their switch is on.
@@ -1290,7 +1357,19 @@ async def _run_startup_sequence():
     )
     _schedule_agent_graph_prewarm()
     _schedule_local_embedding_prewarm()
+    _schedule_background_task(_prewarm_voice_background(), name="row-bot-voice-prewarm")
     _schedule_auto_start_channels(auto_start_channels)
+    try:
+        from row_bot.application.left_sign_ins import clear_replaced_in_background
+        clear_replaced_in_background()
+    except Exception as exc:
+        logger.warning("Replaced app sign-ins were not checked (%s)", type(exc).__name__)
+    # What an app install cut short left on disk goes, in the background, once Row-Bot has been up a minute.
+    try:
+        from row_bot.mcp_client import package_leftovers
+        package_leftovers.start()
+    except Exception as exc:
+        logger.warning("Could not schedule the clean-up of unfinished app installs: %s", exc)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
     # Full garbage collections stop every thread while they walk the heap: start-up's objects leave it (P2).
@@ -1429,6 +1508,9 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
     _install_count = sys.modules.get("row_bot.install_count")
     if _install_count is not None:
         _install_count.stop()
+    _memory_retry = sys.modules.get("row_bot.memory_index_retry")
+    if _memory_retry is not None:
+        await asyncio.to_thread(_memory_retry.stop, 5.0)
     from row_bot.application.lifecycle import application_lifecycle
     runtime_shutdown = await application_lifecycle.shutdown()
     # A Claude Code waiting for a chat's next step (an approval, say) would outlive Row-Bot and keep an update
@@ -1444,6 +1526,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
         _shutdown_cleanup_started = False
         return False
     stop_performance_monitor()
+    # Kokoro's process, only if it ran (``tts_worker``).
+    _tts = sys.modules.get("row_bot.tts")
+    if _tts is not None:
+        try:
+            await asyncio.to_thread(_tts.stop_worker)
+        except Exception:
+            logger.debug("Stopping Kokoro's process failed", exc_info=True)
     # Run on this computer's model server (E1), only if it ran: it ends with the models it loaded.
     _local_server = sys.modules.get("row_bot.local_runtime.server")
     if _local_server is not None:
@@ -1490,6 +1579,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
             _safe_console_print(f"[shutdown] Stopped {_recorded} recording(s)")
     except Exception as exc:
         _safe_console_print(f"[shutdown] Recording cleanup error: {exc}")
+    try:
+        # Videos still being voiced say no more lines; the one being said is kept when it ends in time (5.6).
+        _projects = sys.modules.get("row_bot.video_projects")
+        if _projects is not None:
+            await asyncio.to_thread(_projects.stop_all)
+    except Exception as exc:
+        _safe_console_print(f"[shutdown] Video project cleanup error: {exc}")
     try:
         # Video edits stop before the background processes they run in (F3); nothing half-made is kept.
         from row_bot.video_edits import stop_all as _stop_video_edits
@@ -1673,7 +1769,7 @@ app.add_route("/api/launcher/sign-in", _launcher_sign_in_handler, methods=["POST
 
 
 async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
-    """A running sandbox borrows a ChatGPT or Grok sign-in the person lent it (SB4).
+    """A running sandbox borrows a ChatGPT, Grok or GitHub sign-in the person lent it (SB4).
 
     It gets a current access token, renewed here first when it's about to end, and never the refresh
     or ID token, so only this Row-Bot renews. Its own lending token, given at start and forgotten when
@@ -1681,7 +1777,7 @@ async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
     """
     import json
 
-    from row_bot import sandboxes
+    from row_bot import sandbox_lending, sandboxes
     from row_bot.access.policy import context_from_scope
 
     context = context_from_scope(request.scope)
@@ -1699,7 +1795,9 @@ async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
     except sandboxes.SandboxError:
         return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
     if lent is None:
-        return JSONResponse({"ok": False, "error": "sign_in_unavailable"}, status_code=409)
+        ended = provider_id in sandbox_lending.LENT and not await asyncio.to_thread(sandbox_lending.can_lend,
+                                                                                   provider_id)
+        return JSONResponse({"ok": False, "error": "sign_in_ended" if ended else "sign_in_unavailable"}, status_code=409)
     return JSONResponse({"ok": True, **lent}, headers={"Cache-Control": "no-store"})
 
 
@@ -1715,6 +1813,10 @@ client_platform_service.bind_voice(_voice_coordinator,
 
 install_client_platform(app, client_platform_service, instance_id=client_platform_service.instance_id,
                         folder_selections=FolderSelections(picker=select_existing_workspace_folder))
+from row_bot.editors.routes import register_editor_routes
+
+# Editors (row-bot mcp, E4): Settings' connect/revoke and the bridge's loopback call.
+register_editor_routes(app, client_platform_service)
 
 from row_bot.client_assets import install_client_assets
 
@@ -1763,10 +1865,14 @@ if __name__ in {"__main__", "__mp_main__"}:
 
     import uvicorn
 
+    from row_bot.server_loop import uvicorn_loop
+
     uvicorn.run(
         app,
         host=_APP_HOST,
         port=_APP_PORT,
+        # On Windows, a loop that keeps accepting after a client drops a connection mid-accept.
+        loop=uvicorn_loop(),
         log_level="warning",
         proxy_headers=False,
         # HTTP and server-sent events, and the voice WebSockets (/api/v1/voice/stream

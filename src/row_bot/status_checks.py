@@ -215,8 +215,10 @@ def check_active_model() -> CheckResult:
         if readiness.selected_mode == "chat_only":
             return CheckResult("Model", "warn", f"{name} can chat, but tools and actions are off.",
                                settings_tab="Models")
-        from row_bot.application.workspace_setup import unavailable_reason
+        from row_bot.application.workspace_setup import checking_words, unavailable_reason, waits_for_check
 
+        if waits_for_check(model, readiness):
+            return CheckResult("Model", "ok", f"{name}: {checking_words(model)}.", settings_tab="Models")
         reason, _fix = unavailable_reason(model, resolved.provider_id, readiness, "agent")
         return CheckResult("Model", "error", f"{name} can't run: {reason}.", settings_tab="Models")
     except Exception as exc:
@@ -403,7 +405,7 @@ def check_github_oauth() -> CheckResult:
                 detail += f" - {anon.remaining}/{anon.limit}"
             return CheckResult("GitHub", "inactive", detail, settings_tab="Apps")
         if status.state == github_account.GITHUB_STATE_INVALID_TOKEN:
-            return CheckResult("GitHub", "error", status.settings_message or "Reconnect GitHub", settings_tab="Apps")
+            return CheckResult("GitHub", "error", status.settings_message or "Sign in again to GitHub", settings_tab="Apps")
         if not status.authenticated and status.state in {
             github_account.GITHUB_STATE_RATE_LIMITED,
             github_account.GITHUB_STATE_SECONDARY_LIMITED,
@@ -466,18 +468,18 @@ def check_memory_extraction() -> CheckResult:
                     return CheckResult(
                         "Knowledge", "ok",
                         f"Last: {dt.strftime('%b %d, %I:%M %p')}",
-                        settings_tab="Memory",
+                        settings_tab="Memory & documents",
                     )
                 return CheckResult(
                     "Knowledge", "warn",
                     f"Overdue — last: {dt.strftime('%b %d')}",
-                    settings_tab="Memory",
+                    settings_tab="Memory & documents",
                 )
             except (ValueError, TypeError):
-                return CheckResult("Knowledge", "ok", f"Last: {last}", settings_tab="Memory")
-        return CheckResult("Knowledge", "ok", "Not yet run", settings_tab="Memory")
+                return CheckResult("Knowledge", "ok", f"Last: {last}", settings_tab="Memory & documents")
+        return CheckResult("Knowledge", "ok", "Not yet run", settings_tab="Memory & documents")
     except Exception as exc:
-        return CheckResult("Knowledge", "error", str(exc), settings_tab="Memory")
+        return CheckResult("Knowledge", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_disk_space() -> CheckResult:
@@ -511,13 +513,39 @@ def check_threads_db() -> CheckResult:
         return CheckResult("Threads DB", "error", str(exc), settings_tab="System")
 
 
-def check_memory_index() -> CheckResult:
-    """Whether the index memories are searched with is built and up to date, as Settings › Memory says it."""
-    from row_bot.application.settings_snapshot import memory_index_status
+def check_restored_data() -> list[CheckResult]:
+    """Databases a restore by an earlier Row-Bot damaged (U108); no row while there is nothing to say."""
+    from row_bot import restored_data
 
-    index = memory_index_status(_DATA_DIR / "memory.db")
-    status = {"failed": "error", "unavailable": "error"}.get(index["state"], "ok")
-    return CheckResult("Memory Index", status, index["detail"], settings_tab="Memory")
+    try:
+        damage = restored_data.check()
+    except Exception:
+        logger.warning("The databases of the last restore couldn't be checked", exc_info=True)
+        damage = restored_data.found()
+    if damage is None:
+        return []
+    return [CheckResult("Restored data", "error", restored_data.words(damage), settings_tab="Storage")]
+
+
+def check_memory_index() -> CheckResult:
+    """Whether memories can be searched by meaning, as Knowledge and Settings › Models say it: the cause first."""
+    from row_bot.application.search_health import read_search_health
+    from row_bot.application.settings_snapshot import MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED
+    from row_bot.search_model_files import SEARCH_MODEL_PAGE
+
+    health = read_search_health(_DATA_DIR, with_documents=False)
+    state, detail = health["state"], health["line"]
+    if state in {"index_failed", "catching_up"}:
+        detail = health["detail"]  # The whole sentence: why, and what to do.
+    elif state in {"model_failed", "needs_key"}:
+        detail = f"{detail} {health['detail']}".strip()
+    status = {"index_failed": "error", "model_failed": "error", "needs_key": "warn",
+              "needs_rebuild": "warn"}.get(state, "ok")
+    # Memories wait (and are found by their words) until the search model is downloaded; with none, nothing waits.
+    if state == "needs_model" and health["detail"] in {MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED}:
+        status, detail = "warn", health["detail"]
+    # Its row, Rebuild and the Download are beside the search model; Memory has no index row.
+    return CheckResult("Memory Index", status, detail, settings_tab=SEARCH_MODEL_PAGE[1])
 
 
 def check_dream_cycle() -> CheckResult:
@@ -526,7 +554,7 @@ def check_dream_cycle() -> CheckResult:
         from row_bot.dream_cycle import get_dream_status
         status = get_dream_status()
         if not status.get("enabled"):
-            return CheckResult("Dream Cycle", "inactive", "Disabled", settings_tab="Preferences")
+            return CheckResult("Dream Cycle", "inactive", "Disabled", settings_tab="Memory & documents")
         last = status.get("last_run")
         if last:
             try:
@@ -535,13 +563,13 @@ def check_dream_cycle() -> CheckResult:
                 return CheckResult(
                     "Dream Cycle", "ok",
                     f"{dt.strftime('%b %d, %I:%M %p')} — {summary}",
-                    settings_tab="Preferences",
+                    settings_tab="Memory & documents",
                 )
             except (ValueError, TypeError):
-                return CheckResult("Dream Cycle", "ok", f"Last: {last}", settings_tab="Preferences")
-        return CheckResult("Dream Cycle", "ok", "Enabled — not yet run", settings_tab="Preferences")
+                return CheckResult("Dream Cycle", "ok", f"Last: {last}", settings_tab="Memory & documents")
+        return CheckResult("Dream Cycle", "ok", "Enabled — not yet run", settings_tab="Memory & documents")
     except Exception as exc:
-        return CheckResult("Dream Cycle", "error", str(exc), settings_tab="Preferences")
+        return CheckResult("Dream Cycle", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_tts() -> CheckResult:
@@ -564,9 +592,12 @@ def check_tts() -> CheckResult:
 def check_wiki_vault() -> CheckResult:
     """Check Wiki Vault status — enabled, article count, and sync state."""
     try:
-        from row_bot.wiki_vault import is_enabled, get_vault_stats, check_vault_sync
+        from row_bot.wiki_vault import check_vault_sync, folder_is_away, get_vault_stats, is_enabled
         if not is_enabled():
-            return CheckResult("Wiki Vault", "inactive", "Disabled", settings_tab="Memory")
+            return CheckResult("Wiki Vault", "inactive", "Disabled", settings_tab="Memory & documents")
+        if folder_is_away():
+            return CheckResult("Wiki Vault", "warn", "Row-Bot can't find its folder",
+                               settings_tab="Memory & documents")
         stats = get_vault_stats()
         articles = stats.get("articles", 0)
         # Check for out-of-sync vault files
@@ -579,15 +610,15 @@ def check_wiki_vault() -> CheckResult:
             return CheckResult(
                 "Wiki Vault", "warn",
                 f"{articles} article{'s' if articles != 1 else ''} · {count} edited in vault",
-                settings_tab="Memory",
+                settings_tab="Memory & documents",
             )
         return CheckResult(
             "Wiki Vault", "ok",
             f"{articles} article{'s' if articles != 1 else ''}",
-            settings_tab="Memory",
+            settings_tab="Memory & documents",
         )
     except Exception as exc:
-        return CheckResult("Wiki Vault", "error", str(exc), settings_tab="Memory")
+        return CheckResult("Wiki Vault", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_document_store() -> CheckResult:
@@ -595,6 +626,7 @@ def check_document_store() -> CheckResult:
     try:
         from row_bot.document_jobs import DocumentJobService
         from row_bot.documents import document_vector_status, load_processed_files
+        from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
         service = DocumentJobService()
         durable_records = service.list_document_records()
@@ -612,13 +644,13 @@ def check_document_store() -> CheckResult:
                 "Documents",
                 "error",
                 f"Queue database needs repair · {queue_health.get('error') or 'integrity check failed'}",
-                settings_tab="Documents",
+                settings_tab="Memory & documents",
             )
-        interrupted = (
+        partial = int(vector_status.get("partial_documents") or 0)
+        interrupted = partial + (
             int(queue_health.get("missing_sources") or 0)
             + int(queue_health.get("staging_orphans") or 0)
             + int(queue_health.get("work_orphans") or 0)
-            + int(vector_status.get("partial_documents") or 0)
             + int(vector_status.get("orphan_documents") or 0)
         )
         active = service.active_summary()
@@ -630,31 +662,33 @@ def check_document_store() -> CheckResult:
                 "Documents",
                 "warn",
                 f"{label} · {interrupted} interrupted item{'s' if interrupted != 1 else ''} need recovery",
-                settings_tab="Documents",
+                # Only the index is behind: its Rebuild is beside the search model, not in the library.
+                settings_tab=SEARCH_MODEL_PAGE[1] if interrupted == partial else "Memory & documents",
             )
         if paused and remaining:
             return CheckResult(
                 "Documents",
                 "warn",
                 f"{label} · queue paused · {remaining} remaining",
-                settings_tab="Documents",
+                settings_tab="Memory & documents",
             )
         if remaining:
             return CheckResult(
                 "Documents",
                 "ok",
                 f"{label} · {remaining} processing",
-                settings_tab="Documents",
+                settings_tab="Memory & documents",
             )
         if stale:
-            return CheckResult("Documents", "warn", f"{label} · rebuild recommended", settings_tab="Documents")
+            return CheckResult("Documents", "warn", f"{label} · rebuild recommended",
+                               settings_tab=SEARCH_MODEL_PAGE[1])
         if doc_count:
-            return CheckResult("Documents", "ok", label, settings_tab="Documents")
+            return CheckResult("Documents", "ok", label, settings_tab="Memory & documents")
         if exists:
-            return CheckResult("Documents", "ok", "Index ready · no docs", settings_tab="Documents")
-        return CheckResult("Documents", "ok", "No documents indexed", settings_tab="Documents")
+            return CheckResult("Documents", "ok", "Index ready · no docs", settings_tab="Memory & documents")
+        return CheckResult("Documents", "ok", "No documents indexed", settings_tab="Memory & documents")
     except Exception as exc:
-        return CheckResult("Documents", "error", str(exc), settings_tab="Documents")
+        return CheckResult("Documents", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_network() -> CheckResult:
@@ -897,6 +931,7 @@ ALL_CHECKS = [
     check_client_build,
     check_disk_space,
     check_threads_db,
+    check_restored_data,
     check_memory_index,
     check_document_store,
     check_search_tools,
@@ -928,6 +963,7 @@ _RESULT_ORDER = {
     "Client build": 14.5,
     "Disk": 15,
     "Threads DB": 16,
+    "Restored data": 16.5,
     "Memory Index": 17,
     "Documents": 18,
     "Search": 19,
@@ -961,9 +997,9 @@ NETWORK_CHECKS = (
     check_network,
 )
 LOCAL_CHECKS = tuple(fn for fn in ALL_CHECKS if fn not in NETWORK_CHECKS)
-# Local checks slow enough (the vault is read file by file) to wait for a
+# Local checks slow enough (files or databases read whole) to wait for a
 # quiet moment when they run in the background.
-SLOW_CHECKS = (check_wiki_vault,)
+SLOW_CHECKS = (check_wiki_vault, check_restored_data)
 
 
 def _check_id(fn: Callable[[], CheckResult | list[CheckResult]], result: CheckResult) -> str:

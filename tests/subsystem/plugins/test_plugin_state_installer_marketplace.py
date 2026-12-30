@@ -13,7 +13,7 @@ from row_bot.plugins.manifest import PluginAuthor, PluginManifest
 from .conftest import manifest_payload, write_plugin
 
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 
 def _saved(state: Any, plugin_id: str) -> dict[str, Any]:
@@ -166,6 +166,36 @@ def test_installer_local_install_update_uninstall_and_rollback(
     assert uninstall.success is True
     assert installer.is_installed("install-plugin") is False
     assert installer.uninstall_plugin("install-plugin").success is True
+
+
+@pytest.mark.parametrize("purge", [True, False])
+def test_deleting_a_plugins_data_deletes_every_sign_in_recorded_for_its_apps(
+    plugin_modules: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, purge: bool,
+) -> None:
+    """One that was replaced but not deleted stayed in the keychain, with nothing naming it."""
+    from row_bot import secret_store, tasks
+    from row_bot.mcp_client import auth, config
+    from row_bot.runtime import admissions
+
+    monkeypatch.setattr(tasks, "_DB_PATH", str(tmp_path / "tasks.db"))
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "mcp_servers.json")
+    installer, state = plugin_modules["installer"], plugin_modules["state"]
+    assert installer.install_plugin("kit", source_dir=write_plugin(tmp_path / "sources", "kit")).success
+    replaced, current, pasted, elsewhere = (letter * 32 for letter in "abef")
+    for ref in (replaced, current, pasted, elsewhere):  # The last two are keys pasted for this app, and for another address.
+        held = {"tokens": {"access_token": "synthetic"}} if ref in (replaced, current) else {"values": {"api_key": "synthetic"}}
+        auth.write_credentials(ref, {"binding": ("d" if ref == elsewhere else "c") * 64, **held})
+        admissions.claim_command("owner", ref, {"command_id": ref, "type": "mcp.auth.start"}, "settings:plugin:lifecycle:kit")
+        admissions.complete_command("owner", ref, {"_mcp_auth": {"credential_ref": ref, "server_id": "d" * 64,
+            "target": {"kind": "plugin", "plugin_id": "kit", "server_key": "notes"}}})
+    document = json.loads(state._STATE_PATH.read_text(encoding="utf-8"))
+    document["kit"]["mcp"] = {"notes": {"auth": {"mode": "oauth", "credential_ref": current, "binding": "c" * 64}}}
+    state._STATE_PATH.write_text(json.dumps(document), encoding="utf-8")
+    state._reset()
+
+    assert installer.uninstall_plugin("kit", purge_data=purge, operation_id="synthetic-operation").success
+    left = {account.split(":")[1] for _, account in secret_store._backend().values if account.startswith("mcp_connections:")}
+    assert left == ({elsewhere} if purge else {replaced, current, pasted, elsewhere})
 
 
 def test_installer_rejects_local_source_without_manifest(

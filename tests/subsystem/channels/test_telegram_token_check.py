@@ -159,20 +159,70 @@ def test_when_telegram_cant_check_it_the_token_is_saved_unchecked(telegram, answ
     assert _field(environment, "bot_token")["checked_as"] is None
 
 
-def test_who_may_talk_to_the_bot_is_still_only_the_saved_user_id(monkeypatch):
-    from types import SimpleNamespace
-
+@pytest.fixture
+def pairing(tmp_path, monkeypatch):
+    """Telegram with a saved token, its pairing store in this test's folder, and what the bot replied."""
+    from row_bot.channels import auth
+    from row_bot.channels import config as ch_config
     from row_bot.channels import telegram
 
-    saved = {"TELEGRAM_BOT_TOKEN": BOT_TOKEN, "TELEGRAM_USER_ID": "123456789"}
+    monkeypatch.setattr(ch_config, "_CONFIG_PATH", tmp_path / "channels_config.json")
+    monkeypatch.setattr(auth, "_active_codes", {})
+    monkeypatch.setattr(auth, "_fail_trackers", {})
+    saved = {"TELEGRAM_BOT_TOKEN": BOT_TOKEN}
     monkeypatch.setattr(telegram, "get_channel_secret", lambda _channel, key: saved.get(key, ""))
+    replies: list[str] = []
+    return telegram, auth, saved, replies
 
-    def sender(user_id: int):
-        return SimpleNamespace(effective_user=SimpleNamespace(id=user_id))
 
+def _message(replies: list[str], user_id: int, text: str, chat: str = "private"):
+    from types import SimpleNamespace
+
+    async def reply_text(words, **_kwargs):
+        replies.append(words)
+
+    return SimpleNamespace(effective_user=SimpleNamespace(id=user_id), effective_chat=SimpleNamespace(type=chat),
+                           message=SimpleNamespace(text=text, reply_text=reply_text))
+
+
+def test_a_token_alone_connects_and_a_pairing_code_sent_in_a_private_chat_approves_that_account(pairing):
+    """EC-T1: no user-ID step. The person gets a code in Settings and sends it to the bot; that account may talk
+    to Row-Bot and is where its own messages go."""
+    telegram, auth, _saved, replies = pairing
     assert telegram.is_configured()
-    assert telegram._is_authorised(sender(123456789))
-    assert not telegram._is_authorised(sender(987654321))
-    saved.pop("TELEGRAM_USER_ID")
-    assert not telegram.is_configured()  # A token alone still isn't enough (pairing is 5.6).
-    assert not telegram._is_authorised(sender(123456789))
+    assert not telegram._is_authorised(_message(replies, 123456789, "hi"))
+
+    asyncio.run(telegram._pair_or_refuse(_message(replies, 123456789, "hello")))
+    assert "pairing code" in replies[-1] and not telegram._is_authorised(_message(replies, 123456789, "hi"))
+
+    code = auth.generate_pairing_code("telegram")
+    asyncio.run(telegram._pair_or_refuse(_message(replies, 123456789, code)))
+
+    assert replies[-1].startswith("✅ Paired")
+    assert telegram._is_authorised(_message(replies, 123456789, "hi"))
+    assert not telegram._is_authorised(_message(replies, 987654321, "hi"))
+    assert TelegramChannel().get_default_target() == 123456789
+
+
+def test_a_code_sent_in_a_group_never_pairs(pairing):
+    """Everyone in a group would see the code: it pairs only in a private chat with the bot."""
+    telegram, auth, _saved, replies = pairing
+    code = auth.generate_pairing_code("telegram")
+
+    asyncio.run(telegram._pair_or_refuse(_message(replies, 555, code, chat="group")))
+
+    assert replies == ["🔒 Not authorised."] and not telegram._is_authorised(_message(replies, 555, "hi"))
+    asyncio.run(telegram._pair_or_refuse(_message(replies, 123456789, code)))  # the code is still the person's
+    assert telegram._is_authorised(_message(replies, 123456789, "hi"))
+
+
+def test_a_saved_user_id_still_talks_to_the_bot_without_pairing_and_gets_its_messages(pairing):
+    telegram, _auth, saved, replies = pairing
+    with pytest.raises(RuntimeError):
+        TelegramChannel().get_default_target()  # nobody yet: no message goes anywhere
+
+    saved["TELEGRAM_USER_ID"] = "123456789"
+
+    assert telegram._is_authorised(_message(replies, 123456789, "hi"))
+    assert not telegram._is_authorised(_message(replies, 987654321, "hi"))
+    assert TelegramChannel().get_default_target() == 123456789

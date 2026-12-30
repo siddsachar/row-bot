@@ -94,6 +94,7 @@ def test_a_chart_reaches_the_model_as_a_summary_and_the_client_gets_the_figure(d
 
 def test_a_saved_chart_image_path_and_inline_data_stay_out_of_the_label(data_dir, conversation, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("row_bot.tools.approval_gate.current_approval_mode", lambda: "full")  # At Ask, saving asks.
     tool = _create_chart_tool()
     monkeypatch.setattr("plotly.graph_objects.Figure.write_image", lambda self, path, **_: open(path, "wb").close())
 

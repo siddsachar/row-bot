@@ -17,7 +17,7 @@ Voice and Buddy make Row-Bot feel less like a text box and more like a desktop c
 - **Talk** is a spoken conversation with Row-Bot Voice: hands-free, with the chat's own model, tools, memory and approvals.
 - **Read aloud**, a button on each reply, speaks that reply in the voice chosen in Settings › Voice: Kokoro on the computer running Row-Bot, or a cloud voice you chose. Talk's spoken answers use the same voice.
 - **Local voice** uses Whisper by default, or the optional SenseVoice Small engine after you install it explicitly. For Talk, a **faster speech model** picked for your computer (Moonshine Base on a processor or a Mac, Nemotron Speech Streaming on an NVIDIA graphics card the speech runtime can use) shows your words as you speak and answers sooner; download it under Settings › Voice › Talk.
-- **Live voice** (optional) talks through a cloud speech-to-speech model: OpenAI Realtime, Gemini Live or Grok Voice, with your own key for that provider. It knows the chat's recent messages, the agent profile's name and a few relevant memories, answers small talk itself and hands real work to Row-Bot, which uses the chat's own model, tools and approvals. While Row-Bot works it tells you what it is doing, and it says Row-Bot's answer when it is ready. Its own replies are saved in the chat, marked as Live voice lines.
+- **Live voice** (optional) talks through a cloud speech-to-speech model: OpenAI Realtime, Gemini Live or Grok Voice, with your own key for that provider. It knows the chat's recent messages, the agent profile's name and a few relevant memories, answers small talk itself and hands real work to Row-Bot, which uses the chat's own model, tools and approvals. While Row-Bot works it tells you what it is doing, and it says Row-Bot's answer when it is ready. Its own replies are saved in the chat, marked as Live voice lines. OpenAI Realtime's voice and model are in **Settings › Voice › Live voice**; you can also ask Row-Bot in a chat ("use the Cedar voice for Live voice"), and it asks as the chat's approval level says, with an **Undo**.
 
 ## Start Talking
 
@@ -37,7 +37,7 @@ Voice runs in a bar above the composer. Its round button shows the state (**List
 - **Type instead** mutes and shows the composer; press it again to go back to talking.
 - **Show details**: how quickly Row-Bot replied and the language it last heard.
 - **Full screen**, on a phone.
-- **End voice**.
+- **End voice**. Saying "End voice", "Stop listening" or "Goodbye" by itself ends it too.
 
 The bar also says which resources spoken requests can change, what to do when an action needs your OK, and when a key, a device or a language is missing.
 
@@ -63,6 +63,14 @@ Turn on **Hey Row-Bot** in Settings › Voice, under **Wake word**, to start tal
 
 While it listens, the navigation shows **Listening for "Hey Row-Bot"**. Click it to stop listening in that window, and click again to start again. While voice is on, the wake word waits and its microphone is closed. Closing the window stops it. If your computer stops the microphone while the window is hidden, the mark says so and listening resumes when the window is back. "Hey robot" sounds the same, so Row-Bot wakes to that too.
 
+## Say To Run
+
+Give a workflow a phrase in its editor, or a skill one on its page, under **Say to run** (up to three, separated by commas), and say the phrase on its own in Row-Bot Voice to use it. A workflow's phrase starts it as **Run now** does: Row-Bot says "Starting Morning brief.", and the results go where the workflow's results always go. If the run stops for your OK, Row-Bot says so once ("Morning brief is waiting for your OK.") and you can answer it by voice as any approval, or on its card. A phrase never skips an approval. A skill's phrase uses that skill for the request, as `/skill` does when you type. Said inside a longer sentence, or while Row-Bot is speaking, a phrase is just part of what you said.
+
+Two or three distinct words work best. Row-Bot matches the words exactly, except that a plural on the last word still counts ("morning briefs" runs "morning brief"). With Whisper as Talk's speech engine, your phrases are also given to Whisper on this computer while Talk is on, so it writes them down right; they go nowhere else.
+
+Settings › Voice › **Say to run** lists every phrase, what it runs, and why one does nothing: two items share it, the skill is off, or Talk keeps the words for End voice, yes or no, or Stop and Status. Phrases are for Row-Bot Voice only: Live voice answers before Row-Bot hears you. Only you set phrases; Row-Bot's own tools and a skill's files cannot.
+
 ## Choosing A Mode
 
 Use Dictate when accuracy and review matter. Use Talk when you want a conversation. Use local voice when privacy and offline-style behavior matter. Whisper remains the default local transcription engine; a faster speech model makes Talk quicker. SenseVoice is an optional alternative on Windows, Linux, and Apple Silicon macOS; Intel macOS continues to use Whisper. A cloud speech service (**Listen with**) or a cloud voice (**Speak with**) in Settings › Voice keeps Row-Bot Voice but uses that company, with your key. Use Live voice for the most natural conversation when you accept that audio goes to the provider you choose, at its price.
@@ -79,13 +87,13 @@ On Telegram and WhatsApp, a voice note you send is transcribed on the computer r
 
 When you talk with Row-Bot Voice and it uses a tool, it says a short line such as "Checking your calendar…" so you know it is working, and "Still working on it…" if nothing has been said for a couple of seconds. These lines are spoken only: they are not saved in the chat and the model never sees them. They never play over you or in the middle of an answer.
 
-You can keep talking while it works. Ask "how's it going?" and it tells you what it is doing without stopping. Anything else you say goes to the work in progress, and Row-Bot says "Got it, I'll do that next." When helpers finish after the turn has ended, their answer is spoken at the next pause, as long as voice is still on. Pictures and videos appear in the chat as they are made; in the phone's full-screen voice view, the newest one shows under the captions and opens with one tap.
+You can keep talking while it works. Ask "how's it going?" and it tells you what it is doing without stopping. Anything else you say goes to the work in progress, and Row-Bot says "Got it, I'll do that next." When helpers finish after the turn has ended, their answer is spoken at the next pause, as long as voice is still on; in Live voice, the provider's voice says it as Row-Bot's answer. Pictures and videos appear in the chat as they are made; in the phone's full-screen voice view, the newest one shows under the captions and opens with one tap.
 
 When something needs your OK, Row-Bot says what it is and the approval card appears. For an action that can be undone, such as moving a file or adding a calendar event with no guests, you can say "yes" or "no" once it has finished asking ("Say yes or no, or tap the card"). Anything that deletes, sends, posts, pays, publishes, runs a command or uses an app's tool needs a tap on the card, and Row-Bot says "This one needs a tap on the screen." A "yes" said over Row-Bot's own voice, a mixed answer such as "yes, but…", or silence never approves anything.
 
 ## Optional SenseVoice Setup
 
-Open Settings -> Voice, find **SenseVoice** under **Voice models**, and choose **Install SenseVoice Small**. Then choose it under **Speech engine** (**Talk listens with** or **Dictation listens with**). Installation is an explicit approximately 940 MB download from ModelScope. Row-Bot verifies the contained snapshot before saving it under the active data directory, and normal transcription then uses that local snapshot with update checks disabled. Startup, readiness checks, and ordinary transcription never download or repair the model automatically.
+Open Settings › Voice, find **SenseVoice** under **Voice models**, and choose **Install SenseVoice Small**. Then choose it under **Speech engine** (**Talk listens with** or **Dictation listens with**). Installation is an explicit approximately 940 MB download from ModelScope. Row-Bot verifies the contained snapshot before saving it under the active data directory, and normal transcription then uses that local snapshot with update checks disabled. Startup, readiness checks, and ordinary transcription never download or repair the model automatically.
 
 ## Microphone And Speakers
 
@@ -132,11 +140,11 @@ What you say becomes chat text, and goes to the chat's model like anything you t
 
 - **Row-Bot Voice** (the default): your browser sends your voice only to Row-Bot, over its own signed-in connection. Whisper, SenseVoice or a faster speech model writes it down there, and Kokoro speaks there. Nothing goes to a speech service.
 - **A cloud speech service** under **Listen with** (Deepgram, AssemblyAI, OpenAI or Google): the stretches where you speak go to that company, one at a time, while you talk. Dictation and chat-app voice notes stay local.
-- **A cloud voice** under **Speak with** (ElevenLabs, Cartesia or Google): the text of each sentence Row-Bot says goes to that company, for Talk, Read aloud and chat-app voice notes. **Describe a voice** sends only your description, never a recording.
+- **A cloud voice** under **Speak with** (ElevenLabs, Cartesia or Google): the text of each sentence Row-Bot says goes to that company, for Talk, Read aloud and chat-app voice notes. With ElevenLabs, so do the words of voice files and videos, and Row-Bot asks first in each chat, except on **Hands-off**. **Describe a voice** sends only your description, never a recording.
 - **Live voice** (OpenAI, Google or xAI): your voice, the chat's recent messages, the agent profile's name and a few related memories (none in an incognito chat) go to that provider while you talk, and so do Row-Bot's answers and short progress lines, which it says for Row-Bot; Gemini Live is also shown what you share on camera or screen.
 - **Camera or screen**: captured only after you start sharing. With Row-Bot Voice, one still per thing you say leaves the page, saved in your message like an attached image, and goes where your images go (the chat's model or its Vision model).
 - **Wake word** (if you turn it on): the Row-Bot window on the computer running Row-Bot listens for "Hey Row-Bot", and that computer recognises it. Nothing it hears is kept or sent anywhere.
-- **Downloads**: speech models download only when you press **Download** or **Install**: Whisper from Hugging Face, Kokoro and the faster speech models from GitHub, SenseVoice from ModelScope. Installing SenseVoice sends no audio, prompts or usage data; inference stays local after installation.
+- **Downloads**: speech models download only when you press **Download** or **Install**: Whisper from Hugging Face, Kokoro and the faster speech models from GitHub, SenseVoice from ModelScope. Installing SenseVoice sends no audio or prompts; inference stays local after installation. What a download shares is under [Model Downloads](/docs/privacy-safety/#model-downloads).
 - **Devices and controls**: the microphone and speaker you choose are kept in your browser and never sent to Row-Bot. The system's media controls show only **Row-Bot · Listening** (or what voice is doing).
 
 Every cloud key is yours; the company bills it, not Row-Bot. Buddy preferences and looks are local and Buddy animates on your computer; making a new look calls your configured image model. The desktop Buddy reads only the position and size of the window you are using (never its title or contents) to sit on it.
@@ -151,6 +159,6 @@ Every cloud key is yours; the company bills it, not Row-Bot. Buddy preferences a
 - If Talk doesn't hear you on a phone, check that the screen is on and Row-Bot is the app in front: phones stop listening otherwise.
 - If SenseVoice reports missing packages, install the `voice` extra for a source checkout or repair the packaged app. If its snapshot is missing or incomplete, reinstall it from Voice settings.
 - If SenseVoice is unavailable on Intel macOS, select local Whisper instead.
-- If a Live voice provider is unavailable, add that provider's API key in Providers.
+- If a Live voice provider is unavailable, add that provider's API key in **Settings › Models**.
 - If Buddy does not appear, enable **Show Buddy** or use the tray's **Show Buddy** action when it is torn off.
 - If Buddy will not undock, use the native Windows or macOS app and start the drag on Buddy itself. Remote browsers and browser/server mode keep it docked.

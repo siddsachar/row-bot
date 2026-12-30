@@ -5,8 +5,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { LayoutGrid, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { useRuntime } from '../../runtime';
 import { clientError } from '../../api/errors';
 import type {
@@ -18,14 +18,23 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  IconButton,
   Input,
+  Menu,
+  Segmented,
   Skeleton,
 } from '../../ui/primitives';
-import AddFromLink from './AddFromLink';
+import { usePhone } from '../../ui/on-your-computer';
+import { useLargeText } from '../../ui/text-size';
+import { PhonePlaceActions } from '../shell/PhonePlace';
+import AddFromLink, { type LinkedAddress } from './AddFromLink';
+import { installAddress, installKind } from './install-link';
 import SkillDrafts from '../skills/SkillDrafts';
 import { SettingsAdvanced } from '../settings/anatomy';
 import {
+  activeFilters,
   FilterBar,
+  FiltersOn,
   filterQuery,
   rememberBacked,
   rememberedBacked,
@@ -35,9 +44,11 @@ import {
 import {
   attentionOrder,
   categories,
+  categoryIcons,
   CHAT_APPS,
   fromApp,
   ItemCard,
+  starting,
   useAppCatalog,
   yourItems,
 } from './parts';
@@ -45,6 +56,33 @@ import {
 const NOUN = {
   app: ['an app', 'apps', 'Your apps'],
   skill: ['a skill', 'skills', 'Your skills'],
+} as const;
+
+const PLACEHOLDER = {
+  app: {
+    phone: 'Find an app or a job',
+    wide: 'Find an app or a job, like “send email”',
+  },
+  skill: { phone: 'Find a skill', wide: 'Find a skill, like “pdf”' },
+} as const;
+
+/**
+ * Asking beyond the copies kept here, and what leaves when you do. It goes by what is searched, not by the page:
+ * the Apps page can search skills, and only a skill catalog is sent the words (the others are whole lists).
+ */
+const ONLINE = {
+  app: {
+    action: 'Refresh catalogs',
+    help: 'Gets the latest Hermes and Row-Bot lists and searches again. What you typed isn’t sent. Update the MCP Registry in Advanced › Catalogs.',
+    done: 'Searched again, using the latest lists Row-Bot could get.',
+    hint: 'refresh catalogs',
+  },
+  skill: {
+    action: 'Search online catalogs',
+    help: 'Also searches ClawHub and GitHub, which may get what you typed.',
+    done: 'Includes online catalogs.',
+    hint: 'search online catalogs',
+  },
 } as const;
 
 /**
@@ -102,6 +140,9 @@ export default function Library({
   setting?: ReactNode;
 }) {
   const { controller } = useRuntime();
+  const navigate = useNavigate();
+  const phone = usePhone();
+  const largeText = useLargeText();
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
   const category = params.get('category') ?? '';
@@ -113,8 +154,10 @@ export default function Library({
   const [missing, setMissing] = useState('');
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [linked, setLinked] = useState<LinkedAddress | null>(null);
   const [retry, setRetry] = useState(0);
   const [look, setLook] = useState(0); // Only the catalog waits on "Preparing…".
+  const [follow, setFollow] = useState(0); // Your apps, while one is still connecting.
   const [everything, setEverything] = useState(false);
   const [filters, setFilters] = useState<Filters>(() => ({
     kind,
@@ -123,7 +166,25 @@ export default function Library({
     noSignIn: false,
   }));
   const headingId = useId();
-  const searching = Boolean(query);
+  useEffect(() => {
+    // An install link (EC-M1) opens Add from link or file, filled in; its address leaves the page's own.
+    const add = params.get('add');
+    const refused = params.get('add_refused') === '1';
+    if (kind !== 'app' || (add === null && !refused)) return;
+    const address = add === null ? null : installAddress(add);
+    setLinked(
+      address === null
+        ? { refused: true }
+        : { address, kind: installKind(params.get('kind')) },
+    );
+    setAdding(true);
+    const next = new URLSearchParams(params);
+    for (const name of ['add', 'kind', 'add_refused']) next.delete(name);
+    setParams(next, { replace: true });
+  }, [kind, params, setParams]);
+  // The Skills page has its filters from the start: narrowed, it lists results as a search does.
+  const filtering = kind === 'skill' && activeFilters(filters, kind) > 0;
+  const searching = Boolean(query) || filtering;
   const [one, many, yours] = NOUN[kind];
   useEffect(() => {
     const at = window.location.href;
@@ -151,11 +212,27 @@ export default function Library({
         );
         setInstalled(own.sort((a, b) => attentionOrder(a) - attentionOrder(b)));
       },
-      (cause) => !abort.signal.aborted && setError(clientError(cause).message),
+      (cause) => {
+        if (abort.signal.aborted) return;
+        // Following an app that's connecting: one missed read keeps the list, and the next one is still due.
+        if (follow) setInstalled((items) => items && [...items]);
+        else setError(clientError(cause).message);
+      },
     );
     return () => abort.abort();
-  }, [controller, kind, retry]);
+  }, [controller, kind, retry, follow]);
+  // Row-Bot is still connecting to some (it just opened, say): their cards follow, without a reload.
+  const connecting = installed?.some(starting) ?? false;
+  useEffect(() => {
+    if (!connecting) return;
+    const timer = setTimeout(() => setFollow((n) => n + 1), 2000);
+    return () => clearTimeout(timer);
+  }, [connecting, installed]);
   const preparing = page?.sources.some((source) => source.status === 'pending');
+  // The catalog Row-Bot ships didn't pass its check: say so, never "No apps here yet".
+  const refused = page?.sources.find(
+    (source) => source.status === 'unavailable',
+  )?.message;
   useEffect(() => setFilters((current) => ({ ...current, kind })), [kind]);
   useEffect(() => {
     const abort = new AbortController();
@@ -164,8 +241,8 @@ export default function Library({
       .integrationItems(
         {
           scope: 'catalog',
-          // Filters narrow a search; browsing shows everything of the page's own kind.
-          ...(query ? filterQuery(filters) : { kind }),
+          // Not narrowed, browsing shows everything of the page's own kind.
+          ...(searching ? filterQuery(filters) : { kind }),
           query,
           ...(everything ? { all: 'true' as const } : {}),
         },
@@ -180,7 +257,7 @@ export default function Library({
           !abort.signal.aborted && setError(clientError(cause).message),
       );
     return () => abort.abort();
-  }, [controller, kind, query, retry, look, everything, filters]);
+  }, [controller, kind, query, retry, look, everything, filters, searching]);
   useEffect(() => setEverything(false), [query]);
   useEffect(() => {
     if (!preparing) return;
@@ -222,7 +299,7 @@ export default function Library({
     try {
       const next = await controller.integrationItems({
         scope: 'catalog',
-        ...(query ? filterQuery(filters) : { kind }),
+        ...(searching ? filterQuery(filters) : { kind }),
         query,
         cursor: page.next_cursor,
         ...(everything ? { all: 'true' as const } : {}),
@@ -278,7 +355,7 @@ export default function Library({
       ? entry.source === 'featured_skills'
       : Boolean(entry.app?.featured_rank);
   const featured =
-    query || category ? [] : shown.filter(isFeatured).slice(0, 8);
+    searching || category ? [] : shown.filter(isFeatured).slice(0, 8);
   const rest = shown.filter((entry) => !featured.includes(entry));
   // A category with nothing on the pages read so far: the next pages (or the catalog still being
   // prepared) may hold it, so it reads on with a loading sign, not "No apps here yet" (G24).
@@ -300,56 +377,169 @@ export default function Library({
     Boolean(page) && !leading.length && community.length > 0;
   // Everything found is already among yours: no "nothing matches" below it.
   const onlyYours =
-    Boolean(page) && !rest.length && !featured.length && mine.length > 0;
+    Boolean(page) &&
+    !rest.length &&
+    !featured.length &&
+    mine.length > 0 &&
+    // Yours are listed whatever the filters say: that nothing else fits them is said.
+    Boolean(query || !filtering);
+  const nothing =
+    Boolean(page) && !filling && !rest.length && !featured.length && !onlyYours;
   const about = ABOUT[kind];
+  const sendsWords = filters.kind === 'skill';
+  const beyond = ONLINE[sendsWords ? 'skill' : 'app'];
   const changeFilters = (next: Filters) => {
     if (next.backed !== filters.backed) rememberBacked(next.backed);
     setFilters(next);
   };
+  const onlineHelp = (
+    <p className="settings-help" id={`${headingId}-online`}>
+      {beyond.help}
+    </p>
+  );
   const actions = (
     <div className="button-row">
       {query && (
-        <Button disabled={busy} onClick={() => void searchOnline()}>
-          Search online catalogs
+        <Button
+          disabled={busy}
+          aria-describedby={`${headingId}-online`}
+          onClick={() => void searchOnline()}
+        >
+          {beyond.action}
         </Button>
       )}
       <Button onClick={() => setAdding(true)}>Add from link or file</Button>
     </div>
   );
+  const setCategory = (id: string) => {
+    const next = new URLSearchParams(params);
+    if (id) next.set('category', id);
+    else next.delete('category');
+    setParams(next, { replace: true });
+  };
+  const filterBar = (searching || kind === 'skill') && (
+    <FilterBar
+      filters={filters}
+      pageKind={kind}
+      total={page ? page.total : null}
+      onChange={changeFilters}
+    />
+  );
   return (
     <div className="apps-library stack">
       <p className="settings-help">{about}</p>
-      <div className="apps-toolbar">
-        <label className="apps-search">
-          <Search size={16} aria-hidden />
-          <span className="visually-hidden">Search {many}</span>
-          <Input
-            type="search"
-            value={draft}
-            maxLength={256}
-            placeholder={
-              kind === 'app'
-                ? 'Find an app or a job, like “send email”'
-                : 'Find a skill, like “pdf”'
+      {phone && kind === 'app' && (
+        <PhonePlaceActions>
+          <Menu
+            label="More for Apps"
+            iconOnly
+            variant="ghost"
+            className="icon-action icon-action-sm"
+            actions={[
+              {
+                label: 'Advanced',
+                onSelect: () => navigate('?view=advanced'),
+              },
+              ...(query && !sendsWords
+                ? [
+                    {
+                      label: beyond.action,
+                      description:
+                        'Gets the latest lists and searches again. What you typed isn’t sent.',
+                      disabled: busy,
+                      onSelect: () => void searchOnline(),
+                    },
+                  ]
+                : []),
+            ]}
+          >
+            <MoreHorizontal size={20} aria-hidden />
+          </Menu>
+        </PhonePlaceActions>
+      )}
+      {/* One field in both widths, so turning a phone sideways keeps the focus and the keyboard. */}
+      <div className={phone ? 'phone-memory-toolbar' : 'apps-toolbar'}>
+        <div className={phone ? 'phone-library-search' : 'apps-search-place'}>
+          <label
+            className={
+              phone ? 'library-search phone-memory-search' : 'apps-search'
             }
-            onChange={(event) => setDraft(event.target.value)}
-          />
-        </label>
-        {actions}
-        {kind === 'app' ? (
-          <Link className="button ghost" to="?view=advanced">
-            Advanced
-          </Link>
+            data-setting-anchor={kind === 'skill' ? 'skill-library' : undefined}
+          >
+            <Search size={phone ? 18 : 16} aria-hidden />
+            <span className="visually-hidden">Search {many}</span>
+            <Input
+              type="search"
+              value={draft}
+              maxLength={256}
+              placeholder={
+                largeText
+                  ? 'Search'
+                  : PLACEHOLDER[kind][phone ? 'phone' : 'wide']
+              }
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </label>
+          {phone && filterBar}
+        </div>
+        {phone ? (
+          kind === 'app' ? (
+            <IconButton
+              label="Add from link or file"
+              variant="secondary"
+              className="phone-memory-add"
+              onClick={() => setAdding(true)}
+            >
+              <Plus size={20} aria-hidden />
+            </IconButton>
+          ) : (
+            <Menu
+              label="Add a skill"
+              iconOnly
+              variant="secondary"
+              className="icon-action phone-memory-add"
+              actions={[
+                {
+                  label: 'Create a skill',
+                  onSelect: () => navigate('/settings/skills/new'),
+                },
+                {
+                  label: 'Add from link or file',
+                  onSelect: () => setAdding(true),
+                },
+              ]}
+            >
+              <Plus size={20} aria-hidden />
+            </Menu>
+          )
         ) : (
-          <Link className="button ghost" to="/settings/skills/new">
-            Create a skill
-          </Link>
+          <>
+            {actions}
+            {kind === 'app' ? (
+              <Link className="button ghost" to="?view=advanced">
+                Advanced
+              </Link>
+            ) : (
+              <Link className="button ghost" to="/settings/skills/new">
+                Create a skill
+              </Link>
+            )}
+          </>
         )}
       </div>
+      {phone && searching && (
+        <FiltersOn filters={filters} pageKind={kind} onChange={changeFilters} />
+      )}
+      {query && !phone && onlineHelp}
       {preparing && (
         <p className="settings-help" role="status">
           Preparing the app catalog… More apps appear in a moment.
         </p>
+      )}
+      {refused && (
+        <ErrorState title="Couldn't check the app catalog">
+          {refused}
+        </ErrorState>
       )}
       {error && (
         <ErrorState
@@ -376,27 +566,43 @@ export default function Library({
           <Cards groups={ownMine} />
         </section>
       )}
-      {searching && (
-        <FilterBar
-          filters={filters}
-          pageKind={kind}
-          total={page ? page.total : null}
-          onChange={changeFilters}
+      {!phone && filterBar}
+      {searching && online && (
+        <p className="settings-help" role="status">
+          {beyond.done}
+        </p>
+      )}
+      {kind === 'app' && !query && phone && (
+        <Segmented
+          className="phone-chips"
+          label="Categories"
+          value={category}
+          onChange={setCategory}
+          options={[
+            {
+              value: '',
+              label: 'All',
+              icon: <LayoutGrid size={18} aria-hidden />,
+            },
+            ...categories.map(([value, label]) => {
+              const Icon = categoryIcons[value];
+              return {
+                value: value as string,
+                label,
+                icon: <Icon size={18} aria-hidden />,
+              };
+            }),
+          ]}
         />
       )}
-      {kind === 'app' && !query && (
+      {kind === 'app' && !query && !phone && (
         <div className="apps-categories" role="group" aria-label="Categories">
           {categories.map(([id, label]) => (
             <Button
               key={id}
               className="app-chip-button"
               aria-pressed={category === id}
-              onClick={() => {
-                const next = new URLSearchParams(params);
-                if (category === id) next.delete('category');
-                else next.set('category', id);
-                setParams(next, { replace: true });
-              }}
+              onClick={() => setCategory(category === id ? '' : id)}
             >
               {label}
             </Button>
@@ -430,22 +636,24 @@ export default function Library({
           }
           busy={busy}
           everything={everything}
-          online={online}
           onMore={() => void more()}
           onEverything={() => setEverything(true)}
         />
       )}
       {(!searching || !page || !shown.length) &&
         !onlyCommunity &&
-        !onlyYours && (
+        !onlyYours &&
+        !(refused && !leading.length) && (
           <section
             aria-labelledby={`${headingId}-all`}
             aria-busy={!page || filling}
           >
             <h3 id={`${headingId}-all`}>
               {query
-                ? `Results for “${query}”${online ? ' · includes online catalogs' : ''}`
-                : `All ${many}`}
+                ? `Results for “${query}”`
+                : filtering
+                  ? 'Results'
+                  : `All ${many}`}
             </h3>
             {(!page || filling) && !error && (
               <Skeleton label={`Loading ${many}`} />
@@ -453,13 +661,19 @@ export default function Library({
             {page && !filling && !rest.length && !featured.length && (
               <EmptyState
                 title={
-                  query ? `No ${many} match “${query}”` : `No ${many} here yet`
+                  query
+                    ? `No ${many} match “${query}”`
+                    : filtering
+                      ? 'Nothing matches these filters'
+                      : `No ${many} here yet`
                 }
                 action={actions}
               >
                 {query
-                  ? `Try another word, search online catalogs, or add ${one} from a link.`
-                  : `Add ${one} from a link or a file.`}
+                  ? `Try another word, ${beyond.hint}, or add ${one} from a link.`
+                  : filtering
+                    ? 'Clear a filter to see more.'
+                    : `Add ${one} from a link or a file.`}
               </EmptyState>
             )}
             <Cards groups={single(leading)} revision={page?.revision} />
@@ -491,7 +705,34 @@ export default function Library({
             )}
           </div>
         )}
-      <AddFromLink open={adding} kind={kind} onClose={() => setAdding(false)} />
+      {/* A phone's results come first. Asking further is under them where it may send what you typed, and says so;
+          where it only gets newer lists, it's in the header's ⋯. With nothing found, the button is up there with
+          "No apps match", and this line says what it does. */}
+      {phone && query && (sendsWords || nothing) && (
+        <div className="apps-beyond">
+          {!nothing && (
+            <Button
+              className="settings-link"
+              disabled={busy}
+              aria-describedby={`${headingId}-online`}
+              onClick={() => void searchOnline()}
+            >
+              {beyond.action}
+            </Button>
+          )}
+          {onlineHelp}
+        </div>
+      )}
+      <AddFromLink
+        key={linked ? JSON.stringify(linked) : ''}
+        open={adding}
+        kind={kind}
+        linked={linked}
+        onClose={() => {
+          setAdding(false);
+          setLinked(null);
+        }}
+      />
     </div>
   );
 }

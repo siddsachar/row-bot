@@ -83,6 +83,33 @@ def test_neutral_connect_page_reveals_no_instance_details(tmp_path) -> None:
     assert response.headers["referrer-policy"] == "same-origin"
 
 
+def test_a_signed_out_browser_drops_the_text_kept_on_it(tmp_path) -> None:
+    """What was written and not sent waits in the browser (frontend/src/api/device-drafts.ts): a device signed
+    out from elsewhere is sent here, and keeps none of it. One still signed in keeps its text."""
+    app, own_window, service, _registration = _application(
+        tmp_path,
+        config=AccessConfig.build(deployment_mode="desktop", allowed_hosts=("localhost",)),
+    )
+    phone = TestClient(
+        app,
+        base_url="http://localhost:8080",
+        client=("192.168.1.40", 51000),
+        follow_redirects=False,
+    )
+    forgets = "startsWith('row-bot:unsent:')"
+
+    assert forgets in phone.get("/connect").text
+    assert forgets not in own_window.get("/connect").text
+
+    claimed = phone.post(
+        "/api/access/invitations/claim",
+        json={"invitation": _invitation(service).token, "display_name": "Phone"},
+        headers={"origin": "http://localhost:8080"},
+    )
+    assert claimed.status_code == 200
+    assert forgets not in phone.get("/connect").text
+
+
 def test_get_is_informational_and_strips_ticket_from_visible_history(tmp_path) -> None:
     _app, client, service, _registration = _application(tmp_path)
     created = _invitation(service)

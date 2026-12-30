@@ -75,7 +75,7 @@ def build_developer_agent_context(workspace_id: str, thread_id: str = "") -> str
         f"Path: {workspace.path}",
         f"Approval mode: {approval_mode}",
         f"Execution mode: {workspace.execution_mode}",
-        f"Sandbox network: {workspace.sandbox_network}",
+        f"Container network: {workspace.sandbox_network}",
         f"Command shell: {shell_name}",
         "Workspace/path/branch facts above are authoritative for identity questions. "
         "If the user asks what repo, workspace, path, or branch is active, answer directly from this context; "
@@ -87,16 +87,16 @@ def build_developer_agent_context(workspace_id: str, thread_id: str = "") -> str
         "When shell is necessary, write commands for the command shell above. On PowerShell, do not use POSIX heredocs like `python - <<'PY'`.",
         "Prefer small targeted edits and preserve unrelated formatting. Avoid whole-file rewrites unless the file format or change requires it.",
         "For structured files, run a cheap parse/validation check when available. For notebooks, JSON parse is the minimum; use nbformat validation if available, but do not execute the whole notebook unless asked or clearly safe.",
-        "Execution modes: Local runs commands in the selected repo folder. Docker Sandbox runs commands in an isolated shadow copy; "
-        "real repo files change only after developer_import_sandbox_changes imports an approved sandbox patch. "
+        "Execution modes: Local runs commands in the selected repo folder. Docker runs commands in a container, on an isolated shadow copy; "
+        "real repo files change only after developer_import_sandbox_changes imports an approved container patch. "
         "Git and GitHub tools (branch, commit, push, pull request) always run on this computer against the real repo, "
-        "never in the sandbox; only commands run in the sandbox.",
+        "never in the container; only commands run in the container.",
         "Do not clone repositories into Row-Bot app data. If cloning is needed, ask for an explicit destination.",
         "Do not install dependencies, delete files, commit, push, or use external network without the configured approval policy.",
         "Never set Git's user.name or user.email: if a commit needs a name and email, ask the person which to use.",
     ]
     if workspace.execution_mode == "docker":
-        lines.append("The Docker Sandbox's network is off. If tests fail there because pytest or the project's "
+        lines.append("The container's network is off. If tests fail there because pytest or the project's "
                      "packages are missing, call developer_prepare_sandbox (it asks first, turns the network on "
                      "for the install only, then off again), then run the tests again.")
     if status.is_git:
@@ -104,6 +104,12 @@ def build_developer_agent_context(workspace_id: str, thread_id: str = "") -> str
         lines.append(f"Git dirty: {'yes' if status.dirty else 'no'}")
         if status.remote:
             lines.append(f"Git remote: {status.remote}")
+        # Git's own branch line ("main...origin/main [ahead 1]"), when it says more than the branch's name.
+        tracking = status.ahead_behind.removeprefix("## ").strip()
+        if tracking and tracking != status.branch:
+            lines.append(f"Git status: {tracking}")
+        if status.repo_root and not status.is_repo_root:
+            lines.append(f"Git repository root: {status.repo_root} (this folder is inside it)")
     elif status.error:
         lines.append(f"Git status error: {status.error}")
     else:

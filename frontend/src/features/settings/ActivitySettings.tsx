@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bot,
@@ -9,7 +9,7 @@ import {
   MessageSquare,
   Radio,
   Search,
-  Target,
+  Infinity as KeepGoing,
   Trash2,
   Workflow,
   type LucideIcon,
@@ -79,6 +79,9 @@ export const OUTCOMES: Record<
 };
 
 function outcomeOf(entry: ActivityEntry) {
+  // The person's own change, not an action Row-Bot took.
+  if (entry.tool === 'approval_level')
+    return { label: 'You changed it', tone: 'neutral' as Tone };
   // A card the turn left unanswered isn't waiting any more.
   if (entry.outcome === 'asked' && !entry.pending)
     return { label: 'Not answered', tone: 'neutral' as Tone };
@@ -114,7 +117,7 @@ const SURFACES: Record<
   chat: { label: 'Chat', icon: MessageSquare },
   workflow: { label: 'Workflow', icon: Workflow },
   agent: { label: 'Helper', icon: Bot },
-  goal: { label: 'Goal', icon: Target },
+  goal: { label: 'Keep going', icon: KeepGoing },
   channel: { label: 'Channel', icon: Radio },
   proactive: { label: 'Proactive', icon: Lightbulb },
   developer: { label: 'Developer', icon: Code2 },
@@ -125,7 +128,7 @@ const WHERE: { value: Where; label: string }[] = [
   { value: 'chat', label: 'Chats' },
   { value: 'workflow', label: 'Workflows' },
   { value: 'agent', label: 'Helpers' },
-  { value: 'goal', label: 'Goals' },
+  { value: 'goal', label: 'Keep going' },
   { value: 'channel', label: 'Channels' },
   { value: 'proactive', label: 'Proactive' },
   { value: 'developer', label: 'Developer' },
@@ -173,12 +176,52 @@ function useDefaultIO(): ActivityIO | null {
  * newest first, by day, with its outcome and who decided. Filters, a CSV
  * export and Clear (asks first). Kept 90 days on this computer.
  */
+/**
+ * Which edges of a sideways-scrolling row hide something, so each can fade
+ * there (a phone's Show chips): a cut-off chip then reads as more to scroll to.
+ * `items` is the row's chip count: a change measures it again.
+ */
+function useClippedEdges(selector: string, items: number) {
+  const box = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  useEffect(() => {
+    const row = box.current?.querySelector<HTMLElement>(selector);
+    if (!row) return;
+    const measure = () => {
+      // Only a chip counts as hidden, never the row's own padding: a chip
+      // brought into view leaves that padding scrolled off.
+      const style = getComputedStyle(row);
+      const before = (parseFloat(style.paddingLeft) || 0) + 1;
+      const after = (parseFloat(style.paddingRight) || 0) + 1;
+      const hidden = row.scrollWidth - row.clientWidth;
+      const start = row.scrollLeft > before;
+      const end = row.scrollLeft < hidden - after;
+      setEdges((was) =>
+        was.start === start && was.end === end ? was : { start, end },
+      );
+    };
+    measure();
+    row.addEventListener('scroll', measure, { passive: true });
+    const resize =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(measure);
+    resize?.observe(row);
+    return () => {
+      row.removeEventListener('scroll', measure);
+      resize?.disconnect();
+    };
+  }, [selector, items]);
+  return { box, edges };
+}
+
 export default function ActivitySettings({ io: given }: { io?: ActivityIO }) {
   const fallback = useDefaultIO();
   const io = given ?? fallback;
   const notify = useNotify();
   const overlay = useOptionalOverlay();
   const [show, setShow] = useState<Show>('needed');
+  const chips = useClippedEdges('.alog-show', io?.payments ? 5 : 4);
   const [where, setWhere] = useState<Where>('');
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
@@ -337,11 +380,16 @@ export default function ActivitySettings({ io: given }: { io?: ActivityIO }) {
         </div>
       }
     >
-      <div className="alog-filters" role="group" aria-label="Filters">
+      <div
+        className="alog-filters"
+        role="group"
+        aria-label="Filters"
+        ref={chips.box}
+      >
         <Segmented
           label="Show"
           size="sm"
-          className="alog-show"
+          className={`alog-show${chips.edges.start ? ' alog-clip-start' : ''}${chips.edges.end ? ' alog-clip-end' : ''}`}
           value={show}
           onChange={setShow}
           options={[

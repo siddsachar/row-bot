@@ -25,6 +25,8 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
+from tests.helpers.turn_workers import parent_at_rest
+
 pytestmark = pytest.mark.subsystem
 
 FINDING = "the cache key changes when the clock crosses a minute."
@@ -170,7 +172,7 @@ def test_a_finished_child_wakes_the_parent_with_its_answer_once_and_bounded(data
         failure = "The child could not finish.\n" + LONG_ANSWER
         agent_runs.finish_agent_run("joined-child", "failed", summary=failure, error=failure,
                                     status_message=failure)
-        orchestrator.wait_for_parent(orchestration["id"], timeout=5)
+        parent_at_rest(orchestrator, orchestration["id"])
     finally:
         orchestrator.set_test_executors()
 

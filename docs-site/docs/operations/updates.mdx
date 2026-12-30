@@ -39,7 +39,7 @@ When Row-Bot is busy (a reply is being written, a workflow is running, a channel
 - **When I quit**: the update is installed the next time you quit Row-Bot.
 - **Restart anyway**: stops the work and restarts now.
 
-The tray item on Windows (and on Linux, when Row-Bot runs with a tray icon) waits too: while Row-Bot is busy, it says Row-Bot will restart when its current work finishes. On macOS the menu bar item restarts straight away; use Settings › Updates to wait for running work.
+The tray item waits too: while Row-Bot is busy, on Windows (and on Linux, when Row-Bot runs with a tray icon) it says Row-Bot will restart when its current work finishes, and on macOS the menu bar item changes to **Restarting When Idle**. With a Row-Bot.app older than 5.6, the menu bar item restarts straight away; use Settings › Updates to wait for running work.
 
 Goals that were working carry on by themselves after a restart Row-Bot makes to install an update. After a quit, they come back paused as usual (see [Profiles, Goals, And Agents](/docs/profiles-goals-agents/)).
 
@@ -71,7 +71,7 @@ Run the installer as you did the first time. Your data and settings stay.
 - **GitHub**: `api.github.com` to check for releases, and GitHub's release file hosts (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`) to download them.
 - **Library downloads**, only when a release changes libraries: the Python Package Index's file host `files.pythonhosted.org`, and `download.pytorch.org` (which hands over to `download-r2.pytorch.org`) for PyTorch.
 
-Downloads use HTTPS to these hosts only. Every file is checked against a SHA-256 checksum before it is used: Row-Bot's own files against the list published with each release, and every library against the exact checksum recorded for that release. Libraries are only ever installed from ready-made packages, never built on your computer. Update checks and downloads carry no account, usage or personal data. Row-Bot's only telemetry, install stats, is separate: on by default, described in [Install Stats](/docs/privacy-safety#install-stats), and off in one click in Settings › System › Privacy or with `ROW_BOT_INSTALL_COUNT=0`.
+Downloads use HTTPS to these hosts only. Every file is checked against a SHA-256 checksum before it is used: Row-Bot's own files against the list published with each release, and every library against the exact checksum recorded for that release. Libraries are only ever installed from ready-made packages, never built on your computer. Update checks and downloads carry no account, usage or personal data. The one exception is a GitHub token in Row-Bot's environment, `GITHUB_TOKEN` or `ROW_BOT_UPDATER_TOKEN` (for example, on a server that checks often): the release check sends it to `api.github.com`. Row-Bot's only telemetry, install stats, is separate: on by default, described in [Install Stats](/docs/privacy-safety#install-stats), and off in one click in Settings › System › Privacy or with `ROW_BOT_INSTALL_COUNT=0`.
 
 ## Where Versions Live
 

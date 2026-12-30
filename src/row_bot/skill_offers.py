@@ -44,6 +44,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
 
@@ -102,26 +103,26 @@ _WRITES = frozenset({
     "developer_create_pull_request", "developer_fast_forward_merge", "developer_push_current_branch",
     "developer_switch_branch", "developer_import_media", "developer_import_sandbox_changes",
     "developer_revert_agent_changes", "developer_run_command", "developer_run_detected_test",
-    "run_command", "start_process", "sandbox", "clone_repository", "create_code_folder", "create_design",
+    "run_command", "start_process", "sandbox", "clone_repository", "create_code_folder", "code_folder", "create_design",
     "create_chart", "page_create", "page_update", "export_to_pdf", "generate_image", "edit_image",
     "animate_image", "generate_video", "edit_video", "make_music", "send_file", "conversation_send",
     "task_create", "task_update", "task_delete", "task_run_now", "tracker_log", "tracker_delete",
-    "media_tag", "wiki_export_conversation", "custom_tool_builder", "agent_profile_save",
+    "media_tag", "media_delete", "wiki_export_conversation", "custom_tool_builder", "agent_profile_save",
     "browser_type", "browser_upload", "browser_select", "browser_mouse", "create_gmail_draft", "send_gmail_message",
     "x_post",
 })
 # Steps that only look something up or read it.
 _READS = frozenset({
     "web_search", "duckduckgo", "wikipedia", "arxiv", "read_url", "youtube_search", "youtube_transcript",
-    "documents", "analyze_image", "calculate", "get_current_weather", "get_weather_forecast",
+    "documents", "analyze_image", "calculate", "weather",
     "get_system_info", "read_terminal", "search_memory", "list_memories", "explore_connections",
-    "list_conversations", "search_conversations", "conversation_links", "conversation_read", "media_find", "page_read", "board_show",
-    "tracker_query", "task_list", "wiki_read", "wiki_stats", "browser_navigate", "browser_extract",
+    "search_conversations", "conversation_links", "conversation_read", "media_find", "page_read", "board_show",
+    "tracker_query", "task_list", "wiki_read", "browser_navigate", "browser_extract",
     "browser_screenshot", "browser_scroll", "browser_tabs", "browser_wait_for", "browser_viewport",
     "browser_download", "workspace_read_file", "workspace_find", "workspace_list_directory", "workspace_file_search",
-    "developer_read_file", "developer_list_files", "developer_search", "developer_git_status",
+    "developer_read_file", "developer_list_files", "developer_search",
     "developer_get_diff", "developer_workspace_info", "developer_list_agent_changes",
-    "developer_preview_patch", "transcribe", "x_read", "outlook_read_mail", "agent_profiles",
+    "transcribe", "x_read", "outlook_read_mail", "agent_profiles",
     "use_code_folder", "transcript",
 })
 # For tools Row-Bot doesn't list (an app's, a plugin's): the verbs in their names.
@@ -215,7 +216,7 @@ def _denied(message: Any) -> bool:
     """A step the approval gate or Block mode stopped: never a turn that ended well."""
 
     first = _text(getattr(message, "content", "")).lstrip().split("\n", 1)[0].strip()
-    return first.startswith("BLOCKED:") or (first.startswith("Approval: ") and "did not run" in first)
+    return first.startswith(BLOCKED_PREFIX) or (first.startswith("Approval: ") and "did not run" in first)
 
 
 def _is_person(message: Any) -> bool:

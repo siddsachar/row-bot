@@ -1,10 +1,4 @@
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeftRight,
@@ -43,6 +37,7 @@ import {
 } from '../../ui/primitives';
 import { useTouchFirst } from '../../ui/use-media';
 import { acquire, release } from './media-urls';
+import { keepVideoComment, readVideoComment } from './video-drafts';
 import {
   AMBIENCE,
   EFFECTS,
@@ -169,9 +164,6 @@ const FOOTAGE_ICONS: Record<Footage, ReactNode> = {
   screen: <MonitorPlay size={14} aria-hidden />,
 };
 
-/** Unsent comments by scene, so one outlives the panel moving between side and full screen. */
-const comments = new Map<string, string>();
-
 /** How a request about one scene reads in the chat: the person's own words, with what Row-Bot needs to find it. */
 export function sceneRequest(
   scene: { number: number; sceneId: string },
@@ -204,7 +196,7 @@ function SceneFrame({
   onSeek: (at: number) => void;
 }) {
   const { controller } = useRuntime();
-  const holder = useRef<HTMLElement>(null);
+  const holder = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [src, setSrc] = useState('');
   const wanted = Boolean(shown?.has_frame && scene.scene_id);
@@ -223,8 +215,7 @@ function SceneFrame({
     );
     observer.observe(element);
     return () => observer.disconnect();
-    // A made video's scene becomes a button to play from: the new element is the one to watch.
-  }, [wanted, near, playable]);
+  }, [wanted, near]);
   const key = `frame:${projectId}:${version}:${scene.scene_id}`;
   useEffect(() => {
     if (!wanted || !near || !scene.scene_id) return;
@@ -265,27 +256,28 @@ function SceneFrame({
     </>
   );
   const at = shown?.at;
-  if (playable && at !== null && at !== undefined)
-    return (
-      <button
-        ref={holder as RefObject<HTMLButtonElement>}
-        type="button"
-        className="video-scene-frame"
-        aria-label={`Play from scene ${number}`}
-        onClick={() => onSeek(at)}
-      >
-        {inside}
-      </button>
-    );
+  // Its place stays while a made video's scene becomes a button: what's below never moves.
   return (
-    <span
-      ref={holder as RefObject<HTMLSpanElement>}
-      className="video-scene-frame"
-      role="img"
-      aria-label={`Scene ${number}: ${FOOTAGE[footage]}`}
-    >
-      {inside}
-    </span>
+    <div ref={holder} className="video-scene-frame-place">
+      {playable && at !== null && at !== undefined ? (
+        <button
+          type="button"
+          className="video-scene-frame"
+          aria-label={`Play from scene ${number}`}
+          onClick={() => onSeek(at)}
+        >
+          {inside}
+        </button>
+      ) : (
+        <span
+          className="video-scene-frame"
+          role="img"
+          aria-label={`Scene ${number}: ${FOOTAGE[footage]}`}
+        >
+          {inside}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -298,6 +290,7 @@ function SceneFrame({
  * take of it.
  */
 export function StoryboardCard({
+  conversationId,
   projectId,
   title,
   version,
@@ -307,6 +300,7 @@ export function StoryboardCard({
   total,
   editable,
   approvable,
+  unsaved,
   planning,
   changed,
   partial,
@@ -319,7 +313,9 @@ export function StoryboardCard({
   onApprove,
   onAsk,
   onSeek,
+  problem,
 }: {
+  conversationId: string;
   projectId: string;
   title: string;
   version: number;
@@ -332,6 +328,8 @@ export function StoryboardCard({
   editable: boolean;
   /** A storyboard's saved scene: it can be approved as it is. */
   approvable: boolean;
+  /** There are changes not saved yet: a scene is approved as it's saved. */
+  unsaved: boolean;
   /** Its version isn't made yet: nothing is voiced until it is. */
   planning: boolean;
   changed: boolean;
@@ -348,18 +346,24 @@ export function StoryboardCard({
     action: VideoPanelRequest['action'],
   ) => Promise<boolean>;
   onSeek: (at: number) => void;
+  /** Why the last press on this card did nothing. */
+  problem?: ReactNode;
 }) {
-  const kept = `${projectId}:${scene.scene_id}`;
   const touchFirst = useTouchFirst();
-  const [commenting, setOpen] = useState(() => comments.has(kept));
-  const [comment, setText] = useState(() => comments.get(kept) ?? '');
+  // Unsent, it outlives the panel.
+  const [kept] = useState(() =>
+    readVideoComment(projectId, scene.scene_id ?? ''),
+  );
+  const [commenting, setOpen] = useState(kept !== undefined);
+  const [comment, setText] = useState(kept ?? '');
+  const keepComment = (text: string | undefined) =>
+    keepVideoComment(conversationId, projectId, scene.scene_id ?? '', text);
   function setComment(text: string) {
-    comments.set(kept, text);
+    keepComment(text);
     setText(text);
   }
   function setCommenting(open: boolean) {
-    if (open) comments.set(kept, comment);
-    else comments.delete(kept);
+    keepComment(open ? comment : undefined);
     setOpen(open);
   }
   const field = useRef<HTMLTextAreaElement>(null);
@@ -391,6 +395,7 @@ export function StoryboardCard({
   return (
     <li
       className="video-scene"
+      data-place={`scene ${scene.scene_id}`}
       data-changed={changed ? 'true' : undefined}
       data-approved={approvable && approved ? 'true' : undefined}
       data-commenting={commenting ? 'true' : undefined}
@@ -602,7 +607,7 @@ export function StoryboardCard({
                   : `Approve scene ${number}`
               }
               pressed={approved}
-              disabled={busy}
+              disabled={busy || unsaved}
               onClick={() => onApprove(!approved)}
             >
               <Check size={16} aria-hidden />
@@ -725,6 +730,7 @@ export function StoryboardCard({
             </IconButton>
           </form>
         )}
+        {problem}
       </div>
     </li>
   );

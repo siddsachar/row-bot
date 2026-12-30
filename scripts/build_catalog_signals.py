@@ -28,7 +28,7 @@ from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from row_bot.integrations import facts  # noqa: E402
+from row_bot.integrations import facts, pack  # noqa: E402
 from row_bot.mcp_client import registry_signals, registry_snapshot  # noqa: E402
 
 GRAPHQL = "https://api.github.com/graphql"
@@ -120,18 +120,9 @@ def _registry_get(url: str) -> dict:
     raise ValueError("registry_unavailable")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--snapshot", type=Path, default=registry_snapshot.SHIPPED)
-    parser.add_argument("--output", type=Path, default=registry_signals.SHIPPED)
-    parser.add_argument("--pause", type=float, default=0.5, help="seconds between requests")
-    args = parser.parse_args()
-    token = os.environ.get("GITHUB_TOKEN", "")
-    if not token:
-        raise SystemExit("Set GITHUB_TOKEN (the workflow's own token, or `gh auth token` locally).")
+def github_repositories_now(names: list[str], token: str, *, pause: float = 0.5) -> dict[str, registry_signals.Repository]:
+    """Those repositories' signals, read from GitHub with this token."""
     import httpx
-    snapshot = registry_snapshot.read_snapshot(args.snapshot)
-    names = github_repositories(snapshot["entries"])
     with httpx.Client(timeout=60, headers={"Authorization": "Bearer " + token, "User-Agent": "row-bot-release"}) as client:
         def post(text: str) -> dict:
             for attempt in range(5):
@@ -142,8 +133,22 @@ def main() -> None:
                 response.raise_for_status()
                 return response.json()
             raise ValueError("github_unavailable")
-        started = time.time()
-        repositories = read_repositories(names, post, pause=args.pause)
+        return read_repositories(names, post, pause=pause)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--snapshot", type=Path, default=pack.shipped("registry_snapshot.jsonl.xz"))
+    parser.add_argument("--output", type=Path, default=pack.shipped("registry_signals.json.xz"))
+    parser.add_argument("--pause", type=float, default=0.5, help="seconds between requests")
+    args = parser.parse_args()
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not token:
+        raise SystemExit("Set GITHUB_TOKEN (the workflow's own token, or `gh auth token` locally).")
+    snapshot = registry_snapshot.read_snapshot(args.snapshot)
+    names = github_repositories(snapshot["entries"])
+    started = time.time()
+    repositories = github_repositories_now(names, token, pause=args.pause)
     records = read_records({entry.metadata["canonical_name"] for entry in snapshot["entries"]}, _registry_get,
                            pause=args.pause / 2)
     data = registry_signals.encode(captured_at=round(started, 3), snapshot_digest=snapshot["digest"],

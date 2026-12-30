@@ -15,6 +15,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
 
@@ -72,22 +73,29 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
     """A check's command is classified as run_command classifies it, once, when the wait is set; the refusal or None."""
     from row_bot.data_paths import workspace_folder
     from row_bot.tools import approval_gate
-    from row_bot.tools.shell_tool import classify_command
+    from row_bot.tools.shell_tool import UNREAD_DELETE_LINE, classify_command
+    from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check
+    from row_bot.utils.times import interval_words
 
     # A check runs in the person's workspace folder (waits.py): a relative path counts from there (F5).
     kind = classify_command(command, cwd=workspace_folder())
+    deletes, unread = delete_check(command, workspace_folder())
     if kind == "blocked":
-        return f"BLOCKED: that command can't run: {command}"
+        return deletes or f"{BLOCKED_PREFIX}that command can't run: {command}"
     if kind == "private_data":
-        return "BLOCKED: a check can't read Row-Bot's private data folder."
+        return f"{BLOCKED_PREFIX}a check can't read Row-Bot's private data folder."
     if kind == "safe":
         return None
+    if unread and approval_gate.current_approval_mode() == "full":
+        return UNREAD_DELETE_REFUSAL  # Nobody is asked there.
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Check repeatedly",
-         "description": f"Run `{command}` every {every_minutes:g} min until “{label}”",
+         "question": f"Run a command {interval_words(every_minutes)} while this chat waits?",
+         "description": f"Run `{command}` {interval_words(every_minutes)} until “{label}”"
+                        + (UNREAD_DELETE_LINE if unread else ""),
          "args": {"command": command, "every_minutes": every_minutes}},
-        risks=("runs a command repeatedly while it waits",),
-        blocked_message=f"BLOCKED: checking with a command needs approval, and this chat is on Block: {command}",
+        risks=("runs a command repeatedly while it waits", *((UNREAD_DELETE_RISK,) if unread else ())),
+        blocked_message=f"{BLOCKED_PREFIX}checking with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that check; nothing waits.",
     )
     return refusal
@@ -100,21 +108,26 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
     reads. One that just reads needs no card; anything else asks by the approval level."""
     from row_bot import goal_checks, waits
     from row_bot.tools import approval_gate
+    from row_bot.tools.shell_tool import UNREAD_DELETE_LINE
+    from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK
 
     try:
         approval = waits.command_approval(here, command, "read_only")
     except goal_checks.CheckRefused as refused:
-        return f"BLOCKED: {refused.words} {command}", {}
+        return f"{BLOCKED_PREFIX}{refused.words} {command}", {}
     if approval["classification"].get("read_only"):
         return None, approval
-    every = f"every {every_minutes:g} min" if every_minutes else "every 5–60 min"
+    unread = goal_checks.deletes_unread(here, command)
+    if unread and approval_gate.current_approval_mode() == "full":
+        return UNREAD_DELETE_REFUSAL, {}
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Watch with a command",
-         "description": (f"Run `{command}` {every} in {approval['runs_in']} while it watches "
-                         f"(up to {hours or waits.WATCH_HOURS:g} h)"),
+         "question": f"Run a command {waits.how_often(every_minutes)} to watch for a change?",
+         "description": (f"Run `{command}` {waits.how_often(every_minutes)} in {approval['runs_in']} while it watches "
+                         f"(up to {hours or waits.WATCH_HOURS:g} h)" + (UNREAD_DELETE_LINE if unread else "")),
          "args": {"command": command, "every_minutes": every_minutes}},
-        risks=("runs a command again and again while it watches",),
-        blocked_message=f"BLOCKED: watching with a command needs approval, and this chat is on Block: {command}",
+        risks=("runs a command again and again while it watches", *((UNREAD_DELETE_RISK,) if unread else ())),
+        blocked_message=f"{BLOCKED_PREFIX}watching with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that watch; nothing watches.",
     )
     return refusal, {**approval, "approved_by": "approval"}
@@ -163,8 +176,12 @@ def _wait_for(kind: str, label: str, then: str = "", process_id: str = "", comma
                 if refusal:
                     return refusal
                 from row_bot.data_paths import workspace_folder
+                from row_bot.tools.approval_gate import decided_by
+                from row_bot.tools.shell_tool import classify_command
 
-                spec.update(command=command, text=text, folder=str(workspace_folder()))
+                spec.update(command=command, text=text, folder=str(workspace_folder()),
+                            reads=classify_command(command, files_in=workspace_folder()) == "safe" and (
+                                classify_command(command, cwd=workspace_folder()) == "safe" or decided_by() != "person"))
             else:
                 spec.update(url=url, text=text)
         elif kind == "time":
@@ -179,11 +196,12 @@ def _wait_for(kind: str, label: str, then: str = "", process_id: str = "", comma
     except (waits.WaitError, LinkError, ValueError) as error:
         return f"Not set: {error}"
     view = waits.view(record)
+    stop = f'wait_stop(wait_id="{view["wait_id"]}") stops it; waits lists this chat\'s waits.'
     if kind == "watch":
         return (f"Watching “{view['label']}” ({view['how']}, until {_until(view)}). It speaks up here only "
-                "when the result changes. End this turn now.")
+                f"when the result changes. {stop} End this turn now.")
     return (f"Waiting for “{view['label']}” ({view['how']}, until {view['until'][11:]}). Nothing runs while it "
-            "waits; when it happens a turn starts here: carry on then. End this turn now.")
+            f"waits; when it happens a turn starts here: carry on then. {stop} End this turn now.")
 
 
 def _waits() -> str:

@@ -16,11 +16,13 @@ def test_filesystem_guide_preserves_conversational_save_confirmation() -> None:
         .split()
     )
 
-    assert "not approval-gated" in guide
+    # It never says a file change skips the approval gate (#1822).
+    assert "not approval-gated" not in guide
+    assert "goes through the approval gate" in guide
     assert "normal conversation" in guide
     assert "zero write/copy/export calls" in guide
     assert "exactly one normal" in guide
-    assert "do not create an approval request" in guide
+    assert "never promise or describe an approval card" in guide
     assert "move and delete" in guide
 
 
@@ -61,6 +63,8 @@ def test_explicit_save_confirmation_survives_restart_then_writes_once(
 
     from row_bot.tools.filesystem_tool import FileSystemTool
 
+    # Auto, a new chat's level: the new file is saved by the one call, with no approval (#1822).
+    monkeypatch.setattr("row_bot.tools.approval_gate.current_approval_mode", lambda: "auto")
     filesystem = FileSystemTool()
     monkeypatch.setattr(filesystem, "_get_workspace_root", lambda: str(workspace))
     monkeypatch.setattr(filesystem, "_get_selected_operations", lambda: ["write_file"])
@@ -101,10 +105,13 @@ def test_explicit_save_confirmation_survives_restart_then_writes_once(
     }
 
 
-def test_ordinary_workspace_save_is_immediate_and_ungated(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("level", ["auto", "full"])
+def test_a_new_workspace_file_is_saved_at_once_under_auto_and_hands_off(tmp_path, monkeypatch, level) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     from row_bot.tools.filesystem_tool import FileSystemTool
+
+    monkeypatch.setattr("row_bot.tools.approval_gate.current_approval_mode", lambda: level)
 
     filesystem = FileSystemTool()
     monkeypatch.setattr(filesystem, "_get_workspace_root", lambda: str(workspace))

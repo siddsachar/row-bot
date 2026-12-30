@@ -79,6 +79,14 @@
     "PlanInput": {
       "additionalProperties": false,
       "properties": {
+        "choice_labels": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Choice Labels",
+          "type": "array"
+        },
         "choices": {
           "items": {
             "type": "string"
@@ -224,6 +232,19 @@
           "maxLength": 256,
           "title": "Summary",
           "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
         }
       },
       "required": [
@@ -376,6 +397,11 @@
           "title": "Always Asks",
           "type": "boolean"
         },
+        "beyond_sign_in": {
+          "default": false,
+          "title": "Beyond Sign In",
+          "type": "boolean"
+        },
         "description": {
           "default": "",
           "maxLength": 512,
@@ -387,7 +413,8 @@
             "read_only",
             "mutation",
             "interaction",
-            "unknown"
+            "unknown",
+            "spends"
           ],
           "title": "Effect",
           "type": "string"
@@ -401,6 +428,7 @@
           "enum": [
             "use",
             "ask",
+            "first",
             "off"
           ],
           "title": "State",
@@ -410,6 +438,11 @@
           "maxLength": 128,
           "title": "Title",
           "type": "string"
+        },
+        "uses_credits": {
+          "default": false,
+          "title": "Uses Credits",
+          "type": "boolean"
         },
         "view": {
           "default": false,
@@ -444,6 +477,11 @@
         }
       ],
       "default": null
+    },
+    "can_stop": {
+      "default": false,
+      "title": "Can Stop",
+      "type": "boolean"
     },
     "id": {
       "pattern": "^[a-z_]{1,32}[0-9]{0,2}$",
@@ -489,6 +527,11 @@
       "maxLength": 512,
       "title": "Message",
       "type": "string"
+    },
+    "plain_http": {
+      "default": false,
+      "title": "Plain Http",
+      "type": "boolean"
     },
     "review": {
       "anyOf": [

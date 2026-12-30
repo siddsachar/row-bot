@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.data_paths import models_folder_words
 
 logger = logging.getLogger(__name__)
@@ -376,10 +377,10 @@ def h264_encoder(ffmpeg: Ffmpeg) -> str:
 
 # What needs ffmpeg, as the question names it.
 PURPOSES: dict[str, str] = {
-    "edit": "Video editing",
-    "frames": "Looking at frames of a video",
-    "screen": "Recording your screen",
-    "command": "This command",
+    "edit": "To edit videos",
+    "frames": "To look at a video",
+    "screen": "To record your screen",
+    "command": "To run this command",
 }
 
 
@@ -388,7 +389,7 @@ def consent_request(purpose: str, tool: str, *, wheel: Wheel | None = None, also
     wheel = wheel or current_wheel()
     if wheel is None:
         raise FfmpegError(unavailable_reason())
-    subject = PURPOSES.get(purpose, "This")
+    subject = PURPOSES.get(purpose, "For this")
     size = size_words(wheel.size)
     description = (
         f"Row-Bot will download {PACKAGE} {PACKAGE_VERSION} for {wheel.platform} ({size}) from PyPI "
@@ -399,7 +400,8 @@ def consent_request(purpose: str, tool: str, *, wheel: Wheel | None = None, also
     return {
         "tool": tool,
         "label": "Download ffmpeg",
-        "question": f"{subject} needs ffmpeg (about {size}) from PyPI. Download it now?",
+        "question": f"{subject}, Row-Bot needs a one-time {size} video tool download.",
+        "approve_verb": "Download",
         "description": description + (f" {also}" if also else ""),
         "risk_class": "medium",
         "args": {
@@ -413,7 +415,9 @@ def consent_request(purpose: str, tool: str, *, wheel: Wheel | None = None, also
 def consent_risks(wheel: Wheel | None = None) -> tuple[str, ...]:
     wheel = wheel or current_wheel()
     size = size_words(wheel.size) if wheel else "about 30 MB"
-    return (f"downloads a program (ffmpeg, {size}) from PyPI and keeps it in Row-Bot's models folder",)
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK
+
+    return (OWN_DOWNLOAD_RISK, f"downloads a program (ffmpeg, {size}) from PyPI and keeps it in Row-Bot's models folder")
 
 
 # ── Downloading ─────────────────────────────────────────────────────────────
@@ -620,11 +624,11 @@ def ensure(purpose: str, tool: str, *, also: str = "", risks: tuple[str, ...] = 
     wheel = current_wheel()
     if wheel is None:
         return None, unavailable_reason()
-    subject = PURPOSES.get(purpose, "This")
+    subject = PURPOSES.get(purpose, "For this")
     refusal, line = approval_check(
         consent_request(purpose, tool, wheel=wheel, also=also),
         risks=consent_risks(wheel) + tuple(risks),
-        blocked_message=(f"BLOCKED: {subject} needs ffmpeg, and downloading it needs approval, but this chat is "
+        blocked_message=(f"{BLOCKED_PREFIX}{subject}, Row-Bot needs ffmpeg, and downloading it needs approval, but this chat is "
                          "on Block. Install ffmpeg yourself or change the approval level."),
         cancelled_message="The person didn't allow downloading ffmpeg; nothing was downloaded.",
     )

@@ -103,6 +103,14 @@
       "title": "Kind",
       "type": "string"
     },
+    "later_parts": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 1000,
+      "title": "Later Parts",
+      "type": "array"
+    },
     "mime_type": {
       "maxLength": 64,
       "title": "Mime Type",

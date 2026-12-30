@@ -19,6 +19,8 @@ import threading
 import time
 from typing import Any, Callable, Iterable, Mapping
 
+from row_bot.integrations.install_link import valid_install_page
+
 from .overlay import (
     BuddyPlacement,
     BuddyPlacementState,
@@ -494,13 +496,18 @@ class BuddyWindowHost:
             _run_script(window, CHANGED_EVENT_SCRIPT)
         return value
 
-    def show_main(self, conversation_id: object, target: object = None) -> bool:
+    def show_main(self, conversation_id: object, target: object = None, install_page: object = None) -> bool:
         """Bring the main window forward, asking it to open a conversation, or a Proactive place (*target*:
-        For you, Drafts, a draft or a moment's "Why this?")."""
+        For you, Drafts, a draft or a moment's "Why this?"), or Add from link or file from an install link
+        (*install_page*, EC-M1)."""
 
         if conversation_id is not None and not valid_conversation_id(conversation_id):
             return False
         if target is not None and (conversation_id is not None or not valid_main_target(target)):
+            return False
+        if install_page is not None and (
+            conversation_id is not None or target is not None or not valid_install_page(install_page)
+        ):
             return False
         window = self._main_window()
         if window is None:
@@ -525,6 +532,12 @@ class BuddyWindowHost:
                 window,
                 "window.dispatchEvent(new CustomEvent('row-bot-open-target', "
                 "{ detail: " + json.dumps(str(target)) + " }));",
+            )
+        elif install_page is not None:
+            _run_script(
+                window,
+                "window.dispatchEvent(new CustomEvent('row-bot-open-install-link', "
+                "{ detail: " + json.dumps(str(install_page)) + " }));",
             )
         return True
 

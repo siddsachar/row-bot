@@ -37,6 +37,28 @@ def stop_recording(recording_id: str) -> dict[str, Any] | None:
     return recordings.view(record)
 
 
+def save_recording(recording_id: str) -> dict[str, Any] | None:
+    """The person's Try saving again on a video that couldn't be saved; ``recordings.SaveAgainError`` says why not."""
+
+    record = recordings.save_again(recording_id)
+    return None if record is None else recordings.view(record)
+
+
+def reveal_recording(recording_id: str) -> dict[str, str]:
+    """Show a kept video in its folder on this computer: only a recording's own file, never a path sent here."""
+    from row_bot.application.export_folder import show_in_folder
+
+    record = recordings.get(recording_id)
+    kept = recordings.kept_videos(record) if record is not None else []
+    if not kept or kept[0].is_symlink():
+        return {"status": "not_found"}
+    try:
+        show_in_folder(kept[0])
+    except OSError:
+        return {"status": "unavailable"}
+    return {"status": "opened"}
+
+
 def _browser_manager() -> Any:
     from row_bot.tools.browser_tool import get_session_manager
 

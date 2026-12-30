@@ -851,22 +851,29 @@ export default function ProactiveSettings({ io }: { io?: ProactiveIO | null }) {
               icon={<Sunset size={16} aria-hidden />}
               tone="neutral"
               label="End-of-day wrap"
-              help={`At ${settings.day_end}: what got done and what moved to tomorrow. Off at Quiet, on at Balanced and Eager, unless you choose.`}
+              help="At the end of your day: what got done and what moved to tomorrow. Off at Quiet, on at Balanced and Eager, unless you choose."
               layout="inline"
               control={
-                <Toggle
-                  label="End-of-day wrap"
-                  checked={Boolean(settings.wrap)}
-                  onChange={(event) =>
-                    void change(
-                      { wrap: event.target.checked },
-                      event.target.checked
-                        ? 'End-of-day wrap is on'
-                        : 'End-of-day wrap is off',
-                      { wrap: Boolean(settings.wrap) },
-                    )
-                  }
-                />
+                <span className="proactive-hours">
+                  <TimeSelect
+                    label="End of your day"
+                    value={settings.day_end}
+                    onChange={(day_end) => void change({ day_end })}
+                  />
+                  <Toggle
+                    label="End-of-day wrap"
+                    checked={Boolean(settings.wrap)}
+                    onChange={(event) =>
+                      void change(
+                        { wrap: event.target.checked },
+                        event.target.checked
+                          ? 'End-of-day wrap is on'
+                          : 'End-of-day wrap is off',
+                        { wrap: Boolean(settings.wrap) },
+                      )
+                    }
+                  />
+                </span>
               }
             />
           </SettingsGroup>

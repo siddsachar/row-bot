@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import ast
+import atexit
 import builtins
 import errno
+import gc
 import importlib
+import importlib.util
 import io
 import ipaddress
 import itertools
@@ -10,9 +14,12 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import sqlite3
 import sys
+import tempfile
+import time
 import types
 from contextlib import closing
 from pathlib import Path
@@ -24,10 +31,7 @@ from tests.helpers.turn_workers import join_turn_workers, running_turn_workers, 
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-# pytest-xdist workers run side by side: each gets its own data folder (temporary
-# files already get unique names per process).
-XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
-DEFAULT_TEST_DATA_DIR = PROJECT_ROOT / ".tmp" / "pytest_row_bot" / XDIST_WORKER
+TEST_DATA_ROOT = PROJECT_ROOT / ".tmp" / "pytest_row_bot"
 DEFAULT_TEST_TMP_DIR = PROJECT_ROOT / ".tmp" / "pytest_tmp"
 LEGACY_DATA_DIR_NAME = ".thoth"
 LIVE_LEGACY_DATA_DIR = Path.home() / LEGACY_DATA_DIR_NAME
@@ -74,19 +78,33 @@ def _raise_live_write(path: Any, operation: str) -> None:
         return
     raise AssertionError(
         f"pytest attempted to {operation} live app user state: {path}. "
-        f"Use ROW_BOT_DATA_DIR under {DEFAULT_TEST_DATA_DIR.parent} for tests."
+        f"Use ROW_BOT_DATA_DIR under {TEST_DATA_ROOT} for tests."
     )
 
 
-# Establish a non-live data directory before test modules import app code. If a
-# developer shell already points at live user state, override it for test safety.
-existing_data_dir = os.environ.get("ROW_BOT_DATA_DIR")
-if not existing_data_dir or _is_live_user_state_path(existing_data_dir):
-    existing_data_dir = str(DEFAULT_TEST_DATA_DIR)
-elif XDIST_WORKER:
-    existing_data_dir = str(Path(existing_data_dir) / XDIST_WORKER)
-os.environ["ROW_BOT_DATA_DIR"] = existing_data_dir
-DEFAULT_TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
+def _new_test_data_dir() -> Path:
+    """An empty data folder for this test process, gone again when it ends.
+
+    One folder for every run kept what earlier ones saved there, so a checkout's tests ran with the settings an old
+    version of a test had left (a ``wiki_config.json`` failed the forget-by-source tests until it was moved away).
+    Only folders made here are ever removed: this one, and those that a run cut short, or a file still open on
+    Windows, left a day ago or longer."""
+    TEST_DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    for left in TEST_DATA_ROOT.glob("run-????????"):
+        try:
+            if time.time() - left.stat().st_mtime > 24 * 60 * 60:
+                shutil.rmtree(left, ignore_errors=True)
+        except OSError:
+            continue  # Another test process removed it first.
+    made = Path(tempfile.mkdtemp(prefix="run-", dir=TEST_DATA_ROOT))
+    atexit.register(shutil.rmtree, made, ignore_errors=True)  # Registered first, so it runs after the app's own.
+    return made
+
+
+# Establish a non-live data directory before test modules import app code, whatever
+# folder the shell or the test matrix points at.
+DEFAULT_TEST_DATA_DIR = _new_test_data_dir()
+_set_default_test_data_env()
 DEFAULT_TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("TMP", str(DEFAULT_TEST_TMP_DIR))
 os.environ.setdefault("TEMP", str(DEFAULT_TEST_TMP_DIR))
@@ -268,17 +286,34 @@ def _no_live_model_catalogue(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(capability_catalog, "_loaded", None)
 
 
-def shard_files(files: set[str], shard: str) -> set[str]:
+def shard_weights() -> dict[str, float]:
+    """Each test file's seconds in CI's pull-request pass (``scripts/shard_weights.py`` refreshes them)."""
+    path = Path(__file__).with_name("shard_weights.json")
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def shard_files(files: set[str], shard: str, weights: dict[str, float] | None = None) -> set[str]:
     """The files one shard runs for ROW_BOT_TEST_SHARD=k/N.
 
-    Files are dealt round-robin in path order, so neighbouring files of similar
-    cost land on different shards and a file's tests (and module fixtures) stay
-    together. Every file lands in exactly one shard.
+    Files are dealt by their CI seconds, heaviest first, each to the shard with
+    the least time so far, so the shards finish together; a file new since the
+    weights were taken counts as a typical file. A file's tests (and module
+    fixtures) stay together, and every file lands in exactly one shard.
     """
     index, _, total = shard.partition("/")
     if not (index.isdigit() and total.isdigit() and 1 <= int(index) <= int(total)):
         raise ValueError(f"ROW_BOT_TEST_SHARD must look like 1/3, not {shard!r}")
-    return set(sorted(files)[int(index) - 1::int(total)])
+    weights = shard_weights() if weights is None else weights
+    known = sorted(weights[path] for path in files if path in weights)
+    typical = known[len(known) // 2] if known else 1.0
+    loads = [0.0] * int(total)
+    kept: set[str] = set()
+    for path in sorted(files, key=lambda path: (-weights.get(path, typical), path)):
+        lightest = loads.index(min(loads))
+        loads[lightest] += weights.get(path, typical)
+        if lightest == int(index) - 1:
+            kept.add(path)
+    return kept
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -335,6 +370,48 @@ def _put_back_row_bot_modules(before: dict[str, tuple[types.ModuleType, Any]]) -
     )
 
 
+def _names_taken(module: types.ModuleType) -> dict[str, list[tuple[str, str]]]:
+    """The names *module* takes from others as it loads (``from x import y as z``): z, and each (x, y) it may be."""
+    try:
+        tree = ast.parse(Path(module.__file__ or "").read_bytes())
+    except (OSError, SyntaxError):
+        return {}
+    taken: dict[str, list[tuple[str, str]]] = {}
+    own: set[str] = set()  # Also bound by the module itself: its own value, never put back.
+    waiting = list(tree.body)
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            own.add(node.name)
+            continue
+        if isinstance(node, ast.ImportFrom):
+            source = importlib.util.resolve_name("." * node.level + (node.module or ""), module.__package__)
+            for name in node.names:
+                taken.setdefault(name.asname or name.name, []).append((source, name.name))
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            own.add(node.id)
+        waiting.extend(ast.iter_child_nodes(node))
+    return {name: sources for name, sources in taken.items() if name not in own}
+
+
+def _put_back_names_taken(before: dict[str, tuple[types.ModuleType, Any]]) -> None:
+    """Give the modules that this test was the first to import the real things they take by name.
+
+    A module loaded while a test has a function patched keeps the test's stand-in for the rest of the process, since
+    undoing the patch only reaches the module it was made on. ``row_bot.agent`` never paused for the person again
+    after a test that answers the cards itself (12 workflow tests failed after the browser tool's), and
+    ``providers.readiness`` could check no model after a headless run's (the backup model's tests failed).
+    """
+    for name, (module, _spec) in _row_bot_modules().items():
+        if name in before:
+            continue
+        for taken, sources in _names_taken(module).items():
+            real = [vars(sys.modules[source])[original] for source, original in sources
+                    if source in sys.modules and original in vars(sys.modules[source])]
+            if taken in vars(module) and real and not any(vars(module)[taken] is value for value in real):
+                setattr(module, taken, real[0])
+
+
 # Credentials in the environment are put back too. Saving a key writes os.environ outside
 # monkeypatch, so a test that saved one left it to every later test on the worker: a later
 # compaction built a real OpenAI client with it and called the provider (PR #438).
@@ -354,6 +431,22 @@ def _put_back_credential_env(before: dict[str, str]) -> None:
             os.environ[name] = value
 
 
+def _keep_out_of_later_collections() -> None:
+    """Freeze what is alive now, as the app does after its start-up (``stability.freeze_start_up_heap``).
+
+    A full garbage collection stops every thread for as long as it walks the heap. A test process holds millions of
+    objects (the suite's tests, every module they imported), so each one took 1 to 2 s on Linux and up to 35 s on a
+    macOS runner, and a test's own time limit ran out meanwhile. Collected once first, so no garbage is kept.
+    """
+    gc.collect()
+    gc.freeze()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session: pytest.Session) -> None:
+    _keep_out_of_later_collections()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
     item.stash[_ROW_BOT_MODULES] = _row_bot_modules()
@@ -365,13 +458,14 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
     before = item.stash.get(_ROW_BOT_MODULES, {})
     try:
         result = yield
-    except BaseException:
-        _put_back_row_bot_modules(before)
-        raise
     finally:
         _put_back_credential_env(item.stash.get(_CREDENTIAL_ENV, _credential_env()))
-    if message := _put_back_row_bot_modules(before):
+        message = _put_back_row_bot_modules(before)
+        _put_back_names_taken(before)
+    if message:
         pytest.fail(message, pytrace=False)
+    if nextitem is None or nextitem.path != item.path:
+        _keep_out_of_later_collections()  # What a file's tests imported stays too.
     return result
 
 
@@ -380,6 +474,15 @@ def _reset_test_data_env_between_tests():
     _set_default_test_data_env()
     yield
     _set_default_test_data_env()
+
+
+@pytest.fixture(autouse=True)
+def _no_chat_model_left_by_an_earlier_test():
+    # A turn run on the test's own thread leaves its chat's model set, and later tests would read it as theirs.
+    # Before the test, not after it: a test may still have a stand-in for the module in place then.
+    models = sys.modules.get("row_bot.models")
+    if models is not None:
+        models.set_active_model_override("")
 
 
 _TEST_WORKSPACES = itertools.count(1)
@@ -455,6 +558,21 @@ def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
 
 
 @pytest.fixture(autouse=True)
+def _no_turn_left_active():
+    # A turn's budget left active on the worker was ended by a later test's computer-use stop, and other tests'
+    # tools then said no_progress (#1801 nightly, 24 Dec). The app's graph runs put back what was active
+    # (agent_budget.scoped_to_turn); tests that call a model hook or the model-input builder outside one, or run a
+    # graph they compiled themselves, leave theirs on this thread: every test starts with none and ends with none.
+    budget = sys.modules.get("row_bot.agent_budget")
+    if budget is not None:
+        budget.reset_agent_budget_test_state()
+    yield
+    budget = sys.modules.get("row_bot.agent_budget")
+    if budget is not None:
+        budget.reset_agent_budget_test_state()
+
+
+@pytest.fixture(autouse=True)
 def _reset_agent_runtime_context():
     # stream_agent sets the run's context (runtime surface, thread, tools) on
     # the calling thread: a worker thread per run in the app, the one shared
@@ -473,6 +591,18 @@ def _fresh_builtin_ways():
     changed = getattr(sys.modules.get("row_bot.integrations.builtin"), "changed", None)
     if callable(changed):
         changed()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_reviewed_ways():
+    # Apps remembers which reviewed way each catalog row opens. A test that fakes the directory's lookups for its own
+    # app left "Notion has no reviewed way" behind, and the next test on the worker offered to add Notion once more.
+    apps = sys.modules.get("row_bot.integrations.apps")
+    for name in ("way_at", "signs_in_at"):
+        forget = getattr(getattr(apps, name, None), "cache_clear", None)
+        if callable(forget):
+            forget()
     yield
 
 
@@ -547,6 +677,19 @@ def _local_runtime_sees_a_fake_computer(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_screen_lock(monkeypatch, tmp_path_factory):
+    # Computer use holds one lock per desktop across every Row-Bot: a test's session never takes the real one (the
+    # person's own Row-Bot may hold it), and two test workers' sessions never share one.
+    screen_lock = importlib.import_module("row_bot.computer_use.screen_lock")
+    monkeypatch.setattr(screen_lock, "NAME", f"RowBot-ComputerUse-test-{os.getpid()}-{next(_SCREEN_LOCKS)}")
+    monkeypatch.setattr(screen_lock, "FOLDER", tmp_path_factory.getbasetemp())
+    yield
+
+
+_SCREEN_LOCKS = itertools.count()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_context_calibration():
     # Request-size calibration is learned from reported usage per model and kept in usage.db.
     # One test's fake usage (or a previous run's, in the reused worker folder) must not move
@@ -611,6 +754,9 @@ def _no_connection_catalog_refresh(monkeypatch):
     # asked the provider for its models after the test. The catalog refresh tests script it.
     monkeypatch.setattr("row_bot.providers.model_catalog_cache.provider_connection_changed",
                         lambda _provider_id, **_how: None)
+    # The same for the models of an Ollama found on this computer (U86): the test may fake what it
+    # lists, but the thread would ask the Ollama of whoever runs the tests.
+    monkeypatch.setattr("row_bot.providers.model_catalog_cache.offer_installed_ollama", lambda _names: False)
 
 
 @pytest.fixture(autouse=True)

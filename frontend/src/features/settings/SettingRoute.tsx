@@ -12,7 +12,6 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import {
@@ -25,6 +24,7 @@ import {
 } from 'react-router-dom';
 import { useClientState, useOnThisComputer, useRuntime } from '../../runtime';
 import type { SettingsSnapshot } from '../../api/types';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { Button, ErrorState, Skeleton } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
@@ -33,6 +33,7 @@ import {
   CONNECTION_PAGES,
   connectionHref,
   legacyIntegrationHref,
+  movedSettingsRow,
   resolveSetting,
   settingsHref,
   THREAD_SETTINGS,
@@ -51,11 +52,11 @@ import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
-import { memoryReviewIO } from '../knowledge/memory-review-io';
-import DocumentsPage from './DocumentsPage';
-import ProviderConfiguration from './ProviderConfiguration';
+import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
+import ProviderConfiguration, { useNoServers } from './ProviderConfiguration';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
 import ModelsPanel from './ModelsPanel';
+import SearchModelSetting from './SearchModelSetting';
 import CapabilitySettings from './CapabilitySettings';
 import SubscriptionAccounts from './SubscriptionAccounts';
 import SubscriptionOptions from './SubscriptionOptions';
@@ -64,6 +65,7 @@ import { SETTINGS_CHANGED } from '../shell/palette-switches';
 import PluginSettings from './PluginSettings';
 import SkillsSettings from './SkillsSettings';
 import AppsArea from '../apps/AppsArea';
+import { UnsavedSettings } from './unsaved-settings';
 import SkillsWhileChatting from './SkillsWhileChatting';
 import { resolveSettingsConversation } from './SettingsConversationPicker';
 import Phase4RetainedSettings, {
@@ -75,9 +77,11 @@ import SettingsShell from './SettingsShell';
 import AccessConnect from './AccessConnect';
 import AccessDevices from './AccessDevices';
 import DeviceNotifications from './DeviceNotifications';
+import EditorConnections from './EditorConnections';
 import AccessNetwork from './AccessNetwork';
 import AccessTailscale from './AccessTailscale';
 import ConnectedPrivacy from './InstallCount';
+import ConnectedCopyDiagnostics from './CopyDiagnostics';
 import HostedByCard from './HostedByCard';
 import { pickSettingsFolder } from './settings-folder';
 import {
@@ -92,12 +96,13 @@ import {
   voiceCanSpeak,
   type SettingsMutationIO,
   type SettingsPage,
-  SettingsDraftOwner,
+  useSettingsDrafts,
 } from './SettingsSnapshotPanels';
 
 /** Saved defaults for one page, when the server reports them. */
 function settingsDefaults(snapshot: SettingsSnapshot, page: SettingsPage) {
-  return snapshot.defaults?.[page];
+  // Models › Search model saves Documents' search fields (A1).
+  return snapshot.defaults?.[page === 'models' ? 'documents' : page];
 }
 
 /** Which saved-settings page each leaf reads and writes. */
@@ -106,7 +111,6 @@ const snapshotPages: Partial<Record<string, SettingsPage>> = {
   system: 'system',
   access: 'system',
   tracker: 'tracker',
-  documents: 'documents',
   tools: 'tools',
   preferences: 'preferences',
   updates: 'preferences',
@@ -150,25 +154,22 @@ export default function SettingRoute() {
   } = useRuntime();
   const state = useClientState(
     'handshake',
+    'lastHandshake',
     'conversations',
+    'conversation',
     'selectedConversationId',
     'status',
   );
+  const noServers = useNoServers(providerConfigurationOwner?.get());
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
-  // Data's Import memories (audit #9): the same dialog as Memory's.
+  // Data's Import memories (audit #9): the same dialog as Knowledge's.
   const [importingMemories, setImportingMemories] = useState(false);
-  const reviewIO = useMemo(() => memoryReviewIO(controller), [controller]);
-  const session = state.handshake?.client_session_id ?? '';
-  const settingsDrafts = useRef({
-    session,
-    owner: new SettingsDraftOwner(),
-  });
-  if (settingsDrafts.current.session !== session)
-    settingsDrafts.current = {
-      session,
-      owner: new SettingsDraftOwner(),
-    };
+  // A page stays as it is while the line is down.
+  const known = lastKnown(state);
+  const session = known?.client_session_id ?? '';
+  const lineDown = known !== null && !state.handshake;
+  const settingsDrafts = useSettingsDrafts(state);
   const [selectedSubscription, setSelectedSubscription] = useState<{
     provider: string;
     action: 'connect' | 'manage' | 'disconnect';
@@ -215,9 +216,11 @@ export default function SettingRoute() {
     state.conversations,
     requestedConversationId,
     state.selectedConversationId,
+    state.conversation,
   );
 
   useEffect(() => {
+    if (lineDown) return;
     const abort = new AbortController();
     setSettingsSnapshotLoading(true);
     setSettingsSnapshotError('');
@@ -240,9 +243,37 @@ export default function SettingRoute() {
     controller,
     session,
     settingsSnapshotReload,
-    state.handshake?.server_epoch,
+    lineDown,
+    known?.server_epoch,
   ]);
-  // Settings › Memory's "Delete all" is reviewed against this catalog (B264).
+  const visionInputOpened = useCallback(
+    () =>
+      setSearch(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete('vision-input');
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearch],
+  );
+  // The link that opened "Add custom endpoint" is used up: else a reload opens
+  // an empty form again. `from` stays: it leads back to a first run.
+  const endpointAdded = useCallback(
+    () =>
+      setSearch(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete('add');
+          next.delete('type');
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearch],
+  );
+  // Memory & documents' "Delete all" is reviewed against this catalog (B264).
   const loadKnowledgeCatalog = useCallback(
     (signal?: AbortSignal) =>
       controller.savedEntities('', undefined, undefined, signal),
@@ -255,6 +286,7 @@ export default function SettingRoute() {
         state.conversations,
         requestedConversationId,
         state.selectedConversationId,
+        state.conversation,
       ) ?? '';
     return (
       <Navigate
@@ -273,6 +305,10 @@ export default function SettingRoute() {
     // Accounts and channels are apps now: their old links open the app.
     return <Navigate to={connectionHref(setting, location.hash)} replace />;
   if (!leaf) return <Navigate to="/settings/models" replace />;
+  const movedRow = movedSettingsRow(setting, location.hash);
+  if (movedRow)
+    // A row that moved (the search model is in Models, the documents in Knowledge): its old link lands on it.
+    return <Navigate to={movedRow} replace />;
   if (leaf.id !== setting.toLowerCase()) {
     // Legacy ids and moved pages land on their new home (and row).
     if (['integrations', 'plugins', 'mcp'].includes(setting.toLowerCase()))
@@ -306,7 +342,7 @@ export default function SettingRoute() {
           receipt: controller.settingsMutationReceipt,
           refreshSnapshot: () => controller.settingsSnapshot(),
           downloads: controller.settingsDownloads,
-          drafts: settingsDrafts.current.owner,
+          drafts: settingsDrafts,
           onSnapshot: (snapshot) =>
             setLoadedSettingsSnapshot({ session, snapshot }),
           defaults: settingsDefaults(settingsSnapshot, page),
@@ -381,6 +417,11 @@ export default function SettingRoute() {
       return (
         <SkillsSettings
           integrationId={id === 'new' ? 'create' : id.replace(/^skill:/, '')}
+          onMade={(skillId) =>
+            navigate(`/settings/skills/${encodeURIComponent(skillId)}`, {
+              replace: true,
+            })
+          }
           session={skillsOwner.get()!}
           io={{
             list: controller.skills,
@@ -567,6 +608,22 @@ export default function SettingRoute() {
               controller={controller}
               session={defaultModelOwner.get()!}
               openExternal={(url) => void platform.openExternal(url)}
+              searchModel={(part) => {
+                const searchMutation = mutationFor('models');
+                return settingsSnapshot && searchMutation ? (
+                  <SearchModelSetting
+                    part={part}
+                    snapshot={settingsSnapshot.documents}
+                    memories={
+                      settingsSnapshot.knowledge.availability === 'available'
+                        ? settingsSnapshot.knowledge.entities
+                        : null
+                    }
+                    mutation={searchMutation}
+                    readHealth={controller.searchHealth}
+                  />
+                ) : null;
+              }}
               connections={(models) => (
                 <>
                   <ProviderStatus
@@ -585,6 +642,7 @@ export default function SettingRoute() {
                       })
                     }
                     onSubscriptionOption={setSelectedSubscriptionOption}
+                    chatgptAccounts={controller}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
                     localAbove
@@ -599,6 +657,7 @@ export default function SettingRoute() {
                       next.delete('provider');
                       setSearch(next, { replace: true });
                     }}
+                    noServers={noServers}
                     onAddServer={
                       providerConfigurationOwner?.get()
                         ? (profile) => {
@@ -616,7 +675,10 @@ export default function SettingRoute() {
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
                       }
+                      onAutoAdded={endpointAdded}
                       addProfile={serverType || search.get('type')}
+                      openVisionInput={search.get('vision-input')}
+                      onVisionInputOpened={visionInputOpened}
                       credentialRefreshRequest={
                         endpointCredentialRefresh?.session === session
                           ? endpointCredentialRefresh
@@ -655,7 +717,11 @@ export default function SettingRoute() {
                           )
                         ).status
                       }
-                      onSaved={() => setProviderReload((value) => value + 1)}
+                      onSaved={() => {
+                        setProviderReload((value) => value + 1);
+                        // The open chat's model may see pictures now.
+                        void controller.refreshWorkspace();
+                      }}
                       onModelsReady={() => {
                         // Opened from a hosted first run (U3): back to it, where the
                         // endpoint's models are listed to pick from. One that can't
@@ -674,9 +740,15 @@ export default function SettingRoute() {
             {selectedSubscription && subscriptionAccountsOwner?.get() && (
               <ModalTask
                 open
-                title="Manage subscription account"
-                description="Connect, inspect or disconnect this provider account."
-                ariaLabel="Manage subscription account"
+                // Named for the account it signs in to, nothing more to read (#1707 review).
+                title={
+                  selectedSubscription.provider === 'codex'
+                    ? 'ChatGPT / Codex'
+                    : selectedSubscription.provider === 'chatgpt_siwc'
+                      ? 'ChatGPT (official)'
+                      : 'xAI Grok'
+                }
+                description=""
                 onOpenChange={(open) => {
                   if (!open) setSelectedSubscription(null);
                 }}
@@ -684,8 +756,10 @@ export default function SettingRoute() {
                 <div className="settings-provider-dialog-content">
                   <SubscriptionAccounts
                     compact
+                    titled
                     initialProvider={
-                      selectedSubscription.provider as 'codex' | 'xai_oauth'
+                      selectedSubscription.provider as
+                        'codex' | 'chatgpt_siwc' | 'xai_oauth'
                     }
                     initialAction={selectedSubscription.action}
                     signInExpired={selectedSubscription.expired}
@@ -762,21 +836,23 @@ export default function SettingRoute() {
             )}
           </>
         ) : leaf.id === 'apps' || leaf.id === 'skills' ? (
-          <AppsArea
-            kind={leaf.id === 'apps' ? 'app' : 'skill'}
-            item={item}
-            editor={editor}
-            setting={
-              leaf.id === 'skills' &&
-              settingsSnapshot?.preferences.availability === 'available' &&
-              mutationFor('preferences') ? (
-                <SkillsWhileChatting
-                  preferences={settingsSnapshot.preferences}
-                  mutation={mutationFor('preferences')!}
-                />
-              ) : undefined
-            }
-          />
+          <UnsavedSettings value={settingsDrafts}>
+            <AppsArea
+              kind={leaf.id === 'apps' ? 'app' : 'skill'}
+              item={item}
+              editor={editor}
+              setting={
+                leaf.id === 'skills' &&
+                settingsSnapshot?.preferences.availability === 'available' &&
+                mutationFor('preferences') ? (
+                  <SkillsWhileChatting
+                    preferences={settingsSnapshot.preferences}
+                    mutation={mutationFor('preferences')!}
+                  />
+                ) : undefined
+              }
+            />
+          </UnsavedSettings>
         ) : leaf.id === 'tools' ? (
           <>
             {settingsSnapshot && mutation ? (
@@ -808,7 +884,7 @@ export default function SettingRoute() {
             )}
           </>
         ) : leaf.id === 'knowledge' ? (
-          // B264: settings only; memories are browsed and edited in Knowledge.
+          // D1: switches only; memories and documents are in Knowledge.
           <MemorySettings
             key={session}
             loadCatalog={loadKnowledgeCatalog}
@@ -845,6 +921,9 @@ export default function SettingRoute() {
                 />
               ) : undefined
             }
+            documents={settingsSnapshot?.documents}
+            documentsMutation={mutationFor('documents')}
+            models={known?.models ?? []}
             wikiSession={wikiOwner?.get()}
             wikiSnapshot={settingsSnapshot?.wiki}
             onMutation={() => {
@@ -856,15 +935,6 @@ export default function SettingRoute() {
             snapshot={settingsSnapshot?.knowledge}
             pending={snapshotState}
             refreshToken={knowledgeRefresh}
-            importIO={importIO}
-            reviewIO={reviewIO}
-          />
-        ) : leaf.id === 'documents' ? (
-          <DocumentsPage
-            snapshot={settingsSnapshot?.documents}
-            mutation={mutation}
-            snapshotState={snapshotState}
-            onChanged={() => setSettingsSnapshotReload((value) => value + 1)}
           />
         ) : ['voice', 'tracker', 'system', 'access'].includes(leaf.id) ? (
           settingsSnapshot && mutation ? (
@@ -876,6 +946,7 @@ export default function SettingRoute() {
                 <>
                   {!phone && accessConnect}
                   <AccessDevices reloadKey={devicesReload} />
+                  <EditorConnections writeClipboard={platform.writeClipboard} />
                   <DeviceNotifications />
                 </>
               ) : null}
@@ -897,6 +968,13 @@ export default function SettingRoute() {
                 writeClipboard={platform.writeClipboard}
                 privacy={
                   leaf.id === 'system' ? <ConnectedPrivacy /> : undefined
+                }
+                diagnostics={
+                  leaf.id === 'system' ? (
+                    <ConnectedCopyDiagnostics
+                      writeClipboard={platform.writeClipboard}
+                    />
+                  ) : undefined
                 }
                 accessConnect={
                   leaf.id === 'access' && phone ? accessConnect : undefined
@@ -951,9 +1029,9 @@ function DataDangerZone({
     <SettingsDangerZone meta="Irreversible clean-up">
       <DangerAction
         title="Remove documents"
-        description="Remove a document from its row on the Documents page."
+        description="Remove a document from its row in Knowledge › Documents."
       >
-        <Link className="button danger" to="/settings/documents#your-documents">
+        <Link className="button danger" to={KNOWLEDGE_DOCUMENTS_HREF}>
           Open Documents
         </Link>
       </DangerAction>

@@ -109,3 +109,34 @@ def prepared_attachments(conversation_id: str, files: list[dict], *,
         caches.pending_image_name, caches.pending_image_role = "", "final"
         caches.pending_video = None
         caches.presented = []
+
+
+_FITS: dict[tuple[tuple[str, ...], str], list[dict]] = {}
+_FITS_KEPT = 64
+_FIT_FILES = 32
+
+
+def attachment_fit(conversation_id: str, references: list[str], model_ref: str | None) -> dict:
+    """How much of each draft file the chat's model would see if they were sent together (H1): the composer's
+    tile says "Row-Bot sees pages 1–15 of 310". Read only; nothing calls a model, and a picture isn't described.
+
+    Only files of *conversation_id* are read. An attachment's bytes never change, so a result is kept by its
+    references and model.
+    """
+    from row_bot.application.attachments import AttachmentError, read_attachment
+    from row_bot.file_context import attachment_cuts
+
+    references = list(dict.fromkeys(str(reference) for reference in references))[:_FIT_FILES]
+    if any(reference.rsplit(":", 1)[0] != conversation_id for reference in references):
+        raise AttachmentError("not_found")
+    key = (tuple(references), str(model_ref or ""))
+    if key not in _FITS:
+        files = []
+        for reference in references:
+            metadata, data = read_attachment(reference)
+            files.append({"name": metadata["name"], "data": data})
+        cuts = attachment_cuts(files, model_ref or None) if files else []
+        _FITS[key] = [{"attachment_ref": reference, **cut} for reference, cut in zip(references, cuts) if cut]
+        while len(_FITS) > _FITS_KEPT:
+            _FITS.pop(next(iter(_FITS)))
+    return {"conversation_id": conversation_id, "model_ref": str(model_ref or ""), "cuts": list(_FITS[key])}

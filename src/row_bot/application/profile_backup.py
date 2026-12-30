@@ -27,10 +27,15 @@ import zipfile
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
-from row_bot import file_replace, profile_restore
-from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
+from row_bot import file_replace, kept_copies, profile_restore
+from row_bot.chat_file_delete import HELD
+from row_bot.profile_restore import (SECRET_ENTRIES, SECRET_NAMES, beside_a_database, is_outside, kept_in_place,
+                                     outside_profile)
+
+if TYPE_CHECKING:
+    from row_bot.disk_space import Shortfall
 
 FORMAT = "row-bot-backup"
 FORMAT_VERSION = 1
@@ -45,6 +50,7 @@ _UPLOAD_STAGING = re.compile(r"upload_[a-z0-9_]{8}")
 # A running reply's text as it streams (live_content): rewritten every moment, and the finished message is
 # saved with the chat, so a backup never holds it (U11).
 _LIVE_PIECE = re.compile(r"live_[a-z0-9_]{8}")
+_REMOVAL = re.compile(r"[0-9a-f]{32}")
 # A video project's drawn scene clips, music and effects (video_projects.scene_cache): working renders,
 # keyed by what made them, that the next make draws again. The finished videos are in media.
 _SCENE_RENDERS = re.compile(r".+-scenes")
@@ -81,6 +87,13 @@ def _app_version() -> str:
     return __version__
 
 
+def _removed_from_vault(parts: tuple[str, ...]) -> bool:
+    """A removed document's copy in the wiki vault (``raw/.row-bot-retired/<removal>``): what the person asked to be
+    rid of never goes into a backup, as ``document_ingestion`` doesn't."""
+    return any(part == ".row-bot-retired" and _REMOVAL.fullmatch(parts[at + 1])
+               for at, part in enumerate(parts[:-1]))
+
+
 def _files(data_dir: Path, outside: dict) -> list[Path]:
     """Every file a backup holds, in a stable order."""
     chosen: list[Path] = []
@@ -88,7 +101,7 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
         if kept_in_place(entry.name) or entry.is_symlink() or is_outside((entry.name,), outside):
             continue
         if entry.is_file():
-            if not SECRET_NAMES.fullmatch(entry.name):
+            if not SECRET_NAMES.fullmatch(entry.name) and not beside_a_database(entry.name):
                 chosen.append(entry)
             continue
         for path in sorted(entry.rglob("*")):
@@ -99,13 +112,22 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue
             if is_outside(relative.parts, outside):
                 continue  # the workspace and this backup's own folder, when they sit in the data folder
-            if any(part.endswith(("-wal", "-shm")) for part in relative.parts):
+            if any(part.endswith(("-wal", "-shm")) for part in relative.parts) or beside_a_database(path.name):
+                continue
+            # What the person removed (5.6 F2): its 30-day copy is only for Undo, and a backup that kept it
+            # would outlive the 30 days.
+            if relative.parts[0] in kept_copies.FOLDERS:
+                continue
+            # A chat's deleted files, kept ten minutes for Undo.
+            if relative.parts[0] == "media" and len(relative.parts) > 3 and relative.parts[2] == HELD:
                 continue
             if relative.parts[0] == "media" and (_UPLOAD_STAGING.fullmatch(path.name)
                                                  or _LIVE_PIECE.fullmatch(path.name)):
                 continue
             if (relative.parts[0] == "video-projects" and len(relative.parts) > 3
                     and _SCENE_RENDERS.fullmatch(relative.parts[2])):
+                continue
+            if _removed_from_vault(relative.parts):
                 continue
             chosen.append(path)
     return chosen
@@ -206,6 +228,15 @@ def _size(path: Path) -> int:
         return 0
 
 
+def room(data_dir: Path, destination: Path, *, outside: Iterable[Path] = ()) -> Shortfall | None:
+    """None when the disk holding *destination* has room for a backup of the profile now, else the
+    ``disk_space.Shortfall``: at most the profile's own size, since the archive is compressed, plus the margin."""
+    from row_bot import disk_space
+
+    kept = outside_profile(data_dir, (destination, *outside))
+    return disk_space.shortfall(destination, sum(_size(path) for path in _files(data_dir, kept)))
+
+
 def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = None,
                   outside: Iterable[Path] = ()) -> dict:
     """Write one archive of the profile into ``destination`` and return its facts.
@@ -225,10 +256,8 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
         counter += 1
     partial = target.with_suffix(".zip.partial")
     chosen = list(_files(data_dir, kept))
-    from row_bot import disk_space
-
-    # Room first (S6): at most the profile's own size, since the archive is compressed.
-    if disk_space.shortfall(destination, sum(_size(path) for path in chosen)) is not None:
+    # Room first (S6), as ``room`` says: nothing is written when it isn't there.
+    if room(data_dir, destination, outside=outside) is not None:
         raise BackupError("backup_storage_full")
     files = 0
     total = 0
@@ -351,6 +380,18 @@ def inspect_backup(archive: Path, *, app_version: str | None = None) -> dict:
     }
 
 
+def saved_tool_settings(archive: Path) -> bytes | None:
+    """The tool settings a validated archive restores, as saved; None when it holds none."""
+    from row_bot.tool_configuration import BYTE_LIMIT
+
+    with zipfile.ZipFile(archive) as bundle:
+        try:
+            with bundle.open("tools_config.json") as member:
+                return member.read(BYTE_LIMIT + 1)  # Cut short past the limit: unreadable, as it is once restored.
+        except KeyError:
+            return None
+
+
 def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                   app_version: str | None = None, outside: Iterable[Path] = ()) -> dict:
     """Unpack a validated archive for the next start; the profile is untouched.
@@ -371,6 +412,8 @@ def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                     continue
                 if kept_in_place(PurePosixPath(member.filename).parts[0]):
                     continue  # machine-local: never restored (B181)
+                if beside_a_database(PurePosixPath(member.filename).name):
+                    continue  # an older backup's journal of a write in progress: its databases are whole without it
                 if is_outside(PurePosixPath(member.filename).parts, kept):
                     continue  # not the profile: an older backup that held it
                 target = staged.joinpath(*PurePosixPath(member.filename).parts)

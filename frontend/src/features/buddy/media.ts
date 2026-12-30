@@ -4,8 +4,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 // media URL outlives the commit that dropped it by this long.
 const REVOKE_DELAY_MS = 2000;
 
-export function revokeLater(url: string) {
-  window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
+/** `forget`: whoever may still hold the address lets it go first. */
+export function revokeLater(url: string, forget?: () => void) {
+  window.setTimeout(() => {
+    forget?.();
+    URL.revokeObjectURL(url);
+  }, REVOKE_DELAY_MS);
 }
 
 // The browser counts an image that starts loading while the page unloads

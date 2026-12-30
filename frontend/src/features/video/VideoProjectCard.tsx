@@ -5,14 +5,19 @@ import { useClientSelector, useRuntime } from '../../runtime';
 import { Button, StatusDot } from '../../ui/primitives';
 import { MediaPreview } from '../shell/MediaPreview';
 import { requestVideoPanel } from './open-video';
+import { onVideoView } from './video-views';
 import { madeWords, statusWords } from './video-words';
+
+/** Just after the panel's own turn to ask, so beside an open panel the card needn't. */
+const READ_AGAIN_MS = 2500;
 
 /**
  * A video project a step made or changed (5.3.1 B3), in the chat: its title,
  * the version and whether it's made, with Open, which shows it in the Video
  * panel beside the chat (full screen on a phone), and once made its video,
  * playing here. One card per project: it follows the project's newest version
- * (read again by id), so a draft updates in place. Beside the reply's final
+ * (read again by id), so a draft updates in place, also when it was changed or
+ * made in the panel (U74). Beside the reply's final
  * (R13) it is the way back into the storyboard, and the final is the player.
  */
 export function VideoProjectCard({
@@ -33,28 +38,52 @@ export function VideoProjectCard({
       : undefined,
   );
   const working = view?.status === 'voicing' || view?.status === 'rendering';
-
   useEffect(() => {
     const abort = new AbortController();
-    let timer = 0;
-    const read = () =>
-      controller.videoProject(projectId, undefined, abort.signal).then(
-        (value) => {
-          if (abort.signal.aborted || !value) return;
-          setView(value);
-          if (value.status === 'voicing' || value.status === 'rendering')
-            timer = window.setTimeout(read, 2000);
-        },
-        () => {
-          if (!abort.signal.aborted) setGone(true);
-        },
-      );
-    void read();
+    controller.videoProject(projectId, undefined, abort.signal).then(
+      (value) => {
+        if (!abort.signal.aborted && value) setView(value);
+      },
+      () => {
+        if (!abort.signal.aborted) setGone(true);
+      },
+    );
+    return () => abort.abort();
+  }, [controller, projectId, revision]);
+
+  // Made or changed in the panel: what it just read, shown here too.
+  useEffect(
+    () =>
+      onVideoView((next) => {
+        if (next.project_id !== projectId || next.number !== next.latest)
+          return;
+        setGone(false);
+        setView((held) => (held && held.latest > next.latest ? held : next));
+      }),
+    [projectId],
+  );
+
+  // Being made: read again until it is. Each view the panel tells starts the wait anew, so the two never both ask.
+  useEffect(() => {
+    if (!working) return;
+    const abort = new AbortController();
+    const timer = window.setTimeout(
+      () =>
+        controller.videoProject(projectId, undefined, abort.signal).then(
+          (value) => {
+            if (!abort.signal.aborted && value) setView(value);
+          },
+          () => {
+            if (!abort.signal.aborted) setGone(true);
+          },
+        ),
+      READ_AGAIN_MS,
+    );
     return () => {
       abort.abort();
       window.clearTimeout(timer);
     };
-  }, [controller, projectId, revision]);
+  }, [controller, projectId, view, working]);
 
   if (gone)
     return (
@@ -121,6 +150,8 @@ export function VideoProjectCard({
             mime={view.edit.mime_type ?? 'video/mp4'}
             label={`${view.title} · version ${view.number}`}
             downloadName={view.edit.output_name}
+            width={view.edit.width ?? undefined}
+            height={view.edit.height ?? undefined}
           />
         </div>
       )}

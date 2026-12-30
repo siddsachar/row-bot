@@ -1,0 +1,4050 @@
+{
+  "packages": {
+    "npm:@adyen/mcp": {
+      "deprecated": "",
+      "repository": "git+https://github.com/Adyen/adyen-mcp.git",
+      "version": "0.6.0"
+    },
+    "npm:@browserstack/mcp-server": {
+      "deprecated": "",
+      "repository": "git+https://github.com/browserstack/mcp-server.git",
+      "version": "2.12.0"
+    },
+    "npm:@bytebase/dbhub": {
+      "deprecated": "",
+      "repository": "git+https://github.com/bytebase/dbhub.git",
+      "version": "2.6.0"
+    },
+    "npm:@calcom/cal-mcp": {
+      "deprecated": "",
+      "repository": "",
+      "version": "0.0.6"
+    },
+    "npm:@contentful/mcp-server": {
+      "deprecated": "",
+      "repository": "git+https://github.com/contentful/contentful-mcp-server.git",
+      "version": "1.24.15"
+    },
+    "npm:@digitalocean/mcp": {
+      "deprecated": "",
+      "repository": "git+ssh://git@github.com/digitalocean-labs/mcp-digitalocean.git",
+      "version": "1.8.1"
+    },
+    "npm:@launchdarkly/mcp-server": {
+      "deprecated": "",
+      "repository": "git+https://github.com/launchdarkly/mcp-server.git",
+      "version": "0.7.2"
+    },
+    "npm:@microsoft/workiq": {
+      "deprecated": "",
+      "repository": "git+https://github.com/microsoft/work-iq.git",
+      "version": "1.0.1"
+    },
+    "npm:@modelcontextprotocol/server-filesystem": {
+      "deprecated": "",
+      "repository": "git+https://github.com/modelcontextprotocol/servers.git",
+      "version": "2.5.0"
+    },
+    "npm:@netlify/mcp": {
+      "deprecated": "",
+      "repository": "git+https://github.com/netlify/netlify-mcp.git",
+      "version": "1.23.0"
+    },
+    "npm:@paypal/mcp": {
+      "deprecated": "",
+      "repository": "",
+      "version": "1.8.1"
+    },
+    "npm:@penpot/mcp": {
+      "deprecated": "",
+      "repository": "git+https://github.com/penpot/penpot.git",
+      "version": "2.15.4"
+    },
+    "npm:@pinecone-database/mcp": {
+      "deprecated": "",
+      "repository": "git+https://github.com/pinecone-io/pinecone-mcp.git",
+      "version": "0.4.0"
+    },
+    "npm:@playwright/mcp": {
+      "deprecated": "",
+      "repository": "git+https://github.com/microsoft/playwright-mcp.git",
+      "version": "0.0.88"
+    },
+    "npm:@sentry/mcp-server": {
+      "deprecated": "",
+      "repository": "git+https://github.com/getsentry/toolkit.git",
+      "version": "4.9.0"
+    },
+    "npm:@shopify/dev-mcp": {
+      "deprecated": "",
+      "repository": "",
+      "version": "1.19.8"
+    },
+    "npm:@tableau/mcp-server": {
+      "deprecated": "",
+      "repository": "git+https://github.com/tableau/tableau-mcp.git",
+      "version": "8.2.4"
+    },
+    "npm:@todoist/mcp": {
+      "deprecated": "",
+      "repository": "git+https://github.com/todoist/todoist-mcp.git",
+      "version": "26.4.0"
+    },
+    "npm:@tryghost/ghst": {
+      "deprecated": "",
+      "repository": "git+https://github.com/TryGhost/ghst.git",
+      "version": "0.22.2"
+    },
+    "npm:@upstash/mcp-server": {
+      "deprecated": "",
+      "repository": "git+https://github.com/upstash/mcp-server.git",
+      "version": "0.5.1"
+    },
+    "npm:@xeroapi/xero-mcp-server": {
+      "deprecated": "",
+      "repository": "git://github.com/XeroAPI/xero-mcp-server.git",
+      "version": "0.0.18"
+    },
+    "npm:chrome-devtools-mcp": {
+      "deprecated": "",
+      "repository": "git+https://github.com/ChromeDevTools/chrome-devtools-mcp.git",
+      "version": "1.17.0"
+    },
+    "npm:convex": {
+      "deprecated": "",
+      "repository": "git+https://github.com/convex/convex-backend.git",
+      "version": "1.52.0"
+    },
+    "npm:firebase-tools": {
+      "deprecated": "",
+      "repository": "git+https://github.com/firebase/firebase-tools.git",
+      "version": "16.0.1"
+    },
+    "npm:reddit-mcp-buddy": {
+      "deprecated": "",
+      "repository": "git+https://github.com/karanb192/reddit-mcp-buddy.git",
+      "version": "1.5.0"
+    },
+    "npm:replicate-mcp": {
+      "deprecated": "",
+      "repository": "",
+      "version": "0.9.0"
+    },
+    "pypi:alpaca-mcp-server": {
+      "deprecated": "",
+      "repository": "https://github.com/alpacahq/alpaca-mcp-server/issues",
+      "version": "2.4.1"
+    },
+    "pypi:analytics-mcp": {
+      "deprecated": "",
+      "repository": "https://github.com/googleanalytics/google-analytics-mcp",
+      "version": "1.1.1"
+    },
+    "pypi:couchbase-mcp-server": {
+      "deprecated": "",
+      "repository": "https://github.com/couchbase/mcp-server-couchbase",
+      "version": "1.1.1"
+    },
+    "pypi:expedia-travel-recommendations-mcp": {
+      "deprecated": "",
+      "repository": "",
+      "version": "1.0.2"
+    },
+    "pypi:kagimcp": {
+      "deprecated": "",
+      "repository": "https://github.com/kagisearch/kagi-mcp",
+      "version": "1.2.0"
+    },
+    "pypi:klaviyo-mcp-server": {
+      "deprecated": "",
+      "repository": "",
+      "version": "0.4.2"
+    },
+    "pypi:markitdown-mcp": {
+      "deprecated": "",
+      "repository": "https://github.com/microsoft/markitdown#readme",
+      "version": "0.0.1a9"
+    },
+    "pypi:mcp-server-fetch": {
+      "deprecated": "",
+      "repository": "https://github.com/modelcontextprotocol/servers/issues",
+      "version": "2026.12.18"
+    },
+    "pypi:mcp-server-git": {
+      "deprecated": "",
+      "repository": "https://github.com/modelcontextprotocol/servers/issues",
+      "version": "2026.12.18"
+    },
+    "pypi:mcp-server-motherduck": {
+      "deprecated": "",
+      "repository": "",
+      "version": "1.1.1"
+    },
+    "pypi:mcp-server-plaid": {
+      "deprecated": "",
+      "repository": "",
+      "version": "0.1.1"
+    },
+    "pypi:mcp-server-qdrant": {
+      "deprecated": "",
+      "repository": "",
+      "version": "0.9.0"
+    },
+    "pypi:neo4j-mcp-server": {
+      "deprecated": "",
+      "repository": "https://github.com/neo4j/mcp",
+      "version": "2.2.0"
+    },
+    "pypi:redis-mcp-server": {
+      "deprecated": "",
+      "repository": "https://github.com/redis/mcp-redis",
+      "version": "0.5.1"
+    },
+    "pypi:rootly-mcp-server": {
+      "deprecated": "",
+      "repository": "https://github.com/rootlyhq/rootly-mcp-server",
+      "version": "3.0.0"
+    },
+    "pypi:semgrep": {
+      "deprecated": "",
+      "repository": "https://github.com/semgrep/semgrep/blob/develop/CHANGELOG.md",
+      "version": "1.190.0"
+    }
+  },
+  "registry_watermark": "2026-12-25T05:49:49.708492000Z",
+  "schema_version": 1,
+  "unchecked": [],
+  "ways": {
+    "https://agent.thoughtspot.app/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://agent.thoughtspot.app/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://agents.coinbase.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://login.coinbase.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:accounts:read",
+        "mcp:orders:create",
+        "mcp:orders:delete",
+        "mcp:orders:read",
+        "mcp:portfolios:read",
+        "mcp:portfolios:update",
+        "mcp:products:read",
+        "mcp:trades:create",
+        "mcp:trades:read",
+        "mcp:transfers:create",
+        "retail:subaccount:general:read",
+        "retail:subaccount:general:write",
+        "retail:subaccount:trade:read",
+        "retail:subaccount:trade:write",
+        "retail:subaccount:transfer:read",
+        "retail:subaccount:transfer:write"
+      ],
+      "status": 401
+    },
+    "https://ai.todoist.net/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://todoist.com/",
+      "metadata": true,
+      "scopes": [
+        "data:read_write"
+      ],
+      "status": 401
+    },
+    "https://api.ahrefs.com/mcp/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.ahrefs.com/",
+      "metadata": true,
+      "scopes": [
+        "apiv3-mcp"
+      ],
+      "status": 401
+    },
+    "https://api.brex.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.brex.com/",
+      "metadata": true,
+      "scopes": [
+        "accounting.integration.read",
+        "accounting.record.read",
+        "accounting.record.write",
+        "accounts.cash.readonly",
+        "audit_logs.readonly",
+        "billing_groups.readonly",
+        "budgets",
+        "budgets.readonly",
+        "cards",
+        "cards.readonly",
+        "companies.readonly",
+        "cost_centers",
+        "cost_centers.readonly",
+        "departments",
+        "departments.readonly",
+        "email",
+        "expenses.bill",
+        "expenses.card",
+        "expenses.card.readonly",
+        "field_values.read",
+        "field_values.write",
+        "fields.read",
+        "fields.write",
+        "legal_entities.readonly",
+        "locations",
+        "locations.readonly",
+        "offline_access",
+        "openid",
+        "tasks.readonly",
+        "titles",
+        "titles.readonly",
+        "travel.trips.readonly",
+        "users.readonly",
+        "vendors.readonly"
+      ],
+      "status": 401
+    },
+    "https://api.canva.com/connect/v1/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://www.canva.com/",
+      "metadata": true,
+      "scopes": [
+        "asset:read",
+        "asset:write",
+        "brandkit:read",
+        "brandtemplate:content:read",
+        "brandtemplate:content:write",
+        "brandtemplate:meta:read",
+        "comment:read",
+        "comment:write",
+        "design:content:read",
+        "design:content:write",
+        "design:meta:read",
+        "folder:read",
+        "folder:write",
+        "help:answers:read",
+        "help:answers:write",
+        "profile:read"
+      ],
+      "status": 401
+    },
+    "https://api.capacities.io/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.capacities.io/",
+      "metadata": true,
+      "scopes": [
+        "mcp:read",
+        "mcp:write"
+      ],
+      "status": 401
+    },
+    "https://api.clay.com/v3/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.clay.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp"
+      ],
+      "status": 401
+    },
+    "https://api.cloud.qdrant.io/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://login.cloud.qdrant.io/",
+      "metadata": true,
+      "scopes": [
+        "manage",
+        "read-only"
+      ],
+      "status": 401
+    },
+    "https://api.dashboard.plaid.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.dashboard.plaid.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:dashboard"
+      ],
+      "status": 401
+    },
+    "https://api.descript.com/v2/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://auth.descript.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:call_tool",
+        "mcp:full_access",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://api.elevenlabs.io/v1/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://api.us.elevenlabs.io/",
+      "metadata": true,
+      "scopes": [
+        "ads_read",
+        "ads_write",
+        "convai_read",
+        "convai_write",
+        "flows",
+        "group_members_manage",
+        "image_video_generation",
+        "pronunciation_dictionaries_read",
+        "pronunciation_dictionaries_write",
+        "speech_history_read",
+        "text_to_speech",
+        "user_read",
+        "voice_generation",
+        "webhooks_write",
+        "workspace_members_invite",
+        "workspace_members_read",
+        "workspace_members_update"
+      ],
+      "status": 401
+    },
+    "https://api.eu.residency.elevenlabs.io/v1/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://api.eu.residency.elevenlabs.io/",
+      "metadata": true,
+      "scopes": [
+        "ads_read",
+        "ads_write",
+        "convai_read",
+        "convai_write",
+        "flows",
+        "group_members_manage",
+        "image_video_generation",
+        "pronunciation_dictionaries_read",
+        "pronunciation_dictionaries_write",
+        "speech_history_read",
+        "text_to_speech",
+        "user_read",
+        "voice_generation",
+        "webhooks_write",
+        "workspace_members_invite",
+        "workspace_members_read",
+        "workspace_members_update"
+      ],
+      "status": 401
+    },
+    "https://api.eu.typeform.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.typeform.com/",
+      "metadata": true,
+      "scopes": [
+        "accounts:read",
+        "automations:read",
+        "automations:write",
+        "brandkit:read",
+        "brandkit:write",
+        "contacts:read",
+        "contacts:write",
+        "forms:read",
+        "forms:write",
+        "insights:read",
+        "packages:read",
+        "pages:read",
+        "pages:write",
+        "responses:read",
+        "responses:write",
+        "sessions:read",
+        "studies:read",
+        "subscriptions:read",
+        "webhooks:read",
+        "webhooks:write",
+        "workspaces:read",
+        "workspaces:write"
+      ],
+      "status": 401
+    },
+    "https://api.fathom.ai/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.fathom.ai/",
+      "metadata": true,
+      "scopes": [
+        "mcp"
+      ],
+      "status": 401
+    },
+    "https://api.fivetran.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://fivetran.com/",
+      "metadata": true,
+      "scopes": [
+        "api:delete",
+        "api:read",
+        "api:write"
+      ],
+      "status": 401
+    },
+    "https://api.githubcopilot.com/mcp/": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://github.com/login/oauth",
+      "metadata": true,
+      "scopes": [
+        "gist",
+        "notifications",
+        "project",
+        "read:org",
+        "read:packages",
+        "read:project",
+        "read:user",
+        "repo",
+        "user:email",
+        "write:packages"
+      ],
+      "status": 401
+    },
+    "https://api.in.residency.elevenlabs.io/v1/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://api.in.residency.elevenlabs.io/",
+      "metadata": true,
+      "scopes": [
+        "ads_read",
+        "ads_write",
+        "convai_read",
+        "convai_write",
+        "flows",
+        "group_members_manage",
+        "image_video_generation",
+        "pronunciation_dictionaries_read",
+        "pronunciation_dictionaries_write",
+        "speech_history_read",
+        "text_to_speech",
+        "user_read",
+        "voice_generation",
+        "webhooks_write",
+        "workspace_members_invite",
+        "workspace_members_read",
+        "workspace_members_update"
+      ],
+      "status": 401
+    },
+    "https://api.motherduck.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp-auth.motherduck.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:connect"
+      ],
+      "status": 401
+    },
+    "https://api.outreach.io/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.outreach.io/",
+      "metadata": true,
+      "scopes": [
+        "prospects.all"
+      ],
+      "status": 401
+    },
+    "https://api.raindrop.io/rest/v2/ai/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.raindrop.io/",
+      "metadata": true,
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://api.salesforce.com/platform/mcp/v1/platform/sobject-all": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://login.salesforce.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp_api",
+        "refresh_token"
+      ],
+      "status": 401
+    },
+    "https://api.salesforce.com/platform/mcp/v1/sandbox/platform/sobject-all": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://test.salesforce.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp_api",
+        "refresh_token"
+      ],
+      "status": 401
+    },
+    "https://api.scite.ai/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.scite.ai/",
+      "metadata": true,
+      "scopes": [
+        "mcp",
+        "offline_access"
+      ],
+      "status": 401
+    },
+    "https://api.sg.residency.elevenlabs.io/v1/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://api.sg.residency.elevenlabs.io/",
+      "metadata": true,
+      "scopes": [
+        "ads_read",
+        "ads_write",
+        "convai_read",
+        "convai_write",
+        "flows",
+        "group_members_manage",
+        "image_video_generation",
+        "pronunciation_dictionaries_read",
+        "pronunciation_dictionaries_write",
+        "speech_history_read",
+        "text_to_speech",
+        "user_read",
+        "voice_generation",
+        "webhooks_write",
+        "workspace_members_invite",
+        "workspace_members_read",
+        "workspace_members_update"
+      ],
+      "status": 401
+    },
+    "https://api.statsig.com/v3/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.statsig.com/",
+      "metadata": true,
+      "scopes": [
+        "personal_read_only",
+        "personal_read_write"
+      ],
+      "status": 401
+    },
+    "https://api.suno.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://studio-api-prod.suno.com/api/v2/external/oauth",
+      "metadata": true,
+      "scopes": [
+        "api:v0",
+        "credits:spend",
+        "download",
+        "library:read",
+        "library:search",
+        "library:write",
+        "offline_access",
+        "profile:read"
+      ],
+      "status": 401
+    },
+    "https://api.telnyx.com/v2/ai/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.telnyx.com/",
+      "metadata": true,
+      "scopes": [
+        "ai.read",
+        "ai.write",
+        "billing.read",
+        "messaging.read",
+        "messaging.write",
+        "numbers.read",
+        "numbers.write",
+        "voice.read",
+        "voice.write"
+      ],
+      "status": 200
+    },
+    "https://api.typeform.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.typeform.com/",
+      "metadata": true,
+      "scopes": [
+        "accounts:read",
+        "automations:read",
+        "automations:write",
+        "brandkit:read",
+        "brandkit:write",
+        "contacts:read",
+        "contacts:write",
+        "forms:read",
+        "forms:write",
+        "insights:read",
+        "packages:read",
+        "pages:read",
+        "pages:write",
+        "responses:read",
+        "responses:write",
+        "sessions:read",
+        "studies:read",
+        "subscriptions:read",
+        "webhooks:read",
+        "webhooks:write",
+        "workspaces:read",
+        "workspaces:write"
+      ],
+      "status": 401
+    },
+    "https://api.typeform.eu/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.typeform.eu/",
+      "metadata": true,
+      "scopes": [
+        "accounts:read",
+        "automations:read",
+        "automations:write",
+        "brandkit:read",
+        "brandkit:write",
+        "contacts:read",
+        "contacts:write",
+        "forms:read",
+        "forms:write",
+        "insights:read",
+        "packages:read",
+        "pages:read",
+        "pages:write",
+        "responses:read",
+        "responses:write",
+        "sessions:read",
+        "studies:read",
+        "subscriptions:read",
+        "webhooks:read",
+        "webhooks:write",
+        "workspaces:read",
+        "workspaces:write"
+      ],
+      "status": 401
+    },
+    "https://api.us.elevenlabs.io/v1/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://api.us.elevenlabs.io/",
+      "metadata": true,
+      "scopes": [
+        "ads_read",
+        "ads_write",
+        "convai_read",
+        "convai_write",
+        "flows",
+        "group_members_manage",
+        "image_video_generation",
+        "pronunciation_dictionaries_read",
+        "pronunciation_dictionaries_write",
+        "speech_history_read",
+        "text_to_speech",
+        "user_read",
+        "voice_generation",
+        "webhooks_write",
+        "workspace_members_invite",
+        "workspace_members_read",
+        "workspace_members_update"
+      ],
+      "status": 401
+    },
+    "https://api.xero.com/mcp/v1": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://identity.xero.com/",
+      "metadata": true,
+      "scopes": [
+        "accounting.banktransactions",
+        "accounting.banktransactions.read",
+        "accounting.contacts",
+        "accounting.contacts.read",
+        "accounting.invoices",
+        "accounting.invoices.read",
+        "accounting.manualjournals",
+        "accounting.manualjournals.read",
+        "accounting.payments",
+        "accounting.payments.read",
+        "accounting.reports.aged.read",
+        "accounting.reports.balancesheet.read",
+        "accounting.reports.profitandloss.read",
+        "accounting.reports.trialbalance.read",
+        "accounting.settings",
+        "accounting.settings.read",
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://app.au.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.au.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://app.eu.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.eu.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://app.hex.tech/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.app.hex.tech/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://app.il.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.il.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://app.jp.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.jp.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://app.kr.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.kr.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://app.sg.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.sg.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://app.uk.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.uk.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://app.workato.com/mcp/": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.workato.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:recipe_copilot_v1",
+        "mcp:testing_framework",
+        "mcp:workai"
+      ],
+      "status": 401
+    },
+    "https://asta-tools.allen.ai/mcp/v1": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://bigquery.googleapis.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://accounts.google.com/",
+      "metadata": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/bigquery"
+      ],
+      "status": 200
+    },
+    "https://callbacks.omniapp.co/callback/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://callbacks.omniapp.co/",
+      "metadata": true,
+      "scopes": [
+        "mcp:access"
+      ],
+      "status": 401
+    },
+    "https://circleback.ai/api/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://circleback.ai/",
+      "metadata": true,
+      "scopes": [
+        "user",
+        "user:write"
+      ],
+      "status": 401
+    },
+    "https://cloud.langfuse.com/api/public/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 401
+    },
+    "https://cloud.mcp.redis.io/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 401
+    },
+    "https://coda.io/apis/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://coda.io/",
+      "metadata": true,
+      "scopes": [
+        "mcp:all"
+      ],
+      "status": 401
+    },
+    "https://design.penpot.app/mcp/stream": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://design.penpot.app/api/mcp/oauth",
+      "metadata": true,
+      "scopes": [
+        "mcp"
+      ],
+      "status": 401
+    },
+    "https://dev.runwayml.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://login.runwayml.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://eu.hex.tech/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.eu.hex.tech/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://gitlab.com/api/v4/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://gitlab.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp"
+      ],
+      "status": 401
+    },
+    "https://hc.hex.tech/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.hc.hex.tech/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://hipaa.cloud.langfuse.com/api/public/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 401
+    },
+    "https://huggingface.co/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://huggingface.co/mcp?login": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://huggingface.co/",
+      "metadata": true,
+      "scopes": [
+        "contribute-repos",
+        "inference-api",
+        "jobs",
+        "openid",
+        "profile",
+        "read-mcp",
+        "read-repos",
+        "write-endpoints",
+        "write-repos"
+      ],
+      "status": 401
+    },
+    "https://jp.cloud.langfuse.com/api/public/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 401
+    },
+    "https://kfinance.kensho.com/integrations/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://kfinance.kensho.com/integrations",
+      "metadata": true,
+      "scopes": [
+        "kensho:app:kfinance",
+        "offline_access"
+      ],
+      "status": 401
+    },
+    "https://learn.microsoft.com/api/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp-canvas.mural.co/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp-canvas.mural.co/",
+      "metadata": true,
+      "scopes": [
+        "murals:read",
+        "murals:write",
+        "rooms:read",
+        "workspaces:read"
+      ],
+      "status": 401
+    },
+    "https://mcp-eu.customer.io/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp-eu.customer.io/",
+      "metadata": true,
+      "scopes": [
+        "configure",
+        "read",
+        "read:sensitive",
+        "write",
+        "write:live"
+      ],
+      "status": 401
+    },
+    "https://mcp-keyless.etherscan.io/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp-server.egnyte.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp-oauth.egnyte.com/egnyte-connect",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.ai.pulumi.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.ai.pulumi.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp.read",
+        "mcp.write",
+        "pulumi:read",
+        "pulumi:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.ai.teamwork.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://teamwork.com/",
+      "metadata": true,
+      "scopes": [
+        "chat",
+        "desk",
+        "projects",
+        "spaces"
+      ],
+      "status": 200
+    },
+    "https://mcp.airbyte.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.airbyte.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.akiflow.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://web.akiflow.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:read",
+        "mcp:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.alchemy.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.alchemy.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.algolia.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://dashboard.algolia.com/",
+      "metadata": true,
+      "scopes": [
+        "public"
+      ],
+      "status": 401
+    },
+    "https://mcp.ap1.datadoghq.com/v1/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.ap1.datadoghq.com/v1/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp_all"
+      ],
+      "status": 401
+    },
+    "https://mcp.ap2.datadoghq.com/v1/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.ap2.datadoghq.com/v1/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp_all"
+      ],
+      "status": 401
+    },
+    "https://mcp.api.coingecko.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.api.getguru.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.api.getguru.com/",
+      "metadata": true,
+      "scopes": [
+        "default"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com/": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com?telemetry-enabled=false": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com?tools=actors,docs&ui=true": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com?tools=actors,docs,apify/web-search,apify/web-fetch": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com?tools=apify/instagram-scraper": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com?tools=apify/instagram-scraper,apify/google-search-scraper": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apify.com?tools=search-actors": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.apify.com?tools=search-actors,fetch-actor-details,search-apify-docs,fetch-apify-docs": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.apify.com?tools=storage": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://console-backend.apify.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "full_api_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.apollo.io/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.apollo.io/",
+      "metadata": true,
+      "scopes": [
+        "account_bulk_create",
+        "account_stages_list",
+        "account_update",
+        "account_write",
+        "accounts_search",
+        "agent_task",
+        "api_usage_stats_read",
+        "app_scopes",
+        "assistant_report_config_read",
+        "assistant_report_config_write",
+        "contact_read",
+        "contact_stages_list",
+        "contact_update",
+        "contact_write",
+        "contacts_bulk_create",
+        "contacts_deduplicate",
+        "contacts_search",
+        "context_center_read",
+        "context_center_write",
+        "conversation_intelligence_search",
+        "conversation_intelligence_show",
+        "credit_usage_history_read",
+        "credit_usage_stats_read",
+        "custom_field_write",
+        "custom_fields_list",
+        "custom_objects_read",
+        "custom_objects_write",
+        "deliverability_impact_read",
+        "deliverability_settings_read",
+        "deliverability_settings_write",
+        "domain_authentication_status",
+        "domain_purchase_create",
+        "domain_purchase_list",
+        "email_account_purchase_create",
+        "email_account_purchase_list",
+        "email_accounts_list",
+        "emailer_campaign_read",
+        "emailer_campaigns_activity_feed",
+        "emailer_campaigns_add_contact_ids",
+        "emailer_campaigns_approve",
+        "emailer_campaigns_create",
+        "emailer_campaigns_remove_or_stop_contact_ids",
+        "emailer_campaigns_search",
+        "emailer_campaigns_update",
+        "emailer_messages_create",
+        "emailer_messages_email_send_status",
+        "emailer_messages_get_content",
+        "emailer_messages_search",
+        "emailer_messages_send_now",
+        "emailer_schedules_list",
+        "lists_add_entities",
+        "lists_create",
+        "lists_remove_entities",
+        "lists_update",
+        "mcp_scope",
+        "mixed_companies_search",
+        "mixed_people_api_search",
+        "opportunities_list",
+        "opportunity_read",
+        "opportunity_write",
+        "organizations_bulk_enrich",
+        "organizations_enrich",
+        "organizations_job_posting",
+        "organizations_search",
+        "people_bulk_match",
+        "people_match",
+        "phone_call_search",
+        "phone_call_update",
+        "phone_call_write",
+        "read_user_profile",
+        "report_sync",
+        "tags_list",
+        "tasks_create",
+        "tasks_list",
+        "users_list",
+        "waterfall_enrichments",
+        "webhook_result_read",
+        "website_visitor_domain_tracker_install_script",
+        "website_visitor_domain_tracker_read",
+        "website_visitor_domain_tracker_send_install_email",
+        "website_visitor_domain_tracker_update",
+        "website_visitors_read"
+      ],
+      "status": 401
+    },
+    "https://mcp.asana.com/v2/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://app.asana.com/",
+      "metadata": true,
+      "scopes": [
+        "default"
+      ],
+      "status": 401
+    },
+    "https://mcp.ashbyhq.com/mcp/v1": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp-auth.ashbyhq.com/oidc",
+      "metadata": true,
+      "scopes": [
+        "mcp",
+        "offline_access",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.assemblyai.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.assemblyai.com/",
+      "metadata": true,
+      "scopes": [
+        "aai:api",
+        "offline_access"
+      ],
+      "status": 401
+    },
+    "https://mcp.attio.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://app.attio.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp",
+        "offline_access",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.auth0.com/mcp/management": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://auth0.auth0.com/",
+      "metadata": true,
+      "scopes": [
+        "administer:mgmt_mcp",
+        "read:mgmt_mcp",
+        "write:mgmt_mcp"
+      ],
+      "status": 401
+    },
+    "https://mcp.basecamp.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://app.basecamp.com/",
+      "metadata": true,
+      "scopes": [
+        "full",
+        "mcp",
+        "read"
+      ],
+      "status": 401
+    },
+    "https://mcp.betterstack.com": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://betterstack.com/",
+      "metadata": true,
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.betterstack.com/readonly": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://betterstack.com/",
+      "metadata": true,
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.box.com": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://api.box.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.braze.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://dashboard.braze.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:operator",
+        "mcp:resources",
+        "mcp:tools"
+      ],
+      "status": 401
+    },
+    "https://mcp.braze.eu/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://dashboard.braze.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:operator",
+        "mcp:resources",
+        "mcp:tools"
+      ],
+      "status": 401
+    },
+    "https://mcp.brevo.com/v1/brevo/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.brevo.com/oauth",
+      "metadata": true,
+      "scopes": [
+        "all"
+      ],
+      "status": 401
+    },
+    "https://mcp.browserstack.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.browserstack.com/",
+      "metadata": true,
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.buildkite.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.buildkite.com/",
+      "metadata": true,
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.buildkite.com/mcp/readonly": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.buildkite.com/",
+      "metadata": true,
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.cal.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.cal.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.calendly.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://calendly.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:contacts:read",
+        "mcp:contacts:write",
+        "mcp:notetaker:read",
+        "mcp:scheduling:read",
+        "mcp:scheduling:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.clerk.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://clerk.clerk.com/",
+      "metadata": true,
+      "scopes": [
+        "application_domains:manage",
+        "application_domains:read",
+        "application_logs:read",
+        "applications:manage",
+        "applications:read",
+        "emails:read",
+        "emails:send",
+        "organizations:read",
+        "support_tickets:manage",
+        "user:org:read",
+        "users:manage",
+        "users:read"
+      ],
+      "status": 200
+    },
+    "https://mcp.clickup.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.clickup.com/",
+      "metadata": true,
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.cloudflare.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.cloudflare.com/",
+      "metadata": true,
+      "scopes": [
+        "account:read",
+        "user:read"
+      ],
+      "status": 401
+    },
+    "https://mcp.coinmarketcap.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.coinmarketcap.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp"
+      ],
+      "status": 401
+    },
+    "https://mcp.consensus.app/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://consensus.app/",
+      "metadata": true,
+      "scopes": [
+        "profile",
+        "search"
+      ],
+      "status": 401
+    },
+    "https://mcp.contentful.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.contentful.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.context7.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.craft.do/my/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.craft.do/my/auth",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.crunchbase.com": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://www.crunchbase.com/",
+      "metadata": true,
+      "scopes": [
+        "offline_access"
+      ],
+      "status": 401
+    },
+    "https://mcp.customer.io/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.customer.io/",
+      "metadata": true,
+      "scopes": [
+        "configure",
+        "read",
+        "read:sensitive",
+        "write",
+        "write:live"
+      ],
+      "status": 401
+    },
+    "https://mcp.cypress.io/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://cloud.cypress.io/oauth/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp:tools"
+      ],
+      "status": 401
+    },
+    "https://mcp.datadoghq.com/v1/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.datadoghq.com/v1/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp_all"
+      ],
+      "status": 401
+    },
+    "https://mcp.datadoghq.eu/v1/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.datadoghq.eu/v1/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp_all"
+      ],
+      "status": 401
+    },
+    "https://mcp.digitalocean.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://cloud.digitalocean.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.docusign.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://mcp.docusign.com/",
+      "metadata": true,
+      "scopes": [
+        "adm_store_unified_repo_read",
+        "aow_manage",
+        "cds_read",
+        "cors",
+        "search_read",
+        "signature",
+        "spring_read",
+        "spring_write"
+      ],
+      "status": 401
+    },
+    "https://mcp.dropbox.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://www.dropbox.com/",
+      "metadata": true,
+      "scopes": [
+        "account_info.read",
+        "file_requests.read",
+        "file_requests.write",
+        "files.content.read",
+        "files.content.write",
+        "files.metadata.read",
+        "files.metadata.write",
+        "sharing.read",
+        "sharing.write"
+      ],
+      "status": 401
+    },
+    "https://mcp.etherscan.io/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.eu.contentful.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.eu.contentful.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.eu.intercom.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.eu.intercom.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp",
+        "operator"
+      ],
+      "status": 401
+    },
+    "https://mcp.eu.mintlify.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.eu.mintlify.com/",
+      "metadata": true,
+      "scopes": [
+        "analytics:read",
+        "billing:read",
+        "config:write",
+        "deployment:read",
+        "deployment:write",
+        "docs:read",
+        "docs:write",
+        "integrations:write",
+        "members:read",
+        "members:write",
+        "nav:write",
+        "offline_access",
+        "session:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.eu.pagerduty.com/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://app.pagerduty.com/global/oauth/anonymous",
+      "metadata": true,
+      "scopes": [
+        "abilities.read",
+        "addons.read",
+        "addons.write",
+        "analytics.read",
+        "audit_records.read",
+        "automation_actions.read",
+        "automation_actions.write",
+        "change_events.read",
+        "change_events.write",
+        "contextual_data.read",
+        "contextual_data.write",
+        "copilot:chat.read",
+        "copilot:chat.write",
+        "custom_fields.read",
+        "custom_fields.write",
+        "escalation_policies.read",
+        "escalation_policies.write",
+        "event_enrichments.read",
+        "event_enrichments.write",
+        "event_orchestrations.read",
+        "event_orchestrations.write",
+        "event_rules.read",
+        "event_rules.write",
+        "extension_schemas.read",
+        "extensions.read",
+        "extensions.write",
+        "incident_reviews.read",
+        "incident_reviews.write",
+        "incident_types.read",
+        "incident_types.write",
+        "incident_workflows.read",
+        "incident_workflows.write",
+        "incident_workflows:instances.write",
+        "incidents.read",
+        "incidents.write",
+        "ip_allow_lists.read",
+        "ip_allow_lists.write",
+        "jira_cloud_accounts.read",
+        "jira_cloud_rules.read",
+        "jira_cloud_rules.write",
+        "licenses.read",
+        "maintenance_windows.read",
+        "maintenance_windows.write",
+        "none",
+        "notifications.read",
+        "oauth_delegations.read",
+        "oauth_delegations.write",
+        "oncalls.read",
+        "openid",
+        "pd_advance.write",
+        "priorities.read",
+        "read",
+        "recommendations.read",
+        "recommendations.write",
+        "schedules.read",
+        "schedules.write",
+        "services.read",
+        "services.write",
+        "session_configurations.read",
+        "session_configurations.write",
+        "standards.read",
+        "standards.write",
+        "status_dashboards.read",
+        "status_pages.read",
+        "status_pages.write",
+        "subscribers.read",
+        "subscribers.write",
+        "tags.read",
+        "tags.write",
+        "teams.read",
+        "teams.write",
+        "templates.read",
+        "templates.write",
+        "users.read",
+        "users.write",
+        "users:contact_methods.read",
+        "users:contact_methods.write",
+        "users:sessions.read",
+        "users:sessions.write",
+        "vendors.read",
+        "webhook_subscriptions.read",
+        "webhook_subscriptions.write",
+        "workflow_integrations.read",
+        "workflow_integrations:connections.read",
+        "workflow_integrations:connections.write",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.eu.usepylon.com": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://o.auth.eu.usepylon.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.eu.webflow.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.eu.webflow.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.evernote.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://accounts.evernote.com/",
+      "metadata": true,
+      "scopes": [
+        "create",
+        "delete",
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.excalidraw.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.expo.dev/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.expo.dev/",
+      "metadata": true,
+      "scopes": [
+        "mcp:access"
+      ],
+      "status": 401
+    },
+    "https://mcp.facebook.com/ads": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://www.facebook.com/ads",
+      "metadata": true,
+      "scopes": [
+        "ads_management",
+        "ads_mcp_management",
+        "ads_read",
+        "business_management",
+        "catalog_management",
+        "facebook_branded_content_ads_brand",
+        "instagram_basic",
+        "instagram_branded_content_ads_brand",
+        "pages_manage_ads",
+        "pages_show_list"
+      ],
+      "status": 401
+    },
+    "https://mcp.figma.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.figma.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:connect"
+      ],
+      "status": 401
+    },
+    "https://mcp.financialdatasets.ai/api": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.financialdatasets.ai/",
+      "metadata": true,
+      "scopes": [
+        "stock-market-data"
+      ],
+      "status": 401
+    },
+    "https://mcp.fly.io": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://fly.io/mcp/oauth",
+      "metadata": true,
+      "scopes": [
+        "fly:apps:create",
+        "fly:apps:delete",
+        "fly:certificates:read",
+        "fly:context:read",
+        "fly:deployments:read",
+        "fly:deployments:source:write",
+        "fly:deployments:write",
+        "fly:ips:allocate",
+        "fly:logs:read",
+        "fly:machines:delete",
+        "fly:machines:exec",
+        "fly:machines:read",
+        "fly:machines:sensitive:read",
+        "fly:machines:write",
+        "fly:mpg:attach",
+        "fly:mpg:manage",
+        "fly:mpg:query",
+        "fly:mpg:read",
+        "fly:mpg:write",
+        "fly:network:read",
+        "fly:organizations:read",
+        "fly:read",
+        "fly:secrets:delete",
+        "fly:secrets:read",
+        "fly:secrets:write",
+        "fly:volumes:delete",
+        "fly:volumes:read",
+        "fly:volumes:write",
+        "sprites:automations:read",
+        "sprites:automations:write",
+        "sprites:connectors:create",
+        "sprites:connectors:find",
+        "sprites:connectors:read",
+        "sprites:read",
+        "sprites:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.framer.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://api.framer.com/auth/oauth",
+      "metadata": true,
+      "scopes": [
+        "mcp:project"
+      ],
+      "status": 401
+    },
+    "https://mcp.frontapp.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://app.frontapp.com/",
+      "metadata": true,
+      "scopes": [
+        "feature:mcp"
+      ],
+      "status": 401
+    },
+    "https://mcp.gamma.app/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.gamma.app/",
+      "metadata": true,
+      "scopes": [
+        "gamma:read",
+        "generate"
+      ],
+      "status": 401
+    },
+    "https://mcp.gitbook.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://oauth.gitbook.com/",
+      "metadata": true,
+      "scopes": [
+        "change-request:merge",
+        "integration:delete",
+        "integration:installations:read",
+        "integration:installations:write",
+        "integration:publish",
+        "integration:read",
+        "openapi:read",
+        "openapi:write",
+        "organization:ask",
+        "organization:members:read",
+        "organization:members:write",
+        "organization:read",
+        "organization:search",
+        "organization:write",
+        "site:ask",
+        "site:auth:read",
+        "site:auth:write",
+        "site:insights:read",
+        "site:permissions:read",
+        "site:permissions:write",
+        "site:publish",
+        "site:read",
+        "site:search",
+        "site:write",
+        "space:permissions:read",
+        "space:permissions:write",
+        "space:read",
+        "space:write",
+        "user:read"
+      ],
+      "status": 401
+    },
+    "https://mcp.gocardless.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.gocardless.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.gong.io/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.gong.io/",
+      "metadata": true,
+      "scopes": [
+        "mcp:destructive",
+        "mcp:read",
+        "mcp:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.gorgias.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.gorgias.com/",
+      "metadata": true,
+      "scopes": [
+        "account:read",
+        "account:write",
+        "apps:read",
+        "copilot:conversations:read",
+        "copilot:conversations:write",
+        "copilot:memory:read",
+        "copilot:memory:write",
+        "copilot:skills:read",
+        "copilot:skills:write",
+        "copilot:tasks:read",
+        "copilot:tasks:write",
+        "custom_fields:read",
+        "custom_fields:write",
+        "customers:read",
+        "customers:write",
+        "ecommerce:read",
+        "ecommerce:write",
+        "email",
+        "events:read",
+        "help_center:read",
+        "help_center:write",
+        "integrations:read",
+        "integrations:write",
+        "jobs:read",
+        "jobs:write",
+        "macros:read",
+        "macros:write",
+        "offline",
+        "openid",
+        "profile",
+        "routines:read",
+        "routines:write",
+        "rules:read",
+        "rules:write",
+        "satisfaction_survey:read",
+        "satisfaction_survey:write",
+        "segments:read",
+        "service_connection:read",
+        "service_connection:write",
+        "statistics:read",
+        "tags:read",
+        "tags:write",
+        "tickets:read",
+        "tickets:write",
+        "users:read",
+        "users:write"
+      ],
+      "status": 200
+    },
+    "https://mcp.granola.ai/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp-auth.granola.ai/",
+      "metadata": true,
+      "scopes": [
+        "mcp"
+      ],
+      "status": 401
+    },
+    "https://mcp.helpscout.net/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.helpscout.net/",
+      "metadata": true,
+      "scopes": [
+        "helpscout"
+      ],
+      "status": 401
+    },
+    "https://mcp.heroku.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.heroku.com/",
+      "metadata": true,
+      "scopes": [
+        "offline_access",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.heygen.com/mcp/hyperframes/": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api2.heygen.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.heygen.com/mcp/v1/": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api2.heygen.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.hubspot.com": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://mcp.hubspot.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.incident.io/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.incident.io/mcp",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.intercom.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.intercom.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp",
+        "operator"
+      ],
+      "status": 401
+    },
+    "https://mcp.jina.ai/v1": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.jotform.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://oauth2.jotform.com/",
+      "metadata": true,
+      "scopes": [
+        "full",
+        "readOnly"
+      ],
+      "status": 401
+    },
+    "https://mcp.kagi.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://account.kagi.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile",
+        "urn:zitadel:iam:org:project:id:393794653092071821:aud"
+      ],
+      "status": 401
+    },
+    "https://mcp.klaviyo.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.klaviyo.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.krisp.ai/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.krisp.ai/",
+      "metadata": true,
+      "scopes": [
+        "user::activities::list",
+        "user::me::read",
+        "user::meetings::list",
+        "user::meetings:metadata::read",
+        "user::meetings:metadata::write",
+        "user::meetings:notes::read",
+        "user::meetings:notes::write",
+        "user::meetings:transcripts::read",
+        "user::recording::import"
+      ],
+      "status": 401
+    },
+    "https://mcp.launchdarkly.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://app.launchdarkly.com/",
+      "metadata": true,
+      "scopes": [
+        "observability",
+        "offline_access",
+        "reader",
+        "writer"
+      ],
+      "status": 401
+    },
+    "https://mcp.linear.app/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.linear.app/",
+      "metadata": true,
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.linear.app/mcp/readonly": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.linear.app/",
+      "metadata": true,
+      "scopes": [
+        "read"
+      ],
+      "status": 401
+    },
+    "https://mcp.lovable.dev": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://lovable.dev/oauth",
+      "metadata": true,
+      "scopes": [
+        "lovable:mcp",
+        "offline",
+        "projects:read",
+        "projects:write",
+        "workspaces:read",
+        "workspaces:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.mailchimp.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://oauth.mailchimp.com/",
+      "metadata": true,
+      "scopes": [
+        "account_exports:read",
+        "accounts:create",
+        "accounts:delete",
+        "accounts:read",
+        "accounts:update",
+        "ads:read",
+        "audiences:create",
+        "audiences:delete",
+        "audiences:read",
+        "audiences:update",
+        "campaigns:create",
+        "campaigns:delete",
+        "campaigns:read",
+        "campaigns:send",
+        "campaigns:update",
+        "contacts:create",
+        "contacts:delete",
+        "contacts:read",
+        "contacts:update",
+        "content:create",
+        "content:delete",
+        "content:read",
+        "content:update",
+        "ecommerce:read",
+        "reports:read",
+        "segments:create",
+        "segments:delete",
+        "segments:read",
+        "segments:snapshot",
+        "segments:update",
+        "webhooks:read",
+        "websites:create",
+        "websites:delete",
+        "websites:read",
+        "websites:update"
+      ],
+      "status": 401
+    },
+    "https://mcp.massive.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.massive.com/",
+      "metadata": true,
+      "scopes": [
+        "account",
+        "offline_access",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.mercury.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.mercury.com/",
+      "metadata": true,
+      "scopes": [
+        "accounting_automation:write",
+        "accounting_fields:write",
+        "accrual_sources:create",
+        "accrual_sources:update",
+        "approval_requests:cancel",
+        "books_categorization_rules:create",
+        "books_categorization_rules:delete",
+        "books_closes:create",
+        "books_closes:delete",
+        "books_tags:create",
+        "books_tags:update",
+        "books_transactions:categorize",
+        "budgets:manage",
+        "cards:manage",
+        "categories:create",
+        "categories:edit",
+        "invoices:manage",
+        "journal_entries:create",
+        "journal_entries:delete",
+        "journal_entries:update",
+        "ledgers:create",
+        "ledgers:delete",
+        "ledgers:update",
+        "offline_access",
+        "payment_applications:create",
+        "payment_applications:delete",
+        "read",
+        "receipts:manage",
+        "recipients:request",
+        "reimbursements:manage",
+        "spend_requests:manage",
+        "transactions:request",
+        "transactions:update",
+        "transfers:request",
+        "webhooks:create",
+        "webhooks:edit",
+        "webhooks:read"
+      ],
+      "status": 401
+    },
+    "https://mcp.mintlify.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.mintlify.com/",
+      "metadata": true,
+      "scopes": [
+        "analytics:read",
+        "billing:read",
+        "config:write",
+        "deployment:read",
+        "deployment:write",
+        "docs:read",
+        "docs:write",
+        "integrations:write",
+        "members:read",
+        "members:write",
+        "nav:write",
+        "offline_access",
+        "session:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.mixpanel.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.mixpanel.com/",
+      "metadata": true,
+      "scopes": [
+        "agent_flows",
+        "alerts",
+        "analysis",
+        "annotations",
+        "bookmarks",
+        "business_context",
+        "cohorts",
+        "context",
+        "custom_alerts",
+        "custom_events",
+        "custom_properties",
+        "dashboard_reports",
+        "data:read",
+        "data_definitions",
+        "events",
+        "experiments",
+        "feature_flags",
+        "flows",
+        "funnels",
+        "insights",
+        "metrics",
+        "projects",
+        "retention",
+        "segmentation",
+        "user_details"
+      ],
+      "status": 401
+    },
+    "https://mcp.mollie.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://my.mollie.com/",
+      "metadata": true,
+      "scopes": [
+        "balance-reports.read",
+        "balance-transfers.read",
+        "balance-transfers.write",
+        "balances.read",
+        "business-account-draft-transfers.read",
+        "business-account-draft-transfers.write",
+        "business-account-payee-verifications.write",
+        "business-account-transfers.read",
+        "business-account-transfers.write",
+        "business-accounts.read",
+        "business-accounts.write",
+        "clients.read",
+        "clients.write",
+        "customers.read",
+        "customers.write",
+        "disputes.read",
+        "disputes.write",
+        "events.read",
+        "external-accounts.read",
+        "external-accounts.write",
+        "files.read",
+        "files.write",
+        "invoice-templates.read",
+        "invoice-templates.write",
+        "invoices.read",
+        "mandates.read",
+        "mandates.write",
+        "onboarding.read",
+        "onboarding.write",
+        "orders.read",
+        "orders.write",
+        "organizations.read",
+        "organizations.write",
+        "payment-links.read",
+        "payment-links.write",
+        "payments.read",
+        "payments.write",
+        "payouts.read",
+        "payouts.write",
+        "persons.read",
+        "persons.write",
+        "pricing-rates.read",
+        "pricing-rates.write",
+        "pricing-segments.read",
+        "pricing-segments.write",
+        "profiles.read",
+        "profiles.write",
+        "refunds.read",
+        "refunds.write",
+        "reports.read",
+        "reports.write",
+        "sales-invoices.read",
+        "sales-invoices.write",
+        "sessions.read",
+        "sessions.write",
+        "settlements.read",
+        "shipments.read",
+        "shipments.write",
+        "subscriptions.read",
+        "subscriptions.write",
+        "tax-scheme.read",
+        "tax-scheme.write",
+        "terminals.read",
+        "terminals.write",
+        "unmatched-credit-transfers.read",
+        "unmatched-credit-transfers.write",
+        "unreferenced-refunds.read",
+        "unreferenced-refunds.write",
+        "webhooks.read",
+        "webhooks.write"
+      ],
+      "status": 401
+    },
+    "https://mcp.mubert.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.mubert.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.netlify.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.netlify.com/",
+      "metadata": true,
+      "scopes": [
+        "claudeai",
+        "offline_access",
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.notion.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.notion.com/",
+      "metadata": true,
+      "scopes": [
+        "default"
+      ],
+      "status": 401
+    },
+    "https://mcp.otter.ai/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://otter.ai/",
+      "metadata": true,
+      "scopes": [
+        "conversations:read",
+        "profile:read"
+      ],
+      "status": 401
+    },
+    "https://mcp.paddle.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://id.paddle.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.pagerduty.com/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://app.pagerduty.com/global/oauth/anonymous",
+      "metadata": true,
+      "scopes": [
+        "abilities.read",
+        "addons.read",
+        "addons.write",
+        "analytics.read",
+        "audit_records.read",
+        "automation_actions.read",
+        "automation_actions.write",
+        "change_events.read",
+        "change_events.write",
+        "contextual_data.read",
+        "contextual_data.write",
+        "copilot:chat.read",
+        "copilot:chat.write",
+        "custom_fields.read",
+        "custom_fields.write",
+        "escalation_policies.read",
+        "escalation_policies.write",
+        "event_enrichments.read",
+        "event_enrichments.write",
+        "event_orchestrations.read",
+        "event_orchestrations.write",
+        "event_rules.read",
+        "event_rules.write",
+        "extension_schemas.read",
+        "extensions.read",
+        "extensions.write",
+        "incident_reviews.read",
+        "incident_reviews.write",
+        "incident_types.read",
+        "incident_types.write",
+        "incident_workflows.read",
+        "incident_workflows.write",
+        "incident_workflows:instances.write",
+        "incidents.read",
+        "incidents.write",
+        "ip_allow_lists.read",
+        "ip_allow_lists.write",
+        "jira_cloud_accounts.read",
+        "jira_cloud_rules.read",
+        "jira_cloud_rules.write",
+        "licenses.read",
+        "maintenance_windows.read",
+        "maintenance_windows.write",
+        "none",
+        "notifications.read",
+        "oauth_delegations.read",
+        "oauth_delegations.write",
+        "oncalls.read",
+        "openid",
+        "pd_advance.write",
+        "priorities.read",
+        "read",
+        "recommendations.read",
+        "recommendations.write",
+        "schedules.read",
+        "schedules.write",
+        "services.read",
+        "services.write",
+        "session_configurations.read",
+        "session_configurations.write",
+        "standards.read",
+        "standards.write",
+        "status_dashboards.read",
+        "status_pages.read",
+        "status_pages.write",
+        "subscribers.read",
+        "subscribers.write",
+        "tags.read",
+        "tags.write",
+        "teams.read",
+        "teams.write",
+        "templates.read",
+        "templates.write",
+        "users.read",
+        "users.write",
+        "users:contact_methods.read",
+        "users:contact_methods.write",
+        "users:sessions.read",
+        "users:sessions.write",
+        "vendors.read",
+        "webhook_subscriptions.read",
+        "webhook_subscriptions.write",
+        "workflow_integrations.read",
+        "workflow_integrations:connections.read",
+        "workflow_integrations:connections.write",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.paypal.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.paypal.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "https://uri.paypal.com/services/checkout/payment-resources/readwrite",
+        "https://uri.paypal.com/services/disputes/read",
+        "https://uri.paypal.com/services/invoicing",
+        "https://uri.paypal.com/services/paypalattributes",
+        "https://uri.paypal.com/services/reporting/search/read",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.paypal.com/sse": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.paypal.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "https://uri.paypal.com/services/checkout/payment-resources/readwrite",
+        "https://uri.paypal.com/services/disputes/read",
+        "https://uri.paypal.com/services/invoicing",
+        "https://uri.paypal.com/services/paypalattributes",
+        "https://uri.paypal.com/services/reporting/search/read",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.pipedrive.ai/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://oauth.pipedrive.com/",
+      "metadata": true,
+      "scopes": [
+        "activities:full",
+        "admin",
+        "base",
+        "contact-fields:full",
+        "contacts:full",
+        "deal-fields:full",
+        "deals:full",
+        "leads:full",
+        "mail-sending:full",
+        "mail:full",
+        "product-fields:full",
+        "products:full",
+        "project-fields:full",
+        "projects:full",
+        "search:read",
+        "users:read"
+      ],
+      "status": 401
+    },
+    "https://mcp.plain.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://signin.auth.plain.com/",
+      "metadata": true,
+      "scopes": [
+        "offline_access",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.prisma.io/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://auth.prisma.io/",
+      "metadata": true,
+      "scopes": [
+        "offline_access",
+        "workspace:admin"
+      ],
+      "status": 401
+    },
+    "https://mcp.pro-api.coingecko.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.pro-api.coingecko.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.ramp.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.ramp.com/",
+      "metadata": true,
+      "scopes": [
+        "accounting:read",
+        "accounting:write",
+        "agent_account_numbers:read",
+        "agent_wallet_policy:read",
+        "agent_wallet_policy:write",
+        "ai_spend:read",
+        "applications:read",
+        "applications:write",
+        "approvals:read",
+        "approvals:write",
+        "ask_ramp",
+        "audit_logs:read",
+        "bank_accounts:read",
+        "bank_accounts:write",
+        "banking_drawdown_requests:write",
+        "bills:read",
+        "bills:write",
+        "budgets:read",
+        "budgets:write",
+        "business:read",
+        "cards:read",
+        "cards:read_agentic",
+        "cards:write",
+        "cashbacks:read",
+        "cashbacks:write",
+        "comments:write",
+        "departments:read",
+        "departments:write",
+        "entities:read",
+        "funds:write",
+        "invoices:read",
+        "invoices:write",
+        "limits:read",
+        "limits:write",
+        "locations:read",
+        "memos:read",
+        "merchants:read",
+        "plugins:read",
+        "plugins:write",
+        "purchase_orders:read",
+        "purchase_orders:write",
+        "ramp_data:read",
+        "receipts:read",
+        "receipts:write",
+        "reimbursements:read",
+        "reimbursements:write",
+        "reporting:read",
+        "reporting:write",
+        "router:read",
+        "router:write",
+        "sourcing:read",
+        "sourcing:write",
+        "spend_requests:read",
+        "spend_requests:write",
+        "statements:read",
+        "tasks:read",
+        "transactions:read",
+        "transactions:write",
+        "treasury:read",
+        "trips:read",
+        "trips:write",
+        "unified_requests:read",
+        "users:read",
+        "users:write",
+        "vendors:read",
+        "vendors:write",
+        "workflows:read",
+        "workflows:write",
+        "x402:write",
+        "x402_provisioning:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.razorpay.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.razorpay.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.render.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://api.render.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.replicate.com/sse": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.replicate.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.replit.com/server/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://replit.com/oidc",
+      "metadata": true,
+      "scopes": [
+        "apps:read",
+        "apps:write",
+        "offline_access"
+      ],
+      "status": 401
+    },
+    "https://mcp.resend.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.resend.com/",
+      "metadata": true,
+      "scopes": [
+        "emails:send",
+        "full_access"
+      ],
+      "status": 401
+    },
+    "https://mcp.retool.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.retool.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:admin",
+        "mcp:read",
+        "mcp:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.revenuecat.ai/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.revenuecat.ai/",
+      "metadata": true,
+      "scopes": [
+        "*:*:read",
+        "*:*:read_write"
+      ],
+      "status": 401
+    },
+    "https://mcp.roboflow.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://app.roboflow.com/",
+      "metadata": true,
+      "scopes": [
+        "annotation-job:accept",
+        "annotation-job:create",
+        "annotation-job:delete",
+        "annotation-job:delete-annotations",
+        "annotation-job:read",
+        "annotation-job:return-edits",
+        "annotation-job:review",
+        "annotation-job:submit-review",
+        "annotation-job:update",
+        "api-key:create",
+        "api-key:read",
+        "api-key:revoke",
+        "api-key:update",
+        "apps:delete",
+        "apps:publish",
+        "apps:read",
+        "apps:write",
+        "batch-processing:read",
+        "batch-processing:trigger",
+        "batch:admin-read",
+        "batch:create",
+        "batch:delete",
+        "batch:read",
+        "batch:update",
+        "credentials:create",
+        "credentials:delete",
+        "credentials:read",
+        "credentials:update",
+        "data-staging:delete",
+        "data-staging:read",
+        "data-staging:write",
+        "datasource:bucket-mirror:read",
+        "datasource:bucket-mirror:trigger",
+        "datasource:bucket-mirror:write",
+        "device:approve",
+        "device:read",
+        "device:update",
+        "email",
+        "folder:create",
+        "folder:delete",
+        "folder:read",
+        "folder:update",
+        "image:annotate",
+        "image:create",
+        "image:read",
+        "image:tag",
+        "integration:create",
+        "integration:delete",
+        "model-eval:read",
+        "model:compile",
+        "model:deploy",
+        "model:infer",
+        "model:manage",
+        "openid",
+        "profile",
+        "project:create",
+        "project:read",
+        "project:update",
+        "training-job:create",
+        "version:create",
+        "version:export",
+        "version:read",
+        "version:update",
+        "video-connector:enroll",
+        "video-inference-job:create",
+        "video-inference-job:read",
+        "vision-events:manage",
+        "vision-events:read",
+        "vision-events:write",
+        "workflow-evals:export",
+        "workflow-evals:read",
+        "workflow-evals:run",
+        "workflow-evals:write",
+        "workflow:create",
+        "workflow:read",
+        "workflow:update",
+        "workspace-announcement:read",
+        "workspace-announcement:write",
+        "workspace-stats:read",
+        "workspace:read"
+      ],
+      "status": 401
+    },
+    "https://mcp.rootly.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://rootly.com/",
+      "metadata": true,
+      "scopes": [
+        "all",
+        "email",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.runwayml.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.runwayml.com/",
+      "metadata": true,
+      "scopes": [
+        "api:read_write",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.sanity.io": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.sanity.io/",
+      "metadata": true,
+      "scopes": [
+        "global"
+      ],
+      "status": 401
+    },
+    "https://mcp.semrush.com/v2/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://oauth.semrush.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp.access"
+      ],
+      "status": 401
+    },
+    "https://mcp.sentry.dev/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.sentry.dev/",
+      "metadata": true,
+      "scopes": [
+        "alerts:write",
+        "dashboard:read",
+        "dashboard:write",
+        "event:write",
+        "org:read",
+        "project:write",
+        "saved_query:read",
+        "saved_query:write",
+        "team:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.serpapi.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.shop.com/": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://accounts.shop.app/",
+      "metadata": true,
+      "scopes": [
+        "personal_agent"
+      ],
+      "status": 200
+    },
+    "https://mcp.shortcut.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.app.shortcut.com/",
+      "metadata": true,
+      "scopes": [
+        "admin",
+        "comment-write",
+        "read",
+        "story-write",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcp.similarweb.com": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://mcp-auth.similarweb.com/",
+      "scopes": [
+        "read"
+      ],
+      "status": 401
+    },
+    "https://mcp.slack.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://mcp.slack.com/",
+      "metadata": true,
+      "scopes": [
+        "canvases:read",
+        "canvases:write",
+        "channels:history",
+        "channels:read",
+        "channels:write",
+        "chat:write",
+        "emoji:read",
+        "files:read",
+        "files:write",
+        "groups:history",
+        "groups:read",
+        "groups:write",
+        "im:history",
+        "im:read",
+        "im:write",
+        "lists:read",
+        "lists:write",
+        "mpim:history",
+        "mpim:read",
+        "mpim:write",
+        "pins:read",
+        "pins:write",
+        "reactions:read",
+        "reactions:write",
+        "search:read.files",
+        "search:read.im",
+        "search:read.mpim",
+        "search:read.private",
+        "search:read.public",
+        "search:read.users",
+        "todos:read",
+        "todos:write",
+        "users:read",
+        "users:read.email"
+      ],
+      "status": 401
+    },
+    "https://mcp.smartsheet.com": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://mcp.smartsheet.com/",
+      "metadata": true,
+      "scopes": [
+        "ADMIN_SHEETS",
+        "ADMIN_SIGHTS",
+        "ADMIN_USERS",
+        "ADMIN_WORKSPACES",
+        "CREATE_SHEETS",
+        "CREATE_SIGHTS",
+        "DELETE_SHEETS",
+        "DELETE_SIGHTS",
+        "READ_SHEETS",
+        "READ_SIGHTS",
+        "SHARE_SHEETS",
+        "SHARE_SIGHTS",
+        "WRITE_SHEETS"
+      ],
+      "status": 401
+    },
+    "https://mcp.squareup.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.squareup.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.storyblok.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.storyblok.com/",
+      "metadata": true,
+      "scopes": [
+        "ai_branding:read",
+        "ai_branding:write",
+        "ai_translation:write",
+        "asset_folders:read",
+        "asset_folders:write",
+        "assets:read",
+        "assets:write",
+        "collaborators:read",
+        "collaborators:write",
+        "comments:read",
+        "comments:write",
+        "components:read",
+        "components:write",
+        "datasource_entries:read",
+        "datasource_entries:write",
+        "datasources:read",
+        "datasources:write",
+        "experiments:read",
+        "experiments:write",
+        "offline_access",
+        "releases:publish",
+        "releases:read",
+        "releases:write",
+        "spaces:read",
+        "spaces:write",
+        "statistics:read",
+        "stories:publish",
+        "stories:read",
+        "stories:write",
+        "strata:read",
+        "tags:read",
+        "tags:write",
+        "users:read",
+        "users:write",
+        "webhooks:read",
+        "webhooks:write",
+        "workflows:read",
+        "workflows:write"
+      ],
+      "status": 200
+    },
+    "https://mcp.stripe.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://access.stripe.com/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp"
+      ],
+      "status": 401
+    },
+    "https://mcp.tableau.com": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://sso.online.tableau.com/",
+      "metadata": true,
+      "scopes": [
+        "tableau:content:read",
+        "tableau:datasource_tags:delete",
+        "tableau:datasource_tags:update",
+        "tableau:datasources:delete",
+        "tableau:entitlements:read",
+        "tableau:file_uploads:create",
+        "tableau:insight_brief:create",
+        "tableau:insight_definitions_metrics:read",
+        "tableau:insight_metrics:read",
+        "tableau:insights:read",
+        "tableau:jobs:read",
+        "tableau:knowledge:read",
+        "tableau:knowledge:write",
+        "tableau:mcp:*",
+        "tableau:mcp_site_settings:read",
+        "tableau:metric_subscriptions:read",
+        "tableau:packages:read",
+        "tableau:permissions:read",
+        "tableau:projects:read",
+        "tableau:tasks:delete",
+        "tableau:tasks:read",
+        "tableau:tasks:update",
+        "tableau:users:read",
+        "tableau:users:update",
+        "tableau:views:download",
+        "tableau:viz_data_service:read",
+        "tableau:workbook_tags:delete",
+        "tableau:workbook_tags:update",
+        "tableau:workbooks:create",
+        "tableau:workbooks:delete",
+        "tableau:workbooks:download",
+        "tableau:workbooks:update"
+      ],
+      "status": 401
+    },
+    "https://mcp.tavily.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.tavily.com/",
+      "metadata": true,
+      "scopes": [
+        "offline_access",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.ticktick.com": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://ticktick.com/",
+      "metadata": true,
+      "scopes": [
+        "tasks:read",
+        "tasks:write"
+      ],
+      "status": 401
+    },
+    "https://mcp.tldv.io/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://keycloak.tldv.io/realms/mcp.tldv.io",
+      "metadata": true,
+      "scopes": [
+        "mcp:tools"
+      ],
+      "status": 401
+    },
+    "https://mcp.trello.com/v1": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3",
+      "metadata": true,
+      "scopes": [
+        "offline_access",
+        "read:account",
+        "read:board:trello",
+        "read:me",
+        "read:member.inbox:trello",
+        "read:member.planner:trello",
+        "read:member:trello",
+        "read:organization:trello",
+        "write:board:trello",
+        "write:member.inbox:trello",
+        "write:member.planner:trello",
+        "write:organization:trello"
+      ],
+      "status": 401
+    },
+    "https://mcp.turso.ai/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://api.turso.tech/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.twilio.com/docs": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://mcp.uk1.datadoghq.com/v1/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.uk1.datadoghq.com/v1/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp_all"
+      ],
+      "status": 401
+    },
+    "https://mcp.upstash.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://clerk.upstash.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.us.greenhouse.io/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://auth.greenhouse.io/",
+      "metadata": true,
+      "scopes": [
+        "greenhouse:mcp_client"
+      ],
+      "status": 401
+    },
+    "https://mcp.us3.datadoghq.com/v1/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.us3.datadoghq.com/v1/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp_all"
+      ],
+      "status": 401
+    },
+    "https://mcp.us5.datadoghq.com/v1/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.us5.datadoghq.com/v1/mcp",
+      "metadata": true,
+      "scopes": [
+        "mcp_all"
+      ],
+      "status": 401
+    },
+    "https://mcp.usepylon.com": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://o.auth.usepylon.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.vapi.ai/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://auth.mcp.vapi.ai/",
+      "metadata": true,
+      "scopes": [
+        "offline_access",
+        "openid"
+      ],
+      "status": 401
+    },
+    "https://mcp.vimeo.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.vimeo.com/",
+      "metadata": true,
+      "scopes": [
+        "ai",
+        "create",
+        "delete",
+        "edit",
+        "interact",
+        "private",
+        "public",
+        "stats",
+        "upload"
+      ],
+      "status": 401
+    },
+    "https://mcp.webflow.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.webflow.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.whimsical.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://mcp.whimsical.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp:panel",
+        "mcp:read",
+        "mcp:write",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.wise.com/mcp": {
+      "cimd": true,
+      "dcr": false,
+      "issuer": "https://mcp.wise.com/",
+      "metadata": true,
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.withwandb.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 401
+    },
+    "https://mcp.wix.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.wix.com/",
+      "metadata": true,
+      "scopes": [
+        "offline_access"
+      ],
+      "status": 401
+    },
+    "https://mcp.workos.com/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://signin.workos.com/",
+      "metadata": true,
+      "scopes": [
+        "dashboard:mcp"
+      ],
+      "status": 401
+    },
+    "https://mcp.wrike.com/v2": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://login.wrike.com/oauth2",
+      "metadata": true,
+      "scopes": [
+        "wsReadWrite"
+      ],
+      "status": 401
+    },
+    "https://mcp.zapier.com/api/v1/connect": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.zapier.com/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoom.us/mcp/admin/streamable": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://zoom.us/",
+      "metadata": true,
+      "scopes": [
+        "account:read:lock_settings:master",
+        "account:read:settings:admin",
+        "account:read:settings:master",
+        "account:update:settings:master",
+        "group:read:list_groups:admin",
+        "group:read:list_members:admin",
+        "group:read:settings:admin",
+        "user:read:list_permissions:admin",
+        "user:read:list_users:admin",
+        "user:read:settings:admin",
+        "user:read:user:admin"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoom.us/mcp/chat/streamable": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://zoom.us/",
+      "metadata": true,
+      "scopes": [
+        "team_chat:read:channel",
+        "team_chat:read:list_contacts",
+        "team_chat:read:list_members",
+        "team_chat:read:list_user_channels",
+        "team_chat:read:list_user_files",
+        "team_chat:read:list_user_messages",
+        "team_chat:read:list_user_sessions",
+        "team_chat:update:channel_member_role",
+        "team_chat:update:user_channel",
+        "team_chat:update:user_message",
+        "team_chat:write:contact_information",
+        "team_chat:write:members",
+        "team_chat:write:user_channel",
+        "team_chat:write:user_message"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoom.us/mcp/docs/streamable": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://zoom.us/",
+      "metadata": true,
+      "scopes": [
+        "canvas:delete:data_table",
+        "canvas:read:comment",
+        "canvas:read:data_table",
+        "canvas:update:data_table",
+        "canvas:write:comment",
+        "canvas:write:data_table",
+        "canvas:write:file_search",
+        "docs:delete:collaborator",
+        "docs:delete:content",
+        "docs:delete:file",
+        "docs:read:export",
+        "docs:read:file",
+        "docs:read:general_access",
+        "docs:read:list_children",
+        "docs:read:list_file_collaborators",
+        "docs:update:collaborator",
+        "docs:update:content",
+        "docs:update:file",
+        "docs:update:file_owner",
+        "docs:update:general_access",
+        "docs:write:collaborator",
+        "docs:write:content",
+        "docs:write:file",
+        "docs:write:import",
+        "hub:write:move"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoom.us/mcp/meeting/streamable": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://zoom.us/",
+      "metadata": true,
+      "scopes": [
+        "cloud_recording:read:content",
+        "cloud_recording:read:list_user_recordings",
+        "meeting:delete:meeting",
+        "meeting:read:assets",
+        "meeting:read:search",
+        "meeting:update:in_meeting_controls",
+        "meeting:update:meeting",
+        "meeting:write:meeting"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoom.us/mcp/phone/streamable": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://zoom.us/",
+      "metadata": true,
+      "scopes": [
+        "number_management:read:list_numbers:admin",
+        "phone:delete:auto_receptionist_number:admin",
+        "phone:delete:call_pickup_group_member:admin",
+        "phone:delete:call_queue_member:admin",
+        "phone:delete:call_queue_number:admin",
+        "phone:delete:common_area_calling_plan:admin",
+        "phone:delete:common_area_number:admin",
+        "phone:delete:monitoring_group_member:admin",
+        "phone:delete:push_to_talk_channel_member:admin",
+        "phone:delete:shared_line_member:admin",
+        "phone:delete:user_number:admin",
+        "phone:read:auto_receptionist:admin",
+        "phone:read:auto_receptionist_call_handling_setting:admin",
+        "phone:read:auto_receptionist_ivr:admin",
+        "phone:read:auto_receptionist_policy:admin",
+        "phone:read:auto_receptionist_setting:admin",
+        "phone:read:call_pickup_group:admin",
+        "phone:read:call_pickup_group_member:admin",
+        "phone:read:call_queue:admin",
+        "phone:read:call_queue_call_handling_setting:admin",
+        "phone:read:call_queue_policy:admin",
+        "phone:read:call_queue_setting:admin",
+        "phone:read:common_area:admin",
+        "phone:read:common_area_call_handling_setting:admin",
+        "phone:read:list_auto_receptionists:admin",
+        "phone:read:list_billing_accounts:admin",
+        "phone:read:list_call_pickup_groups:admin",
+        "phone:read:list_call_queues:admin",
+        "phone:read:list_calling_plans:admin",
+        "phone:read:list_common_area_settings:admin",
+        "phone:read:list_emergency_addresses:admin",
+        "phone:read:list_monitoring_group_members:admin",
+        "phone:read:list_monitoring_groups:admin",
+        "phone:read:list_push_to_talk_channel_members:admin",
+        "phone:read:list_push_to_talk_channels:admin",
+        "phone:read:list_shared_line_appearances:admin",
+        "phone:read:list_shared_line_groups:admin",
+        "phone:read:list_sites:admin",
+        "phone:read:list_users:admin",
+        "phone:read:monitoring_group:admin",
+        "phone:read:push_to_talk_channel:admin",
+        "phone:read:shared_line_group:admin",
+        "phone:read:shared_line_group_call_handling_setting:admin",
+        "phone:read:shared_line_group_setting:admin",
+        "phone:read:site:admin",
+        "phone:read:site_setting:admin",
+        "phone:read:user:admin",
+        "phone:read:user_call_handling_setting:admin",
+        "phone:read:user_setting:admin",
+        "phone:update:auto_receptionist:admin",
+        "phone:update:auto_receptionist_call_handling_setting:admin",
+        "phone:update:auto_receptionist_ivr:admin",
+        "phone:update:auto_receptionist_policy:admin",
+        "phone:update:auto_receptionist_setting:admin",
+        "phone:update:call_pickup_group:admin",
+        "phone:update:call_queue:admin",
+        "phone:update:call_queue_call_handling_setting:admin",
+        "phone:update:call_queue_policy:admin",
+        "phone:update:call_queue_setting:admin",
+        "phone:update:calling_plan:admin",
+        "phone:update:common_area:admin",
+        "phone:update:common_area_call_handling_setting:admin",
+        "phone:update:common_area_setting:admin",
+        "phone:update:monitoring_group:admin",
+        "phone:update:push_to_talk_channel:admin",
+        "phone:update:push_to_talk_channel_member:admin",
+        "phone:update:shared_line_group:admin",
+        "phone:update:shared_line_group_call_handling_setting:admin",
+        "phone:update:shared_line_group_setting:admin",
+        "phone:update:site:admin",
+        "phone:update:site_setting:admin",
+        "phone:update:user:admin",
+        "phone:update:user_call_handling_setting:admin",
+        "phone:update:user_setting:admin",
+        "phone:write:auto_receptionist:admin",
+        "phone:write:auto_receptionist_number:admin",
+        "phone:write:auto_receptionist_setting:admin",
+        "phone:write:batch_users:admin",
+        "phone:write:call_pickup_group:admin",
+        "phone:write:call_pickup_group_member:admin",
+        "phone:write:call_queue:admin",
+        "phone:write:call_queue_member:admin",
+        "phone:write:call_queue_number:admin",
+        "phone:write:call_queue_setting:admin",
+        "phone:write:calling_plan:admin",
+        "phone:write:common_area:admin",
+        "phone:write:common_area_calling_plan:admin",
+        "phone:write:common_area_number:admin",
+        "phone:write:common_area_setting:admin",
+        "phone:write:monitoring_group:admin",
+        "phone:write:monitoring_group_member:admin",
+        "phone:write:push_to_talk_channel:admin",
+        "phone:write:push_to_talk_channel_member:admin",
+        "phone:write:shared_line_group:admin",
+        "phone:write:shared_line_group_setting:admin",
+        "phone:write:shared_line_member:admin",
+        "phone:write:site:admin",
+        "phone:write:site_setting:admin",
+        "phone:write:user_call_handling_setting:admin",
+        "phone:write:user_number:admin",
+        "phone:write:user_setting:admin"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoom.us/mcp/rooms/streamable": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://zoom.us/",
+      "metadata": true,
+      "scopes": [
+        "zoom_rooms:delete:room:admin",
+        "zoom_rooms:delete:room_tag:admin",
+        "zoom_rooms:delete:tag:admin",
+        "zoom_rooms:read:account_profile:admin",
+        "zoom_rooms:read:account_settings:admin",
+        "zoom_rooms:read:calendar_resource:admin",
+        "zoom_rooms:read:device_profile:admin",
+        "zoom_rooms:read:list_calendar_resources:admin",
+        "zoom_rooms:read:list_calendar_services:admin",
+        "zoom_rooms:read:list_devices:admin",
+        "zoom_rooms:read:list_locations:admin",
+        "zoom_rooms:read:list_rooms:admin",
+        "zoom_rooms:read:list_tags:admin",
+        "zoom_rooms:read:location:admin",
+        "zoom_rooms:read:location_hierarchy:admin",
+        "zoom_rooms:read:location_settings:admin",
+        "zoom_rooms:read:room:admin",
+        "zoom_rooms:read:room_settings:admin",
+        "zoom_rooms:update:account_settings:admin",
+        "zoom_rooms:update:location:admin",
+        "zoom_rooms:update:location_hierarchy:admin",
+        "zoom_rooms:update:location_settings:admin",
+        "zoom_rooms:update:room_location:admin",
+        "zoom_rooms:update:room_settings:admin",
+        "zoom_rooms:update:room_tag:admin",
+        "zoom_rooms:update:tag:admin",
+        "zoom_rooms:write:location:admin",
+        "zoom_rooms:write:room:admin",
+        "zoom_rooms:write:tag:admin"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoom.us/mcp/zoom/streamable": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://zoom.us/",
+      "metadata": true,
+      "scopes": [
+        "agentic_search:read:ask",
+        "agentic_search:read:search",
+        "cloud_recording:read:content",
+        "cloud_recording:read:list_user_recordings",
+        "docs:delete:collaborator",
+        "docs:read:export",
+        "docs:read:list_file_collaborators",
+        "docs:update:collaborator",
+        "docs:write:collaborator",
+        "docs:write:import",
+        "hub:read:content",
+        "hub:write:content",
+        "meeting:delete:meeting",
+        "meeting:read:assets",
+        "meeting:read:search",
+        "meeting:update:in_meeting_controls",
+        "meeting:update:meeting",
+        "meeting:write:meeting",
+        "my_notes:read:content",
+        "workflow:read:definition",
+        "workflow:read:list_definitions",
+        "workflow:write:definition"
+      ],
+      "status": 401
+    },
+    "https://mcp.zoominfo.com/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcp.zoominfo.com/",
+      "metadata": true,
+      "scopes": [
+        "api:data:mcp",
+        "email",
+        "offline_access",
+        "openid",
+        "profile",
+        "zi_api",
+        "zi_mcp"
+      ],
+      "status": 401
+    },
+    "https://mcp2.readwise.io/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://readwise.io/o/",
+      "metadata": true,
+      "scopes": [
+        "openid",
+        "read",
+        "write"
+      ],
+      "status": 401
+    },
+    "https://mcpgateway.rippling.com/api/v2/unified/mcp": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://mcpgateway.rippling.com/",
+      "metadata": true,
+      "scopes": [
+        "mcp",
+        "offline_access"
+      ],
+      "status": 401
+    },
+    "https://public-api.wordpress.com/wpcom/v2/mcp/v1": {
+      "cimd": false,
+      "dcr": true,
+      "issuer": "https://public-api.wordpress.com/",
+      "metadata": true,
+      "scopes": [
+        "auth",
+        "batch",
+        "comments",
+        "email",
+        "follow",
+        "freshly-pressed",
+        "global",
+        "insights",
+        "media",
+        "menus",
+        "notifications",
+        "openid",
+        "posts",
+        "profile",
+        "read",
+        "sharing",
+        "sites",
+        "stats",
+        "taxonomy",
+        "users",
+        "videos"
+      ],
+      "status": 401
+    },
+    "https://semgrep.dev/api/mcp": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://login.semgrep.dev/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://semgrep.dev/api/mcp/read-only": {
+      "cimd": true,
+      "dcr": true,
+      "issuer": "https://login.semgrep.dev/",
+      "metadata": true,
+      "scopes": [
+        "email",
+        "offline_access",
+        "openid",
+        "profile"
+      ],
+      "status": 401
+    },
+    "https://us.cloud.langfuse.com/api/public/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 401
+    },
+    "https://workiq.svc.cloud.microsoft/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "https://login.microsoftonline.com/%7Btenantid%7D/v2.0",
+      "metadata": true,
+      "scopes": [
+        "fdcc1f02-fc51-4226-8753-f668596af7f7/WorkIQAgent.Ask"
+      ],
+      "status": 401,
+      "stops": "its sign-in service calls itself `https://login.microsoftonline.com/%7Btenantid%7D/v2.0`, not `https://login.microsoftonline.com/organizations/v2.0`"
+    },
+    "https://www.kaggle.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    },
+    "https://xquik.com/mcp": {
+      "cimd": false,
+      "dcr": false,
+      "issuer": "",
+      "scopes": [],
+      "status": 200
+    }
+  }
+}

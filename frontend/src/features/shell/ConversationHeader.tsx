@@ -35,12 +35,13 @@ export default function ConversationHeader({
   onRename,
   model,
   onModel,
-  modelDisabled = false,
+  modelWaits = false,
   onNewChat,
   onFind,
   onShare,
   onContext,
   contextPressed,
+  contextNew = false,
   contextDisabled = false,
   actions,
   leading,
@@ -58,8 +59,8 @@ export default function ConversationHeader({
   model?: string;
   /** Phone layout: the title and the model under it open the model sheet. */
   onModel?: () => void;
-  /** The model can't change now (a reply is running). */
-  modelDisabled?: boolean;
+  /** The model can't change right now: *onModel* says why. */
+  modelWaits?: boolean;
   /** Phone layout: New chat beside ⋯. */
   onNewChat?: () => void;
   onFind?: () => void;
@@ -68,6 +69,8 @@ export default function ConversationHeader({
   onContext?: () => void;
   /** Whether the details are on screen (desktop); undefined for a sheet. */
   contextPressed?: boolean;
+  /** Something came to the closed details since the chat opened (5.6 K1). */
+  contextNew?: boolean;
   contextDisabled?: boolean;
   /** Workspace-owned icon actions (Open panel). */
   actions?: ReactNode;
@@ -84,9 +87,16 @@ export default function ConversationHeader({
   trailingMenuActions?: MenuAction[];
   /**
    * A delegated agent's conversation: the way back to its parent, and the
-   * agent's icon shown before the title on wide layouts.
+   * agent's icon shown before the title on wide layouts. A chat in a
+   * project: the project, with its mark (`lead`) in place of the arrow.
    */
-  breadcrumb?: { to: string; title: string; icon?: ReactNode };
+  breadcrumb?: {
+    to: string;
+    title: string;
+    icon?: ReactNode;
+    lead?: ReactNode;
+    label?: string;
+  };
   /**
    * Phone layout: the one tap from the chat to the deck or folder it works
    * on (D7), under the header's row.
@@ -202,9 +212,9 @@ export default function ConversationHeader({
             <AppLink
               className="conversation-breadcrumb"
               to={breadcrumb.to}
-              aria-label={`Back to ${breadcrumb.title}`}
+              aria-label={breadcrumb.label ?? `Back to ${breadcrumb.title}`}
             >
-              <ArrowLeft size={14} aria-hidden />
+              {breadcrumb.lead ?? <ArrowLeft size={14} aria-hidden />}
               <span>{breadcrumb.title}</span>
             </AppLink>
             {!phone && (
@@ -254,7 +264,7 @@ export default function ConversationHeader({
             className="conversation-model-switch"
             aria-label={model ? `Model: ${model}` : 'Choose a model'}
             aria-haspopup="dialog"
-            disabled={modelDisabled}
+            aria-disabled={modelWaits || undefined}
             onClick={onModel}
           >
             <span className="conversation-model-name">
@@ -320,12 +330,18 @@ export default function ConversationHeader({
           <IconButton
             label="Conversation details"
             data-context-toggle=""
+            data-new={contextNew || undefined}
+            aria-description={contextNew ? 'Something new' : undefined}
+            hint={
+              contextNew ? 'Conversation details: something new' : undefined
+            }
             shortcut={contextPressed === undefined ? undefined : 'Mod+.'}
             pressed={contextPressed}
             disabled={contextDisabled}
             onClick={onContext}
           >
             <PanelRight size={16} aria-hidden />
+            {contextNew && <span className="context-toggle-dot" aria-hidden />}
           </IconButton>
         )}
       </div>

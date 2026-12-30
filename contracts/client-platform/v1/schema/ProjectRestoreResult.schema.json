@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "project_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9:_-]+$",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "restored_chats": {
+      "minimum": 0,
+      "title": "Restored Chats",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project_id",
+    "restored_chats"
+  ],
+  "title": "ProjectRestoreResult",
+  "type": "object"
+}

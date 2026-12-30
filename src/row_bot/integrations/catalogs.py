@@ -12,7 +12,7 @@ import logging
 import threading
 import time
 
-from row_bot.integrations import index, sources
+from row_bot.integrations import index, pack, sources
 from row_bot.integrations.safe import write_atomic
 
 logger = logging.getLogger(__name__)
@@ -154,4 +154,8 @@ def start() -> None:
         if schedule()["enabled"]:
             _register()
     finally:
+        try:
+            pack.keep()  # The last good catalog files, for a release whose own are damaged or unsigned.
+        except (OSError, ValueError) as exc:
+            logger.warning("The catalog pack could not be kept (non-fatal): %s", exc)
         index.ensure()

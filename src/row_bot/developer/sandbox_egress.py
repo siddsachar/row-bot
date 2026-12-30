@@ -130,7 +130,7 @@ def _ensure_network(docker: Docker, workspace_id: str, *, podman: bool) -> None:
             args.extend(["-o", option])
     made = docker(*args, name, timeout=30)
     if made.returncode != 0:
-        raise GateUnavailable(f"Row-Bot couldn't create the sandbox's private network: {_problem(made)}")
+        raise GateUnavailable(f"Row-Bot couldn't create the container's private network: {_problem(made)}")
 
 
 def _call(docker: Docker, *args: str, timeout: float) -> subprocess.CompletedProcess:
@@ -138,7 +138,7 @@ def _call(docker: Docker, *args: str, timeout: float) -> subprocess.CompletedPro
         return docker(*args, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning("docker %s failed for the sandbox's network gate", args[0], exc_info=True)
-        raise GateUnavailable("Docker didn't answer while Row-Bot started the sandbox's network gate.") from exc
+        raise GateUnavailable("Docker didn't answer while Row-Bot started the container's network gate.") from exc
 
 
 def ensure_gate(docker: Docker, workspace_id: str, *, binary: str = "docker") -> None:
@@ -153,20 +153,20 @@ def ensure_gate(docker: Docker, workspace_id: str, *, binary: str = "docker") ->
         _call(docker, "rm", "-f", name, timeout=30)
     if _call(docker, "image", "inspect", DEFAULT_SANDBOX_IMAGE, timeout=15).returncode != 0:
         raise GateUnavailable(
-            "The network gate needs the default sandbox image, which isn't on this computer: "
+            "The network gate needs the default container image, which isn't on this computer: "
             f"download it with `docker pull {DEFAULT_SANDBOX_IMAGE}`."
         )
     try:
         _ensure_network(docker, workspace_id, podman=_is_podman(binary))
     except (OSError, subprocess.SubprocessError) as exc:
-        raise GateUnavailable("Docker didn't answer while Row-Bot made the sandbox's private network.") from exc
+        raise GateUnavailable("Docker didn't answer while Row-Bot made the container's private network.") from exc
     started = _call(docker, *gate_run_args(workspace_id, DEFAULT_SANDBOX_IMAGE), timeout=60)
     if started.returncode != 0:
-        raise GateUnavailable(f"Row-Bot couldn't start the sandbox's network gate: {_problem(started)}")
+        raise GateUnavailable(f"Row-Bot couldn't start the container's network gate: {_problem(started)}")
     joined = _call(docker, "network", "connect", network_name(workspace_id), name, timeout=30)
     if joined.returncode != 0:
         _call(docker, "rm", "-f", name, timeout=30)
-        raise GateUnavailable(f"Row-Bot couldn't connect the sandbox's network gate: {_problem(joined)}")
+        raise GateUnavailable(f"Row-Bot couldn't connect the container's network gate: {_problem(joined)}")
     logger.info("Developer sandbox network gate started for workspace %s", workspace_id)
 
 

@@ -177,7 +177,7 @@ class Call:
             attach=lambda redeemed, end: ("gemini_live", SimpleNamespace(open_relay=open_relay), "Synthetic front"),
             generation=lambda owner, handle: "", event=event, run_view=None, tick_seconds=0.0, poll_seconds=3600.0,
             keepalive=lambda owner, handle: TimeLeft(3600.0, "voice_quiet", 5), used=lambda owner, handle: None,
-            detach=lambda redeemed, *, stop: None)
+            listen=lambda redeemed, follow: None, detach=lambda redeemed, *, stop: None)
         try:
             await run_live_socket(transport, SimpleNamespace(owner=None, handle=None), link=self,
                                   receive=self.incoming.get, validate=lambda: None, revalidate=tick,

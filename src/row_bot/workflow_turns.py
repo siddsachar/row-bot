@@ -48,6 +48,33 @@ def _service() -> Any:
     return client_platform_service
 
 
+def turn_kind(conversation_id: str, followup_kind: str) -> str:
+    """What starts a turn in this conversation: "" for the person's own message (*followup_kind* ""), also in a
+    workflow's chat; "workflow" for a run's message, and for whatever else Row-Bot starts by itself in a workflow's
+    own chat (a goal, a wait, an answer from another conversation: a run left it, and nobody is there); else the
+    follow-up's own kind. The turn carries it (``turn_kind``) through its tools, its approvals and its helpers."""
+    if not followup_kind or followup_kind == KIND:
+        return followup_kind
+    from row_bot import tasks
+    conn = tasks._get_conn()
+    try:
+        own = conn.execute("SELECT 1 FROM tasks WHERE persistent_thread_id = ? UNION ALL "
+                           "SELECT 1 FROM task_runs WHERE thread_id = ? LIMIT 1",
+                           (conversation_id, conversation_id)).fetchone()
+    finally:
+        conn.close()
+    return KIND if own else followup_kind
+
+
+def paused_turn_kind(conversation_id: str, paused: Mapping[str, Any]) -> str:
+    """What started the turn that waits on this card (*paused*: what its approval kept): the turn that goes on once
+    it's answered is still that one. A card asked before Row-Bot 5.6 doesn't say: a run waiting here is its turn."""
+    if "turn_kind" in paused:
+        return str(paused["turn_kind"] or "")
+    from row_bot import tasks
+    return KIND if (tasks.active_run_for_conversation(conversation_id) or {}).get("status") == "waiting" else ""
+
+
 def person_rules(conversation_id: str) -> dict | None:
     """The workflow's "Always ask me" apps and tools, when this is a workflow's conversation (N9)."""
     from row_bot import tasks
@@ -82,7 +109,11 @@ def notes(task_id: str) -> str:
 
 def save_notes(task_id: str, text: str) -> str:
     """Replace a workflow's notes ("" clears them); the notes kept, cut to NOTES_LIMIT."""
+    from row_bot import tasks, workflow_levels
+
     kept = str(text or "").strip()[:NOTES_LIMIT]
+    if (task := tasks.get_task(task_id)) is not None:
+        workflow_levels.check({**task, "notes": kept}, "change", {"notes": kept})
     conn = _notes_conn()
     try:
         with conn:
@@ -130,8 +161,9 @@ def _take_held(task: Mapping[str, Any]) -> list[dict[str, str]]:
     if not conversation:
         return []
     from row_bot.linked_conversations import take_held
+    from row_bot.tasks import get_task_approval_mode
 
-    return take_held(conversation)
+    return take_held(conversation, get_task_approval_mode(dict(task)))
 
 
 def surface(task: Mapping[str, Any]) -> str:
@@ -356,10 +388,11 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         try:
             with sandbox_outbox.collecting() as written:
                 delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
-            # In a sandbox, each made-up delivery is a line of what the run did, its file one tap away (X5).
-            done = [*done, *({"tool": "made_up_outbox", "title": "Made-up outbox",
-                              "result": sandbox_outbox.sent_line(name), "link": "",
-                              "file": sandbox_outbox.attach(thread_id, name)} for name in written)]
+            # In a sandbox, each outbox delivery is a line of what the run did, named by its outbox ("Telegram
+            # outbox"), its file one tap away (X5, F11).
+            done = [*done, *({"tool": "made_up_outbox", "title": kind, "result": sandbox_outbox.SAVED,
+                              "link": "", "file": sandbox_outbox.attach(thread_id, name)}
+                             for kind, name in written)]
         except Exception as exc:
             logger.warning("Delivering workflow run %s failed", run_id, exc_info=True)
             delivery_status, delivery_detail = "delivery_failed", f"Delivery failed: {exc}"

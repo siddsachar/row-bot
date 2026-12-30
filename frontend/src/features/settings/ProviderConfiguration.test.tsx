@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ProviderConfiguration, {
   ProviderConfigurationSession,
 } from './ProviderConfiguration';
@@ -145,10 +145,10 @@ it('opens the credential dialog after creating an endpoint that needs a key', as
   fireEvent.change(screen.getByLabelText('Endpoint id'), {
     target: { value: 'keyed' },
   });
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Keyed endpoint' },
   });
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: 'https://example.invalid/v1' },
   });
   fireEvent.click(screen.getByLabelText('API key required'));
@@ -275,6 +275,50 @@ it('creates through the distinct collision-safe action with editable endpoint fi
       expect.any(String),
       expect.objectContaining({ nonce: 'original-session-nonce' }),
     ),
+  );
+});
+
+it.each([false, true])(
+  'where a new endpoint runs follows its address until it is chosen (compact: %s)',
+  async (compact) => {
+    render(<ProviderConfiguration {...options()} compact={compact} />);
+    const add = compact ? 'Add custom endpoint' : 'New endpoint';
+    fireEvent.click(await screen.findByRole('button', { name: add }));
+    const at = (base_url: string) =>
+      fireEvent.change(
+        screen.getByLabelText(compact ? 'Server address' : 'Base URL'),
+        { target: { value: base_url } },
+      );
+    const place = screen.getByLabelText(
+      compact ? 'Where it runs' : 'Execution location',
+    );
+    expect(place).toHaveValue('local');
+    at('https://gateway.example.com/v1');
+    expect(place).toHaveValue('remote');
+    at('http://192.168.1.20:8000/v1');
+    expect(place).toHaveValue('local');
+    fireEvent.change(place, { target: { value: 'remote' } });
+    at('http://127.0.0.1:4000/v1');
+    expect(place).toHaveValue('remote');
+  },
+);
+
+it('a saved endpoint keeps its Execution location when its address changes', async () => {
+  const props = options();
+  render(<ProviderConfiguration {...props} />);
+  await edit();
+  fireEvent.change(screen.getByLabelText('Base URL'), {
+    target: { value: 'https://gateway.example.com/v1' },
+  });
+  await save();
+  expect(props.review).toHaveBeenCalledWith(
+    'provider.endpoint.save',
+    page.revision,
+    expect.objectContaining({
+      base_url: 'https://gateway.example.com/v1',
+      execution_location: 'local',
+    }),
+    expect.any(AbortSignal),
   );
 });
 
@@ -460,10 +504,10 @@ it('says what is wrong inside the endpoint dialog and keeps the list after a ref
   fireEvent.change(screen.getByLabelText('Endpoint id'), {
     target: { value: 'Bad id!' },
   });
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Unreachable endpoint' },
   });
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: 'http://127.0.0.1:1299/v1' },
   });
   props.review.mockRejectedValueOnce({ code: 'invalid_fields' });
@@ -494,6 +538,35 @@ it('says what is wrong inside the endpoint dialog and keeps the list after a ref
   ).toBeEnabled();
 });
 
+it("makes a new endpoint's id from its name, the next free one, until one is typed", async () => {
+  const props = options();
+  render(<ProviderConfiguration {...props} compact />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Add custom endpoint' }),
+  );
+  const name = screen.getByLabelText('Name');
+  const id = screen.getByLabelText(/^Endpoint id/);
+  fireEvent.change(name, { target: { value: 'Home GPU (büro)' } });
+  expect(id).toHaveValue('home-gpu-buro');
+  fireEvent.change(name, { target: { value: '家' } });
+  expect(id).toHaveValue('server');
+  // "synthetic" is taken here.
+  fireEvent.change(name, { target: { value: 'Synthetic' } });
+  expect(id).toHaveValue('synthetic-2');
+  fireEvent.change(id, { target: { value: 'mine' } });
+  fireEvent.change(name, { target: { value: 'Office' } });
+  expect(id).toHaveValue('mine');
+  fireEvent.change(screen.getByLabelText('Server address'), {
+    target: { value: 'http://192.168.1.20:8000/v1' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(props.apply).toHaveBeenCalled());
+  expect(props.apply.mock.calls[0]![2]).toMatchObject({
+    endpoint_id: 'mine',
+    display_name: 'Office',
+  });
+});
+
 async function addEndpoint(baseUrl: string) {
   fireEvent.click(
     await screen.findByRole('button', { name: 'Add custom endpoint' }),
@@ -501,10 +574,10 @@ async function addEndpoint(baseUrl: string) {
   fireEvent.change(screen.getByLabelText('Endpoint id'), {
     target: { value: 'office' },
   });
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Office GPU' },
   });
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: baseUrl },
   });
 }
@@ -542,6 +615,66 @@ it('names each server type, with Ollama saved as OpenAI-compatible', async () =>
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('adds a gateway that speaks Anthropic, with its key header and typed model names', async () => {
+  const props = options();
+  render(<ProviderConfiguration {...props} compact />);
+  await addEndpoint('https://gateway.example.com');
+  expect(screen.queryByLabelText('Send the key as')).toBeNull();
+  fireEvent.change(screen.getByLabelText('API format'), {
+    target: { value: 'anthropic' },
+  });
+  // The server types and reasoning settings are for OpenAI-compatible servers.
+  expect(screen.queryByLabelText('Server type')).toBeNull();
+  expect(screen.queryByLabelText('Reasoning mode')).toBeNull();
+  expect(screen.queryByLabelText('Thinking budget')).toBeNull();
+  fireEvent.click(screen.getByLabelText('API key required'));
+  fireEvent.change(screen.getByLabelText('Send the key as'), {
+    target: { value: 'Authorization' },
+  });
+  fireEvent.change(screen.getByLabelText(/^Model names/), {
+    target: { value: 'team-sonnet\n\n team-haiku ' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(props.apply).toHaveBeenCalled());
+  expect(props.apply.mock.calls[0]![2]).toMatchObject({
+    api_format: 'anthropic',
+    anthropic_key_header: 'Authorization',
+    auth_required: true,
+    profile: 'generic_openai',
+    model_names: ['team-sonnet', 'team-haiku'],
+  });
+});
+
+it('says a server without a model list needs the names typed, and keeps its format on edit', async () => {
+  const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        ...page.items[0]!,
+        fields: { ...fields, api_format: 'anthropic' },
+        transport: 'anthropic_messages',
+      },
+    ],
+  });
+  props.apply.mockRejectedValueOnce({ code: 'endpoint_no_model_list' });
+  render(<ProviderConfiguration {...props} compact />);
+  expect(
+    await screen.findByText(
+      'http://127.0.0.1:8123/v1 · Local · Anthropic-compatible',
+    ),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Refresh Synthetic endpoint models' }),
+  );
+  expect(
+    await screen.findByText(/type their names under Advanced › Model names/),
+  ).toBeVisible();
+  await chooseEndpoint('Edit Synthetic endpoint');
+  expect(screen.queryByLabelText('API format')).toBeNull();
+  expect(screen.getByLabelText(/^Model names/)).toBeEnabled();
 });
 
 it('asks before a hosted endpoint reaches a private address, and saves once allowed (H16)', async () => {
@@ -601,7 +734,7 @@ it('says a name leads to a private address, and asks again for a changed address
   );
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('alertdialog')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: 'http://10.0.0.9/v1' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -635,7 +768,7 @@ it('shows an allowed private address and keeps the OK while other fields change'
       "Allowed to use a private address inside PikaPods' network.",
     ),
   ).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Office GPU' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -808,8 +941,8 @@ it('opens a server on this computer with its name and usual address, but not on 
     <ProviderConfiguration {...props} compact autoAdd addProfile="vllm" />,
   );
   expect(await screen.findByLabelText('Server type')).toHaveValue('vllm');
-  expect(screen.getByLabelText('Display name')).toHaveValue('vLLM');
-  expect(screen.getByLabelText('Base URL')).toHaveValue(
+  expect(screen.getByLabelText('Name')).toHaveValue('vLLM');
+  expect(screen.getByLabelText('Server address')).toHaveValue(
     'http://localhost:8000/v1',
   );
   unmount();
@@ -823,7 +956,7 @@ it('opens a server on this computer with its name and usual address, but not on 
     />,
   );
   expect(await screen.findByLabelText('Server type')).toHaveValue('vllm');
-  expect(screen.getByLabelText('Base URL')).toHaveValue('');
+  expect(screen.getByLabelText('Server address')).toHaveValue('');
 });
 
 it('saves a server on this computer under its own free id and checks it at once', async () => {
@@ -859,6 +992,27 @@ it('saves a server on this computer under its own free id and checks it at once'
     expect.objectContaining({ nonce: 'original-session-nonce' }),
   );
   expect(await screen.findByText('Endpoint probe finished.')).toBeVisible();
+});
+
+it('says its link is used up once the form is saved or closed, not while it is filled in', async () => {
+  for (const close of ['Save', 'Cancel']) {
+    const onAutoAdded = vi.fn();
+    const { unmount } = render(
+      <ProviderConfiguration
+        {...options()}
+        compact
+        autoAdd
+        addProfile="vllm"
+        onAutoAdded={onAutoAdded}
+      />,
+    );
+    await screen.findByLabelText('Endpoint id');
+    expect(onAutoAdded).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: close }));
+    await waitFor(() => expect(onAutoAdded).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText('Endpoint id')).toBeNull();
+    unmount();
+  }
 });
 
 it('opens a plain form for a type it doesn’t know, and no guide on a computer', async () => {
@@ -927,14 +1081,104 @@ it('on Models, adds servers only from Add a provider and shows the list once one
   expect(
     screen.queryByRole('button', { name: 'Add custom endpoint' }),
   ).toBeNull();
+  // Nothing to land on: Add a provider takes a link to the servers.
+  const anchor = () =>
+    document.querySelector('[data-setting-anchor="custom-endpoints"]');
+  expect(anchor()).toBeNull();
   view.unmount();
   props.load.mockResolvedValue(page);
   render(<ProviderConfiguration {...props} compact addFromGallery />);
   expect(
     await screen.findByRole('heading', { name: 'Your servers' }),
   ).toBeVisible();
+  expect(anchor()).toContainElement(screen.getByText('Synthetic endpoint'));
   expect(screen.getByText('Synthetic endpoint')).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Add custom endpoint' }),
   ).toBeNull();
+});
+
+describe('Vision input from a chat', () => {
+  const far = {
+    ...page.items[0],
+    provider_id: 'custom_openai_far',
+    probe_state: 'agent_ready' as const,
+    fields: { ...fields, endpoint_id: 'far', display_name: 'Far server' },
+  };
+  const found = { ...page, items: [far] };
+
+  it('opens the endpoint at the setting, also one past the first page', async () => {
+    const props = options();
+    props.load.mockImplementation(async (query: string) =>
+      query === 'far' ? found : page,
+    );
+    const opened = vi.fn();
+    render(
+      <ProviderConfiguration
+        {...props}
+        compact
+        openVisionInput="far"
+        onVisionInputOpened={opened}
+      />,
+    );
+    const vision = await screen.findByLabelText('Vision input');
+    expect(screen.getByLabelText('Name')).toHaveValue('Far server');
+    expect(vision.closest('details')).toHaveAttribute('open');
+    await waitFor(() => expect(vision).toHaveFocus());
+    expect(vision).toHaveAccessibleDescription(
+      /If it says nothing, Row-Bot sends no pictures: choose On/,
+    );
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a ready endpoint again after its setting changed, so chats can go on', async () => {
+    const props = options();
+    let saved = false;
+    props.load.mockImplementation(async () =>
+      saved
+        ? { ...found, items: [{ ...far, probe_state: 'unknown' as const }] }
+        : found,
+    );
+    props.apply.mockImplementation(async () => {
+      saved = true;
+      return { configuration_revision: 'b'.repeat(64) };
+    });
+    render(<ProviderConfiguration {...props} compact openVisionInput="far" />);
+    fireEvent.change(await screen.findByLabelText('Vision input'), {
+      target: { value: 'on' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(props.apply).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(props.apply).mock.calls.map((call) => call[0])).toEqual([
+      'provider.endpoint.save',
+      'provider.endpoint.refresh',
+      'provider.endpoint.probe',
+    ]);
+    expect(vi.mocked(props.apply).mock.calls[0][2]).toMatchObject({
+      vision_mode: 'on',
+    });
+  });
+
+  it('leaves an endpoint nobody had checked as it is, and says when one was removed', async () => {
+    const props = options();
+    const view = render(
+      <ProviderConfiguration {...props} compact openVisionInput="gone" />,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This endpoint was removed.',
+    );
+    view.rerender(
+      <ProviderConfiguration {...props} compact openVisionInput="synthetic" />,
+    );
+    expect(await screen.findByLabelText('Vision input')).toBeVisible();
+    // It is in the list already: only the list and the removed one were read.
+    expect(props.load).toHaveBeenCalledTimes(2);
+    fireEvent.change(await screen.findByLabelText('Vision input'), {
+      target: { value: 'on' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Endpoint saved and models refreshed.');
+    await act(async () => {});
+    expect(props.apply).toHaveBeenCalledTimes(2);
+  });
 });

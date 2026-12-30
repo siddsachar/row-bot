@@ -8,7 +8,7 @@ facts. Nothing here establishes live-account compatibility.
 
 | Source | Contract and current discovery policy |
 | --- | --- |
-| Vendor recommendations | Local metadata in `recommended_servers.json`: 50 recipes (40 hosted endpoints, 10 local commands), each with its own review date. 27 hosted endpoints' URL and sign-in method were checked against vendor documentation on 4 October 2026, live accounts untested. Eight (GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe, Context7) were validated live with Row-Bot on Windows on 5 to 8 October 2026 and are marked `tested_with_row_bot`. Sign-in is declared only where any client can sign in or an API key header is documented. Developer fixtures are explicit `examples` or imports, never normal recommendations. |
+| Vendor recommendations | Local metadata: 218 recipes (190 hosted endpoints, 28 local commands), each with its own review date. 50 are written by hand in `recommended_servers.json`; 168 are written from a vendor's reviewed way in `apps.json`. 27 hosted endpoints' URL and sign-in method were checked against vendor documentation on 4 October 2026, live accounts untested. Eight (GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe, Context7) were validated live with Row-Bot on Windows on 5 to 8 October 2026 and are marked `tested_with_row_bot`. Sign-in is declared only where any client can sign in or an API key header is documented. Developer fixtures are explicit `examples` or imports, never normal recommendations. |
 | Featured skills | Local `skills.json`: 40 skills referenced at pinned commits in 17 official and maintainer repositories, each under an OSI licence checked at that commit (proprietary, unlicensed and share-alike skills were left out). Opens Skills Discover; adding one reads the pinned folder from GitHub after consent. |
 | Official MCP Registry | A full local mirror of every latest v0.1 record, shipped as a compressed snapshot and indexed on this computer. Search sends no request. Only an explicit **Update** or **Update all** in Apps › Advanced › Catalogs (or **Update catalogs automatically**, off by default) reads the Registry, as `updated_since` deltas. Preview and new configuration publication recheck the exact name/version and recipe against current status. |
 | ClawHub skills | Documented public v1 search/list/detail/download. Complete pinned bundles and publisher identity remain owned by Skills Hub. Installation rechecks current moderation and the exact version. Summaries are shown as plain text; downloads, stars and the official flag pass through as publisher signals. |
@@ -44,9 +44,9 @@ supported by this implementation; no shared desktop secret is shipped.
 
 ## Registry mirror: snapshot, index and updates
 
-`registry_snapshot.jsonl.xz` is packaged with the application: every latest
-Registry record (40,103 captured on 6 October 2026), normalized and sorted by name,
-as xz-compressed JSON lines. A header records the source, capture time, the newest
+`registry_snapshot.jsonl.xz` is packaged with the application: the latest
+Registry records (98,794 of the 104,616 captured on 24 December 2026; see "What is
+left out"), normalized and sorted by name, as xz-compressed JSON lines. A header records the source, capture time, the newest
 `updatedAt` (the update watermark), the record count and the SHA-256 of the
 records; the loader refuses a changed digest, schema or oversized file. The same
 records and capture time always produce the same bytes.
@@ -66,16 +66,157 @@ GitHub repository the snapshot names, its stars, last push, archived flag, fork
 parent and licence; per Registry record, its first publish time and version count.
 Release preparation writes it with `scripts/build_catalog_signals.py` (the manual
 **Catalog signals** workflow runs it with the workflow's own read-only
-`GITHUB_TOKEN`). The app only reads the file; without it, search ranks without
-stars. A user's catalog update refreshes Registry records, not signals.
+`GITHUB_TOKEN`). It is JSON lines too. At start-up Row-Bot copies it, once per
+release, into a small SQLite file under `catalogs/` and looks names up there, so
+it never holds them all in memory; without it, search ranks without stars. A
+user's catalog update refreshes Registry records, not signals.
 
 At start-up Row-Bot builds a local SQLite FTS5 index under `catalogs/` in the data
 folder when it is missing, a release ships a newer snapshot or other signals. Searching only reads
-that index; it never builds, writes or contacts the Registry. Records that cannot
-be reviewed (for example more than 16 declared remotes) stay listed with a reason
-and no recipe, so they can never be imported. SVG icons are dropped at
-normalization. Registry metadata is CC0; that does not license packages or imply
-endorsement.
+that index; it never builds, writes or contacts the Registry. Records pass from
+the snapshot, or from the old index and an update's changes, into the new index
+one at a time, so building it takes no more memory as the Registry grows. A
+snapshot's digest is only known after its last record, so the new index replaces
+the old one only after the whole snapshot was checked.
+
+The index's number (`index.SCHEMA`) and its file names say who can read it. 5.5 has its own index
+(`registry.json`, number 4) and can't read the records 5.6 writes, so 5.6 keeps its index beside it
+(`mirror-5.json`) and leaves 5.5's as it is: going back to 5.5 finds it. An app list the person updated in 5.5
+is taken over when it is the newer one. When the stored shape changes, so does the number
+(`tests/subsystem/integrations/test_catalog_index_versions.py`).
+
+What the Registry may cost a person's computer has a budget, checked with the
+directory (`scripts/catalog_pack.py measure`): megabytes in the installer, index
+size on disk, processor time and peak memory, measured by building the index as at a
+first start, and the number of servers. The checks warn from 80% of a budget on,
+and signing refuses a catalog over one. SVG icons are dropped at normalization.
+Registry metadata is CC0; that does not license packages or imply endorsement.
+
+### What is left out
+
+Two kinds of record are left out of Row-Bot's copy (`integrations/registry_rules.py`):
+
+- A record Row-Bot can't set up: it is deprecated, names no address or package,
+  or needs something Row-Bot can't express (more than 16 declared remotes, for
+  example).
+- A record whose publisher already lists one that connects exactly alike: the
+  same transport and address or package, the same headers and variables, and the
+  same questions (their name, where the answer goes, whether it is required or
+  secret, its default and choices). Only versions and the wording of a question
+  may differ, and the wording counts too when the answer is part of the address
+  or the command. The first one published stays, and is also found by the others'
+  titles. Their descriptions are not searched. Someone who connected one that is
+  left out finds that connection when they open the one that stayed.
+
+A record the app directory refers to, or one by the vendor of an app in it,
+always stays, listed with the reason when it can't be set up. Nothing is left out
+for being unpopular. `scripts/trim_catalog.py` applies this to a release's
+snapshot and signals, and a person's own Registry update applies it to what
+changed, so a record left out doesn't come back with an update. A server left out
+can still be added from its link, if Row-Bot can run it. If a publisher later
+removes the record that stayed, the others are back with the next release.
+
+## The signed catalog pack
+
+**Signing isn't in use yet.** The app ships no catalog key (`PUBLIC_KEYS` in
+`integrations/pack.py` is empty), so releases ship the catalog with the
+`{"development": true}` marker, as part of the app. The release checks that it
+loads, belongs together and is recent. What follows applies once a key is added,
+which is to be decided before Row-Bot fetches catalogs between releases.
+
+A release ships its catalog files as one pack: `apps.json`,
+`recommended_servers.json`, `broker_apps.json`, `icons.json`, `skills.json`,
+the Registry snapshot and its signals. `integrations/catalog_pack.json` names
+the pack's version, the Row-Bot version it was made for, and each file's size,
+schema and SHA-256, with an Ed25519 signature over all of it
+(`integrations/pack.py`). Each process checks the signature and every file once,
+before it reads any of them, and never contacts a network to do it.
+
+- A good pack is copied to `catalogs/pack/` in the data folder at start-up.
+- A shipped pack that is unsigned, changed, incomplete, made for another version
+  of Row-Bot or signed by another key is refused whole. The kept copy is used if
+  it still verifies. With none, the catalogs are empty, the Apps and Skills pages
+  say the catalog couldn't be checked, and connected apps and their access are
+  untouched.
+- Between releases the file is `{"development": true}`: catalog files change
+  freely, and the release gate then refuses that build. The marker counts only in the
+  application folder, never in the data folder.
+- The signature covers what Row-Bot ships. Records from an explicit Registry
+  update aren't signed; they are read from the Registry and labelled by the
+  same rules as before.
+
+The key is made and used only on the owner's signing machine; see
+[Sign the app catalog](RELEASING.md#sign-the-app-catalog).
+
+## Catalog review
+
+The app directory says who is Official, where a sign-in goes and what each
+permission is called, so every change to it is reviewed against the vendor's own
+documentation.
+
+**The weekly report.** `.github/workflows/catalog-health.yml` runs
+`scripts/catalog_health.py` every Monday with a token that can only read, and
+puts its report in the run's summary, worst first. The report, its findings as
+JSON and a patch are also in the run's `catalog-health` artifact. For each hosted
+address it sends one unauthenticated `initialize` and reads the sign-in metadata
+the server publishes; it asks npm, PyPI and GitHub about packages and
+repositories, and the Registry for its changes. An address that doesn't answer,
+answers 404, 405 or 410, or publishes nothing about signing in is asked once more, half a
+minute later, before the answer counts. An address with a part the person fills
+in can't be asked: the report lists it to check by hand. Whether a sign-in could start
+is judged by the rules Row-Bot's own sign-in follows. An address Row-Bot only recognises
+that answers without a sign-in is told once, since nobody is offered one there. It never signs in, calls
+a tool or installs anything, and it changes nothing: ending a way, with a
+successor or a note, is a person's edit.
+
+The run is red only when something needs a person soon: an Official way whose
+address (one people are sent to, not one Row-Bot only recognises) or package is
+gone, moved, deprecated or archived, or that Row-Bot can't sign in to (said every
+week, whatever was accepted, until the directory or Row-Bot changes); a
+review past its age gate; or the check itself could not see: most addresses in
+one run, or the Registry or GitHub two weeks running. A server that times out or
+turns the check away is "could not be checked", never gone. It counts once two
+weekly runs in a row missed it, and one that only refuses the runner (403, 429)
+never turns the run red. Small changes stay green.
+
+**Settling a report.** Someone reads it. Then one command puts its patch, staged,
+on a new branch from `origin/main`:
+
+```powershell
+uv run python scripts/apply_catalog_drift.py <run id>
+```
+
+The patch is made from what strangers publish, so the command refuses one that
+touches anything but `scripts/catalog_health_baseline.json`, the record of what
+the last accepted run saw, or that leaves it malformed. It commits, pushes and
+opens nothing. Accepting the patch means the same change isn't reported again; it
+never edits the directory. A changed address, sign-in server, permission or lead
+way needs an edit to the directory with a source, on the same branch. The
+orchestrator merges the pull request after a person has checked the report.
+
+**Before merging a change to the directory:**
+
+- [ ] The source is the vendor's own page or repository, and its link is in
+      `facts.sources`. A Registry record, a listing site or the report itself is
+      not a source.
+- [ ] Text from the report was treated as data. Nothing in it was followed as an
+      instruction.
+- [ ] The address is under a domain the vendor controls, or the vendor's page
+      names it exactly. Shared hosting never makes something Official.
+- [ ] The sign-in server is the vendor's, and `client` says how Row-Bot signs in
+      today (CIMD, registration, or the person's own app).
+- [ ] Each permission's label says what it lets the server do. `reads` is set
+      only when it can't change anything; `spends` when it uses credits.
+- [ ] The lead way is active or beta, and is what someone asking for the app
+      wants (not an admin tool).
+- [ ] A deprecated or archived way names its `successor`, or a note says why
+      there is none.
+- [ ] `reviewed` is the day this was checked. `tested_with_row_bot` is set only
+      after its live check passed.
+- [ ] `uv run python scripts/catalog_review.py` passes: no featured app's review
+      is more than 120 days older than the newest one (any app past 240 days is
+      a warning). Release preparation and the weekly report measure against
+      today instead.
 
 ## Updating catalogs and measuring coverage
 
@@ -198,8 +339,9 @@ Existing preview references remain owner-bound; setup, secrets, approvals,
 profiles, idempotency and durability stay behind existing owners.
 
 Settings › Apps and Settings › Skills read local results as the person types
-(`GET /api/v1/integrations/items`); **Search online catalogs** is the one explicit
-online search. Item pages show full-width detail and run setup as server plans.
+(`GET /api/v1/integrations/items`). **Refresh catalogs** gets the app and plugin
+lists again and sends no words of the search; for skills, **Search online
+catalogs** does send them. Item pages show full-width detail and run setup as server plans.
 Client AbortSignals and generation/identity checks suppress late search and
 inspection output after navigation. Apps › Advanced › Catalogs shows provenance,
 age, update state, opt-in brokers and exact unavailable-source reasons. Setup and

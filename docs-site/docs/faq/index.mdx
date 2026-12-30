@@ -27,7 +27,7 @@ Use the most capable one you have. On first run, Row-Bot tags up to three local 
 
 ## Will Row-Bot do things without asking me?
 
-Only at the level you choose. **Ask** asks before anything that makes changes. **Auto** has a reviewer approve what clearly matches your request, and asks you about the rest. **Hands-off** runs everything and records it. **Block** runs nothing that makes changes. **Always ask me** on a workflow step or an app keeps it asking you whatever the level, and saving memory from an incognito chat always asks. See [Approvals](/docs/chat/tools-approvals-and-terminal#approvals).
+Only at the level you choose. **Ask** asks before anything that makes changes, except edits to files in a code folder you gave the chat. **Auto** has a reviewer approve what clearly matches your request, and asks you about the rest. **Hands-off** runs everything and records it. **Block** runs nothing that makes changes. **Always ask me** on a workflow step or an app keeps it asking you whatever the level, and saving memory from an incognito chat always asks. See [Approvals](/docs/chat/tools-approvals-and-terminal#approvals).
 
 ## Can I use it from my phone?
 
@@ -35,11 +35,23 @@ Yes. Connect your phone in **Settings › Devices & remote access**. It gets the
 
 ## What can Row-Bot do?
 
-Ask it: "What can you do?". It answers from its own list of features and what you have set up. These docs cover each one, and [What's New In 5.3](/docs/getting-started/whats-new) lists the latest.
+Ask it: "What can you do?". It answers from its own list of features and what you have set up. These docs cover each one, and [What's New](/docs/getting-started/whats-new) lists the latest.
 
 ## How do I keep a chat out of memory?
 
-Make it [incognito](/docs/chat/#incognito-chats): **New chat ▾ › New incognito chat**, or the chat's **⋯ › Incognito**.
+Make it [incognito](/docs/chat/#incognito-chats): **New chat ▾ › New incognito chat**, or the chat's **⋯ › Incognito**. A chat in a project works the same way and stays in the project; projects have no separate memory switch.
+
+## How do I make Row-Bot forget something?
+
+For one thing, open it in **Home › Knowledge** and choose **Delete memory**, or press **Undo** on the **Remembered** line in the chat. For everything one chat taught, choose **⋯ › Forget what Row-Bot learned from this chat…** in its header: Row-Bot counts the memories first, and you can bring them back for 30 days. To forget everything, use **Delete all memories** in Settings › Memory & documents. Whichever you use, the chats themselves, backups made before and notes you wrote in your wiki vault stay. See [What Stays After You Forget](/docs/chat/#what-stays-after-you-forget).
+
+## Where is the search model?
+
+In **Settings › Models**, under **Search model**; before 5.6 it was in Settings › Documents. It finds your memories and documents by meaning. If Row-Bot says it isn't on this computer, choose **Download** there. Until then, Row-Bot finds memories by their words. See [Models](/docs/settings/models#search-model).
+
+## Folder or project?
+
+A [project](/docs/projects/) is more than a folder. It groups related chats, and it also gives them shared instructions, the model, agent and approval level new chats start with, and memory of its own: what Row-Bot learns in a project's chats is never recalled in another project's chats. Use a project when the chats belong to one piece of work.
 
 ## How do I update, back up or move Row-Bot?
 

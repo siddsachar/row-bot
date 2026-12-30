@@ -72,6 +72,7 @@ APP_LANES = ("tests", "--ignore=tests/docs", "--ignore=tests/marketing")
 # for things to improve with the changes it drafted, testing and using those changes, how Row-Bot
 # learns (its learning methods, their comparisons and Undo), and training on Hugging Face (sign in, the
 # quote, a run at each stage, lost contact, done).
+# The order means nothing: CI's jobs share these by how long each takes (smoke_shard).
 BROWSER_SMOKE_SPECS = (
     "bootstrap",
     "setup-first-run",
@@ -143,15 +144,15 @@ BROWSER_SMOKE_SPECS = (
     "phone-foundations",
     # The phone's navigation (A1): four tabs and no drawer, ‹ back, Workflows' own header, one Search. Appended likewise.
     "phone-shell",
-    # The phone's Chats tab (A2): Chats | Files, labelled chips, long-press and Select, no checkboxes. Appended likewise.
+    # The phone's Chats tab (A2): Chats | Files, named icon filters, long-press and Select, no checkboxes. Appended likewise.
     "phone-chats",
     # The phone's conversation header (B1): the model under the title, New chat, ⋯, long-press for older messages. Appended likewise.
     "phone-conversation",
     # Working on, on a phone (B3): a design previewed and paged, a code folder's Changes and Files; Edit, Run
     # and Git say "Open this on your computer". Appended likewise.
     "phone-panels",
-    # Memory on a phone (B4): Settings › Memory › Your memories, search, type chips, open, edit, delete; the
-    # graph, import, clean-up and Dream Cycle stay on the computer. Appended likewise.
+    # Knowledge on a phone (B4, 5.6 E1 and E2): Home's row, search, type chips, a memory's sheet, edit, delete,
+    # import, clean-up and Activity from the menu, and the graph on the person's own links. Appended likewise.
     "phone-memory",
     # Home on a phone (C1): Approve and Deny on Home through the server's gate, the sheet, Now, Recent, Talk
     # from the docked Ask box, the notifications card, and the deep links. Appended likewise.
@@ -201,6 +202,43 @@ BROWSER_SMOKE_SPECS = (
     "phone-composer-controls",
     # A published deck runs sandboxed: it can't script the Row-Bot window that opened it. Appended likewise.
     "published-isolation",
+    # Projects (5.6 P2): make one, its page and instructions, a chat in it, Move with Undo, drag onto it,
+    # delete keeping its chats and Undo; phone chips, the page and Back. Appended likewise.
+    "projects",
+    # The same on a phone: the Library and Knowledge filtered by project, a workflow put in one.
+    "phone-projects",
+    # Knowledge's header and views (5.6 B2): + Add › Memory, Review beside the clean-up suggestions, Activity's
+    # Dream Cycle, and Scope to a project or general memory; light and dark. Appended likewise.
+    "knowledge-header",
+    # A document's page (5.6 C2): read, being read, removed and failed, light and dark. Appended likewise.
+    "document-page",
+    # Knowledge's Documents on a phone (5.6 E2): beside Memories, following Scope, from Review and from an empty
+    # library with the file picker; Home's Knowledge row when search needs its model. Appended likewise.
+    "phone-documents",
+    # A message from a phone's Home over a slow, stale or lossy link: always its own new chat, or kept in the
+    # box; unsent text survives a reload and the app closing. Appended likewise.
+    "phone-ask",
+    # Apps and Skills on a phone: one header line, filters inside the search, Advanced behind ⋯, and an app's
+    # maker, warning and where words go without a tap. Appended likewise.
+    "phone-apps",
+    # Opening a chat on a phone: asked for once, on the tap, whichever way; the chat left behind never shows on
+    # the way; Back returns to the same place in Chats. Appended likewise.
+    "phone-open-chat",
+    # A chat's look on a phone: one row until there is a draft, a first letter that moves no message, suggestions
+    # by name, 44px targets under small pills. Appended likewise.
+    "phone-chat-look",
+    # Stop, Send and Keep going change places: a press counts for what the person saw, by mouse, touch and key,
+    # on the computer and a phone. Appended likewise.
+    "composer-press",
+    # A phone with text twice the size: names on two lines, times under names, short hints, no line over another.
+    # Appended likewise.
+    "phone-large-text",
+    # What appears by itself on a phone (a notice, Buddy's strip, the offer to install) covers no button at the
+    # foot, over the keyboard and with large text too; a notice waits while a card does. Appended likewise.
+    "phone-notices",
+    # For you on a phone: Buddy's strip, the greeting and a notice lead to what waits, and a draft opens before its
+    # moment is done. Appended likewise.
+    "phone-for-you",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
@@ -210,7 +248,12 @@ BROWSER_NIGHTLY_SPECS = (
     "terminal", "theme", "visual-alignment", "voice", "workflows", "hosted-first-run", "place-words",
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
-    "memory-import", "memory-review", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
+    "earlier-version", "memory-import", "memory-review", "narration", "pasted-keys", "payments", "sandbox-outbox",
+    "voice-cloud-speech", "evidence-safety", "copy-diagnostics", "text-files",
+    # Presses whose request or answer the line lost, on the computer and a phone (sets its own sizes).
+    "lost-line",
+    # What a chat's update of a memory changed unasked: put back in the chat and in Knowledge, also on a phone.
+    "unasked-changes",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
@@ -223,6 +266,8 @@ BROWSER_DEDICATED_PROJECTS = tuple(f"--project=chromium-{name}" for name in (
     "auth-expired", "auth-revoked", "auth-unauthorized", "compact-phone", "compact-tablet", "compact-narrow",
     "offline-reconnect", "pwa-update", "remote-resource",
 ))
+# The specs those windows run: each project picks its own (frontend/playwright.config.ts).
+BROWSER_DEDICATED_SPECS = ("auth-state", "compact", "offline-reconnect", "pwa-update", "remote-resource")
 # Nightly at phone width: the shell, settings and conversation surfaces.
 BROWSER_PHONE_SPECS = (
     "capability-surfaces", "conversation-layout", "message-content", "overlays",
@@ -235,10 +280,12 @@ BROWSER_PHONE_SPECS = (
     "learning-other-models",
     "settings-claude-plan", "install-count", "hosted-first-run", "place-words", "memory-guidance",
     "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage", "conversation-reconnect",
-    "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys",
+    "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys", "copy-diagnostics",
+    "document-page", "text-files",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
-BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget")
+BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget",
+                        "phone-graph-budget")
 
 
 # The nightly sets run long against one shared fixture backend: a test that
@@ -255,9 +302,10 @@ def _specs(*names: str) -> tuple[str, ...]:
 
 def _browser(name: str, *playwright_args: str, engine: str = "chromium") -> CommandSpec:
     # Needs a local browser: Playwright's own (CI) or, for Chromium, an installed
-    # channel named by ROW_BOT_BROWSER_CHANNEL (msedge on the maintainer's machine).
+    # channel named by ROW_BOT_BROWSER_CHANNEL (msedge on the maintainer's machine). A CI step sets
+    # ROW_BOT_BROWSER_TIMEOUT inside its own time limit, so the run stops itself and says what was running.
     return _cmd(name, "uv", "run", "python", "tests/browser/client_workspace/run_browser.py", "--engine", engine,
-                "--timeout", "7200", "--", *playwright_args, env=TEST_ENV)
+                "--timeout", os.environ.get("ROW_BOT_BROWSER_TIMEOUT", "7200"), "--", *playwright_args, env=TEST_ENV)
 
 
 def _browser_smoke(specs: tuple[str, ...]) -> CommandSpec:
@@ -270,16 +318,58 @@ def _engine_smoke(engine: str, specs: tuple[str, ...]) -> CommandSpec:
                     *_specs(*(spec for spec in specs if spec != "buddy-overlay")), engine=engine)
 
 
-def smoke_shard(shard: str) -> tuple[str, ...]:
-    """The browser smoke specs one CI job runs for ROW_BOT_TEST_SHARD=k/N.
+def unlisted_specs() -> list[str]:
+    """The browser specs no set names: they would never run, and nothing would say so."""
+    listed = {*BROWSER_SMOKE_SPECS, *BROWSER_NIGHTLY_SPECS, *BROWSER_APPS_SPECS, *BROWSER_UNIFIED_SPECS,
+              *BROWSER_DEDICATED_SPECS, *BROWSER_PHONE_SPECS, *BROWSER_BUDGET_SPECS}
+    found = {path.name.removesuffix(".spec.ts") for path in (REPO_ROOT / "frontend/tests/browser").glob("*.spec.ts")}
+    return sorted(found - listed)
 
-    Dealt round-robin in listed order, so the slow Learning specs at the end are
-    spread across the jobs. Every spec lands in exactly one shard.
+
+def smoke_extras() -> tuple[str, ...]:
+    """The specs outside the smoke set that look for words this change removed from the client.
+
+    Only when ROW_BOT_SMOKE_DIFF_BASE names the commit to compare with (CI sets it for a pull request);
+    each one added, and why, is printed (scripts/browser_affected_specs.py).
+    """
+    base = os.environ.get("ROW_BOT_SMOKE_DIFF_BASE", "").strip()
+    if not base:
+        return ()
+    from scripts.browser_affected_specs import select
+
+    extras, lines = select(base, REPO_ROOT, BROWSER_SMOKE_SPECS)
+    for line in lines:
+        print(line, flush=True)
+    return extras
+
+
+def browser_spec_weights() -> dict[str, float]:
+    """Each browser spec's seconds in CI (``scripts/shard_weights.py --browser`` refreshes them)."""
+    return json.loads((REPO_ROOT / "tests/browser_spec_weights.json").read_text(encoding="utf-8"))
+
+
+def smoke_shard(shard: str, specs: tuple[str, ...] = BROWSER_SMOKE_SPECS,
+                weights: dict[str, float] | None = None) -> tuple[str, ...]:
+    """The browser specs one CI job runs for ROW_BOT_TEST_SHARD=k/N.
+
+    Dealt by their seconds in CI, the longest first, each to the job with the least so far, so the jobs finish
+    together. A spec new since the weights were taken comes after them, as a typical one, so it moves no other.
+    Every spec lands in exactly one job.
     """
     index, _, total = shard.partition("/")
     if not (index.isdigit() and total.isdigit() and 1 <= int(index) <= int(total)):
         raise ValueError(f"ROW_BOT_TEST_SHARD must look like 1/2, not {shard!r}")
-    return BROWSER_SMOKE_SPECS[int(index) - 1::int(total)]
+    weights = browser_spec_weights() if weights is None else weights
+    known = sorted(weights[spec] for spec in specs if spec in weights)
+    typical = known[len(known) // 2] if known else 1.0
+    loads = [0.0] * int(total)
+    kept: set[str] = set()
+    for spec in sorted(specs, key=lambda spec: (spec not in weights, -weights.get(spec, typical), spec)):
+        lightest = loads.index(min(loads))
+        loads[lightest] += weights.get(spec, typical)
+        if lightest == int(index) - 1:
+            kept.add(spec)
+    return tuple(spec for spec in specs if spec in kept)
 
 
 # pytest-xdist: one worker per CPU; a file's tests stay on one worker (module
@@ -288,9 +378,20 @@ def smoke_shard(shard: str) -> tuple[str, ...]:
 # again and every worker waits forever (pytest-xdist 3.8).
 PARALLEL = ("-n", "auto", "--dist", "loadfile", "--max-worker-restart=0")
 
+# A test that never ends says so, with every thread's stack, instead of using up its CI job in silence
+# (tests/helpers/hung_tests.py). After ten minutes it is failed and the run goes on; where that can't be done
+# (Windows, a test that won't be interrupted) its worker is ended after fifteen, and pytest-xdist names it.
+HUNG_TESTS = ("-p", "tests.helpers.hung_tests", "-o", "hung_test_seconds=600",
+              "-o", "faulthandler_timeout=900", "-o", "faulthandler_exit_on_timeout=true")
+
+
+# The end of the log names what failed, and what was skipped and why: a tool missing on one system skipped every
+# test that needs it there, and nothing said so.
+SUMMARY = "-rfEs"
+
 
 def _pytest(name: str, *args: str, marker: str = DETERMINISTIC, env: dict[str, str] = TEST_ENV) -> CommandSpec:
-    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, "-m", marker, "-q", env=env)
+    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, *HUNG_TESTS, "-m", marker, "-q", SUMMARY, env=env)
 
 
 COMMANDS: dict[str, CommandSpec] = {
@@ -321,11 +422,20 @@ COMMANDS: dict[str, CommandSpec] = {
         "runtime-deps", "uv", "run", "python", "scripts/verify_runtime_dependencies.py", "all", env=TEST_ENV,
     ),
     "client-foundation": _cmd("client-foundation", "python", "scripts/run_client_checks.py", env=TEST_ENV),
-    # The PR pass: every deterministic app test once, coverage recorded but not
-    # gated. CI splits it by file with ROW_BOT_TEST_SHARD=k/N (tests/conftest.py).
+    # The client's unit tests with the clock ahead: a test whose fixed date runs out by then fails now, not on the
+    # day it turns every branch red. Two months ahead, and a week: a date a week old reads "last week", and one two
+    # months old "2 months ago" again, so a test that looks for "ago" fails only in between.
+    "client-ahead": _cmd("client-ahead", "python", "scripts/run_client_checks.py", "--days-ahead", "60", env=TEST_ENV),
+    "client-week-ahead": _cmd(
+        "client-week-ahead", "python", "scripts/run_client_checks.py", "--days-ahead", "7", env=TEST_ENV,
+    ),
+    # The PR pass: every deterministic app test once. CI splits it by file with
+    # ROW_BOT_TEST_SHARD=k/N (tests/conftest.py). Coverage is the nightly's: recording it nearly doubled
+    # these tests' processor time, and nothing here read it. Each test's time is kept (and the slowest
+    # named in the log), so a shard creeping towards its job's limit shows which tests grew.
     "python": _pytest(
-        "python", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python.xml",
-        marker=f"not slow and {DETERMINISTIC}", env=COVERAGE_ENV,
+        "python", *APP_LANES, *PARALLEL, "--junitxml=.tmp/test-times/python-tests.xml", "--durations=25",
+        marker=f"not slow and {DETERMINISTIC}",
     ),
     # The nightly pass: the same lanes with the slow tests, split the same way.
     "python-full": _pytest(
@@ -370,9 +480,17 @@ COMMANDS: dict[str, CommandSpec] = {
     "browser-nightly-apps": _browser("browser-nightly-apps", *NIGHTLY_RETRY, "--project=chromium-desktop", *_specs(*BROWSER_APPS_SPECS)),
     "browser-nightly-dedicated": _browser("browser-nightly-dedicated", *NIGHTLY_RETRY, *BROWSER_DEDICATED_PROJECTS),
     "browser-nightly-phone": _browser("browser-nightly-phone", *NIGHTLY_RETRY, "--project=chromium-phone", *_specs(*BROWSER_PHONE_SPECS)),
+    # The phone's own path through a Deck and a chat (the target in + › Chat settings, Files, the Chats
+    # tab's New chat, Talk before words): the tests tagged @phone, not the whole specs (3.3 min on a phone).
+    "browser-nightly-phone-paths": _browser(
+        "browser-nightly-phone-paths", *NIGHTLY_RETRY, "--project=chromium-phone", "--grep", "@phone",
+        *_specs("unified-resources", "unified-lifecycle"),
+    ),
     "browser-firefox": _engine_smoke("firefox", BROWSER_SMOKE_SPECS),
     "browser-webkit": _engine_smoke("webkit", BROWSER_SMOKE_SPECS),
     "browser-budgets": _browser("browser-budgets", "--project=chromium-desktop", *_specs(*BROWSER_BUDGET_SPECS)),
+    # The phone's pixel baselines (the other budgets are desktop budgets).
+    "browser-budgets-phone": _browser("browser-budgets-phone", "--project=chromium-phone", *_specs("polish-snapshots")),
 }
 
 
@@ -389,16 +507,17 @@ QUALITY = (
 TIER_COMMANDS: dict[str, tuple[str, ...]] = {
     "quality": QUALITY,
     "client-foundation": ("client-foundation",),
+    "client-ahead": ("client-ahead", "client-week-ahead"),
     "python": ("python",),
     "platform": ("runtime-deps", "platform", "launcher-smoke"),
     "browser-smoke": ("browser-smoke",),
     "browser-nightly": (
         "browser-nightly-desktop", "browser-nightly-unified", "browser-nightly-apps", "browser-nightly-dedicated",
-        "browser-nightly-phone",
+        "browser-nightly-phone", "browser-nightly-phone-paths",
     ),
     "browser-firefox": ("browser-firefox",),
     "browser-webkit": ("browser-webkit",),
-    "browser-budgets": ("browser-budgets",),
+    "browser-budgets": ("browser-budgets", "browser-budgets-phone"),
     "app-smoke": ("app-smoke",),
     # What the Linux PR lane runs, in one local command.
     "pr": (*QUALITY, "client-foundation", "runtime-deps", "python", "app-smoke"),
@@ -454,11 +573,20 @@ def changed_files_from_git(base: str) -> list[str]:
     return changed
 
 
+# Tests that read every file under some folder, so a change to any one of them can fail them: which changes, and the tests.
+WHOLE_TREE_TESTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("tests/", "src/row_bot/"), ("tests/subsystem/installer/test_platform_marker.py",)),
+    (("src/row_bot/",), ("tests/subsystem/regression/test_backend_text_encoding.py",)),
+    ((".github/", "installer/", "scripts/"),
+     ("tests/contracts/installers", "tests/subsystem/installer/test_test_matrix_runner.py")),
+)
+
+
 def changed_test_paths(changed_files: list[str], root: Path = REPO_ROOT) -> list[str]:
     """The tests for changed files, by convention: changed test files themselves;
     for `src/row_bot/<package>/...` the `tests/<lane>/<package>` folders; for
-    `src/row_bot/<module>.py` the `test_<module>*.py` files. A local shortcut:
-    the PR lane runs everything."""
+    `src/row_bot/<module>.py` the `test_<module>*.py` files. And the quick tests
+    that read the whole tree. A local shortcut: the PR lane runs everything."""
     selected: list[str] = []
     for name in (path.replace("\\", "/") for path in changed_files):
         parts = name.split("/")
@@ -474,20 +602,36 @@ def changed_test_paths(changed_files: list[str], root: Path = REPO_ROOT) -> list
             relative = candidate.relative_to(root).as_posix()
             if candidate.exists() and relative not in selected:
                 selected.append(relative)
+    for folders, tests in WHOLE_TREE_TESTS:
+        if any(path.replace("\\", "/").startswith(folders) for path in changed_files):
+            selected.extend(test for test in tests if (root / test).exists() and test not in selected)
     return selected
 
 
 def changed_commands(changed_files: list[str]) -> list[CommandSpec]:
+    changed_files = [path.replace("\\", "/") for path in changed_files]
+    python_files = [path for path in changed_files if path.endswith(".py")]
     commands: list[CommandSpec] = []
-    if any(path.replace("\\", "/").startswith(("frontend/", "contracts/client-platform/"))
+    # The quick half of CI's quality job, first: seconds each, and each only for a change that can fail it.
+    if python_files:
+        commands.append(COMMANDS["ruff-safety"])
+    if any(path.startswith("src/") or path in {"app.py", "launcher.py"} for path in python_files):
+        commands.append(COMMANDS["ruff-deserialization"])
+    if any(path.startswith("src/row_bot/") or path == "scripts/check_client_platform_boundaries.py"
+           for path in python_files):
+        commands.append(COMMANDS["client-platform-boundaries"])
+    if any(path.startswith(("src/row_bot/api/", "contracts/client-platform/"))
+           or path == "scripts/generate_client_platform_contracts.py" for path in changed_files):
+        commands.append(COMMANDS["client-platform-contracts"])
+    if any(path.startswith(("frontend/", "contracts/client-platform/"))
            or path == "scripts/run_client_checks.py" for path in changed_files):
         commands.append(COMMANDS["client-foundation"])
-    if any(path in {"pyproject.toml", "uv.lock", "requirements.txt", "scripts/dependency_requirements.py"}
-           for path in changed_files):
-        commands.append(COMMANDS["dependency-requirements"])
-    if any(path.replace("\\", "/").startswith("services/install-count/") for path in changed_files):
+    if any(path in {"pyproject.toml", "uv.lock", "requirements.txt", "scripts/dependency_requirements.py",
+                    "scripts/export_locked_requirements.py"} for path in changed_files):
+        commands.extend(COMMANDS[name] for name in ("lock-check", "requirements-check", "dependency-requirements"))
+    if any(path.startswith("services/install-count/") for path in changed_files):
         commands.append(COMMANDS["install-count-worker"])
-    if any(path.replace("\\", "/").startswith("services/railway-relay/") for path in changed_files):
+    if any(path.startswith("services/railway-relay/") for path in changed_files):
         commands.append(COMMANDS["railway-relay-worker"])
     if paths := changed_test_paths(changed_files):
         commands.append(_pytest("changed-tests", *paths))
@@ -500,11 +644,18 @@ def commands_for_tier(tier: str, changed_files: list[str] | None = None) -> list
     if tier not in TIER_COMMANDS:
         raise KeyError(f"unknown tier: {tier}")
     # CI splits the browser smoke set across jobs, as it splits the python tier, on every engine.
-    if shard := os.environ.get("ROW_BOT_TEST_SHARD", "").strip():
-        if tier == "browser-smoke":
-            return [_browser_smoke(smoke_shard(shard))]
-        if tier in {"browser-firefox", "browser-webkit"}:
-            return [_engine_smoke(tier.removeprefix("browser-"), smoke_shard(shard))]
+    shard = os.environ.get("ROW_BOT_TEST_SHARD", "").strip()
+    if tier == "browser-smoke" and shard:
+        # With the nightly specs this change may break: one alone can take 4 minutes, so the jobs share them too.
+        extras = smoke_extras()
+        specs = smoke_shard(shard, BROWSER_SMOKE_SPECS + extras)
+        if extras:
+            print(f"browser-smoke: of those, this job runs {', '.join(set(extras) & set(specs)) or 'none'}", flush=True)
+        return [_browser_smoke(specs)]
+    if tier == "browser-smoke" and (extras := smoke_extras()):
+        return [_browser_smoke(BROWSER_SMOKE_SPECS + extras)]
+    if shard and tier in {"browser-firefox", "browser-webkit"}:
+        return [_engine_smoke(tier.removeprefix("browser-"), smoke_shard(shard))]
     return _dedupe_commands(TIER_COMMANDS[tier])
 
 
@@ -538,8 +689,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.tier.startswith("browser-") and (unlisted := unlisted_specs()):
+        print(f"No browser set runs {', '.join(unlisted)}: add each to BROWSER_SMOKE_SPECS, BROWSER_NIGHTLY_SPECS "
+              "or the set that fits, in scripts/run_test_matrix.py.", file=sys.stderr)
+        return 2
     changed_files = args.changed_file or (changed_files_from_git(args.base) if args.tier == "changed" else [])
     commands = commands_for_tier(args.tier, changed_files=changed_files)
+    if args.tier == "changed":
+        from scripts.browser_near_specs import describe, pick
+
+        # Only said: CI's "Nearby browser specs" job runs them. On stderr, beside --json-plan's output.
+        for line in describe(pick(changed_files)):
+            print(line, file=sys.stderr, flush=True)
 
     if args.json_plan:
         print(json.dumps({"tier": args.tier, "commands": [spec.as_dict() for spec in commands]}, indent=2))

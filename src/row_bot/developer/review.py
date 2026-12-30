@@ -15,6 +15,8 @@ import time
 from typing import Literal
 from dataclasses import dataclass
 
+from row_bot.developer.git_places import own_git_environment
+
 
 @dataclass(frozen=True)
 class ChangedFile:
@@ -71,7 +73,7 @@ def _git_read_metadata(workspace_path: str, arguments: list[str], *, max_bytes: 
     if type(max_bytes) is not int or not 1 <= max_bytes <= 256 * 1024:
         raise ValueError("git_metadata_unavailable")
     with subprocess.Popen(["git", "-C", workspace_path, *arguments], stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}) as process:
+                          stderr=subprocess.DEVNULL, env={**own_git_environment(workspace_path), "GIT_OPTIONAL_LOCKS": "0"}) as process:
         timer = threading.Timer(10, process.kill)
         timer.daemon = True
         timer.start()
@@ -112,7 +114,7 @@ _MAX_ATTRIBUTE_FILE = 1024 * 1024
 
 def _configured_read_hooks(workspace_path: str) -> tuple[bool, set[str]]:
     """Return (fsmonitor configured, filter drivers with clean/process commands)."""
-    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    environment = {**own_git_environment(workspace_path), "GIT_OPTIONAL_LOCKS": "0"}
     with subprocess.Popen(["git", "-C", workspace_path, "config", "--name-only", "--get-regexp",
                            r"^(filter\..*\.(clean|process)|core\.fsmonitor)$"], stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, env=environment) as config:
@@ -238,7 +240,7 @@ def read_bounded_diff(workspace_path: str, relative_path: str, *, offset: int = 
                 raise ValueError("workspace_path_denied")
             scoped_workspace_path(root, "/".join(parts[:-1]))
             version = "missing"
-        environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+        environment = {**own_git_environment(root), "GIT_OPTIONAL_LOCKS": "0"}
         # Even with external diff/textconv disabled, Git can invoke a configured
         # clean filter while comparing the working tree. Do not run those hooks
         # from this read-only pilot. A file preview remains available instead.
@@ -463,6 +465,7 @@ def _git(path: pathlib.Path, args: list[str], *, timeout: int = 10) -> str:
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        env=own_git_environment(path),
     )
     return result.stdout
 
@@ -497,9 +500,10 @@ def get_file_diff(workspace_path: str, file_path: str, *, limit: int = 12_000) -
     if not clean_file:
         return ""
     try:
-        diff = _git(folder, ["diff", "--", clean_file], timeout=20)
+        # Literal: a file's name, not a pattern.
+        diff = _git(folder, ["--literal-pathspecs", "diff", "--", clean_file], timeout=20)
         if not diff:
-            diff = _git(folder, ["diff", "--cached", "--", clean_file], timeout=20)
+            diff = _git(folder, ["--literal-pathspecs", "diff", "--cached", "--", clean_file], timeout=20)
     except Exception:
         return ""
     if not diff and _is_untracked(folder, clean_file):
@@ -533,9 +537,9 @@ def get_file_diff_stats(workspace_path: str, file_path: str) -> tuple[int, int]:
     if not clean_file:
         return 0, 0
     try:
-        output = _git(folder, ["diff", "--numstat", "--", clean_file], timeout=20)
+        output = _git(folder, ["--literal-pathspecs", "diff", "--numstat", "--", clean_file], timeout=20)
         if not output:
-            output = _git(folder, ["diff", "--cached", "--numstat", "--", clean_file], timeout=20)
+            output = _git(folder, ["--literal-pathspecs", "diff", "--cached", "--numstat", "--", clean_file], timeout=20)
     except Exception:
         output = ""
     additions = 0

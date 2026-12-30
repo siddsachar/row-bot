@@ -1,8 +1,17 @@
-import { Fragment, useState, type JSX, type ReactNode } from 'react';
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useState,
+  type JSX,
+  type ReactNode,
+} from 'react';
 import { KeyRound, Settings } from 'lucide-react';
 import { AppLink } from '../../ui/app-link';
 import { Hint } from '../../ui/primitives';
 import { settingsLink, type SettingsLink } from '../settings/model';
+import { ChatLink } from './ChatLink';
+import { chatLinkId } from './chat-links';
 import { CodeBlock } from './CodeBlock';
 import { GuideLink } from './GuideSheet';
 import MathTex from './MathTex';
@@ -96,8 +105,8 @@ function SettingsChip({ to, label }: SettingsLink) {
 }
 
 /**
- * A link to a place in Row-Bot: a Settings chip, a guide, or a Home tab, all
- * opened in place. A Settings link to a page or row that isn't there reads
+ * A link to a place in Row-Bot: a Settings chip, a guide, a Home tab or
+ * another chat, all opened in place. A Settings link to a page or row that isn't there reads
  * as its words. Null for any other link.
  */
 function inAppLink(words: string, target: string, key: number): ReactNode {
@@ -124,11 +133,18 @@ function inAppLink(words: string, target: string, key: number): ReactNode {
       <Fragment key={key}>{label}</Fragment>
     );
   }
+  const chat = chatLinkId(target);
+  if (chat) return <ChatLink key={key} id={chat} label={label} />;
+  if (chat === null) return <Fragment key={key}>{label}</Fragment>;
   if (/^\/docs\/[A-Za-z0-9/_#-]*$/.test(target))
     return <GuideLink key={key} route={target} label={label} />;
-  if (/^\/\?tab=[a-z-]+(&[A-Za-z0-9=&_-]*)?$/.test(target))
+  // A model leaves the first slash out at times.
+  const home = /^(?:\/app-v2)?\/?(\?tab=[a-z-]+(?:&[A-Za-z0-9=&_-]*)?)$/.exec(
+    target,
+  );
+  if (home)
     return (
-      <AppLink key={key} className="settings-link-chip" to={target}>
+      <AppLink key={key} className="settings-link-chip" to={`/${home[1]}`}>
         <span>{label}</span>
       </AppLink>
     );
@@ -148,6 +164,23 @@ function mathToken(part: string): { tex: string; display: boolean } | null {
   return null;
 }
 
+/** Set while the text is a file's, not a message's (`FileMarkdown`). */
+export const ReadingFile = createContext(false);
+
+/**
+ * A link that isn't to the web: to a place in Row-Bot, or relative to the
+ * page. A file never leads there, so in one it is only its words.
+ */
+function InMessage({
+  words,
+  children,
+}: {
+  words: ReactNode;
+  children: ReactNode;
+}) {
+  return <>{useContext(ReadingFile) ? words : children}</>;
+}
+
 function inline(text: string, links = true): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
     if (!part) return null;
@@ -161,12 +194,18 @@ function inline(text: string, links = true): ReactNode[] {
       return <Fragment key={index}>{inline(link[1], false)}</Fragment>;
     if (link) {
       const place = inAppLink(link[1], link[2], index);
-      if (place) return place;
+      if (place)
+        return (
+          <InMessage key={index} words={inline(link[1], false)}>
+            {place}
+          </InMessage>
+        );
       const href = safeHref(link[2]);
       const citation = CITATION.exec(link[1].trim());
       if (href && citation && /^https?:/i.test(href))
         return <Citation key={index} number={citation[1]} href={href} />;
-      return href ? (
+      if (!href) return <Fragment key={index}>{part}</Fragment>;
+      const anchor = (
         <a
           key={index}
           href={href}
@@ -176,8 +215,13 @@ function inline(text: string, links = true): ReactNode[] {
         >
           {inline(link[1], false)}
         </a>
+      );
+      return /^(?:https?:\/\/|mailto:)/i.test(href) ? (
+        anchor
       ) : (
-        <Fragment key={index}>{part}</Fragment>
+        <InMessage key={index} words={inline(link[1], false)}>
+          {anchor}
+        </InMessage>
       );
     }
     if (links && /^https?:\/\//i.test(part)) {
@@ -289,7 +333,8 @@ function TaskItem({
   const state = useAnswerState(controller, tasks?.conversationId);
   const [local, setLocal] = useState<boolean | null>(null);
   const kept = tasks ? state.ticks[tasks.blockId]?.[id] : undefined;
-  const checked = local ?? kept ?? done;
+  // One ticked before its reply was saved shows as saved from then on.
+  const checked = (tasks ? kept : local) ?? done;
   async function tick(value: boolean) {
     if (!tasks) return setLocal(value);
     const saved = await changeAnswerState(controller, tasks.conversationId, {

@@ -27,17 +27,19 @@ Public API is consumed by ``memory.py`` (thin backward-compatible wrapper),
 from __future__ import annotations
 
 import bisect
+import errno
 import hashlib
+import itertools
 import json
-import logging
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
@@ -50,9 +52,11 @@ import threading
 import networkx as nx
 import numpy as np
 
+from row_bot import kept_copies, memory_traces, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # Lock protecting the in-memory NetworkX graph.  Multiple threads
 # (live saves, extraction timer, dream daemon) mutate the graph
@@ -130,8 +134,8 @@ def extract_json_block(text: str, bracket: str = "[") -> str | None:
     return None  # unbalanced brackets
 
 # ── Data directory ───────────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
-_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# The database is made, migrated and indexed on first use (``_get_conn``), not at import.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 
 DB_PATH = str(_DATA_DIR / "memory.db")
 _VECTOR_DIR = _DATA_DIR / "memory_vectors"
@@ -361,10 +365,9 @@ def _wiki_export_entity(entity: dict) -> None:
 
 
 def _wiki_delete_entity(entity: dict) -> None:
-    """Synchronous ownership-aware retirement; callers can retry failures."""
+    """Synchronous ownership-aware retirement, with the vault off too: what Row-Bot wrote there is still its to take
+    back. Callers can retry failures."""
     from row_bot import wiki_vault
-    if not wiki_vault.is_enabled():
-        return
     conn = _get_conn()
     try:
         item = conn.execute("SELECT revision FROM knowledge_projection_work WHERE entity_id=?",
@@ -376,16 +379,70 @@ def _wiki_delete_entity(entity: dict) -> None:
         _ack_wiki_work(entity["id"], item[0])
 
 
+def _wiki_drop_from_indexes() -> None:
+    from row_bot import wiki_vault
+
+    wiki_vault.drop_from_indexes()
+
+
+def retire_deleted_articles() -> None:
+    """Take back the articles of memories deleted while the vault was off or its files couldn't be moved."""
+    conn = _get_conn()
+    try:
+        work = [dict(row) for row in conn.execute("""SELECT * FROM knowledge_projection_work WHERE wiki_pending=1
+            AND deleted_type IS NOT NULL AND entity_id NOT IN (SELECT id FROM entities)""")]
+    finally:
+        conn.close()
+    gone = [{"id": item["entity_id"], "entity_type": item["deleted_type"]} for item in work]
+    for entity in gone:
+        _wiki_delete_entity(entity)
+    _wiki_drop_from_indexes()
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # SQLite schema & connection
 # ═════════════════════════════════════════════════════════════════════════════
 
+_ready_lock = threading.RLock()
+_ready_for: str | None = None
+_readying = threading.local()
+
+
+def _ensure_db() -> None:
+    """Create, migrate and index the memory database once per path, on first use.
+
+    Importing the module opens nothing, so a plain import (a script, a test, a ``--help``) never creates or
+    migrates a data folder's database. The set-up's own connections come back through ``_get_conn`` and
+    skip this while it runs.
+    """
+    global _ready_for
+    if _ready_for == DB_PATH or getattr(_readying, "busy", False):
+        return
+    with _ready_lock:
+        if _ready_for == DB_PATH:
+            return
+        _readying.busy = True
+        try:
+            pathlib.Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+            _init_db()
+            if _migrate_from_memories():
+                rebuild_fts_index()
+            else:
+                _ensure_fts_populated()
+            _scrub_surrogates()
+            _ready_for = DB_PATH
+        finally:
+            _readying.busy = False
+
+
 def _get_conn() -> sqlite3.Connection:
     """Return a connection with WAL mode and row-factory enabled."""
+    _ensure_db()
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA secure_delete=ON")  # A deleted memory's words are overwritten, not left in the file.
     return conn
 
 
@@ -448,6 +505,23 @@ def _clear_fts_index() -> None:
         conn.close()
 
 
+def _write_fts_rows(conn: sqlite3.Connection) -> None:
+    """The search index written anew from the saved memories; each entry has its memory's rowid."""
+    conn.execute(f"DELETE FROM {_FTS_TABLE}")
+    conn.execute(f"""INSERT INTO {_FTS_TABLE}(rowid,entity_id,subject,aliases,tags,description)
+        SELECT rowid,id,subject,aliases,tags,description FROM entities""")
+
+
+def _fts_rows_match(conn: sqlite3.Connection) -> bool:
+    """Whether every search entry has its memory's rowid and words."""
+    return not conn.execute("""SELECT EXISTS(
+        SELECT 1 FROM entities e LEFT JOIN entities_fts f ON f.rowid=e.rowid
+        WHERE f.entity_id IS NOT e.id OR f.subject IS NOT e.subject
+            OR f.aliases IS NOT e.aliases OR f.tags IS NOT e.tags
+            OR f.description IS NOT e.description
+    ) OR (SELECT COUNT(*) FROM entities)!=(SELECT COUNT(*) FROM entities_fts)""").fetchone()[0]
+
+
 def rebuild_fts_index(*, validate: Callable[[], None] | None = None) -> int:
     """Reconcile lexical rows in one source transaction, or report failure."""
     conn = _get_conn()
@@ -457,9 +531,7 @@ def rebuild_fts_index(*, validate: Callable[[], None] | None = None) -> int:
             validate()
         if not _ensure_fts(conn):
             raise KnowledgeProjectionIncomplete("Memory lexical indexing is unavailable")
-        conn.execute(f"DELETE FROM {_FTS_TABLE}")
-        conn.execute(f"""INSERT INTO {_FTS_TABLE}(rowid,entity_id,subject,aliases,tags,description)
-            SELECT rowid,id,subject,aliases,tags,description FROM entities""")
+        _write_fts_rows(conn)
         count = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
         conn.execute("UPDATE knowledge_projection_state SET lexical_error=NULL WHERE singleton=1")
         if validate is not None:
@@ -477,13 +549,7 @@ def _lexical_projection_current() -> bool:
         conn.execute("BEGIN")
         if _projection_state(conn)["lexical_error"] is not None:
             return False
-        mismatch = conn.execute("""SELECT EXISTS(
-            SELECT 1 FROM entities e LEFT JOIN entities_fts f ON f.rowid=e.rowid
-            WHERE f.entity_id IS NOT e.id OR f.subject IS NOT e.subject
-                OR f.aliases IS NOT e.aliases OR f.tags IS NOT e.tags
-                OR f.description IS NOT e.description
-        ) OR (SELECT COUNT(*) FROM entities)!=(SELECT COUNT(*) FROM entities_fts)""").fetchone()[0]
-        return not mismatch
+        return _fts_rows_match(conn)
     except sqlite3.DatabaseError:
         return False
     finally:
@@ -521,8 +587,41 @@ def _fts_match_query(query: str) -> str:
     return " OR ".join(f'"{term}"' for term in unique_terms)
 
 
-def fts_search_entities(query: str, limit: int = 20) -> list[dict]:
-    """Return no-touch lexical candidates from the optional FTS5 index."""
+def _entities_by_id(entity_ids: list[str]) -> dict[str, dict]:
+    """These entities in one read, by id; one that is gone is missing."""
+    found: dict[str, dict] = {}
+    conn = _get_conn()
+    try:
+        for start in range(0, len(entity_ids), 500):
+            chunk = entity_ids[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            found.update((row["id"], dict(row))
+                         for row in conn.execute(f"SELECT * FROM entities WHERE id IN ({marks})", chunk))
+    finally:
+        conn.close()
+    return found
+
+
+def _first_accepted(rows: Iterable[Any], limit: int, entity_id: Callable[[Any], str],
+                    accept: Callable[[Any, dict], bool]) -> list[tuple[Any, dict]]:
+    """The first *limit* of *rows* (best first) that *accept* takes with their entity, each with that entity.
+    Entities are read in blocks that grow, so a few left out cost one read, and thousands not one read each."""
+    rows, found, size = iter(rows), [], max(32, limit * 4)
+    while len(found) < limit and (block := list(itertools.islice(rows, size))):
+        entities = _entities_by_id([entity_id(row) for row in block])
+        for row in block:
+            entity = entities.get(entity_id(row))
+            if entity is not None and accept(row, entity):
+                found.append((row, entity))
+                if len(found) == limit:
+                    break
+        size = min(size * 4, 5000)
+    return found
+
+
+def fts_search_entities(query: str, limit: int = 20, *, accept: Callable[[dict], bool] | None = None) -> list[dict]:
+    """Return no-touch lexical candidates from the optional FTS5 index: the best *limit* (that *accept* takes,
+    when given)."""
     match_query = _fts_match_query(query)
     if not match_query:
         return []
@@ -539,8 +638,12 @@ def fts_search_entities(query: str, limit: int = 20) -> list[dict]:
             ORDER BY bm25_score
             LIMIT ?
             """,
-            (match_query, limit),
-        ).fetchall()
+            (match_query, limit if accept is None else -1),
+        )
+        if accept is None:
+            found = [(row, get_entity(row["entity_id"])) for row in rows.fetchall()]
+        else:
+            found = _first_accepted(rows, limit, lambda row: row["entity_id"], lambda _row, entity: accept(entity))
     except sqlite3.OperationalError as exc:
         logger.debug("Memory FTS search skipped: %s", exc)
         return []
@@ -548,9 +651,8 @@ def fts_search_entities(query: str, limit: int = 20) -> list[dict]:
         conn.close()
 
     hits: list[dict] = []
-    total = max(1, len(rows))
-    for rank, row in enumerate(rows):
-        entity = get_entity(row["entity_id"])
+    total = max(1, len(found))
+    for rank, (row, entity) in enumerate(found):
         if not entity:
             continue
         bm25_norm = 1.0 - (rank / total)
@@ -1223,13 +1325,64 @@ def _cancel_projection(cancelled) -> None:
         raise KnowledgeProjectionIncomplete("Knowledge projection cancelled")
 
 
-def _persist_projection_failure(code: str) -> None:
+# Saves and removals whose search update waits (the work stays queued and is retried by itself), as against a
+# rebuild or repair that failed. Settings tells them apart.
+DEFERRED_PROJECTION_CODES = frozenset({"upsert_incomplete", "removal_incomplete"})
+
+
+def deferred_search_work() -> bool:
+    """Whether a save or removal left search work waiting for the search model (``memory_index_retry``)."""
+    if not os.path.isfile(DB_PATH):
+        return False
     conn = _get_conn()
     try:
-        conn.execute("UPDATE knowledge_projection_state SET vector_error=? WHERE singleton=1", (code,))
+        row = conn.execute("SELECT vector_error FROM knowledge_projection_state WHERE singleton=1").fetchone()
+        # A repair that publishes clears it (with any queued work), so it is waiting until then.
+        return (str(row[0] or "").split(":", 1)[0] if row is not None else "") in DEFERRED_PROJECTION_CODES
+    finally:
+        conn.close()
+
+
+def projection_failure_cause(exc: BaseException | None) -> str:
+    """Why the search update didn't happen, as a short code Settings can say in words; "" when not known."""
+    import errno
+
+    from row_bot.embedding_providers import search_model_failure
+
+    if (failure := search_model_failure(exc)) is not None:
+        return str(failure.code)
+    while exc is not None:
+        if isinstance(exc, OSError):
+            if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in {39, 112}:
+                return "disk_full"
+            if exc.errno in {errno.EACCES, errno.EPERM} or getattr(exc, "winerror", None) in {5, 1314}:
+                return "no_permission"
+        if isinstance(exc, TimeoutError):
+            return "timed_out"
+        exc = exc.__cause__ or exc.__context__
+    return ""
+
+
+def _persist_projection_failure(code: str, exc: BaseException | None = None) -> None:
+    cause = projection_failure_cause(exc) if exc is not None else ""
+    conn = _get_conn()
+    try:
+        if code == "repair_incomplete":
+            # A background repair (Dream Cycle, after extraction, the retry) that couldn't finish queued saves
+            # leaves them waiting: only a rebuild the person runs, or a repair of a built index, fails.
+            row = conn.execute("SELECT vector_error FROM knowledge_projection_state WHERE singleton=1").fetchone()
+            before = str(row[0] or "").split(":", 1)[0] if row is not None else ""
+            if before in DEFERRED_PROJECTION_CODES:
+                code = before
+        conn.execute("UPDATE knowledge_projection_state SET vector_error=? WHERE singleton=1",
+                     (f"{code}:{cause}" if cause else code,))
         conn.commit()
     finally:
         conn.close()
+    if code in DEFERRED_PROJECTION_CODES:
+        from row_bot import memory_index_retry
+
+        memory_index_retry.wake()
 
 
 def _projection_source_batches(conn: sqlite3.Connection, batch_size: int) -> Iterator[list[sqlite3.Row]]:
@@ -1672,8 +1825,8 @@ def rebuild_index(*, cancelled: Callable[[], bool] | None = None) -> None:
         _publish_vector_projection(cancelled=cancelled)
     except KnowledgeProjectionRaced:
         raise  # Nothing is broken: the change that came first is indexed by its own save, or stays queued.
-    except Exception:
-        _persist_projection_failure("rebuild_incomplete")
+    except Exception as exc:
+        _persist_projection_failure("rebuild_incomplete", exc)
         raise
 
 
@@ -1697,7 +1850,7 @@ def _upsert_index(entity_id: str) -> None:
     except Exception as exc:
         # The row is saved and its work stays queued for repair_projections once a
         # search model is available; recall matches it by its words until then.
-        _persist_projection_failure("upsert_incomplete")
+        _persist_projection_failure("upsert_incomplete", exc)
         logger.info("Memory search index update deferred: %s", exc)
 
 
@@ -1705,8 +1858,8 @@ def _remove_from_index(entity_id: str, *, cancelled: Callable[[], bool] | None =
     try:
         _publish_vector_projection(allow_embedding=False, incremental=True,
                                    **({"cancelled": cancelled} if cancelled is not None else {}))
-    except Exception:
-        _persist_projection_failure("removal_incomplete")
+    except Exception as exc:
+        _persist_projection_failure("removal_incomplete", exc)
         raise
 
 
@@ -1790,17 +1943,56 @@ def _ack_wiki_work(entity_id: str, revision: int, *, validate=None) -> None:
         conn.close()
 
 
+def _waiting_wiki_work(limit: int = -1) -> list[dict[str, Any]]:
+    conn = _get_conn()
+    try:
+        return [dict(row) for row in conn.execute("""SELECT * FROM knowledge_projection_work
+            WHERE wiki_pending=1 ORDER BY revision,entity_id LIMIT ?""", (limit,))]
+    finally:
+        conn.close()
+
+
+def write_waiting_vault_work(*, batch: int = 50) -> int:
+    """Write what waited for the vault's folder, once it is back or chosen again: articles, the articles of memories
+    deleted meanwhile, and document copies. Run every minute; when nothing waits it only looks for one small file.
+    Returns how many articles were done. Each is forgotten only once it is written: whatever fails, or was cut off
+    when Row-Bot was closed, is written the next time."""
+    from row_bot import document_extraction, wiki_vault
+
+    documents = wiki_vault.what_waits()
+    if documents is None or not wiki_vault.is_enabled() or wiki_vault.folder_is_away():
+        return 0
+    done = 0
+    try:
+        work = _waiting_wiki_work()
+        for start in range(0, len(work), batch):  # Small steps: saving a memory waits for each.
+            done += _write_wiki_work(work[start:start + batch])[0]
+        wiki_vault.settle_deletions()
+        wiki_vault.settle_copies()
+        for document in sorted(documents):
+            if document_extraction.copy_waiting_document(document):
+                wiki_vault.stop_waiting(document)
+        wiki_vault.stop_waiting()
+    except Exception as error:
+        logger.warning("What waited for the vault's folder isn't all written yet (%s)", type(error).__name__)
+    return done
+
+
 def _repair_wiki_work(*, max_entities: int, cancelled=None, validate=None) -> tuple[int, bool]:
     from row_bot import wiki_vault
 
     if not wiki_vault.is_enabled():
         return 0, True
-    conn = _get_conn()
-    try:
-        work = [dict(row) for row in conn.execute("""SELECT * FROM knowledge_projection_work
-            WHERE wiki_pending=1 ORDER BY revision,entity_id LIMIT ?""", (max_entities,))]
-    finally:
-        conn.close()
+    if wiki_vault.folder_is_away():
+        if _waiting_wiki_work(1):
+            wiki_vault.wait_for_folder()
+        return 0, True
+    return _write_wiki_work(_waiting_wiki_work(max_entities), cancelled=cancelled, validate=validate)
+
+
+def _write_wiki_work(work: list[dict[str, Any]], *, cancelled=None, validate=None) -> tuple[int, bool]:
+    from row_bot import wiki_vault
+
     live, deleted = [], []
 
     def captured_entities():
@@ -1830,6 +2022,8 @@ def _repair_wiki_work(*, max_entities: int, cancelled=None, validate=None) -> tu
                                      "source": item["deleted_source"] or ""}, only_if_entity_absent=True, **strict)
         _ack_wiki_work(item["entity_id"], item["revision"], **strict)
         completed += 1
+    if deleted:
+        wiki_vault.drop_from_indexes(**strict)
     return completed, all(outcome.complete for outcome in outcomes)
 
 
@@ -1851,10 +2045,10 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
     failures = []
     try:
         _publish_vector_projection(cancelled=cancelled, max_embeddings=max_entities)
-    except Exception:
+    except Exception as exc:
         if validate is not None:
             raise
-        _persist_projection_failure("repair_incomplete")
+        _persist_projection_failure("repair_incomplete", exc)
         failures.append("semantic_projection_incomplete")
     completed = 0
     try:
@@ -1864,7 +2058,7 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
             failures.append("wiki_projection_incomplete")
     except Exception:
         if validate is not None:
-            raise
+            _cancel_projection(cancelled)  # An approval that ended, or a Stop, still ends the work.
         failures.append("wiki_projection_incomplete")
     conn = _get_conn()
     try:
@@ -1873,7 +2067,8 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
     finally:
         conn.close()
     from row_bot import wiki_vault
-    wiki_enabled = wiki_vault.is_enabled()
+    # Articles that wait for the vault's folder hold nothing up: they are written once it is back.
+    wiki_enabled = wiki_vault.is_enabled() and not wiki_vault.folder_is_away()
     retirement_pending = _retirement_pending()
     return {"complete": not failures and not pending["semantic"] and (not wiki_enabled or not pending["wiki"])
             and not retirement_pending,
@@ -1949,20 +2144,40 @@ def _reference_memory_vectors(embedding, fingerprint: dict, dimension: int) -> n
 
 
 def semantic_search(query: str, top_k: int = 5, threshold: float = 0.5, *, for_auto_recall: bool = False,
-                    stats: dict | None = None) -> list[dict]:
+                    stats: dict | None = None, accept: Callable[[dict], bool] | None = None,
+                    calibrated_min: float = 0.0) -> list[dict]:
     """The memories closest in meaning to *query*. With ``stats``, also sets ``stats["mean"]``: the query's
     mean similarity to every memory, the level an unrelated memory scores at with this embedding model.
+
+    With ``accept``, the closest of the memories it takes: one it leaves out never uses up a place. The caller's own
+    ``calibrated_min`` (how far above that mean a memory must be) then ends the search there.
 
     For auto-recall on a profile of fewer than ``SMALL_PROFILE_MEMORIES`` memories it also sets
     ``stats["baseline"]``, ``{"sum", "count"}`` of the query's similarities to every memory and to a fixed set
     of everyday reference memories: a memory's own score taken out, the rest is the unrelated level it is
     measured against."""
     with _generation_access():
-        return _search_vector_generation(query, top_k, threshold, for_auto_recall=for_auto_recall, stats=stats)
+        return _search_vector_generation(query, top_k, threshold, for_auto_recall=for_auto_recall, stats=stats,
+                                         accept=accept, calibrated_min=calibrated_min)
+
+
+def _closest_accepted(metadata: dict, scored: list[tuple[int, np.ndarray]], limit: int, threshold: float,
+                      accept: Callable[[dict], bool]) -> list[dict]:
+    """The *limit* best-scoring memories that *accept* takes; *scored* is each segment's start and scores."""
+    ids, hashes = metadata["ids"], metadata["source_hashes"]
+    offsets = np.concatenate([np.arange(start, start + len(scores)) for start, scores in scored])
+    scores = np.concatenate([scores for _start, scores in scored])
+    near = np.flatnonzero(scores >= threshold)
+    near = near[np.lexsort((offsets[near], -scores[near]))]
+    rows = ((int(offsets[row]), float(scores[row])) for row in near if ids[offsets[row]] is not None)
+    found = _first_accepted(rows, limit, lambda row: ids[row[0]],
+                            lambda row, entity: accept(entity) and _vector_covers(hashes[row[0]], entity))
+    return [{**entity, "score": round(score, 4)} for (_offset, score), entity in found]
 
 
 def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_auto_recall: bool,
-                              stats: dict | None = None) -> list[dict]:
+                              stats: dict | None = None, accept: Callable[[dict], bool] | None = None,
+                              calibrated_min: float = 0.0) -> list[dict]:
     from row_bot.flat_vector_storage import best_rows, inner_products
 
     status, loaded = _vector_readiness()
@@ -2011,6 +2226,7 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     # segments; each segment is searched deep enough to skip them.
     replaced = metadata.get("dead") or []
     candidates = []
+    scored: list[tuple[int, np.ndarray]] = []
     similarity_sum, similarity_count = 0.0, 0
     live_count = sum(identifier is not None for identifier in metadata["ids"])
     small = stats is not None and for_auto_recall and live_count < SMALL_PROFILE_MEMORIES
@@ -2025,6 +2241,9 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
                 live = [metadata["ids"][segment["start"] + position] is not None for position in range(vectors.count)]
                 baseline_sum += float(np.sum(similarities[live], dtype=np.float64))
                 baseline_count += sum(live)
+        if accept is not None:
+            scored.append((segment["start"], similarities))
+            continue
         skipped = (bisect.bisect_left(replaced, segment["start"] + segment["count"])
                    - bisect.bisect_left(replaced, segment["start"]))
         for position in best_rows(similarities, limit + skipped):
@@ -2049,6 +2268,11 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
             # Measured against the other memories alone; a single memory then has nothing to stand above.
             logger.debug("Reference memories for recall calibration were not embedded", exc_info=True)
         stats["baseline"] = {"sum": baseline_sum, "count": baseline_count}
+    if accept is not None:
+        mean = similarity_sum / similarity_count if similarity_count else 1.0
+        if calibrated_min and mean < 1.0:
+            threshold = max(threshold, mean + calibrated_min * (1.0 - mean) - 0.0001)  # Scores are rounded below.
+        return _closest_accepted(metadata, scored, limit, threshold, accept) if scored else []
     results = []
     for score, position in candidates:
         entity = get_entity(metadata["ids"][position])
@@ -2225,17 +2449,6 @@ def _migrate_from_memories() -> int:
     return migrated
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# Initialise on import
-# ═════════════════════════════════════════════════════════════════════════════
-
-_init_db()
-_migrated_count = _migrate_from_memories()
-if _migrated_count:
-    rebuild_fts_index()
-else:
-    _ensure_fts_populated()
-
 
 def _scrub_surrogates() -> None:
     """One-time startup cleanup: strip surrogate chars from existing entities.
@@ -2276,9 +2489,6 @@ def _scrub_surrogates() -> None:
             "Scrubbed surrogate characters from %d entities.", len(updates)
         )
     conn.close()
-
-
-_scrub_surrogates()
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -2396,6 +2606,41 @@ def _normalize_subject(s: str) -> str:
     return " ".join(s.lower().split())
 
 
+def is_the_person(entity: dict) -> bool:
+    """The person's own record, by its subject or an alias: "User", whatever else it is called."""
+    return any(_normalize_subject(name) == "user"
+               for name in (entity.get("subject") or "", *(entity.get("aliases") or "").split(",")))
+
+
+# The person's own record holds what many chats and documents said. One that anything has touched since it was made
+# is no single source's, so it never goes with one (versions before 5.6 kept naming the first).
+SHARED_RECORD = ("(updated_at<>created_at AND (lower(trim(subject))='user'"
+                  " OR ','||replace(lower(aliases),' ','')||',' LIKE '%,user,%'))")
+
+
+def joined_text(said: str, more: str) -> str:
+    """Two texts as one, each kept word for word."""
+    said, more = said.strip(), more.strip()
+    if not said or not more:
+        return said or more
+    return f"{said}{' ' if said.endswith(('.', '!', '?')) else '. '}{more}"
+
+
+def _joined_source(held: str, new: str) -> str:
+    """The source of the person's record once a fact from *new* is in it: a document's or Google's only while all
+    of it is, so removing the document or disconnecting Google never takes what came from elsewhere."""
+    from row_bot.google_content import is_google_source, merged_source
+
+    def goes_with_its_source(source: str) -> bool:
+        return source.startswith("document:") or is_google_source(source)
+
+    if held == new or not goes_with_its_source(held):
+        return held
+    if is_google_source(held) and is_google_source(new):
+        return merged_source(held, new)
+    return "live" if goes_with_its_source(new) else new
+
+
 def save_entity(
     entity_type: str,
     subject: str,
@@ -2490,10 +2735,11 @@ def save_entity(
                 new_desc = description.strip()
                 merged = old_desc
                 if new_desc and new_desc.lower() not in old_desc.lower():
-                    merged = f"{old_desc}. {new_desc}".strip(". ") if old_desc else new_desc
+                    merged = joined_text(old_desc, new_desc)
                 entity_id = current["id"]
-                conn.execute("UPDATE entities SET description=?,entity_type='person',updated_at=? WHERE id=?",
-                             (_sanitize_text(merged.strip()), now, entity_id))
+                conn.execute("UPDATE entities SET description=?,entity_type='person',source=?,updated_at=? WHERE id=?",
+                             (_sanitize_text(merged.strip()), _joined_source(current["source"] or "", source.strip()),
+                              now, entity_id))
                 row = conn.execute("SELECT * FROM entities WHERE id=?", (entity_id,)).fetchone()
         if row is None:
             conn.execute(
@@ -2548,7 +2794,7 @@ def get_entity(entity_id: str) -> dict | None:
 
 def update_entity(
     entity_id: str,
-    description: str,
+    description: str | None,
     *,
     subject: str | None = None,
     entity_type: str | None = None,
@@ -2562,13 +2808,24 @@ def update_entity(
 ) -> dict | None:
     """Update an existing entity's fields.
 
-    Only ``description`` is required.  Pass other kwargs to update those
-    fields as well. Returns None if missing or an optional revision/snapshot
+    Only ``description`` is required (None keeps the text as it is at the write).  Pass other kwargs to update
+    those fields as well. Returns None if missing or an optional revision/snapshot
     changed. The full snapshot also protects properties updated without a timestamp.
+    The person's own record keeps "User" among its names whatever it is renamed to, so there is never a second one.
     """
     now = datetime.now().isoformat()
-    fields = ["description = ?", "updated_at = ?"]
-    params: list = [_sanitize_text(description.strip()), now]
+    fields = ["updated_at = ?"]
+    params: list = [now]
+    if description is not None:
+        fields.append("description = ?")
+        params.append(_sanitize_text(description.strip()))
+    if subject is not None or aliases is not None:
+        renamed = get_entity(entity_id)
+        if renamed is not None and is_the_person(renamed):
+            names = {"subject": renamed["subject"] if subject is None else subject,
+                     "aliases": (renamed["aliases"] or "") if aliases is None else aliases}
+            if not is_the_person(names):
+                aliases = ", ".join(name for name in (names["aliases"].strip().strip(","), "User") if name)
 
     if subject is not None:
         fields.append("subject = ?")
@@ -2606,6 +2863,7 @@ def update_entity(
             current = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
             if current is None or dict(current) != expected_entity:
                 return None
+        said = conn.execute("SELECT description FROM entities WHERE id = ?", (entity_id,)).fetchone()
         cur = conn.execute(
             f"UPDATE entities SET {', '.join(fields)} WHERE id = ?{revision_clause}",
             params,
@@ -2623,6 +2881,11 @@ def update_entity(
 
     if row:
         entity = dict(row)
+        if description is not None and said is not None:
+            from row_bot import earlier_texts, unasked_changes
+
+            earlier_texts.changed(entity_id, said[0] or "", entity["description"] or "")
+            unasked_changes.changed(entity)
         _upsert_fts_entity(entity)
         if not _skip_reindex:
             _upsert_index(entity_id)
@@ -2670,6 +2933,16 @@ def update_entity_properties_pair(first: tuple[dict, dict], second: tuple[dict, 
     return rows
 
 
+def _memories_deleted(entities: Iterable[Any] = (), *, everything: bool = False) -> None:
+    """What every delete tells others, with the rows as they were. Never raises into the deletion."""
+    from row_bot import earlier_texts, unasked_changes
+
+    rows = [entity for entity in entities if entity]
+    earlier_texts.deleted(rows)
+    unasked_changes.deleted(rows, everything=everything)
+    _learning_memories_deleted(rows, everything=everything)
+
+
 def _learning_memories_deleted(entities: Iterable[Any] = (), *, everything: bool = False) -> None:
     """Mark Learning's lessons whose ``self_knowledge`` memory was deleted (E5).
 
@@ -2700,14 +2973,113 @@ def _learning_memories_deleted(entities: Iterable[Any] = (), *, everything: bool
         logger.warning("Learning could not mark the lessons of deleted memories", exc_info=True)
 
 
-def delete_entity(entity_id: str) -> bool:
-    """Delete an entity and its relations.  Returns True if deleted."""
+def saved_ids() -> set[str]:
+    conn = _get_conn()
+    try:
+        return {str(row[0]) for row in conn.execute("SELECT id FROM entities")}
+    finally:
+        conn.close()
+
+
+def still_saved(ids: Iterable[str]) -> set[str]:
+    """Which of these memories are saved now."""
+    wanted = list(dict.fromkeys(ids))
+    found: set[str] = set()
+    conn = _get_conn()
+    try:
+        for start in range(0, len(wanted), 500):
+            some = wanted[start:start + 500]
+            found.update(str(row[0]) for row in conn.execute(
+                f"SELECT id FROM entities WHERE id IN ({','.join('?' * len(some))})", some))
+    finally:
+        conn.close()
+    return found
+
+
+_OLD_TABLE = "memories_v35_backup"  # The memories as they were before the knowledge graph; same ids, never read.
+
+
+def drop_deleted_text(there: set[str]) -> None:
+    """Take out what memory.db keeps of memories that are gone (not in *there*): their rows in the old table, and
+    their words in the search index, which marks an entry deleted and drops it only when it is tidied."""
+    conn = _get_conn()
+    try:
+        if _has_table(conn, _OLD_TABLE):
+            conn.execute("BEGIN IMMEDIATE")
+            old = [str(row[0]) for row in conn.execute(
+                f"SELECT id FROM {_OLD_TABLE} WHERE id NOT IN (SELECT id FROM entities)")]
+            conn.executemany(f"DELETE FROM {_OLD_TABLE} WHERE id=?", [(item,) for item in old if item not in there])
+            conn.commit()
+        if _has_table(conn, _FTS_TABLE):
+            conn.execute(f"INSERT INTO {_FTS_TABLE}({_FTS_TABLE}) VALUES('optimize')")
+            conn.commit()
+        _empty_write_ahead_log(conn)
+    finally:
+        conn.close()
+
+
+#: memory.db's ``user_version`` once it has been compacted. In the file, so a restored older copy is compacted too.
+_COMPACTED = 1
+
+
+def compact_once() -> bool:
+    """Rewrite memory.db once: versions before 5.6 left the words of deleted memories in its unused space, and only
+    later deletes are overwritten. False, and logged, when the database was busy or the disk short; it is done
+    only once it succeeded, so the next sweep tries again.
+
+    ``VACUUM`` may give the memories other rowids, and the search index goes by them: it is checked in the same step.
+    """
+    try:
+        conn = _get_conn()
+        try:
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= _COMPACTED:
+                return True
+            # The new copy is written beside the old one before it replaces it.
+            if shutil.disk_usage(os.path.dirname(DB_PATH)).free < 3 * os.path.getsize(DB_PATH):
+                raise OSError(errno.ENOSPC, "not enough free space")
+            _empty_write_ahead_log(conn)  # With a reader there now, the rewrite would only be done again.
+            conn.execute("VACUUM")
+            conn.execute("BEGIN IMMEDIATE")
+            if _has_table(conn, _FTS_TABLE) and not _fts_rows_match(conn):
+                _write_fts_rows(conn)
+            conn.commit()
+            _empty_write_ahead_log(conn)
+            conn.execute(f"PRAGMA user_version={_COMPACTED}")
+            return True
+        finally:
+            conn.close()
+    except Exception as error:
+        logger.warning("memory.db keeps the words of memories deleted long ago until the next sweep (%s)", error)
+        return False
+
+
+#: How long to try for, in seconds.
+_LOG_WAIT = 1.0
+
+
+def _empty_write_ahead_log(conn: sqlite3.Connection) -> None:
+    """A memory export reads in one piece, so a delete tries for a second only, and the next sweep tries again."""
+    conn.execute(f"PRAGMA busy_timeout={int(_LOG_WAIT * 1000)}")
+    sqlite_cleanup.empty_log(conn)
+
+
+def _empty_old_table(conn: sqlite3.Connection) -> None:
+    if _has_table(conn, _OLD_TABLE):
+        conn.execute(f"DELETE FROM {_OLD_TABLE}")
+
+
+def delete_entity(entity_id: str, *, expected_updated_at: str | None = None) -> bool:
+    """Delete an entity and its relations.  Returns True if deleted: with *expected_updated_at*, only when
+    nothing changed it since."""
     # Capture entity data before deletion for wiki cleanup
     entity_data = get_entity(entity_id)
 
     conn = _get_conn()
     # FK CASCADE handles relations
-    cur = conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+    if expected_updated_at is None:
+        cur = conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+    else:
+        cur = conn.execute("DELETE FROM entities WHERE id = ? AND updated_at = ?", (entity_id, expected_updated_at))
     conn.commit()
     conn.close()
 
@@ -2719,11 +3091,13 @@ def delete_entity(entity_id: str) -> bool:
         # Wiki vault cleanup. The memory is deleted already, so a vault failure is logged, not raised: its
         # work row stays and the vault catches up.
         if entity_data:
-            _learning_memories_deleted([entity_data])
+            _memories_deleted([entity_data])
             try:
                 _wiki_delete_entity(entity_data)
+                _wiki_drop_from_indexes()
             except Exception as exc:
                 logger.warning("The wiki article of a deleted memory was not retired yet (%s)", type(exc).__name__)
+        memory_traces.clean_up()
     return deleted
 
 
@@ -2735,10 +3109,11 @@ _RELATION_COLUMNS = ("id", "source_id", "target_id", "relation_type", "confidenc
 
 def restore_entities(entities: Iterable[dict], relations: Iterable[dict] = (), *,
                      remove_relations: Iterable[str] = (), recall: dict[str, str] | None = None,
-                     validate: Callable[[], None] | None = None) -> list[dict]:
+                     keep_existing: bool = False, validate: Callable[[], None] | None = None) -> list[dict]:
     """Put memories back exactly as they were saved (an Undo): every column of each row, by id.
 
-    A row that still exists is overwritten, a deleted one inserted again; then the relations in
+    A row that still exists is overwritten (left alone, with its recall stamp, when ``keep_existing``), a
+    deleted one inserted again; then the relations in
     ``remove_relations`` (by id) go, and ``relations`` come back by id when both ends exist and no equal
     edge was saved since. ``recall`` puts back recall stamps. One transaction; returns the rows as saved.
     """
@@ -2748,6 +3123,10 @@ def restore_entities(entities: Iterable[dict], relations: Iterable[dict] = (), *
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
+        if keep_existing:
+            existing = _stored_ids(conn, "entities", [row["id"] for row in rows])
+            rows = [row for row in rows if row["id"] not in existing]
+            recall = {key: value for key, value in (recall or {}).items() if key not in existing}
         for row in rows:
             values = tuple(row[column] for column in _ENTITY_COLUMNS)
             if conn.execute("SELECT 1 FROM entities WHERE id=?", (row["id"],)).fetchone():
@@ -2831,6 +3210,7 @@ def delete_reviewed_entities(
             captured = [dict(row) for row in conn.execute("SELECT * FROM entities ORDER BY id")]
             conn.execute("DELETE FROM relations")
             conn.execute("DELETE FROM entities")
+            _empty_old_table(conn)
         else:
             for identifier, revision in expected_revisions.items():
                 row = conn.execute("SELECT * FROM entities WHERE id=?", (identifier,)).fetchone()
@@ -2857,7 +3237,7 @@ def delete_reviewed_entities(
     global _graph_ready
     with _graph_lock:
         _graph_ready = False
-    _learning_memories_deleted(captured, everything=delete_all)
+    _memories_deleted(captured, everything=delete_all)
     cleanup = {"lexical_index": "completed", "vector_index": "completed", "wiki": "completed"}
     if delete_all:
         try:
@@ -2874,32 +3254,280 @@ def delete_reviewed_entities(
         try:
             from row_bot import wiki_vault
 
-            wiki_vault.clear_wiki_folder()
+            wiki_vault.clear_wiki_folder(captured)
         except Exception:
             cleanup["wiki"] = "failed"
     else:
-        for entity in captured:
-            try:
-                _delete_fts_entity(str(entity["id"]))
-            except Exception:
-                cleanup["lexical_index"] = "failed"
-            try:
-                if not _skip_reindex:
-                    _remove_from_index(str(entity["id"]))
-                else:
-                    cleanup["vector_index"] = "skipped"
-            except Exception:
-                cleanup["vector_index"] = "failed"
-            try:
-                _wiki_delete_entity(entity)
-            except Exception:
-                cleanup["wiki"] = "failed"
+        cleanup = _cleanup_deleted(captured)
+    memory_traces.clean_up()
     return {
         "deleted": [str(row["id"]) for row in captured],
         "stale": stale,
         "missing": missing,
         "cleanup": cleanup,
     }
+
+
+def _cleanup_deleted(captured: list[dict[str, Any]]) -> dict[str, str]:
+    """Take deleted memories out of the word index, search and the Markdown copy; say what didn't go."""
+    cleanup = {"lexical_index": "completed", "vector_index": "completed", "wiki": "completed"}
+    for entity in captured:
+        try:
+            _delete_fts_entity(str(entity["id"]))
+        except Exception:
+            cleanup["lexical_index"] = "failed"
+        try:
+            if not _skip_reindex:
+                _remove_from_index(str(entity["id"]))
+            else:
+                cleanup["vector_index"] = "skipped"
+        except Exception:
+            cleanup["vector_index"] = "failed"
+        try:
+            _wiki_delete_entity(entity)
+        except Exception:
+            cleanup["wiki"] = "failed"
+    try:
+        _wiki_drop_from_indexes()
+    except Exception:
+        cleanup["wiki"] = "failed"
+    return cleanup
+
+
+_FORGET_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _forget_folder() -> pathlib.Path:
+    return kept_copies.folder(kept_copies.FORGOTTEN)
+
+
+def _source_key(kind: str, source_id: str) -> str:
+    """A kept copy's name starts with its source's key, so one chat's copies are found without opening others'."""
+    return hashlib.sha256(f"{kind}:{source_id}".encode()).hexdigest()[:16]
+
+
+def _held_path(hold_id: str) -> pathlib.Path | None:
+    """The kept copy of one forget, or ``None`` when there is none (it ran out, was deleted or never was)."""
+    folder = _forget_folder()
+    if not folder.is_dir():
+        return None
+    # The first builds with a forget named a copy by its id alone.
+    for entry in (*folder.glob(f"*-{hold_id}.json"), folder / f"{hold_id}.json"):
+        if entry.is_symlink():
+            raise ValueError("knowledge_operation_unavailable")
+        if entry.is_file():
+            return entry
+    return None
+
+
+def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str, hold_id: str,
+                           validate: Callable[[], None]) -> dict[str, Any]:
+    """Forget what Row-Bot learned from one chat or one document, exactly as reviewed (5.6 F2).
+
+    The selection is read again inside the write transaction and must match the reviewed one, or nothing
+    changes (``knowledge_changed``). Before the delete commits, a kept copy of every forgotten row, its links and
+    recall stamps is written to the data folder, so :func:`bring_back_forgotten` can put them back exactly.
+    """
+    from row_bot import knowledge_views, unasked_changes
+
+    if not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("invalid_knowledge_maintenance")
+    path = _forget_folder() / f"{_source_key(kind, source_id)}-{hold_id}.json"
+    conn = _get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        validate()
+        selection = knowledge_views.source_selection(conn, kind, source_id)
+        if selection.revision != selection_revision:
+            raise ValueError("knowledge_changed")
+        ids = [row["id"] for row in selection.entities]
+        marks = ",".join("?" * len(ids))
+        attached = [dict(row) for row in conn.execute(
+            f"SELECT * FROM relations WHERE source_id IN ({marks}) OR target_id IN ({marks})", (*ids, *ids))
+        ] if ids else []
+        recall = {str(row[0]): str(row[1]) for row in conn.execute(
+            f"SELECT entity_id, recalled_at FROM knowledge_recall_stamps WHERE entity_id IN ({marks})", ids)
+        } if ids and _has_table(conn, "knowledge_recall_stamps") else {}
+        now = kept_copies.now()
+        kept_copies.write(path, {
+            "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id,
+            "forgotten_at": now, "undo_until": now + kept_copies.KEEP_SECONDS, "status": "held",
+            "entity_count": len(selection.entities), "link_count": len(selection.links),
+            "entities": list(selection.entities), "relations": [*attached, *selection.links], "recall": recall,
+        })
+        conn.executemany("DELETE FROM relations WHERE id=?", [(row["id"],) for row in selection.links])
+        conn.executemany("DELETE FROM entities WHERE id=?", [(identifier,) for identifier in ids])
+        validate()
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        conn.close()
+    global _graph_ready
+    with _graph_lock:
+        _graph_ready = False
+    captured = list(selection.entities)
+    _memories_deleted(captured)
+    unasked_changes.source_gone(source_id)
+    cleanup = _cleanup_deleted(captured)
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forgotten_by_source", entity_ids=ids[:200], actor="manual", source=f"{kind}:{source_id}",
+            reason=f"Forgot what Row-Bot learned from this {kind}", details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The forget couldn't be journaled", exc_info=True)
+    return {"deleted": ids, "links_deleted": len(selection.links), "stale": [], "missing": [], "cleanup": cleanup,
+            "undo_until": datetime.fromtimestamp(now + kept_copies.KEEP_SECONDS).isoformat(timespec="seconds")}
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _stored_ids(conn: sqlite3.Connection, table: str, ids: list[str]) -> set[str]:
+    return {identifier for identifier in ids
+            if conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (identifier,)).fetchone()}
+
+
+def _is_back(conn: sqlite3.Connection, held: dict[str, Any]) -> bool:
+    """Whether everything a copy holds is in the store: brought back, though the copy couldn't be made a note."""
+    for table in ("entities", "relations"):
+        if ids := [str(row["id"]) for row in held.get(table) or []]:
+            return len(_stored_ids(conn, table, ids)) == len(set(ids))
+    return False
+
+
+def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Undo a forget-by-source: put back exactly the rows, links and recall stamps it kept. Twice is once."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _held_path(hold_id)
+    if path is None:
+        raise ValueError("knowledge_undo_expired")
+    try:
+        held = kept_copies.read(path)
+    except FileNotFoundError:
+        raise ValueError("knowledge_undo_expired") from None
+    except OSError:
+        raise ValueError("knowledge_operation_unavailable") from None
+    if held is None or held.get("hold_id") != hold_id:
+        raise ValueError("knowledge_undo_expired")  # Nothing in it can come back: the copy is as good as gone.
+    if held.get("status") == "restored":
+        return {"status": "restored", "restored_count": int(held.get("entity_count") or 0)}
+    if kept_copies.is_over(held):
+        raise ValueError("knowledge_undo_expired")
+    entities = held.get("entities") or []
+    # A forgotten memory that is in the store came back before: what it says now stays.
+    restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, keep_existing=True,
+                     validate=validate)
+    # Brought back, the memories are in the store again: the copy keeps only a note, so a second Undo is once.
+    try:
+        kept_copies.write(path, {
+            "schema_version": 1, "hold_id": hold_id, "kind": held.get("kind"), "source_id": held.get("source_id"),
+            "status": "restored", "entity_count": len(entities), "undo_until": held["undo_until"]})
+    except OSError as error:  # They are back all the same; the copy goes with its 30 days.
+        logger.warning("The kept copy %s couldn't be made a note (%s)", path.name, type(error).__name__)
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forget_undone", entity_ids=[row["id"] for row in entities][:200], actor="manual",
+            source=f"{held.get('kind')}:{held.get('source_id')}", reason="The forget was undone",
+            details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The undo couldn't be journaled", exc_info=True)
+    return {"status": "restored", "restored_count": len(entities)}
+
+
+def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
+    """The kept copies of one chat's or document's forgets that can still be brought back, newest first. Only
+    their counts and times: what they hold is read by Undo alone."""
+    folder = _forget_folder()
+    if not folder.is_dir():
+        return []
+    found = []
+    conn = _get_conn()
+    first_builds = (entry for entry in folder.glob("*.json") if _FORGET_ID.fullmatch(entry.stem))
+    try:
+        for entry in (*folder.glob(f"{_source_key(kind, source_id)}-*.json"), *first_builds):
+            try:
+                if entry.is_symlink() or not _FORGET_ID.fullmatch(entry.stem.rpartition("-")[2]):
+                    continue
+                held = kept_copies.read(entry)
+            except OSError:
+                continue
+            # Only left out, never rewritten here: a forget writes its copy just before its rows go.
+            if (held is None or held.get("status") != "held" or held.get("kind") != kind
+                    or held.get("source_id") != source_id or kept_copies.is_over(held) or _is_back(conn, held)):
+                continue
+            found.append({"hold_id": str(held["hold_id"]),
+                          "entity_count": int(held.get("entity_count", len(held.get("entities") or []))),
+                          "link_count": int(held.get("link_count") or 0),
+                          "forgotten_at": float(held.get("forgotten_at") or 0),
+                          "undo_until": float(held["undo_until"]),
+                          "dated": not kept_copies.is_far_ahead(held)})
+    finally:
+        conn.close()
+    return sorted(found, key=lambda item: item["forgotten_at"], reverse=True)
+
+
+def forgotten_copy_entities(hold_id: str) -> list[dict[str, Any]] | None:
+    """The memories one kept copy holds, or ``None`` when it is gone. Reads only."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _held_path(hold_id)
+    if path is None:
+        return None
+    return [row for row in (kept_copies.read(path) or {}).get("entities") or []
+            if isinstance(row, dict) and row.get("id")]
+
+
+def _delete_vault_copies_now(entities: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """The wiki vault's copies of forgotten memories go today too. Names what stays for the person to delete, and the
+    vault folders that aren't connected. Raises when a copy that should go is still there."""
+    if not entities:
+        return {"stays": [], "away": []}
+    from row_bot import wiki_vault
+
+    left = wiki_vault.delete_copies_now([str(row["id"]) for row in entities])
+    if left.failed:
+        raise OSError("A vault copy is in use")
+    return {"stays": list(dict.fromkeys(left.stay + left.edited)), "away": left.away}
+
+
+def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
+    """Delete a forget's kept copy now, before its 30 days, and what the wiki vault kept of the same memories: what
+    was forgotten can't be brought back after this. Twice is once.
+
+    The vault goes first: while anything there is still in use, the copy here stays and is offered again."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _held_path(hold_id)
+    if path is None:
+        return {"status": "deleted", "stays": [], "away": []}
+    try:
+        held = kept_copies.read(path) or {}
+        vault = _delete_vault_copies_now(forgotten_copy_entities(hold_id) or [])
+    except Exception as error:
+        logger.warning("The copy of a forget couldn't be deleted yet (%s)", type(error).__name__)
+        raise ValueError("knowledge_copy_not_deleted") from None
+    # Then Row-Bot's own records: when they can't be written now, the copy stays and the person can try again.
+    if not memory_traces.clean_up(releasing=hold_id) or not kept_copies.remove(path):
+        raise ValueError("knowledge_copy_not_deleted")
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forget_copy_deleted", entity_ids=[], actor="manual",
+            source=f"{held.get('kind')}:{held.get('source_id')}", reason="The copy kept for Undo was deleted",
+            details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The copy's deletion couldn't be journaled", exc_info=True)
+    return {"status": "deleted", **vault}
 
 
 def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None = None,
@@ -2910,16 +3538,22 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     Returns the number of entities deleted. A durable removal owner may supply
     previously captured entities to retry projection/wiki cleanup after commit.
     """
+    from row_bot import unasked_changes
+
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
+        # The person's own record, once more than this document is in it, stays. (One whose source is Google's is
+        # all Google's: _joined_source.)
+        stays = f" AND NOT {SHARED_RECORD}" if source.startswith("document:") else ""
         rows = conn.execute(
-            "SELECT * FROM entities WHERE source = ?",
+            f"SELECT * FROM entities WHERE source = ?{stays}",
             (source,),
         ).fetchall()
         if not rows and retry_entities is None:
+            unasked_changes.source_gone(source, source.partition(":")[2])
             return 0
 
         from row_bot import wiki_vault
@@ -2939,7 +3573,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         cleanup_entities.update({str(row["id"]): dict(dict(row), wiki_revision=wiki_vault._source_revision(dict(row)))
                                  for row in rows})
         conn.execute(
-            "DELETE FROM entities WHERE source = ?", (source,),
+            f"DELETE FROM entities WHERE source = ?{stays}", (source,),
         )
         # Also delete relations that reference this source (orphaned by other docs)
         conn.execute("DELETE FROM relations WHERE source = ?", (source,))
@@ -2948,7 +3582,8 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.commit()
     finally:
         conn.close()
-    _learning_memories_deleted(rows)
+    _memories_deleted(rows)
+    unasked_changes.source_gone(source, source.partition(":")[2])
 
 
     if validate is None:
@@ -2970,8 +3605,26 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         else:
             wiki_vault.delete_entity_md(entity, only_if_entity_absent=True,
                                        **({"validate": validate} if validate is not None else {}))
+    if cleanup_entities:
+        wiki_vault.drop_from_indexes(**({"validate": validate} if validate is not None else {}))
+    memory_traces.clean_up()
 
     return len(current_ids)
+
+
+def sources_with_prefix(prefix: str) -> list[str]:
+    """Every distinct source, of an entity or a relation, that starts with *prefix* (taken literally)."""
+    conn = _get_conn()
+    try:
+        pattern = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        rows = conn.execute(
+            "SELECT source FROM entities WHERE source LIKE ? ESCAPE '\\' "
+            "UNION SELECT source FROM relations WHERE source LIKE ? ESCAPE '\\'",
+            (pattern, pattern),
+        ).fetchall()
+    finally:
+        conn.close()
+    return sorted(str(row[0]) for row in rows)
 
 
 def delete_entities_by_source_prefix(prefix: str) -> int:
@@ -2987,30 +3640,59 @@ def delete_entities_by_source_prefix(prefix: str) -> int:
     conn.close()
 
     total = 0
-    for (src,) in sources:
-        total += delete_entities_by_source(src)
+    with memory_traces.together():
+        for (src,) in sources:
+            total += delete_entities_by_source(src)
     return total
+
+
+def entities_with_property(key: str, values: list[str]) -> list[dict]:
+    """The entities whose ``properties[key]`` is one of *values* (a memory's project, for one)."""
+    if not values:
+        return []
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM entities WHERE json_valid(properties) "
+            f"AND json_extract(properties, ?) IN ({', '.join('?' * len(values))})",
+            (f"$.{key}", *values),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def held_for_review(entity_type: str | None = None,
+                    accept: Callable[[dict], bool] | None = None) -> list[dict]:
+    """The memories that wait for the person's review (of one type, and that *accept* takes, when given)."""
+    from row_bot.memory_evolution import on_hold
+
+    kind = (entity_type or "").lower().strip()
+    return [entity for entity in entities_with_property("status", ["needs_review"])
+            if on_hold(entity) and kind in ("", entity["entity_type"]) and (accept is None or accept(entity))]
 
 
 def list_entities(
     entity_type: str | None = None,
     limit: int = 50,
+    accept: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
-    """List entities, optionally filtered by type."""
+    """List entities, optionally filtered by type: the newest *limit* (that *accept* takes, when given)."""
     conn = _get_conn()
     if entity_type:
         entity_type = entity_type.lower().strip()
         rows = conn.execute(
             "SELECT * FROM entities WHERE entity_type = ? ORDER BY updated_at DESC LIMIT ?",
-            (entity_type, limit),
-        ).fetchall()
+            (entity_type, limit if accept is None else -1),
+        )
     else:
         rows = conn.execute(
             "SELECT * FROM entities ORDER BY updated_at DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
+            (limit if accept is None else -1,),
+        )
+    entities = list(itertools.islice(filter(accept, map(dict, rows)), limit))
     conn.close()
-    return [dict(r) for r in rows]
+    return entities
 
 
 def iter_entities_snapshot(
@@ -3111,8 +3793,10 @@ def search_entities(
     query: str,
     entity_type: str | None = None,
     limit: int = 20,
+    accept: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
-    """Keyword search across subject, description, aliases, and tags."""
+    """Keyword search across subject, description, aliases, and tags: the newest *limit* (that *accept* takes, when
+    given)."""
     conn = _get_conn()
     sql = (
         "SELECT * FROM entities WHERE "
@@ -3126,23 +3810,25 @@ def search_entities(
         params.append(entity_type)
 
     sql += " ORDER BY updated_at DESC LIMIT ?"
-    params.append(limit)
+    params.append(limit if accept is None else -1)
 
-    rows = conn.execute(sql, params).fetchall()
+    entities = list(itertools.islice(filter(accept, map(dict, conn.execute(sql, params))), limit))
     conn.close()
-    return [dict(r) for r in rows]
+    return entities
 
 
 def find_by_subject(
     entity_type: str | None,
     subject: str,
+    accept: Callable[[dict], bool] | None = None,
 ) -> dict | None:
     """Find an entity by normalised subject (and optionally type).
 
     Deterministic SQL lookup — no embedding similarity.  Also checks
     the ``aliases`` field for alternative name matches.
 
-    Returns the most recently updated match, or None.
+    Returns the most recently updated match (that *accept* takes, when
+    given), or None.
     """
     conn = _get_conn()
     if entity_type is not None:
@@ -3174,6 +3860,8 @@ def find_by_subject(
                     matches.append(row)
                     break
 
+    if accept is not None:
+        matches = [row for row in matches if accept(row)]
     if not matches:
         return None
     # For the canonical "User" entity, prefer person type
@@ -3260,7 +3948,7 @@ def add_relation(
     """
     # Block self-loops (entity pointing to itself)
     if source_id == target_id:
-        logger.debug("Rejected self-loop relation: %s --[%s]--> %s", source_id, relation_type, target_id)
+        logger.debug("Rejected self-loop relation: %s → %s", source_id, target_id)
         return None
 
     # Block vague/meaningless relation types
@@ -3288,8 +3976,8 @@ def add_relation(
     # Warn on unknown relation types (but still accept to avoid breakage)
     if relation_type not in VALID_RELATION_TYPES:
         logger.warning(
-            "Unknown relation type '%s' (%s → %s) — not in VALID_RELATION_TYPES",
-            relation_type, source_id, target_id,
+            "Unknown relation type (%s → %s) — not in VALID_RELATION_TYPES",
+            source_id, target_id,
         )
 
     try:
@@ -3590,11 +4278,13 @@ def to_mermaid(
     entity_id: str | None = None,
     hops: int = 2,
     max_nodes: int = 30,
+    leave_out: Collection[str] = (),
 ) -> str:
     """Generate a Mermaid graph diagram.
 
-    If *entity_id* is given, shows the local subgraph.  Otherwise shows
-    the full graph (capped at *max_nodes* most-connected entities).
+    If *entity_id* is given, shows the local subgraph, without the entities
+    in *leave_out*.  Otherwise shows the full graph (capped at *max_nodes*
+    most-connected entities).
 
     Returns a Mermaid string like::
 
@@ -3606,7 +4296,7 @@ def to_mermaid(
 
     if entity_id and entity_id in g:
         sub = get_subgraph(entity_id, hops=hops)
-        nodes = sub["nodes"][:max_nodes]
+        nodes = [n for n in sub["nodes"] if n["id"] not in leave_out][:max_nodes]
         node_ids = {n["id"] for n in nodes}
         for n in nodes:
             label = _mermaid_safe(f"{n.get('subject', '?')} ({n.get('entity_type', '?')})")
@@ -3800,7 +4490,8 @@ def _field_keyword_score(entity: dict, query: str) -> tuple[float, str]:
     return 0.0, ""
 
 
-def _keyword_candidate_hits(query: str, limit: int, stamps: dict[str, str]) -> list[dict]:
+def _keyword_candidate_hits(query: str, limit: int, stamps: dict[str, str],
+                            accept: Callable[[dict], bool] | None = None) -> list[dict]:
     """Return keyword candidates scored by matched field strength."""
     conn = _get_conn()
     rows = conn.execute("SELECT * FROM entities ORDER BY updated_at DESC").fetchall()
@@ -3826,7 +4517,7 @@ def _keyword_candidate_hits(query: str, limit: int, stamps: dict[str, str]) -> l
         hits.append(entity)
 
     hits.sort(key=lambda m: m["score"], reverse=True)
-    return hits[:limit]
+    return list(itertools.islice(filter(accept, hits), limit))
 
 
 def _merge_recall_candidate(result_by_id: dict[str, dict], candidate: dict) -> None:
@@ -3877,6 +4568,7 @@ def _expand_graph_recall_candidates(
     *,
     hops: int,
     stamps: dict[str, str],
+    accept: Callable[[dict], bool] | None = None,
 ) -> None:
     if not seeds or hops <= 0:
         return
@@ -3884,7 +4576,7 @@ def _expand_graph_recall_candidates(
     g = _ensure_graph()
     for seed in seeds:
         for nbr in get_neighbors(seed["id"], hops=hops):
-            if nbr["id"] == seed["id"]:
+            if nbr["id"] == seed["id"] or (accept is not None and not accept(nbr)):
                 continue
 
             connecting_rels = []
@@ -3926,6 +4618,22 @@ def _expand_graph_recall_candidates(
             _merge_recall_candidate(result_by_id, nbr)
 
 
+def _with_room_for(wanted: Callable[[dict], bool], limit: int,
+                   accept: Callable[[dict], bool] | None) -> Callable[[dict], bool]:
+    """An ``accept`` for one step, best first: any *limit* memories, as without *wanted*, then only wanted ones. Given
+    twice the places, the step keeps the best *limit* of both, and the others can still lead to a wanted one by a link."""
+    taken = 0
+
+    def take(entity: dict) -> bool:
+        nonlocal taken
+        if accept is not None and not accept(entity):
+            return False
+        taken += 1
+        return taken <= limit or wanted(entity)
+
+    return take
+
+
 def _is_strong_lexical_seed(candidate: dict) -> bool:
     debug = candidate.get("retrieval_debug", {}) or {}
     matched_field = debug.get("matched_field", "")
@@ -3946,12 +4654,25 @@ def retrieve_memory_candidates(
     max_results: int = 20,
     include_keyword: bool = True,
     diagnostics: dict[str, object] | None = None,
+    accept: Callable[[dict], bool] | None = None,
+    wanted: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
     """Retrieve recall candidates without mutating ``recalled_at``.
 
     This is the safe path for auto-recall policy: candidates can be inspected,
     validated, and rejected without reinforcing memories the model never sees.
+
+    A memory *accept* leaves out is left out of every step before that step keeps its best, so it never takes a
+    place, and no link names it. The mean similarity is still taken over every memory.
+
+    With *wanted* (one category, say) only those are returned, and closer memories of other kinds take no place from
+    them in any step. Unlike one *accept* leaves out, another memory may still lead to a wanted one by a link.
     """
+    room = 1 if wanted is None else 2
+
+    def step_accept(limit: int) -> Callable[[dict], bool] | None:
+        return accept if wanted is None else _with_room_for(wanted, limit, accept)
+
     query = (query or "").strip()
     if not query:
         return []
@@ -3972,10 +4693,11 @@ def retrieve_memory_candidates(
         similarity: dict = {}
         seeds = semantic_search(
             query,
-            top_k=top_k,
+            top_k=top_k * room,
             threshold=threshold,
             for_auto_recall=True,
             stats=similarity,
+            accept=step_accept(top_k),
         )
         if diagnostics is not None:
             diagnostics["semantic_status"] = "used" if seeds else "no_matches"
@@ -4018,8 +4740,9 @@ def retrieve_memory_candidates(
             _merge_recall_candidate(result_by_id, seed)
 
     if include_keyword:
+        by_words = max(10, max_results)
         try:
-            for entity in fts_search_entities(query, limit=max(10, max_results)):
+            for entity in fts_search_entities(query, limit=by_words * room, accept=step_accept(by_words)):
                 field_score, matched_field = _field_keyword_score(entity, query)
                 bm25_score = float(entity.get("bm25_score", 0) or 0)
                 lexical_score = max(field_score, bm25_score * 0.65)
@@ -4042,7 +4765,7 @@ def retrieve_memory_candidates(
             pass
 
         try:
-            for entity in _keyword_candidate_hits(query, max(10, max_results), stamps):
+            for entity in _keyword_candidate_hits(query, by_words * room, stamps, step_accept(by_words)):
                 _merge_recall_candidate(result_by_id, entity)
         except Exception:
             pass
@@ -4052,14 +4775,12 @@ def retrieve_memory_candidates(
         for candidate in result_by_id.values()
         if candidate.get("via") in {"semantic", "hybrid"} or _is_strong_lexical_seed(candidate)
     ]
-    expansion_seeds = sorted(
-        expansion_seeds,
-        key=lambda s: s.get("score", 0),
-        reverse=True,
-    )[:max(8, top_k)]
-    _expand_graph_recall_candidates(result_by_id, expansion_seeds, hops=hops, stamps=stamps)
+    expansion_seeds.sort(key=lambda s: s.get("score", 0), reverse=True)
+    linked_from = max(8, top_k)
+    expansion_seeds = list(itertools.islice(filter(step_accept(linked_from), expansion_seeds), linked_from * room))
+    _expand_graph_recall_candidates(result_by_id, expansion_seeds, hops=hops, stamps=stamps, accept=accept)
 
-    result = sorted(result_by_id.values(), key=lambda m: m.get("score", 0), reverse=True)
+    result = sorted(filter(wanted, result_by_id.values()), key=lambda m: m.get("score", 0), reverse=True)
     return result[:max_results]
 
 def graph_enhanced_recall(
@@ -4108,8 +4829,10 @@ def graph_enhanced_recall(
 def delete_all_entities() -> int:
     """Delete every entity and relation.  Returns entity count deleted."""
     conn = _get_conn()
+    deleted = [dict(row) for row in conn.execute("SELECT id, entity_type FROM entities")]
     conn.execute("DELETE FROM relations")
     cur = conn.execute("DELETE FROM entities")
+    _empty_old_table(conn)
     conn.commit()
     conn.close()
     count = cur.rowcount
@@ -4118,7 +4841,7 @@ def delete_all_entities() -> int:
     with _graph_lock:
         _graph = nx.MultiDiGraph()
         _graph_ready = True
-    _learning_memories_deleted(everything=True)
+    _memories_deleted(everything=True)
 
     if count:
         rebuild_index()
@@ -4127,13 +4850,15 @@ def delete_all_entities() -> int:
     # Clean wiki vault files
     try:
         import row_bot.wiki_vault as wiki_vault
-        wiki_vault.clear_wiki_folder()
+        wiki_vault.clear_wiki_folder(deleted)
     except Exception as exc:
         logger.debug("Wiki cleanup skipped: %s", exc)
+    memory_traces.clean_up()
 
     return count
 
 
+@memory_traces.together()
 def consolidate_duplicates(threshold: float = 0.90) -> int:
     """Scan all entities and merge near-duplicates by subject.
 
@@ -4143,9 +4868,12 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
 
     Returns the number of entities removed.
     """
+    from row_bot.project_memory import Scopes
+
     all_entities = list_entities(limit=100_000)
     if len(all_entities) < 2:
         return 0
+    scopes = Scopes()
 
     # Group by normalised subject
     groups: dict[str, list[dict]] = defaultdict(list)
@@ -4163,12 +4891,16 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
             if e1["id"] in deleted_ids:
                 continue
             for e2 in entities[i + 1:]:
-                if e2["id"] in deleted_ids:
+                if e2["id"] in deleted_ids or not scopes.may_merge(e1, e2):
                     continue
+                if is_the_person(e1) or is_the_person(e2):
+                    continue  # The text of the one that goes isn't kept: never the person's own record.
+                place = scopes.place(e1)
 
                 text1 = f"{e1['entity_type']} {e1['subject']} {e1['description']}"
                 try:
-                    hits = semantic_search(text1, top_k=5, threshold=threshold)
+                    hits = semantic_search(text1, top_k=5, threshold=threshold,
+                                           accept=lambda hit, place=place: scopes.place(hit) == place)
                 except Exception:
                     continue
 
@@ -4206,13 +4938,19 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 drop_props = json.loads(drop.get("properties", "{}")) if isinstance(drop.get("properties"), str) else drop.get("properties", {})
                 merged_props = {**drop_props, **keep_props}  # keep's values win
 
-                update_entity(
+                kept = update_entity(
                     keep["id"],
                     keep["description"],
                     tags=merged_tags,
                     aliases=merged_aliases,
                     properties=merged_props,
+                    expected_updated_at=keep["updated_at"],
                 )
+                still = get_entity(drop["id"])
+                if kept is not None:
+                    keep.update(kept)
+                if kept is None or still is None or still["updated_at"] != drop["updated_at"]:
+                    continue  # One of them was edited or deleted since the list was read: neither goes.
 
                 # Re-point drop's relations to keep
                 conn = _get_conn()
@@ -4241,12 +4979,13 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 conn.commit()
                 conn.close()
 
-                delete_entity(drop["id"])
+                if not delete_entity(drop["id"], expected_updated_at=drop["updated_at"]):
+                    continue
                 deleted_ids.add(drop["id"])
                 removed += 1
                 logger.info(
-                    "Consolidated duplicate: kept %s (%s), removed %s",
-                    keep["id"], keep["subject"], drop["id"],
+                    "Consolidated duplicate: kept %s, removed %s",
+                    keep["id"], drop["id"],
                 )
 
     # Reload graph after bulk consolidation

@@ -21,6 +21,7 @@ from row_bot.application import client_integrations as api
 from row_bot.application import client_mcp_auth
 from row_bot.integrations import plans
 from row_bot.mcp_client import auth, config, device_code
+from tests.helpers import install_plans
 from tests.subsystem.integrations.test_sign_in import (  # noqa: F401 -- fixtures
     CALLBACK, ISSUER, MCP, FakeAuthorizationServer, hosted, item_id, owner)
 
@@ -143,7 +144,7 @@ def test_a_phone_without_a_public_address_signs_in_by_pasting_the_address_its_br
         assert (form["code"], form["redirect_uri"]) == ("synthetic-code", PASTE)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
         assert challenge == query["code_challenge"][0]  # PKCE: only this sign-in could redeem the code.
-        assert plans.resume(ctx, plan_id)["pause"] == "access"
+        assert install_plans.go_on(ctx, plan_id)["pause"] == "access"
         saved = config.read_saved_configuration().document["servers"]["Notes"]["auth"]
         assert auth.read_credentials(saved["credential_ref"])["tokens"]["access_token"] == "synthetic-access-token"
         assert refused(ctx, plan_id, address) == "mcp_auth_address_used"  # One answer per sign-in.
@@ -210,7 +211,7 @@ def test_a_pasted_address_never_finishes_another_sign_in(hosted):
     server = hosted(dcr=True)
     ctx = phone()
     plan_id = start(ctx)
-    other = client_mcp_auth.Flow("someone-else", str(uuid4()), "server", "Notes", None, "r", {}, PASTE, lambda: None,
+    other = client_mcp_auth.Flow("someone-else", str(uuid4()), "server", "Notes", None, {}, PASTE, lambda: None,
                                  delivery="paste", state="waiting", oauth_state="o" * 43)
     with client_mcp_auth._LOCK:
         client_mcp_auth._FLOWS[(other.owner_id, other.command_id)] = other
@@ -467,3 +468,22 @@ def test_a_code_sign_in_that_is_denied_or_runs_out_ends_and_the_setup_can_start_
     found, fresh = api.read_item(owner_id="owner", item_id=item_id())
     assert found["entry"]["next_action"]["kind"] == "continue_setup" and fresh is not None
     assert not config.configuration_recovery_required()
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_an_app_that_answers_before_asking_gives_a_code_only_where_the_directory_says_it_signs_in(reviewed):
+    server = DeviceServer(dcr=True)
+
+    def openly(request):
+        answer = server.handle(request)
+        return httpx.Response(200, json={}) if str(request.url) == MCP and answer.status_code == 401 else answer
+
+    async def begin():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(openly)) as http:
+            return await device_code.start(http, MCP, device_storage(), callback_uri=PASTE, begin=reviewed)
+    if reviewed:
+        assert asyncio.run(begin()).user_code == "WDJB-MJHT"
+        return
+    with pytest.raises(device_code.DeviceUnavailable):
+        asyncio.run(begin())
+    assert [str(r.url) for r in server.seen] == [MCP]

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { ResourceView, WorkspaceProjectNote } from '../../api/types';
-import { takeWorkspaceFile } from '../panels/workspace-file-requests';
+import { requestedWorkspaceFile } from '../panels/workspace-file-requests';
 import ConversationContextRail from './ConversationContextRail';
 
 const runtime = vi.hoisted(() => ({
@@ -130,7 +130,7 @@ it('names the notes in use and those left out, with each reason a keyboard away'
     within(popover).getByRole('button', { name: 'Open AGENTS.md' }),
   );
   expect(onOpenResource).toHaveBeenCalledWith(folder);
-  expect(takeWorkspaceFile('resource-workspace-a')).toBe('AGENTS.md');
+  expect(requestedWorkspaceFile('resource-workspace-a')).toBe('AGENTS.md');
   expect(screen.queryByRole('dialog', { name: 'Project notes' })).toBeNull();
 });
 

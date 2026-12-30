@@ -7,7 +7,8 @@ It speaks the few endpoints Row-Bot uses:
 - ``GET /slots?model=<id>``: whether a request is being answered (``POST /__busy`` sets it);
 - ``POST /v1/chat/completions``: loads the named model (a child process, as the real router starts one
   per model) and answers "ready" (streamed when asked). ``FAKE_LLAMA_LOAD_SECONDS`` makes a load take that
-  long, the model "loading" meanwhile, and every request for it waits, as the real router's do;
+  long, the model "loading" meanwhile, and every request for it waits, as the real router's do. With
+  ``FAKE_LLAMA_LOAD_HOLD`` a load lasts until the file it names is gone;
 - ``POST /models/unload``;
 - ``POST /__crash``: the process ends at once.
 
@@ -54,6 +55,7 @@ def main() -> int:
     children: dict[str, subprocess.Popen] = {}
     busy = {"value": False}
     load_seconds = float(os.environ.get("FAKE_LLAMA_LOAD_SECONDS") or 0)
+    hold = os.environ.get("FAKE_LLAMA_LOAD_HOLD", "")
     loading = threading.Lock()
 
     def load(name: str) -> None:
@@ -67,6 +69,8 @@ def main() -> int:
                 status[name] = "loading"
             if load_seconds:
                 time.sleep(load_seconds)
+            while hold and os.path.exists(hold):
+                time.sleep(0.02)
             with lock:
                 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
                 children[name] = child

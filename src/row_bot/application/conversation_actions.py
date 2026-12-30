@@ -215,6 +215,7 @@ def review_conversation_action(service: Any, conversation_id: str, action: str,
 
 def _export_markdown(conversation_id: str, title: str, checkpoint_revision: str, *,
                      validate: Callable[[], None]) -> bytes:
+    from row_bot.chat_links import with_names
     from row_bot.runtime.checkpoint_reader import open_checkpoint
 
     heading = " ".join(str(title or "Conversation").replace("\x00", "").splitlines()).strip()[:256]
@@ -261,7 +262,7 @@ def _export_markdown(conversation_id: str, title: str, checkpoint_revision: str,
                         validate()
                     text = "".join(reader.public_text_chunks(record))
                     if text.strip():
-                        section(record["role"], text)
+                        section(record["role"], with_names(text, viewer=conversation_id))
     except ConversationActionError:
         raise
     except Exception:

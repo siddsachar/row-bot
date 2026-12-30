@@ -260,10 +260,11 @@ const PROBLEM: Record<VideoEditView['problem'], string> = {
   not_saved: "The result couldn't be saved",
 };
 
-/** Its state in words, with a tone: "Editing · 40%", "Getting ffmpeg · 12 of 30 MB", "0:06 · 570 KB". */
+/** Its state in words, with a tone: "Editing · 40%", "Getting ffmpeg · 12 of 30 MB", "0:06 · 570 KB".
+ *  `seconds` stand in for a progress nobody knows; null where no clock runs. */
 export function editStatus(
   view: VideoEditView,
-  seconds: number,
+  seconds: number | null,
 ): { tone: Tone; label: string; pulse: boolean } {
   switch (view.status) {
     case 'getting_ffmpeg':
@@ -285,7 +286,9 @@ export function editStatus(
             ? 'Taking the stills…'
             : view.progress !== null
               ? `Editing · ${Math.round(view.progress * 100)}%`
-              : `Editing · ${clockWords(seconds)}`,
+              : seconds === null
+                ? 'Editing…'
+                : `Editing · ${clockWords(seconds)}`,
         pulse: true,
       };
     case 'saving':

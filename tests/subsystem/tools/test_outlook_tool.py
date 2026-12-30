@@ -88,6 +88,18 @@ def test_a_draft_is_listed_as_a_draft_from_this_mailbox_not_from_unknown(outlook
     assert f"Launch note — Draft · from {ADDRESS}," in found and "unknown" not in found
 
 
+def test_a_link_to_a_chat_is_its_name_on_the_card_and_in_the_email(outlook):
+    outlook.graph[("POST", "/me/sendMail")] = 202
+    message = {"to": ["amy@example.test"], "subject": "Plans", "body": "It was [Kitchen](/conversations/a1b2)."}
+
+    card = outlook_tool.approval_card("outlook_send_mail", message)[1]
+    outlook_tool.send_mail(**message)
+
+    assert card.endswith("It was Kitchen.")
+    (request,) = outlook.seen("POST", "/v1.0/me/sendMail")
+    assert request.body["message"]["body"]["content"] == "It was Kitchen."
+
+
 def test_sending_mail_sends_what_its_card_showed(outlook, tmp_path):
     from row_bot.tools import registry
 

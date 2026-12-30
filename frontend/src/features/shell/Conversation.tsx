@@ -1,4 +1,5 @@
 import {
+  startTransition,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -26,10 +27,20 @@ import type {
   TranscriptRow,
   WriteTarget,
 } from '../../api/types';
-import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import { clientError, notSent, rejectedBeforeRunning } from '../../api/errors';
+import { networkFailure } from '../../api/network-failure';
 import { usePlace } from '../../api/place';
+import { typingAheadFor, useTypedAhead } from './typed-ahead';
 import { unbindWithUndo } from './resource-unbind';
-import { deleteWithUndo } from './delete-with-undo';
+import {
+  NeverSentError,
+  sendKept,
+  settleKept,
+  stillGoes,
+  useOnceBack,
+} from './unanswered';
+import { DELETE_WORDS, deleteWithUndo } from './delete-with-undo';
+import { useClearsOnceBack } from './lost-line-error';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
 import {
@@ -37,8 +48,10 @@ import {
   useSettledIdentity,
   useShellSettled,
 } from '../../shell-settled';
+import { noticesAbove, useNoticeClearance } from '../../ui/notice-clearance';
 import { useOverlay } from '../../ui/overlays';
-import { fitField, useTouchFirst } from '../../ui/use-media';
+import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
+import { useLargeText } from '../../ui/text-size';
 import {
   applyComposerEdit,
   enterEdit,
@@ -52,11 +65,17 @@ import {
 import {
   Button,
   Hint,
+  IconButton,
   Menu,
   Skeleton,
   type MenuAction,
 } from '../../ui/primitives';
 import ResourceSetup from './ResourceSetup';
+import {
+  ChatDocumentChips,
+  useChatDocuments,
+  useDocumentMentions,
+} from '../knowledge/ChatDocuments';
 import PhoneNotices from './PhoneNotices';
 export { MediaPreview as Media } from './MediaPreview';
 import ComposerControls from './ComposerControls';
@@ -79,6 +98,9 @@ import {
   Square,
   TriangleAlert,
   X,
+  FolderInput,
+  SlidersHorizontal,
+  Infinity as KeepGoingIcon,
 } from 'lucide-react';
 import SearchConversations from './SearchConversations';
 import ConversationActions, {
@@ -109,7 +131,7 @@ import {
 import SafeMarkdown from './chat-parity-markdown';
 import { SkillOfferContext, useChatSkillOffers } from '../skills/skill-offers';
 import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
-import { writingLabel } from './tool-activity';
+import { readingLabel, writingLabel } from './tool-activity';
 import SlashPalette, { type SlashPaletteHandle } from './SlashPalette';
 import MentionPalette, { type MentionItem } from './MentionPalette';
 import { AppIcon } from '../apps/parts';
@@ -123,13 +145,14 @@ import {
   watchRequest,
   type SlashArgument,
 } from './slash-arguments';
-import { GoalCheckConfirm, resetContextGoals } from './ContextGoal';
+import KeepGoingRow, { GoalCheckConfirm, resetKeepGoing } from './KeepGoing';
 import {
   currentProfileChoice,
   openAgentProfiles,
   profileChoices,
 } from './agent-profiles';
 import type { ProfileSummary } from '../settings/GoalProfileSettings';
+import { ChatGptPlanLine } from '../settings/ChatGptRoutes';
 import {
   ComposerAttachments,
   useAttachmentUploads,
@@ -147,6 +170,7 @@ import {
   usePendingApprovals,
 } from './pending-approvals';
 import ChatEmpty from './ChatEmpty';
+import { useFreshPress } from './fresh-press';
 import PhoneCard from './PhoneCard';
 import { clearFirstChat, firstChatPending } from './first-chat';
 import { FIRST_MESSAGE } from './welcome-prompts';
@@ -174,6 +198,7 @@ import {
   useChatTeach,
   useLearningChatMenu,
 } from '../learning/chat-learning';
+import { useForgetChatMenu } from '../knowledge/forget-by-source';
 import { publicBlockText } from './TranscriptBlocks';
 import {
   answerStreaming,
@@ -182,9 +207,11 @@ import {
   carriedOnAfterSetup,
   foldLive,
   finishedLiveSteps,
+  isPersonsMessage,
   keepUnchanged,
   liveMedia,
   liveTurn,
+  messageKeys,
   settleFinishedSteps,
   withoutSavedAbove,
   turnBegins,
@@ -196,6 +223,7 @@ import {
   cardKey,
   liveCards,
   TranscriptCards,
+  UnlistedRecordings,
   WorkingFilesRow,
   type CardActions,
 } from './TranscriptCards';
@@ -211,9 +239,51 @@ import {
   splitModelLabel,
 } from './model-choices';
 import { voiceReasons } from './voice-reasons';
+import { ProjectMark } from '../projects/ProjectMark';
+import { useProjectActions } from '../projects/project-actions';
+import { useProjects } from '../projects/projects-store';
+import { besideChat } from '../../api/read-place';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const NO_RESOURCES: ResourceView[] = [];
+const NO_IDS: ReadonlySet<string> = new Set();
+/** How many of a chat's newest messages are drawn before the ones above them. */
+const NEWEST_FIRST = 16;
+/** The ones above are drawn by then, even while a reply is being written. */
+const OLDER_WITHIN_MS = 500;
+
+/** A chat just opened: the messages above its newest ones, and whether they're drawn yet. */
+type Opening = {
+  conversation: string | null | undefined;
+  older: ReadonlySet<string>;
+  drawn: boolean;
+};
+
+/** Where the first message drawn is, to keep it there when some are drawn above it. */
+type RowPlace = { row: string; top: number };
+
+function firstRowPlace(transcript: HTMLElement | null): RowPlace | null {
+  const first = transcript?.querySelector<HTMLElement>('[data-row-id]');
+  return first
+    ? { row: first.dataset.rowId!, top: first.getBoundingClientRect().top }
+    : null;
+}
+
+/** Where the last message in `ids` stands; -1 when none does. */
+function lastOf(items: readonly TranscriptItem[], ids: ReadonlySet<string>) {
+  let last = items.length - 1;
+  while (last >= 0 && !ids.has(items[last].row.id)) last--;
+  return last;
+}
+
+function keepPlace(transcript: HTMLElement, place: RowPlace | null): void {
+  if (!place) return;
+  const element = Array.from(
+    transcript.querySelectorAll<HTMLElement>('[data-row-id]'),
+  ).find((row) => row.dataset.rowId === place.row);
+  if (element)
+    transcript.scrollTop += element.getBoundingClientRect().top - place.top;
+}
 const CONTEXT_HIDDEN_KEY = 'row-bot.context-hidden.v1';
 
 /**
@@ -255,6 +325,46 @@ function readContextHidden(): boolean {
     return localStorage.getItem(CONTEXT_HIDDEN_KEY) === '1';
   } catch {
     return false;
+  }
+}
+
+/** Whether each chat's details were open when last shown, for this tab's session. */
+const DETAILS_SHOWN_KEY = 'row-bot.details-shown.v1';
+const DETAILS_SHOWN_LIMIT = 200;
+
+function readDetailsShown(): Map<string, boolean> {
+  try {
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(DETAILS_SHOWN_KEY) ?? '[]',
+    );
+    if (!Array.isArray(saved)) return new Map();
+    return new Map(
+      saved.filter(
+        (pair): pair is [string, boolean] =>
+          Array.isArray(pair) &&
+          typeof pair[0] === 'string' &&
+          typeof pair[1] === 'boolean',
+      ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function rememberDetailsShown(conversation: string, open: boolean) {
+  const shown = readDetailsShown();
+  if (shown.get(conversation) === open) return;
+  // The newest last: the oldest go first past the limit.
+  shown.delete(conversation);
+  shown.set(conversation, open);
+  for (const old of shown.keys()) {
+    if (shown.size <= DETAILS_SHOWN_LIMIT) break;
+    shown.delete(old);
+  }
+  try {
+    sessionStorage.setItem(DETAILS_SHOWN_KEY, JSON.stringify([...shown]));
+  } catch {
+    /* Remembered for no longer than this page, then. */
   }
 }
 const QUEUE_EVENTS = new Set([
@@ -312,20 +422,6 @@ function TranscriptContexts({
   );
 }
 
-// Each mounted composer's distance from its top edge to the bottom of the
-// window. Notices clear the highest one; none mounted, the variable goes.
-const composerClearances = new Map<object, number>();
-function publishComposerClearance() {
-  const root = document.documentElement;
-  if (composerClearances.size === 0)
-    root.style.removeProperty('--composer-clearance');
-  else
-    root.style.setProperty(
-      '--composer-clearance',
-      `${Math.max(...composerClearances.values())}px`,
-    );
-}
-
 /** turn_failure's first sentence when OpenRouter's free models stop for the day. */
 const FREE_DAY_USED = "Today's free messages are used up.";
 const OPENROUTER_CREDITS = 'https://openrouter.ai/settings/credits';
@@ -337,6 +433,13 @@ const signInFrom = (reason: string) =>
 /** Refused before anything ran. A check that finds no record can't say that: the message may still arrive. */
 const neverRan = (error: ClientError, checking: boolean) =>
   rejectedBeforeRunning(error) && !(checking && error.code === 'not_found');
+
+/** Whether the box still says what was sent from it: only then may it go again by itself. */
+const sameDraft = (now: SentDraft, then: SentDraft) =>
+  now.text === then.text &&
+  now.attachments.map((item) => item.attachment_ref).join() ===
+    then.attachments.map((item) => item.attachment_ref).join();
+type SentDraft = { text: string; attachments: { attachment_ref: string }[] };
 
 export default function Conversation({
   onPanel,
@@ -367,7 +470,7 @@ export default function Conversation({
   newChatOpening?: boolean;
   focusConversationId?: string | null;
   onComposerFocused?: () => void;
-  firstPrompt?: { conversationId: string; text: string } | null;
+  firstPrompt?: { conversationId: string; text: string; at: number } | null;
   onFirstPromptConsumed?: (conversationId: string) => void;
   /** Legacy alias for contextPlacement="compact". */
   compactContext?: boolean;
@@ -398,6 +501,8 @@ export default function Conversation({
   // Learning (preview): Teach on replies and failed steps, the chat menu's item.
   const learningChat = useChatTeach(id);
   const learningMenuItem = useLearningChatMenu();
+  // What Row-Bot learned from this chat, forgotten after a count (5.6 F2).
+  const forgetMenuItem = useForgetChatMenu(id);
   const historyReady =
     Boolean(id) && !state.loadingConversation && state.conversation?.id === id;
   // Incognito (N11): its mark in the header, its words in the composer, its
@@ -407,8 +512,21 @@ export default function Conversation({
   );
   // The phone layout: the workspace folds the header's actions into ⋯.
   const phone = Boolean(headerMenu);
+  const largeText = useLargeText();
+  // Its project (5.6): the list row first, which a move refreshes.
+  const projects = useProjects(useBackgroundReady());
+  const projectActions = useProjectActions();
+  const projectId = id
+    ? (
+        state.conversations.find((row) => row.id === id) ??
+        (state.conversation?.id === id ? state.conversation : null)
+      )?.project_id
+    : null;
+  const project = projects.byId(projectId);
   const draft = controller.getDraft(id ?? 'new');
   const voiceScope = controller.dictationScope();
+  // Drawn while the chat opens too; they start nothing until voiceScope is set.
+  const voiceShown = controller.voiceControlsScope();
   const [talkBusy, setTalkBusy] = useState(false);
   // The Agents rail section stays hidden until delegated work exists (B7).
   const [agentsContent, setAgentsContent] = useState<{
@@ -529,6 +647,7 @@ export default function Conversation({
       ),
     [],
   );
+  useClearsOnceBack(controller, error?.message, () => setError(''));
   const [pending, setPending] = useState<{
     conversation: string;
     id: string;
@@ -579,6 +698,7 @@ export default function Conversation({
   const [openingPrompt, setOpeningPrompt] = useState<{
     conversationId: string;
     text: string;
+    at: number;
     /** An approval just answered: the message goes once the turn has moved on from it. */
     answered?: string;
   } | null>(null);
@@ -586,6 +706,9 @@ export default function Conversation({
   const [forkPrompt, setForkPrompt] = useState<{
     conversationId: string;
     text: string;
+    /** The edited message started Keep going: so does the new one. */
+    keepGoing?: boolean;
+    at: number;
   } | null>(null);
   useEffect(() => {
     receiptAlive.current = true;
@@ -707,8 +830,48 @@ export default function Conversation({
   const [floatingOpen, setFloatingOpen] = useState(false);
   const floatingContext = hosted && narrowChat;
   const pinnedContext = hosted && !narrowChat;
+  // Details with nothing in them (no resources, outputs, agents or waits)
+  // stay out of the chat (5.6 K1). Whether they show is decided as the chat
+  // paints: open if they were open when this chat was last shown in this tab,
+  // or if it has a resource bound. Nothing that loads or arrives after that
+  // opens them, or the column would move under the person's eyes: the toggle
+  // gets a dot instead, and the chat opens with them next time. Once the
+  // person presses the toggle in a chat, that choice holds there.
+  const [detailsEmpty, setDetailsEmpty] = useState(true);
+  const [detailsChoice, setDetailsChoice] = useState<{
+    conversation: string | null | undefined;
+    open: boolean;
+  } | null>(null);
+  const chosenOpen =
+    detailsChoice?.conversation === id ? detailsChoice.open : null;
+  const [visit, setVisit] = useState<{
+    conversation: string;
+    open: boolean;
+  } | null>(null);
+  // Remembered open, but nothing in them once they loaded: they close.
+  const [emptied, setEmptied] = useState<string | null>(null);
+  if (id && visit?.conversation !== id) {
+    // Decided in the first render with the chat, before its history arrives:
+    // the composer and header show from then on, and must not move.
+    setVisit({
+      conversation: id,
+      open:
+        readDetailsShown().get(id) === true ||
+        Boolean(
+          state.workspace?.conversation_id === id &&
+          state.workspace.resources.length,
+        ),
+    });
+    setEmptied(null);
+  }
+  const visitOpen = visit?.conversation === id && visit.open;
+  const detailsGone = emptied === id;
   const cardActive =
-    Boolean(id) && hosted && (floatingContext ? floatingOpen : !contextHidden);
+    Boolean(id) &&
+    hosted &&
+    (floatingContext
+      ? floatingOpen
+      : (chosenOpen ?? (!contextHidden && visitOpen && !detailsGone)));
   // Without a host, a wide chat still gives the card a column of its own.
   const compactContext = hosted
     ? floatingContext
@@ -780,10 +943,13 @@ export default function Conversation({
     const transcript = transcriptRef.current;
     const workspace = chatWorkspaceRef.current;
     if (!transcript || !workspace) return;
+    // A hidden chat (Home, a route) measures 0, and the composer would then
+    // move by the gutter in the frame the chat is shown. Its gutter is
+    // stable, so a hidden chat takes the width a stable gutter reserves.
     const measure = () =>
       workspace.style.setProperty(
         '--transcript-scrollbar',
-        `${transcript.offsetWidth - transcript.clientWidth}px`,
+        `${transcript.offsetWidth ? transcript.offsetWidth - transcript.clientWidth : stableGutterWidth()}px`,
       );
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -807,6 +973,25 @@ export default function Conversation({
   const touchFirst = useTouchFirst();
   const slashPaletteRef = useRef<SlashPaletteHandle>(null);
   const mentionPaletteRef = useRef<SlashPaletteHandle>(null);
+  const chatDocuments = useChatDocuments(id);
+  const aboutDocuments = Boolean(
+    chatDocuments && (chatDocuments.all || chatDocuments.items.length),
+  );
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const documentMentions = useDocumentMentions(
+    id,
+    mentionQuery,
+    chatDocuments,
+    setError,
+  );
+  // Keep going (5.6 K1): the ∞ switch makes the next message the aim; while a
+  // run goes on its row shows instead.
+  const [keepGoing, setKeepGoing] = useState(false);
+  const [keepGoingLive, setKeepGoingLive] = useState(false);
+  useEffect(() => {
+    setKeepGoing(false);
+    setKeepGoingLive(false);
+  }, [id]);
   const [composerCursor, setComposerCursor] = useState(0);
   const [composerSnapshot, setComposerSnapshot] =
     useState<ConversationComposer | null>(null);
@@ -834,37 +1019,7 @@ export default function Conversation({
     observer.observe(composer);
     return () => observer.disconnect();
   }, [id]);
-  // Notices float above the composer (styles.css): publish how far its top
-  // edge is from the bottom of the window. Hidden (Home, a route), it is 0.
-  useLayoutEffect(() => {
-    const composer = toolbarRef.current?.closest('.composer');
-    if (!composer) return;
-    const own = {};
-    const publish = () => {
-      const shown = composer.getClientRects().length > 0;
-      const clearance = shown
-        ? window.innerHeight - composer.getBoundingClientRect().top
-        : 0;
-      composerClearances.set(own, Math.max(0, Math.round(clearance)));
-      publishComposerClearance();
-    };
-    publish();
-    // Its own size, and the column's (a bottom panel or the keyboard moves it).
-    // Its border box: the install notice raises it with padding alone.
-    const observer =
-      typeof ResizeObserver === 'function'
-        ? new ResizeObserver(publish)
-        : undefined;
-    observer?.observe(composer, { box: 'border-box' });
-    if (composer.parentElement) observer?.observe(composer.parentElement);
-    window.addEventListener('resize', publish);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', publish);
-      composerClearances.delete(own);
-      publishComposerClearance();
-    };
-  }, [id]);
+  useNoticeClearance(() => toolbarRef.current?.closest('.composer'), [id]);
   // The field grows from one line; width changes re-measure.
   const fitComposer = useCallback(
     () => fitField(composerRef.current, 24, 240),
@@ -889,6 +1044,19 @@ export default function Conversation({
   const [settledTurn, setSettledTurn] = useState('');
   if (!running && generation && generation.generation_id !== settledTurn)
     setSettledTurn(generation.generation_id);
+  // Stop and Send share a place, and in a narrow composer Send, Keep going
+  // and Talk move when the draft starts or empties. Stop itself never waits.
+  const composerActionsRef = useRef<HTMLDivElement>(null);
+  const draftEmpty = !draft.text.trim();
+  const freshPress = useFreshPress(
+    composerActionsRef,
+    `${running ? 'stop' : 'send'}${singleLine ? (draftEmpty ? ':empty' : ':text') : ''}`,
+    (button) =>
+      singleLine
+        ? !button.classList.contains('composer-stop')
+        : button.matches('.composer-send, .composer-keep-going'),
+    `${id} ${singleLine}`,
+  );
   const controls = state.workspace?.controls;
   const resources = state.workspace?.resources ?? NO_RESOURCES;
   const defaultTargetIds = resources
@@ -937,6 +1105,15 @@ export default function Conversation({
           }
         : null;
   const stillUnknown = toCheck?.claim.commandId === checked;
+  // Lost on its way: found out once Row-Bot can be reached. One this page sent goes again; one from before a
+  // reload is only asked about.
+  useOnceBack(
+    state.status === 'ready',
+    toCheck ? toCheck.claim.commandId : '',
+    () => {
+      if (toCheck && !busy && !receiptOperation.current) void check(toCheck);
+    },
+  );
   const composerStateReason = checkSteering
     ? 'Checking whether your waiting message went through before another message can be sent.'
     : checkSubmit
@@ -1043,6 +1220,20 @@ export default function Conversation({
     () => new Set(earlierRows.map((row) => row.id)),
     [earlierRows],
   );
+  // A chat opens with its newest messages, then draws the ones above them.
+  const [opening, setOpening] = useState<Opening | null>(null);
+  if (state.loadingConversation || state.history) {
+    if (opening) setOpening(null);
+  } else if (items.length && opening?.conversation !== id) {
+    const older = items.slice(0, -NEWEST_FIRST).map((item) => item.row.id);
+    setOpening({
+      conversation: id,
+      older: new Set(older),
+      drawn: !older.length,
+    });
+  }
+  const olderIds = opening?.conversation === id ? opening.older : NO_IDS;
+  const olderWaiting = olderIds.size > 0 && !opening?.drawn;
   const hasLiveTranscript =
     items.length > 0 || Boolean(pending) || Boolean(running);
   // Steps still running (or with no model step to sit under) show on the
@@ -1143,7 +1334,15 @@ export default function Conversation({
           : '';
   const lastActivity = state.activity.at(-1)?.event;
   const thinkingActive =
-    Boolean(running) && lastActivity?.type === 'generation.activity';
+    Boolean(running) &&
+    lastActivity?.type === 'generation.activity' &&
+    lastActivity.payload.state !== 'reading';
+  const readingDocument =
+    running &&
+    lastActivity?.type === 'generation.activity' &&
+    lastActivity.payload.state === 'reading'
+      ? readingLabel(lastActivity.payload.done, lastActivity.payload.total)
+      : undefined;
   const writingTool =
     thinkingActive &&
     lastActivity?.type === 'generation.activity' &&
@@ -1154,6 +1353,19 @@ export default function Conversation({
         )
       : undefined;
   const answering = Boolean(running) && answerStreaming(rows, state.activity);
+  // What a local model's silent wait is, when its server says (P1-6c): the
+  // newest word from the model's side, whatever else the turn reports.
+  const lastModelWord = state.activity
+    .filter(({ event }) =>
+      ['generation.wait', 'generation.activity', 'tool.activity'].includes(
+        event.type,
+      ),
+    )
+    .at(-1)?.event;
+  const modelWait =
+    running && lastModelWord?.type === 'generation.wait'
+      ? lastModelWord.payload.phase
+      : undefined;
   // The sidebar row follows this conversation's agents and turn as they end,
   // not only its 15 s re-read (B302).
   const lastAgentEvent = state.activity
@@ -1196,7 +1408,11 @@ export default function Conversation({
             setComposerSnapshot(value);
         })
         .catch((cause) => {
-          if (!abort.signal.aborted) setError(clientError(cause).message);
+          if (abort.signal.aborted) return;
+          const problem = clientError(cause);
+          // Nobody asked for this read, and it goes again with the next change or once the line is back. A line
+          // that stays down has its own notice, and what the person pressed says so itself.
+          if (problem.code !== 'network_unavailable') setError(problem.message);
         });
     }, 240);
     return () => {
@@ -1226,6 +1442,27 @@ export default function Conversation({
     });
   }
 
+  const skillReceipt = (claim: PendingCommand) =>
+    controller.receipt(claim.commandId).catch((cause: unknown) => {
+      if (clientError(cause).code === 'not_found') return null;
+      throw cause;
+    });
+  // Back after a lost line, what became of a skill change is found out without a press.
+  useOnceBack(
+    state.status === 'ready',
+    pendingSkill && !composerBusy ? pendingSkill.commandId : '',
+    () => {
+      if (!pendingSkill) return;
+      void skillReceipt(pendingSkill).then(
+        (receipt) => {
+          if (receipt?.status === 'admitting') return;
+          commandReceipts.clear(skillKey, pendingSkill.commandId);
+          void controller.refreshWorkspace();
+        },
+        () => undefined,
+      );
+    },
+  );
   async function skillAction(
     skillActionName: 'activate' | 'remove' | 'reset',
     skillId = '',
@@ -1241,25 +1478,31 @@ export default function Conversation({
     setComposerBusy(true);
     try {
       let claim: PendingCommand | null = commandReceipts.read(skillKey);
-      const checking = Boolean(claim);
+      // Whether the last change went through. One Row-Bot never got is let go: this press counts.
+      const known = claim && (await skillReceipt(claim));
+      const checking = Boolean(known);
+      if (claim && !known) {
+        commandReceipts.clear(skillKey, claim.commandId);
+        claim = null;
+      }
       if (!claim) {
         claim = { commandId: crypto.randomUUID(), steeringId: null };
         commandReceipts.reserve(skillKey, claim);
         setSkillClaim({ key: skillKey, claim });
       }
-      const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            id,
-            'conversation.skills',
-            {
-              action: skillActionName,
-              composer_revision: composerSnapshot.composer_revision,
-              skill_id: skillId,
-            },
-            state.conversation.revision,
-            claim.commandId,
-          );
+      const receipt =
+        known ||
+        (await controller.intent(
+          id,
+          'conversation.skills',
+          {
+            action: skillActionName,
+            composer_revision: composerSnapshot.composer_revision,
+            skill_id: skillId,
+          },
+          state.conversation.revision,
+          claim.commandId,
+        ));
       if (receipt.command_id !== claim.commandId)
         throw { code: 'operation_uncertain' };
       if (receipt.status !== 'completed' && receipt.status !== 'accepted') {
@@ -1303,9 +1546,18 @@ export default function Conversation({
   async function runSlashArgument({ command, argument }: SlashArgument) {
     if (!id || !state.workspace || !controls || !state.conversation) return;
     const target = id;
-    const clear = () => {
+    // The files in the message box when it was sent: Keep going takes them.
+    const files =
+      command.handler_kind === 'goal'
+        ? controller.getDraft(target).attachments
+        : [];
+    const clear = (sent: typeof files = []) => {
       const current = controller.getDraft(target);
-      controller.setDraft(target, { ...current, text: '' });
+      controller.setDraft(target, {
+        ...current,
+        text: '',
+        attachments: current.attachments.filter((item) => !sent.includes(item)),
+      });
     };
     // The chat's own thinking levels, for /reasoning and a helper on its model.
     const chatReasoning =
@@ -1388,7 +1640,7 @@ export default function Conversation({
         if (!page) throw { code: 'capability_unavailable' };
         if (request.operation !== 'start' && !page.current_goal_id) {
           setError(
-            'This conversation has no goal yet. Type /goal and what it should achieve.',
+            'Nothing is keeping going here. Type /keepgoing and what to do.',
           );
           return;
         }
@@ -1396,7 +1648,7 @@ export default function Conversation({
         const check = start ? request.check : undefined;
         const objective = start ? request.objective : '';
         if (start && !objective) {
-          setError('Say what the goal should achieve before “check:”.');
+          setError('Say what to do before “check:”.');
           return;
         }
         const payload = {
@@ -1405,10 +1657,12 @@ export default function Conversation({
           revision: page.current_revision,
           operation: request.operation,
           objective: start ? objective : null,
-          // The Agent runtime default, else no limit (B243).
-          max_turns: start ? page.default_max_turns || null : null,
           reason: start ? null : '',
           ...(check ? { check_command: check } : {}),
+          // They show with the person's message, and the first step reads them.
+          ...(start && files.length
+            ? { attachment_refs: files.map((item) => item.attachment_ref) }
+            : {}),
         };
         const review = await controller.reviewGoal(target, payload);
         if (!review) throw { code: 'capability_unavailable' };
@@ -1419,26 +1673,28 @@ export default function Conversation({
             payload: { ...payload, review_id: review.review_id },
           });
           if (receipt.status !== 'completed') {
-            setError("The goal change wasn't confirmed. Try again.");
+            setError("That change wasn't confirmed. Try again.");
             return;
           }
-          resetContextGoals(target);
-          clear();
-          overlay.notify(
-            start
-              ? 'Goal set. Row-Bot is working on it.'
-              : {
-                  pause: 'Goal paused.',
-                  resume: 'Goal resumed.',
-                  clear: 'Goal stopped.',
-                  complete: 'Goal marked done.',
-                }[request.operation],
-          );
+          resetKeepGoing(target);
+          clear(start ? files : []);
+          // Starting needs no notice: the Keep going row shows it at once.
+          if (start) setKeepGoing(false);
+          else
+            overlay.notify(
+              {
+                pause: 'Paused.',
+                resume: 'Keeping going.',
+                clear: 'Stopped.',
+                complete: 'Marked done.',
+                edit: 'Done when changed.',
+              }[request.operation] ?? '',
+            );
         };
         if (check) {
           // The person's Confirm of where the check runs is its approval (B3).
           overlay.open({
-            title: 'Start this goal with a check?',
+            title: 'Keep going with a check?',
             description: objective,
             content: (
               <GoalCheckConfirm
@@ -1618,7 +1874,13 @@ export default function Conversation({
     };
   }
   useLayoutEffect(() => {
-    if (scrollOwner.current !== id || (wasHistory.current && !state.history)) {
+    // Another chat, the live chat after its history, or this one read anew:
+    // it opens at its newest.
+    if (
+      scrollOwner.current !== id ||
+      (wasHistory.current && !state.history) ||
+      state.loadingConversation
+    ) {
       followingLatest.current = true;
       setShowLatest(false);
     }
@@ -1633,7 +1895,39 @@ export default function Conversation({
       followingLatest.current
     )
       scrollToLatest();
-  }, [id, rows, hasLiveTranscript, state.history, state.loadingConversation]);
+  }, [
+    id,
+    rows,
+    hasLiveTranscript,
+    olderWaiting,
+    state.history,
+    state.loadingConversation,
+  ]);
+  const olderAnchor = useRef<RowPlace | null>(null);
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!transcript) return;
+    if (!olderWaiting) {
+      // Someone who scrolled up meanwhile stays on the same message.
+      if (!followingLatest.current) keepPlace(transcript, olderAnchor.current);
+      olderAnchor.current = null;
+      return;
+    }
+    const drawn = () =>
+      setOpening((current) => current && { ...current, drawn: true });
+    // Too few to fill the window: the rest comes before anything shows.
+    if (transcript.scrollHeight <= transcript.clientHeight) {
+      drawn();
+      return;
+    }
+    const frame = requestAnimationFrame(() => startTransition(drawn));
+    // A reply being written can keep interrupting it: never much later.
+    const latest = window.setTimeout(drawn, OLDER_WITHIN_MS);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(latest);
+    };
+  }, [id, olderWaiting]);
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     const content = transcriptContentRef.current;
@@ -1659,21 +1953,67 @@ export default function Conversation({
       observer.disconnect();
     };
   }, [id, state.history, state.loadingConversation, hasLiveTranscript]);
+  // An empty chat taller than its space (a phone, with the Waiting strip under
+  // it) fades at the edge that hides more of it, so a suggestion cut at the
+  // edge reads as more to scroll to, never as covered. Its live transcript
+  // keeps to the latest instead.
+  const [emptyClipped, setEmptyClipped] = useState('');
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!transcript || hasLiveTranscript) {
+      setEmptyClipped('');
+      return;
+    }
+    const measure = () => {
+      const above = transcript.scrollTop > 1;
+      const below =
+        transcript.scrollHeight -
+          transcript.clientHeight -
+          transcript.scrollTop >
+        1;
+      setEmptyClipped(
+        above && below ? 'both' : above ? 'start' : below ? 'end' : '',
+      );
+    };
+    measure();
+    transcript.addEventListener('scroll', measure, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(measure)
+        : undefined;
+    observer?.observe(transcript);
+    if (transcriptContentRef.current)
+      observer?.observe(transcriptContentRef.current);
+    return () => {
+      transcript.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, [id, hasLiveTranscript]);
   useEffect(() => {
+    // At once, not when the chat has opened: what somebody types meanwhile has nowhere else to go.
     if (
       focusConversationId &&
-      focusConversationId === state.conversation?.id &&
-      !state.loadingConversation
+      focusConversationId === id &&
+      !typingAheadFor(id)
     ) {
-      composerRef.current?.focus();
-      onComposerFocused?.();
+      // Not again when the field already has it: typed before the chat finished opening, a second focus()
+      // lands under the cursor, and WebKit restores the field's old selection late (the text went astray).
+      const field = composerRef.current;
+      if (field && document.activeElement !== field) {
+        field.focus();
+        // After what came along from Home or the open chat: a field given its text has its cursor before it.
+        if (document.activeElement === field)
+          field.setSelectionRange(field.value.length, field.value.length);
+      }
+      // Not on screen yet, so it couldn't: once more when the chat has opened.
+      if (
+        document.activeElement === composerRef.current ||
+        !state.loadingConversation
+      )
+        onComposerFocused?.();
     }
-  }, [
-    state.conversation?.id,
-    state.loadingConversation,
-    focusConversationId,
-    onComposerFocused,
-  ]);
+  }, [id, state.loadingConversation, focusConversationId, onComposerFocused]);
+  useTypedAhead(id, composerRef, controller, onComposerFocused);
   useEffect(() => {
     if (!state.historyFocus || !state.history) return;
     const row = Array.from(
@@ -1710,9 +2050,15 @@ export default function Conversation({
       receiptAlive.current &&
       controller.getSelectionVersion() === selectedVersion &&
       controller.getSnapshot().handshake?.instance_id === instance;
+    // The line went just after the press: kept like a message lost on its way, not dropped or refused.
+    const lineLost = () => {
+      const now = controller.getSnapshot();
+      return !now.handshake && now.status !== 'unauthorized';
+    };
     receiptOperation.current = true;
     setBusy(true);
     setError('');
+    const pressedAt = Date.now();
     let claim: PendingCommand | null = null;
     let checking = false;
     let sendControls = controls;
@@ -1726,12 +2072,34 @@ export default function Conversation({
         // A model or mode change that is still saving goes first, so this
         // message carries it and the revision it made (B109).
         await controller.controlsSettled?.(target);
-        if (!current()) return;
+        if (
+          !(
+            current() ||
+            (lineLost() &&
+              receiptAlive.current &&
+              controller.getSelectionVersion() === selectedVersion)
+          ) ||
+          !stillGoes(pressedAt)
+        )
+          return;
+        if (!tapped && (await saysArrived(target))) return;
         const latest = controller.getSnapshot();
         if (latest.workspace?.conversation_id === target)
           sendControls = latest.workspace.controls;
         if (latest.conversation?.id === target)
           sendRevision = latest.conversation.revision;
+        // The person's own edit of the design, saved just now, made a version of its own (U113).
+        const attached = latest.workspace;
+        if (attached?.conversation_id === target)
+          targets = targets.map((item) => {
+            const of = (rows: ResourceView[]) =>
+              rows.find((row) => row.binding.binding_id === item.binding_id);
+            const now = of(attached.resources);
+            // Never one that writes somewhere else than what the person saw.
+            return now && now.write_scope === of(resources)?.write_scope
+              ? { ...item, resource_revision: now.resource_revision }
+              : item;
+          });
         if (!text || !capturedDraft || !sendControls?.model_selection) return;
         if (resumeKey && commandReceipts.read(resumeKey)) {
           setResumeClaim({
@@ -1761,6 +2129,8 @@ export default function Conversation({
         // accept read as a stuck or doubled send). It comes back if the send
         // doesn't go through.
         if (controller.getDraft(target) === capturedDraft) {
+          // Until Row-Bot has it, this browser keeps the text: a phone may close the app.
+          controller.holdSending?.(target, claim.commandId, capturedDraft);
           controller.setDraft(target, { text: '', attachments: [] });
           cleared = true;
         }
@@ -1788,6 +2158,7 @@ export default function Conversation({
           return;
         left = true;
         cleared = false;
+        controller.messageArrived?.(target, sent.commandId);
         const captured = submittedDraft.current;
         if (
           captured?.commandId === sent.commandId &&
@@ -1813,32 +2184,47 @@ export default function Conversation({
           }
         }
       };
-      const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.submit',
-            {
-              submission_id: claim.steeringId,
-              text,
-              attachment_refs: capturedDraft!.attachments.map(
-                (a) => a.attachment_ref,
-              ),
-              model_selection: sendControls!.model_selection,
-              write_targets: targets,
-              // Retry runs the last message again in place, never a second copy of it.
-              ...(retry ? { retry: true } : {}),
-              // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
-              // A surface's button: Row-Bot writes the message from that surface (never approval).
-              ...(tapped
-                ? 'surface' in tapped
-                  ? { surface_action: tapped.surface }
+      // What didn't come from the box (Retry, a reply's button) can't have been changed in it.
+      const fromBox = cleared;
+      const submit = async () => {
+        if (lineLost()) throw networkFailure();
+        return controller.intent(
+          target,
+          'conversation.submit',
+          {
+            submission_id: sent.steeringId,
+            text,
+            attachment_refs: capturedDraft!.attachments.map(
+              (a) => a.attachment_ref,
+            ),
+            model_selection: sendControls!.model_selection,
+            write_targets: targets,
+            // Retry runs the last message again in place, never a second copy of it.
+            ...(retry ? { retry: true } : {}),
+            // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
+            // A surface's button: Row-Bot writes the message from that surface (never approval).
+            // A product card's Buy: the browser stops at the shop's payment with the basket ready.
+            ...(tapped
+              ? 'surface' in tapped
+                ? { surface_action: tapped.surface }
+                : 'buy' in tapped
+                  ? { buy_press: true }
                   : { tapped_choice: tapped }
-                : {}),
-            },
-            sendRevision,
-            claim.commandId,
-            { onReceipt: leaveComposer },
+              : {}),
+          },
+          sendRevision,
+          sent.commandId,
+          { onReceipt: leaveComposer },
+        );
+      };
+      const receipt = checking
+        ? await settleKept(controller, sent.commandId)
+        : await sendKept(
+            sent.commandId,
+            submit,
+            () =>
+              !fromBox ||
+              sameDraft(controller.getDraft(target), capturedDraft!),
           );
       if (
         receipt.command_id !== claim.commandId ||
@@ -1855,7 +2241,7 @@ export default function Conversation({
           controller.showLatest();
         }
       } else if (current()) {
-        const refused = clientError({ code: receipt.code });
+        const refused = notSent({ code: receipt.code });
         if (receipt.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
@@ -1863,19 +2249,26 @@ export default function Conversation({
       }
     } catch (cause) {
       if (current()) {
-        const safe = clientError(cause);
+        const safe = notSent(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           // The server refused before anything ran (a message waiting, a
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
           dropClaim(scope, claim.commandId);
+          // The chat is read again by now, so pressing Send once more is enough.
           setError(safe);
         } else setError(claim ? '' : safe);
       }
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
       restoreComposer();
+      // Still in doubt, a page opened after this one finds out, and takes the text out again.
+      if (claim && commandReceipts.read(scope)?.commandId !== claim.commandId)
+        controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
@@ -1895,6 +2288,7 @@ export default function Conversation({
             }
           : captured.value,
       );
+      controller.sendingBack?.(target, claim.commandId);
     }
   }
   /** Whether a file is still on its way, saying so: the message would go without it. */
@@ -1906,6 +2300,45 @@ export default function Conversation({
     );
     return true;
   }
+  /** Whether a file didn't attach, asking first: the message would go without it (U59). */
+  function asksAboutFailedUpload() {
+    const failed = pendingUploads.filter((item) => item.error);
+    if (!failed.length) return false;
+    const one = failed.length === 1;
+    overlay.open({
+      kind: 'alert',
+      title: one
+        ? `Send without ${failed[0].file.name}?`
+        : `Send without ${failed.length} files?`,
+      description: one
+        ? `It isn’t attached: ${failed[0].error} To send it too, go back and press Retry on it.`
+        : 'They aren’t attached. To send them too, go back and press Retry on each.',
+      confirmLabel: one ? 'Send without it' : 'Send without them',
+      cancelLabel: 'Go back',
+      onConfirm: () => {
+        overlay.close();
+        if (!id) return;
+        failed.forEach((item) => uploads.dismiss(item.key));
+        setSendWithout({
+          conversationId: id,
+          text: controller.getDraft(id).text,
+        });
+      },
+    });
+    return true;
+  }
+  /** What was typed while Row-Bot answers waits for it, with the same checks as a send. */
+  function queueTyped() {
+    if (waitsForUpload()) return;
+    if (
+      !pendingSteering &&
+      !pendingSubmit &&
+      !pendingResume &&
+      asksAboutFailedUpload()
+    )
+      return;
+    void queueMessage();
+  }
 
   function send(
     example?: string,
@@ -1914,6 +2347,7 @@ export default function Conversation({
     retry = false,
     questionChecked = false,
     tapped?: Tapped,
+    keepsGoing = false,
   ) {
     const outgoing = example ? { text: example, attachments } : draft;
     // New chat is opening: what was typed goes with it, not into this chat (F17).
@@ -1922,6 +2356,18 @@ export default function Conversation({
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
+    if (
+      !example &&
+      id &&
+      outgoing.text.trim() &&
+      state.status === 'ready' &&
+      (waiting || sendActionReady) &&
+      !pendingSteering &&
+      !pendingSubmit &&
+      !pendingResume &&
+      asksAboutFailedUpload()
+    )
+      return;
     if (
       id &&
       waiting &&
@@ -1940,14 +2386,24 @@ export default function Conversation({
       outgoing.text.trim() &&
       (!historyReady || state.workspace?.conversation_id !== id)
     ) {
-      setOpeningPrompt({ conversationId: id, text: outgoing.text });
+      setOpeningPrompt({
+        conversationId: id,
+        text: outgoing.text,
+        at: Date.now(),
+      });
       return;
     }
     // "/goal Ship the docs", "/reasoning high", "/profile writer",
     // "/agent <task>" run here instead of reaching the model as text (B112).
+    // A message brought from Home can go as the chat opens, before the snapshot
+    // below has caught up with what the chat just read.
+    const opened = state.workspace?.composer;
+    const commands =
+      (composerSnapshot ?? (opened?.conversation_id === id ? opened : null))
+        ?.commands ?? [];
     const withArgument = example
       ? null
-      : slashArgument(outgoing.text, composerSnapshot?.commands ?? []);
+      : slashArgument(outgoing.text, commands);
     // A watch on a public page or a command needs no model (W8): it is set
     // even while the chat's model can't answer. One the model must set (a
     // question, or a command that needs approval) still waits for it.
@@ -1996,6 +2452,21 @@ export default function Conversation({
       return;
     if (withArgument) {
       void runSlashArgument(withArgument);
+      return;
+    }
+    // With ∞ on, the message is what to keep going on (5.6 K1).
+    const keepGoingCommand = commands.find(
+      (command) => command.handler_kind === 'goal',
+    );
+    if (
+      (keepGoing || keepsGoing) &&
+      keepGoingCommand &&
+      !outgoing.text.trim().startsWith('/')
+    ) {
+      void runSlashArgument({
+        command: keepGoingCommand,
+        argument: outgoing.text.trim(),
+      });
       return;
     }
     const commandText = outgoing.text.trim().toLocaleLowerCase();
@@ -2073,6 +2544,7 @@ export default function Conversation({
         setOpeningPrompt({
           conversationId: target,
           text: controller.getDraft(target).text,
+          at: Date.now(),
           answered: approvalId,
         });
       else setError(problem.message);
@@ -2087,7 +2559,7 @@ export default function Conversation({
   // after its card was answered goes once the turn has moved on (N59).
   const sendOpeningPrompt = useEffectEvent((questionChecked: boolean) => {
     setOpeningPrompt(null);
-    if (running) void queueMessage();
+    if (running) queueTyped();
     else send(undefined, false, [], false, questionChecked);
   });
   const waitingId = waitingApproval(state);
@@ -2102,6 +2574,11 @@ export default function Conversation({
       return;
     }
     if (!historyReady || !workspaceOpen) return;
+    // Pressed too long ago: it stays in the box.
+    if (!stillGoes(openingPrompt.at)) {
+      setOpeningPrompt(null);
+      return;
+    }
     if (openingPrompt.answered && openingPrompt.answered === waitingId) {
       // A card that ran out of time leaves its turn waiting: the message takes its place.
       const late = setTimeout(() => sendOpeningPrompt(true), 3000);
@@ -2109,6 +2586,33 @@ export default function Conversation({
     }
     sendOpeningPrompt(false);
   }, [openingPrompt, id, draft.text, historyReady, workspaceOpen, waitingId]);
+  // "Send without it" goes as the chat is by then: the turn it was asked in may
+  // have ended, or another begun. Just after a turn it goes once the chat is
+  // ready, unless the message was changed or the person left the chat.
+  const [sendWithout, setSendWithout] = useState<{
+    conversationId: string;
+    text: string;
+  } | null>(null);
+  const sendWithoutReady =
+    state.status === 'ready' &&
+    (running
+      ? !busy
+      : Boolean(waitingId) ||
+        (!busy &&
+          (sendActionReady ||
+            state.workspace?.model_status?.state === 'unavailable')));
+  const sendWithoutFailed = useEffectEvent(() => {
+    if (running) queueTyped();
+    else send();
+  });
+  useEffect(() => {
+    if (!sendWithout) return;
+    const changed =
+      sendWithout.conversationId !== id || draft.text !== sendWithout.text;
+    if (!changed && !sendWithoutReady) return;
+    setSendWithout(null);
+    if (!changed) sendWithoutFailed();
+  }, [sendWithout, id, draft.text, sendWithoutReady]);
   const sendFirstPrompt = useEffectEvent(() => send());
   useEffect(() => {
     if (
@@ -2130,7 +2634,7 @@ export default function Conversation({
       return;
     firstPromptSent.current = id;
     onFirstPromptConsumed?.(id);
-    sendFirstPrompt();
+    if (stillGoes(firstPrompt.at)) sendFirstPrompt();
   }, [
     firstPrompt,
     id,
@@ -2148,7 +2652,9 @@ export default function Conversation({
   ]);
   // Edit and resend (B5) sends the edited text through the normal send, in
   // the new conversation, with the edited message's files.
-  const sendForkPrompt = useEffectEvent(() => send());
+  const sendForkPrompt = useEffectEvent((keepsGoing: boolean) =>
+    send(undefined, false, [], false, false, undefined, keepsGoing),
+  );
   useEffect(() => {
     if (
       !forkPrompt ||
@@ -2166,7 +2672,9 @@ export default function Conversation({
     )
       return;
     setForkPrompt(null);
-    sendForkPrompt();
+    if (stillGoes(forkPrompt.at)) sendForkPrompt(Boolean(forkPrompt.keepGoing));
+    // Too long ago to go by itself: it waits in the box, still to keep going on.
+    else if (forkPrompt.keepGoing) setKeepGoing(true);
   }, [
     forkPrompt,
     id,
@@ -2215,13 +2723,7 @@ export default function Conversation({
   useEffect(() => {
     if (id) setPromptReady(id, promptReady);
   }, [id, promptReady]);
-  async function action(
-    type: 'conversation.stop' | 'conversation.steer' | 'conversation.resume',
-  ) {
-    if (type === 'conversation.steer') {
-      await queueMessage();
-      return;
-    }
+  async function action(type: 'conversation.stop' | 'conversation.resume') {
     if (type === 'conversation.resume') {
       await resume();
       return;
@@ -2268,14 +2770,17 @@ export default function Conversation({
       }
       setResumeClaim({ key: scope, claim });
       setError('');
+      const { commandId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.resume',
-            { model_selection: controls?.model_selection },
-            state.conversation!.revision,
-            claim.commandId,
+        ? await settleKept(controller, commandId)
+        : await sendKept(commandId, () =>
+            controller.intent(
+              target,
+              'conversation.resume',
+              { model_selection: controls?.model_selection },
+              state.conversation!.revision,
+              commandId,
+            ),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -2300,7 +2805,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2309,6 +2817,14 @@ export default function Conversation({
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
+  }
+  /** The text in the box is a message that arrived after all: it isn't sent again. */
+  async function saysArrived(target: string) {
+    if (!(await controller.arrivedMeanwhile?.(target))) return false;
+    overlay.notify(
+      'Your message had already arrived, so it wasn’t sent again.',
+    );
+    return true;
   }
   async function queueMessage() {
     if (!id || !steeringKey || busy || receiptOperation.current) return;
@@ -2340,6 +2856,7 @@ export default function Conversation({
           setUnknown({ key: submitKey, claim: submission });
           return;
         }
+        if (await saysArrived(target)) return;
         const captured = controller.getDraft(target);
         if (!captured.text.trim() || captured.text.length > 16000) {
           if (current())
@@ -2362,20 +2879,26 @@ export default function Conversation({
       setSteeringClaim({ key: scope, claim });
       setError('');
       const captured = steeringDraft.current;
+      const { commandId, steeringId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.steer',
-            {
-              steering_id: claim.steeringId,
-              text: captured!.value.text,
-              attachment_refs: captured!.value.attachments.map(
-                (item) => item.attachment_ref,
+        ? await settleKept(controller, commandId)
+        : await sendKept(
+            commandId,
+            () =>
+              controller.intent(
+                target,
+                'conversation.steer',
+                {
+                  steering_id: steeringId,
+                  text: captured!.value.text,
+                  attachment_refs: captured!.value.attachments.map(
+                    (item) => item.attachment_ref,
+                  ),
+                },
+                state.conversation!.revision,
+                commandId,
               ),
-            },
-            state.conversation!.revision,
-            claim.commandId,
+            () => sameDraft(controller.getDraft(target), captured!.value),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -2413,7 +2936,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2436,6 +2962,7 @@ export default function Conversation({
       return;
     }
     if (scope === submitKey) {
+      controller.releaseSending?.(id!, commandId);
       setUnknown(null);
       setPending(null);
     }
@@ -2599,24 +3126,38 @@ export default function Conversation({
         </span>
       </Menu>
     ) : undefined;
-  function useOutputInCode(output: { reference: string; mime: string }) {
+  function useOutputInCode(output: {
+    reference: string;
+    mime: string;
+    laterParts?: readonly string[];
+  }) {
     if (!id) return;
     const current = controller.getDraft(id);
-    const instruction = `Import conversation output ${output.reference} (${output.mime}) into the primary code folder with Developer's media import. Choose an unused workspace-relative filename. Use the existing output; do not generate it again.`;
+    const files = [output.reference, ...(output.laterParts ?? [])];
+    const instruction =
+      files.length > 1
+        ? `Import conversation outputs ${files.join(', ')} (${output.mime}, the parts of one recording, in order) into the primary code folder with Developer's media import. Choose unused workspace-relative filenames. Use the existing outputs; do not generate them again.`
+        : `Import conversation output ${output.reference} (${output.mime}) into the primary code folder with Developer's media import. Choose an unused workspace-relative filename. Use the existing output; do not generate it again.`;
     controller.setDraft(id, {
       ...current,
       text: [current.text.trim(), instruction].filter(Boolean).join('\n\n'),
     });
     composerRef.current?.focus();
   }
-  function setup(opener?: HTMLElement | null) {
+  function setup(opener?: HTMLElement | null, documents = false) {
     overlay.open({
       // Opened from a menu item that disappears: return focus to its trigger.
       returnFocusTo: opener,
       title: 'Add resource',
       description:
-        'Create or add a design or coding workspace to this conversation.',
-      content: <ResourceSetup conversationId={id} onPanel={onPanel} />,
+        'Create or add a design or code folder, or ask about a document.',
+      content: (
+        <ResourceSetup
+          conversationId={id}
+          onPanel={onPanel}
+          startWithDocuments={documents}
+        />
+      ),
     });
   }
   function manageConversation() {
@@ -2723,8 +3264,7 @@ export default function Conversation({
     overlay.open({
       kind: 'alert',
       title: 'Delete conversation?',
-      description:
-        'This removes its history. Bound resources are retained. Running work must stop before deletion completes.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       onConfirm: () => {
         closeActions?.();
@@ -2832,9 +3372,17 @@ export default function Conversation({
         item.event.type === 'agent.activity' &&
         item.event.payload.run_id.startsWith('chat-'),
     )?.event;
+  // A chat opened while it waits has missed the event: its row says it.
   const writerQueued =
-    lastWriterEvent?.type === 'agent.activity' &&
-    lastWriterEvent.payload.status === 'queued';
+    lastWriterEvent?.type === 'agent.activity'
+      ? lastWriterEvent.payload.status === 'queued'
+      : Boolean(
+          runningNow &&
+          (
+            state.conversations.find((row) => row.id === id) ??
+            state.conversation
+          )?.folder_wait,
+        );
   // The Outputs pane reads the chat's outputs list again when a tool made or presented a file, and when a turn
   // settles (a video's checks may have made its render final).
   const outputsRefresh = `${
@@ -2844,19 +3392,18 @@ export default function Conversation({
   const contextReady = state.status === 'ready' && historyReady;
   // The outputs list (W3), read once the open settles: the Outputs pane's tiles and voice's newest result.
   const shellSettled = useShellSettled();
-  const madeOutputs = useOutputs(
+  const outputsRead = useOutputs(
     { conversation_id: id ?? '' },
     outputsRefresh,
     Boolean(id) && contextReady && shellSettled,
-  ).page;
+  );
+  const madeOutputs = outputsRead.page;
   const contextRail = id ? (
     <ConversationContextRail
       conversationId={id}
       conversationRevision={state.workspace?.revision ?? '0'}
       turnActivity={`${generation?.generation_id ?? ''}:${generation?.status ?? ''}`}
       agentActivity={lastAgentEvent ?? ''}
-      turnRunning={Boolean(running)}
-      onStopTurn={() => void action('conversation.stop')}
       resources={resources}
       suggestions={(state.suggestions ?? []).filter(
         (suggestion) => suggestion.conversation_id === id,
@@ -2873,6 +3420,8 @@ export default function Conversation({
       )}
       outputs={madeOutputs?.items ?? []}
       workingCount={madeOutputs?.counts?.working ?? 0}
+      attachedFiles={madeOutputs?.added ?? []}
+      deletedFiles={madeOutputs?.deleted ?? []}
       outputsRefresh={outputsRefresh}
       completedDesignId={completedDesignId}
       writerQueued={writerQueued}
@@ -2889,6 +3438,7 @@ export default function Conversation({
         title: state.conversation?.id === id ? state.conversation.title : '',
         incognito,
       })}
+      forgetMenu={id ? forgetMenuItem({ id, incognito }) : []}
       onOpenSuggestion={(suggestion) => {
         onPanel(suggestion.descriptor);
         controller.dismissSuggestion(suggestion);
@@ -2902,6 +3452,7 @@ export default function Conversation({
           <ContextLine usage={state.workspace?.context_usage} />
         ) : undefined
       }
+      onEmptyChange={setDetailsEmpty}
     />
   ) : null;
   const isRunning = Boolean(running);
@@ -3024,6 +3575,12 @@ export default function Conversation({
     shown.working.media.length + shown.working.cards.length
       ? shown.working
       : undefined;
+  // Every card the transcript has: a recording running with none shows at
+  // its foot (5.6).
+  const transcriptCards = new Set([
+    ...settledCards,
+    ...[...shown.cards, ...shown.working.cards].map(cardKey),
+  ]);
   const cardCommands: Omit<CardActions, 'resource' | 'conversationId'> = {
     open: resourcePanel,
     rename: async (bindingId, name) => {
@@ -3100,16 +3657,18 @@ export default function Conversation({
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is
   // the server continuing, not something the person sent. A message sent from a page is the person's: the server runs
-  // it again as it was, from the page (N5).
+  // it again as it was, from the page (N5). One that started Keep going isn't sent again as an ordinary message:
+  // its own row above the message box goes on with it.
   const lastUser = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index -= 1)
       if (
         items[index].row.role === 'user' &&
-        (!items[index].row.note || items[index].row.note === 'page')
+        isPersonsMessage(items[index].row)
       ) {
         const blocks = items[index].row.blocks;
         return {
           fromPage: items[index].row.note === 'page',
+          keepGoing: items[index].row.note === 'keep_going',
           text: blocks
             .filter((block) => block.type !== 'attachment')
             .map(publicBlockText)
@@ -3132,11 +3691,13 @@ export default function Conversation({
       }
     return {
       fromPage: false,
+      keepGoing: false,
       text: '',
       attachments: [] as AttachmentView[],
     };
   }, [items]);
   const lastUserText = lastUser.text;
+  const canSendAgain = Boolean(lastUserText) && !lastUser.keepGoing;
   let lastAssistant = -1;
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (items[index].row.role === 'assistant') {
@@ -3150,7 +3711,7 @@ export default function Conversation({
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (
       items[index].row.role === 'user' &&
-      (!items[index].row.note || items[index].row.note === 'page')
+      isPersonsMessage(items[index].row)
     ) {
       lastOwn = index;
       break;
@@ -3241,7 +3802,10 @@ export default function Conversation({
         ? (generation?.generation_id ?? '')
         : '',
     readWaiting: (conversation, signal) =>
-      controller.waitingMessages(conversation, signal),
+      controller.waitingMessages(
+        conversation,
+        besideChat(conversation, signal),
+      ),
     readSteering: (conversation, run, signal) =>
       controller.steering(conversation, run, undefined, signal),
   });
@@ -3258,6 +3822,10 @@ export default function Conversation({
             submission_id: item.id,
             expected_queue_revision: revision,
             ...(action === 'edit' ? { text } : {}),
+            // For exactly what the list showed; Row-Bot compares it again.
+            ...(action === 'dispatch' && item.stopped?.shown
+              ? { shown: item.stopped.shown }
+              : {}),
           },
           current.revision,
         );
@@ -3308,7 +3876,7 @@ export default function Conversation({
     generation?.status === 'stopped' &&
     items.at(-1)?.row.role === 'user' &&
     (!items.at(-1)?.row.note || items.at(-1)?.row.note === 'page') &&
-    Boolean(lastUserText) &&
+    canSendAgain &&
     pending?.conversation !== id;
   // A delegated agent's own conversation: its icon, its replies, and the
   // way back to its parent in the header (B242, B271).
@@ -3330,7 +3898,14 @@ export default function Conversation({
           title: delegatedPage.parent_title || 'Untitled conversation',
           icon: ownSeed ? <AgentAvatar seed={ownSeed} size={20} /> : undefined,
         }
-      : undefined;
+      : project
+        ? {
+            to: `/projects/${encodeURIComponent(project.id)}`,
+            title: project.name,
+            lead: <ProjectMark project={project} size={14} />,
+            label: `Project: ${project.name}`,
+          }
+        : undefined;
   // The agents a turn started update in place from the feed (B241).
   const openAgentRun = useCallback(
     async (runId: string) => {
@@ -3357,7 +3932,10 @@ export default function Conversation({
   const processes = useMemo<ProcessIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.backgroundProcesses(conversation, signal),
+        controller.backgroundProcesses(
+          conversation,
+          besideChat(conversation, signal),
+        ),
       output: (process, after, limit, signal) =>
         controller.backgroundProcessOutput(process, after, limit, signal),
       stop: (process) => controller.stopBackgroundProcess(process),
@@ -3367,8 +3945,10 @@ export default function Conversation({
   const recordings = useMemo<RecordingIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.recordings(conversation, signal),
+        controller.recordings(conversation, besideChat(conversation, signal)),
       stop: (recording) => controller.stopRecording(recording),
+      save: (recording) => controller.saveRecording(recording),
+      reveal: (recording) => controller.revealRecording(recording),
     }),
     [controller],
   );
@@ -3382,7 +3962,7 @@ export default function Conversation({
   const videoEdits = useMemo<VideoEditIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.videoEdits(conversation, signal),
+        controller.videoEdits(conversation, besideChat(conversation, signal)),
       stop: (edit) => controller.stopVideoEdit(edit),
     }),
     [controller],
@@ -3414,7 +3994,10 @@ export default function Conversation({
         ? 'Not confirmed yet'
         : '';
   const lastRow = items.at(-1)?.row;
-  const lastSpeaker = lastRow && !lastRow.note ? lastRow.role : null;
+  const lastSpeaker =
+    lastRow && (!lastRow.note || lastRow.note === 'keep_going')
+      ? lastRow.role
+      : null;
   const listedTitle = state.conversations.find((item) => item.id === id)?.title;
   const title =
     listedTitle || state.conversation?.title || 'Start a conversation';
@@ -3443,12 +4026,15 @@ export default function Conversation({
   const retryAction = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
     retryAction.current = () => {
-      if (lastUserText) send(lastUserText, true, lastUser.attachments, true);
+      if (canSendAgain) send(lastUserText, true, lastUser.attachments, true);
     };
   });
   const retryLast = useCallback(() => retryAction.current(), []);
   // Edit and resend, Fork from here (B5): a new conversation from an earlier
   // message; this one stays as it is. A refusal rejects, for the row to say.
+  const forksAsked = useRef(
+    new Map<string, { commandId: string; revision: string }>(),
+  );
   const forkAction = useRef<
     (messageId: string, text?: string) => Promise<void>
   >(async () => undefined);
@@ -3457,17 +4043,31 @@ export default function Conversation({
       if (!id) return;
       const source = id;
       const snapshot = controller.getSnapshot();
-      const receipt = await controller.intent(
-        source,
-        'conversation.fork',
-        {
-          at_message_id: messageId,
-          mode: text === undefined ? 'fork' : 'edit',
-        },
-        snapshot.conversation?.id === source
-          ? snapshot.conversation.revision
-          : '0',
-      );
+      const mode = text === undefined ? 'fork' : 'edit';
+      // Pressed again after its answer was lost, it is the same fork: Row-Bot makes one.
+      const press = `${source} ${messageId} ${mode}`;
+      const identity = forksAsked.current.get(press) ?? {
+        commandId: crypto.randomUUID(),
+        revision:
+          snapshot.conversation?.id === source
+            ? snapshot.conversation.revision
+            : '0',
+      };
+      forksAsked.current.set(press, identity);
+      const receipt = await controller
+        .intent(
+          source,
+          'conversation.fork',
+          { at_message_id: messageId, mode },
+          identity.revision,
+          identity.commandId,
+        )
+        .catch((cause: unknown) => {
+          if (rejectedBeforeRunning(clientError(cause)))
+            forksAsked.current.delete(press);
+          throw cause;
+        });
+      forksAsked.current.delete(press);
       const fork = receipt.forked_conversation_id;
       if (receipt.status !== 'completed' || !fork)
         throw { code: receipt.code ?? 'operation_uncertain' };
@@ -3476,7 +4076,13 @@ export default function Conversation({
           text,
           attachments: receipt.draft_attachments ?? [],
         });
-        setForkPrompt({ conversationId: fork, text });
+        const edited = items.find((item) => item.row.message_id === messageId);
+        setForkPrompt({
+          conversationId: fork,
+          text,
+          at: Date.now(),
+          keepGoing: edited?.row.note === 'keep_going',
+        });
       }
       if (controller.getSnapshot().selectedConversationId !== fork)
         void controller.selectConversation(fork);
@@ -3495,41 +4101,53 @@ export default function Conversation({
   // The messages are drawn again only when something they show changes, never
   // because a key was typed below them. Scrolled-up ones stand apart: they
   // are not announced as new.
+  // Which part a message stands in goes by its place, not its own ID: one
+  // whose ID changes (a live one once saved) keeps its place in the chat.
+  const earlierEnd = lastOf(shown.items, earlierIds);
+  // Each message keeps its key from one draw to the next (a key that changed
+  // would draw it, and its visual, anew).
+  const keyMemory = useRef<ReadonlyMap<string, string>>(new Map());
+  const keys = useMemo(() => {
+    const next = messageKeys(shown.items, keyMemory.current);
+    keyMemory.current = new Map(
+      shown.items.map((item, index) => [item.row.id, next[index]]),
+    );
+    return next;
+  }, [shown.items]);
+  const olderEnd = Math.max(earlierEnd, lastOf(shown.items, olderIds));
   const earlierMessages = useMemo(
     () =>
-      earlierIds.size > 0 && (
-        <div className="transcript-earlier" aria-live="off">
-          {shown.items.map((item, index) =>
-            earlierIds.has(item.row.id) ? (
-              <TranscriptMessage
-                key={`${id}:${item.row.id}`}
-                row={item.row}
-                conversationId={id}
-                traces={item.traces}
-                embeds={item.embeds}
-                media={item.media}
-                cards={item.cards}
-                working={item.working}
-                agents={item.agents}
-                turnStart={turns.starts[index]}
-                offerBrowser={turns.browser[index]}
-                toolbar={turns.ends[index]}
-                pressOnly={phone}
-                usedTools={turns.tools[index]}
-                copyText={turns.texts[index]}
-                onRecover={recoverTurn}
-                onEditResend={turnInFlight ? undefined : editAndResend}
-                onFork={turnInFlight ? undefined : forkFromHere}
-              />
-            ) : null,
-          )}
-        </div>
+      earlierEnd >= 0 &&
+      shown.items.map((item, index) =>
+        index <= earlierEnd ? (
+          <TranscriptMessage
+            key={`${id}:${keys[index]}`}
+            row={item.row}
+            conversationId={id}
+            traces={item.traces}
+            embeds={item.embeds}
+            media={item.media}
+            cards={item.cards}
+            working={item.working}
+            agents={item.agents}
+            turnStart={turns.starts[index]}
+            offerBrowser={turns.browser[index]}
+            toolbar={turns.ends[index]}
+            pressOnly={phone}
+            usedTools={turns.tools[index]}
+            copyText={turns.texts[index]}
+            onRecover={recoverTurn}
+            onEditResend={turnInFlight ? undefined : editAndResend}
+            onFork={turnInFlight ? undefined : forkFromHere}
+          />
+        ) : null,
       ),
     [
-      earlierIds,
+      earlierEnd,
       editAndResend,
       forkFromHere,
       id,
+      keys,
       phone,
       recoverTurn,
       shown,
@@ -3538,13 +4156,13 @@ export default function Conversation({
     ],
   );
   const canRetry =
-    !turnInFlight && !state.history && Boolean(lastUserText) && sendActionReady;
-  const liveMessages = useMemo(
-    () =>
+    !turnInFlight && !state.history && canSendAgain && sendActionReady;
+  const [olderMessages, liveMessages] = useMemo(() => {
+    const draw = (older: boolean) =>
       shown.items.map((item, index) =>
-        earlierIds.has(item.row.id) ? null : (
+        index <= earlierEnd || index <= olderEnd !== older ? null : (
           <TranscriptMessage
-            key={`${id}:${item.row.id}`}
+            key={`${id}:${keys[index]}`}
             row={item.row}
             conversationId={id}
             traces={item.traces}
@@ -3583,27 +4201,30 @@ export default function Conversation({
             onFork={turnInFlight ? undefined : forkFromHere}
           />
         ),
-      ),
-    [
-      browserLive,
-      canRetry,
-      computerLine,
-      earlierIds,
-      editAndResend,
-      forkFromHere,
-      heldTurn,
-      id,
-      lastAssistant,
-      lastOwn,
-      phone,
-      recoverTurn,
-      retryLast,
-      shown,
-      signInRun,
-      turnInFlight,
-      turns,
-    ],
-  );
+      );
+    return [olderEnd > earlierEnd && !olderWaiting && draw(true), draw(false)];
+  }, [
+    browserLive,
+    canRetry,
+    computerLine,
+    earlierEnd,
+    editAndResend,
+    forkFromHere,
+    heldTurn,
+    id,
+    keys,
+    lastAssistant,
+    lastOwn,
+    olderEnd,
+    olderWaiting,
+    phone,
+    recoverTurn,
+    retryLast,
+    shown,
+    signInRun,
+    turnInFlight,
+    turns,
+  ]);
   // A fork's first line: where it came from, while that conversation exists.
   const forkedFrom =
     state.conversation?.id === id ? state.conversation?.forked_from : null;
@@ -3611,12 +4232,13 @@ export default function Conversation({
     ? (state.conversations.find((item) => item.id === forkedFrom.id)?.title ??
       forkedFrom.title)
     : '';
-  // A known host runs this Row-Bot (U3, U10): its very first chat suggests one
-  // message, and after an answer the phone card shows until dismissed.
+  // A known host runs this Row-Bot (U10): after an answer in its first chat
+  // the phone card shows until dismissed.
   const onHostedServer = Boolean(
     state.handshake?.application_capabilities?.includes('hosted'),
   );
-  const firstChat = onHostedServer && Boolean(id) && firstChatPending();
+  // The first run marks the chat it opens (U3, P2-2).
+  const firstChat = Boolean(id) && firstChatPending();
   // Any message in it, typed or tapped, ends the first chat's suggestion.
   useEffect(() => {
     if (firstChat && items.length) clearFirstChat();
@@ -3734,6 +4356,7 @@ export default function Conversation({
             resource.binding.binding_id,
           ),
       })),
+    ...documentMentions,
     {
       id: 'file',
       group: 'Files',
@@ -3744,11 +4367,7 @@ export default function Conversation({
     },
   ];
   // "↓ N new" counts live rows that arrived while the reader was away.
-  const liveItemCount =
-    items.length -
-    (earlierIds.size
-      ? items.filter((item) => earlierIds.has(item.row.id)).length
-      : 0);
+  const liveItemCount = items.length - 1 - lastOf(items, earlierIds);
   const [newCount, setNewCount] = useState(0);
   const seenItems = useRef<{ conversation: string | null; count: number }>({
     conversation: null,
@@ -3769,29 +4388,32 @@ export default function Conversation({
       setNewCount((count) => count + liveItemCount - previous.count);
   }, [id, liveItemCount, state.history]);
   // Scrolling up loads earlier rows; the first visible row stays in place.
-  const earlierAnchor = useRef<{ row: string; top: number } | null>(null);
+  const earlierAnchor = useRef<RowPlace | null>(null);
   const loadEarlier = useCallback(() => {
-    const first =
-      transcriptRef.current?.querySelector<HTMLElement>('[data-row-id]');
-    earlierAnchor.current = first
-      ? { row: first.dataset.rowId!, top: first.getBoundingClientRect().top }
-      : null;
+    earlierAnchor.current = firstRowPlace(transcriptRef.current);
     void controller.loadEarlier().catch((cause) => {
       earlierAnchor.current = null;
       setError(clientError(cause).message);
     });
   }, [controller, setError]);
+  const earlierShown = useRef(0);
   useLayoutEffect(() => {
-    const anchor = earlierAnchor.current;
     const transcript = transcriptRef.current;
-    if (!anchor || !transcript) return;
+    const letGo = earlierShown.current > 0 && !state.earlier.length;
+    earlierShown.current = state.earlier.length;
+    // Latest let the earlier rows go: the reader is on the newest at once, so
+    // no scroll lands them at the top of what is left, where the earlier
+    // rows would load again.
+    if (
+      letGo &&
+      !state.history &&
+      !state.loadingConversation &&
+      followingLatest.current
+    )
+      scrollToLatest();
+    else if (transcript) keepPlace(transcript, earlierAnchor.current);
     earlierAnchor.current = null;
-    const element = Array.from(
-      transcript.querySelectorAll<HTMLElement>('[data-row-id]'),
-    ).find((row) => row.dataset.rowId === anchor.row);
-    if (element)
-      transcript.scrollTop += element.getBoundingClientRect().top - anchor.top;
-  }, [state.earlier]);
+  }, [state.earlier, state.history, state.loadingConversation]);
   const topSentinel = useRef<HTMLDivElement>(null);
   const canLoadEarlier =
     !state.history && state.earlierAvailable && historyReady;
@@ -3800,6 +4422,7 @@ export default function Conversation({
     const root = transcriptRef.current;
     if (
       !canLoadEarlier ||
+      olderWaiting ||
       !target ||
       !root ||
       typeof IntersectionObserver === 'undefined'
@@ -3813,7 +4436,7 @@ export default function Conversation({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [canLoadEarlier, loadEarlier, id]);
+  }, [canLoadEarlier, olderWaiting, loadEarlier, id]);
   function openContextSheet() {
     overlay.open({
       kind: 'sheet',
@@ -3841,7 +4464,12 @@ export default function Conversation({
     if (narrowNow !== narrowChat) setNarrowChat(narrowNow);
     if (narrowNow) setFloatingOpen((open) => (floatingContext ? !open : true));
     else {
-      const hidden = !contextHidden;
+      // The press acts on what the person sees, and holds in this chat.
+      const open = !cardActive;
+      setDetailsChoice({ conversation: id, open });
+      // Closing details that have something in them is remembered for other
+      // chats too (U3); opening them forgets it.
+      const hidden = open ? false : !detailsEmpty || contextHidden;
       setContextHiddenState(hidden);
       try {
         if (hidden) localStorage.setItem(CONTEXT_HIDDEN_KEY, '1');
@@ -3860,7 +4488,46 @@ export default function Conversation({
     shortcutCount.current = contextToggle;
     toggleFromShortcut();
   }, [contextToggle]);
-  const contextShown = hosted ? cardActive : undefined;
+  // Once the chat's agents and outputs have loaded, what its details hold is
+  // known (5.6 K1): for the next time the chat opens, for the toggle's dot,
+  // and to close remembered details that hold nothing now.
+  const detailsSettled =
+    contextReady &&
+    delegatedPage !== null &&
+    (madeOutputs !== null || outputsRead.error !== '');
+  const detailsExpected = Boolean(
+    delegatedPage?.items.length ||
+    delegatedPage?.own_run ||
+    madeOutputs?.items.length ||
+    madeOutputs?.counts?.working ||
+    madeOutputs?.deleted?.length ||
+    resources.length,
+  );
+  const detailsFull = detailsSettled && !detailsEmpty;
+  const detailsNone = detailsSettled && !detailsExpected && detailsEmpty;
+  useEffect(() => {
+    if (!id || !pinnedContext) return;
+    // Nothing in them is never remembered as open, also when the person opened
+    // them: the next visit would open them only to close them again.
+    if (detailsNone) {
+      rememberDetailsShown(id, false);
+      if (chosenOpen === null && visitOpen) setEmptied(id);
+    } else if (chosenOpen !== null) rememberDetailsShown(id, chosenOpen);
+    else if (detailsFull) rememberDetailsShown(id, true);
+  }, [id, pinnedContext, chosenOpen, detailsFull, detailsNone, visitOpen]);
+  // Something to see that came after the chat painted: a dot on the toggle.
+  const detailsNew =
+    pinnedContext &&
+    !cardActive &&
+    chosenOpen === null &&
+    !contextHidden &&
+    detailsFull;
+  // Shown or not is known from the chat's first paint (nothing opens it later).
+  const contextShown =
+    hosted &&
+    (floatingContext || chosenOpen !== null || visit?.conversation === id)
+      ? cardActive
+      : undefined;
   const needsModel =
     !isRunning &&
     Boolean(state.workspace) &&
@@ -3869,6 +4536,7 @@ export default function Conversation({
   // One way forward when the model can't answer (decision 10): reconnect its
   // provider, or choose a model (Setup when nothing can be chosen yet).
   const modelStatus = state.workspace?.model_status;
+  const visionEndpoint = modelStatus?.vision_endpoint_id;
   // The backup model answers while this chat's model can't (#140).
   const answeringBackup =
     modelStatus?.state === 'unavailable' ? modelStatus.backup_name || '' : '';
@@ -3883,9 +4551,21 @@ export default function Conversation({
     modelStatus?.state === 'unavailable'
       ? `Unavailable — ${modelStatus.reason || "it isn't ready right now"}`
       : '';
+  const setupWords = reconnect
+    ? 'Reconnect'
+    : modelStatus?.state === 'unavailable'
+      ? 'Choose another model'
+      : anyModel
+        ? 'Choose a model'
+        : 'Set up a model';
+  // Large text leaves room for the first word or two beside the voice buttons.
+  const setupShort = largeText
+    ? setupWords.replace(/ (a|another) model$/, '')
+    : setupWords;
   const setupButton = (
     <Button
       className="composer-setup-model"
+      aria-label={setupShort === setupWords ? undefined : setupWords}
       aria-description={unavailableHint || undefined}
       onClick={() =>
         reconnect
@@ -3895,13 +4575,7 @@ export default function Conversation({
             : navigate('/setup')
       }
     >
-      {reconnect
-        ? 'Reconnect'
-        : modelStatus?.state === 'unavailable'
-          ? 'Choose another model'
-          : anyModel
-            ? 'Choose a model'
-            : 'Set up a model'}
+      {setupShort}
     </Button>
   );
   const setupModelButton = unavailableHint ? (
@@ -3909,6 +4583,14 @@ export default function Conversation({
   ) : (
     setupButton
   );
+  // Why the chat's settings can't change right now, said when one is tapped.
+  const controlsWait = isRunning
+    ? 'You can change this when Row-Bot is done.'
+    : talkBusy
+      ? 'You can change this when Talk has ended.'
+      : busy || composerBusy
+        ? 'You can change this in a moment.'
+        : '';
   const composerControls = (
     <ComposerControls
       key={id}
@@ -3916,11 +4598,14 @@ export default function Conversation({
       onSkillAction={skillAction}
       skillsOpen={skillsOpen}
       onSkillsOpenChange={setSkillsOpen}
-      disabled={isRunning || busy || talkBusy || composerBusy}
+      waits={controlsWait}
+      working={isRunning}
       onError={setError}
+      onNotice={(text) => overlay.notify(text)}
       onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
-      onAddResource={setup}
+      onAddResource={(opener) => setup(opener)}
+      onAddDocument={(opener) => setup(opener, true)}
       modelPickerOpen={modelPickerOpen}
       onModelPickerOpenChange={setModelPickerOpen}
       singleLine={singleLine}
@@ -3938,6 +4623,41 @@ export default function Conversation({
       anchor={composerFieldRef}
     />
   );
+  // What goes with the draft, or a note about it, above the message field.
+  const chipsShown =
+    (!!resources.length && !phone) ||
+    aboutDocuments ||
+    !!draft.attachments.length ||
+    !!pendingUploads.length ||
+    (singleLine && needsModel) ||
+    !!answeringBackup;
+  // A phone's composer is one row until there is something to send, or while
+  // large text needs the row for a longer hint.
+  const longHint = largeText && (isRunning || incognito || keepGoing);
+  const composerRows = singleLine
+    ? draftEmpty && !chipsShown && !longHint
+      ? 'one'
+      : 'two'
+    : undefined;
+  // A phone's field that gains or loses its second row keeps its end where it
+  // is, so the messages keep their size. While the browser lays that out they
+  // can be taller for a moment (WebKit both ways, Chromium as it empties),
+  // which cuts the scroll position short and leaves no size change to follow:
+  // the newest message goes back before anything is painted. WebKit does the
+  // same when a draft's last line loses its only letter.
+  const lastLineEmpty = draft.text.endsWith('\n');
+  useLayoutEffect(() => {
+    if (
+      composerRows &&
+      hasLiveTranscript &&
+      !state.history &&
+      !state.loadingConversation &&
+      followingLatest.current
+    )
+      scrollToLatest();
+    // Only the field's own change: the chat's are followed above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [composerRows, lastLineEmpty]);
   const sendBlocked =
     busy ||
     pendingUploads.some((item) => !item.error) ||
@@ -3971,6 +4691,8 @@ export default function Conversation({
       deliveries={deliveries}
     >
       <div
+        data-live={hasLiveTranscript || undefined}
+        data-composer-rows={composerRows}
         className={`chat-workspace${compactContext ? ' compact-context' : ''}${pinnedContext ? ` details-wide ${roomyChat ? 'details-float' : 'details-rail'}` : ''}${pinnedContext && cardActive ? ' details-open' : ''}`}
         ref={chatWorkspaceRef}
       >
@@ -3994,9 +4716,14 @@ export default function Conversation({
                 : undefined
             }
             onModel={
-              id && controls ? () => setModelPickerOpen(true) : undefined
+              id && controls
+                ? () =>
+                    controlsWait
+                      ? overlay.notify(controlsWait)
+                      : setModelPickerOpen(true)
+                : undefined
             }
-            modelDisabled={isRunning || busy || talkBusy || composerBusy}
+            modelWaits={Boolean(controlsWait)}
             onNewChat={onNewChat}
             onFind={id ? findConversation : undefined}
             onShare={id ? manageConversation : undefined}
@@ -4004,18 +4731,20 @@ export default function Conversation({
               id && (hosted || compactContext) ? toggleContext : undefined
             }
             contextPressed={contextShown}
+            contextNew={detailsNew}
             contextDisabled={!contextReady}
             actions={headerActions}
             leading={headerLeading}
             incognito={incognito}
             workingOn={workingOn}
+            // A phone's Waiting strip already says it, under the chat.
             waiting={
-              id ? (
+              id && !phone ? (
                 <WaitingChip
                   conversationId={id}
                   waits={waits.waits}
                   onOpen={
-                    (hosted || compactContext) && !contextShown && contextReady
+                    (hosted || compactContext) && !cardActive && contextReady
                       ? toggleContext
                       : undefined
                   }
@@ -4028,7 +4757,33 @@ export default function Conversation({
               const item = id
                 ? learningMenuItem({ id, title, incognito })
                 : null;
-              return item ? [item] : [];
+              const move: MenuAction | null =
+                id && !incognito
+                  ? {
+                      label: 'Move to project…',
+                      icon: <FolderInput size={16} />,
+                      onSelect: (opener) =>
+                        projectActions.moveChats(
+                          [{ id, title, project_id: projectId }],
+                          opener,
+                        ),
+                    }
+                  : null;
+              // In a project: this chat's settings become what its new chats start with (5.6 P3).
+              const adopt: MenuAction | null =
+                id && project && !project.archived
+                  ? {
+                      label: "Use this chat's settings for new chats",
+                      description: `Model, agent, approval and code folder, for new chats in ${project.name}`,
+                      icon: <SlidersHorizontal size={16} />,
+                      onSelect: () =>
+                        void projectActions.adoptChatSettings(project, id),
+                    }
+                  : null;
+              const forget = id ? forgetMenuItem({ id, incognito }) : [];
+              return [move, adopt, item, ...forget].filter(
+                (entry): entry is MenuAction => entry !== null,
+              );
             })()}
             breadcrumb={breadcrumb}
           >
@@ -4040,7 +4795,10 @@ export default function Conversation({
             aria-label="Conversation"
             aria-live="polite"
             aria-relevant="additions"
+            // Busy while the messages above the newest are still to be drawn.
+            aria-busy={olderWaiting || undefined}
             className="transcript"
+            data-clipped={emptyClipped || undefined}
             ref={transcriptRef}
             tabIndex={0}
             onScroll={(event) => {
@@ -4070,6 +4828,7 @@ export default function Conversation({
                 return;
               }
               followingLatest.current = following;
+              if (olderWaiting) olderAnchor.current = firstRowPlace(transcript);
               setShowLatest(!following);
               if (following) setNewCount(0);
             }}
@@ -4132,7 +4891,12 @@ export default function Conversation({
               ) : items.length || pending?.conversation === id ? (
                 <TeachContext.Provider value={learningChat.teach}>
                   <SkillOfferContext.Provider value={skillOffers.value}>
-                    {earlierMessages}
+                    {(earlierMessages || olderMessages) && (
+                      <div className="transcript-earlier" aria-live="off">
+                        {earlierMessages}
+                        {olderMessages}
+                      </div>
+                    )}
                     {liveMessages}
                   </SkillOfferContext.Provider>
                 </TeachContext.Provider>
@@ -4154,10 +4918,9 @@ export default function Conversation({
                     firstChat
                       ? {
                           prompt: FIRST_MESSAGE,
-                          onSend: (text) => {
-                            clearFirstChat();
-                            send(text);
-                          },
+                          // Its message ends the suggestion; one that
+                          // couldn't go leaves it to press again.
+                          onSend: (text) => send(text),
                         }
                       : undefined
                   }
@@ -4166,6 +4929,9 @@ export default function Conversation({
                   design={resources.some(
                     (item) => item.binding.kind === 'artifact',
                   )}
+                  coordinates={
+                    id && project?.coordinator_id === id ? project.name : ''
+                  }
                 />
               )}
               {id &&
@@ -4231,6 +4997,7 @@ export default function Conversation({
                           running: isRunning,
                           thinking: thinkingActive,
                           writing: writingTool,
+                          reading: readingDocument,
                           waiting:
                             generation?.status === 'waiting_approval' &&
                             !computerPause,
@@ -4240,6 +5007,8 @@ export default function Conversation({
                           startedAt: runStartedAt,
                           answering,
                           local: Boolean(state.workspace?.model_status?.local),
+                          modelWait,
+                          folderWait: writerQueued,
                         }}
                       >
                         {browserLive && (
@@ -4265,6 +5034,7 @@ export default function Conversation({
                           generation.status === 'waiting_approval' &&
                           computer.checked && (
                             <ApprovalCard
+                              key={generation.approval_id}
                               id={generation.approval_id}
                               conversationId={id}
                               hint={
@@ -4274,9 +5044,12 @@ export default function Conversation({
                                   : undefined
                               }
                               // Offered under Ask only: Auto and Hands-off
-                              // already decide without the person.
+                              // already decide without the person, and an
+                              // agent on Ask never works on Auto.
                               onAllowInChat={
                                 controls?.approval_mode !== 'approve' ||
+                                state.workspace?.approval?.agent_level ===
+                                  'approve' ||
                                 childThread
                                   ? undefined
                                   : allowInChat
@@ -4308,6 +5081,14 @@ export default function Conversation({
                     </div>
                   </div>
                 )}
+              {id && !state.history && (
+                <UnlistedRecordings
+                  conversation={id}
+                  shown={transcriptCards}
+                  turn={generation?.generation_id}
+                  running={Boolean(running)}
+                />
+              )}
               {unanswered && (
                 // A stop can land after queued guidance was delivered: say so
                 // instead of leaving the last message silently unanswered.
@@ -4423,7 +5204,7 @@ export default function Conversation({
                         Resume
                       </Button>
                     )}
-                    {failed && lastUserText && (
+                    {failed && canSendAgain && (
                       <Button
                         disabled={sendBlocked || !sendActionReady}
                         onClick={retryLast}
@@ -4468,7 +5249,9 @@ export default function Conversation({
           </div>
           {learningChat.sheet}
           {skillOffers.sheet}
-          {(state.history || showLatest) && (
+          {/* A chat with no messages yet has no latest to go to: scrolled, its
+              pill sat over the last suggestion on a phone. */}
+          {(state.history || (showLatest && hasLiveTranscript)) && (
             <button
               type="button"
               className="latest-pill"
@@ -4503,7 +5286,11 @@ export default function Conversation({
             {runAnnouncement}
           </p>
           {toCheck && (
-            <div role="alert" className="chat-error chat-check">
+            <div
+              role="alert"
+              className="chat-error chat-check"
+              ref={noticesAbove}
+            >
               <TriangleAlert aria-hidden />
               <span>
                 {stillUnknown
@@ -4523,14 +5310,19 @@ export default function Conversation({
             </div>
           )}
           {error && (
-            <div role="alert" className="chat-error">
+            <div role="alert" className="chat-error" ref={noticesAbove}>
               <TriangleAlert aria-hidden />
               <span>{error.message}</span>
               {error.action && (
                 <ErrorFix
                   action={error.action}
                   retry={error.retry}
-                  sendNow={nextWaiting ? sendWaitingNow : undefined}
+                  // One that stopped goes only by its own button, beside why.
+                  sendNow={
+                    nextWaiting && !nextWaiting.stopped
+                      ? sendWaitingNow
+                      : undefined
+                  }
                   chooseModel={
                     controls ? () => setModelPickerOpen(true) : undefined
                   }
@@ -4551,6 +5343,7 @@ export default function Conversation({
           <form
             className="composer"
             data-single-line={singleLine ? 'true' : undefined}
+            data-rows={composerRows}
             data-draft={draft.text.trim() ? 'text' : 'empty'}
             aria-label="Message composer"
             aria-busy={busy || talkBusy}
@@ -4559,15 +5352,42 @@ export default function Conversation({
               send();
             }}
           >
+            <KeepGoingRow
+              conversationId={id}
+              activity={`${generation?.generation_id ?? ''}:${generation?.status ?? ''}`}
+              running={Boolean(running)}
+              ready={contextReady && shellSettled}
+              onStopTurn={() => void action('conversation.stop')}
+              onLive={setKeepGoingLive}
+              resting={waits.waits.some(
+                (wait) => wait.conversation_id === id && wait.kind !== 'watch',
+              )}
+              io={{
+                load: (conversation, signal) =>
+                  controller.goals(
+                    conversation,
+                    '',
+                    undefined,
+                    besideChat(conversation, signal),
+                  ),
+                review: controller.reviewGoal,
+                execute: controller.executeGoal,
+              }}
+            />
             <WaitingMessages
               items={waitingItems}
               running={turnInFlight}
               busy={busy || state.status !== 'ready'}
+              onCheck={waiting.reload}
               onAction={waitingAction}
             />
             {/* Conversation details list the waits while they show. */}
             {!detailsShown && (
-              <WaitsStrip conversationId={id ?? ''} waits={waits} />
+              <WaitsStrip
+                conversationId={id ?? ''}
+                waits={waits}
+                compact={phone}
+              />
             )}
             <div
               className="composer-field"
@@ -4610,11 +5430,7 @@ export default function Conversation({
                   </span>
                 </div>
               )}
-              {((!!resources.length && !phone) ||
-                !!draft.attachments.length ||
-                !!pendingUploads.length ||
-                (singleLine && needsModel) ||
-                !!answeringBackup) && (
+              {chipsShown && (
                 <div
                   className="composer-chips"
                   // One line on a phone: the row scrolls sideways, so it
@@ -4635,8 +5451,17 @@ export default function Conversation({
                       onChange={chooseTarget}
                     />
                   )}
+                  {aboutDocuments && chatDocuments && (
+                    <ChatDocumentChips
+                      conversation={id}
+                      list={chatDocuments}
+                      onError={setError}
+                    />
+                  )}
                   <ComposerAttachments
                     attachments={draft.attachments}
+                    conversation={id}
+                    modelRef={controls?.model_selection?.model_ref}
                     uploads={pendingUploads}
                     retryDisabled={attachBlocked}
                     onRemove={(reference) =>
@@ -4656,9 +5481,30 @@ export default function Conversation({
                     ) && (
                       <p className="composer-vision-note" role="status">
                         <ImageOff aria-hidden />
-                        <span>
-                          {modelName || 'This model'} can't see images.
-                        </span>
+                        {visionEndpoint ? (
+                          <>
+                            <span>
+                              Row-Bot can't tell if {modelName || 'this model'}{' '}
+                              sees images. If it does, turn on{' '}
+                              <strong>Vision input</strong> for its endpoint.
+                            </span>
+                            <button
+                              type="button"
+                              className="composer-vision-choose"
+                              onClick={() =>
+                                navigate(
+                                  `/settings/models?vision-input=${encodeURIComponent(visionEndpoint)}`,
+                                )
+                              }
+                            >
+                              Open endpoint
+                            </button>
+                          </>
+                        ) : (
+                          <span>
+                            {modelName || 'This model'} can't see images.
+                          </span>
+                        )}
                         <button
                           type="button"
                           className="composer-vision-choose"
@@ -4702,9 +5548,13 @@ export default function Conversation({
                       ? singleLine
                         ? 'Message (incognito)'
                         : INCOGNITO_PLACEHOLDER
-                      : singleLine
-                        ? 'Message'
-                        : 'Message Row-Bot…'
+                      : keepGoing
+                        ? singleLine
+                          ? 'Keep going on…'
+                          : 'What should Row-Bot keep going on until it’s done?'
+                        : singleLine
+                          ? 'Message'
+                          : 'Message Row-Bot…'
                 }
                 enterKeyHint={touchFirst ? 'enter' : 'send'}
                 aria-describedby={
@@ -4781,6 +5631,7 @@ export default function Conversation({
                     // ↑ in an empty composer brings back the last message (one typed, not sent from a page).
                     e.preventDefault();
                     editMessage(lastUserText);
+                    if (lastUser.keepGoing) setKeepGoing(true);
                     return;
                   }
                   if (e.nativeEvent.isComposing) return;
@@ -4798,7 +5649,7 @@ export default function Conversation({
                       !waitsForUpload() &&
                       !sendBlocked
                     )
-                      void action('conversation.steer');
+                      queueTyped();
                   };
                   if (e.key === 'Escape') {
                     composerTabReleased.current = true;
@@ -4869,6 +5720,7 @@ export default function Conversation({
                 text={draft.text}
                 cursor={composerCursor}
                 items={mentionItems}
+                onQuery={setMentionQuery}
                 disabled={busy || composerBusy}
                 inputRef={composerRef}
                 onConsume={(token, replacement) =>
@@ -4877,27 +5729,32 @@ export default function Conversation({
               />
               <div className="composer-toolbar" ref={toolbarRef}>
                 {!singleLine && composerControls}
-                <div className="composer-actions">
+                <div
+                  className="composer-actions"
+                  ref={composerActionsRef}
+                  {...freshPress}
+                >
                   {!singleLine && (
                     <ContextUsage usage={state.workspace?.context_usage} />
                   )}
-                  {voiceScope && (
+                  {voiceShown && (
                     <span className="composer-voice">
                       <VoiceControls
                         compact
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.dictate
                         }
                         unavailableReason={voiceExposure.dictateReason}
                         disabled={busy || talkBusy}
+                        opening={!voiceScope}
                         start={(request, signal) =>
-                          controller.startDictation(voiceScope, request, signal)
+                          controller.startDictation(voiceShown, request, signal)
                         }
                         transcribe={(handle, utterance, audio, signal) =>
                           controller.transcribeDictation(
-                            voiceScope,
+                            voiceShown,
                             handle,
                             utterance,
                             audio,
@@ -4905,19 +5762,19 @@ export default function Conversation({
                           )
                         }
                         stop={(handle, signal) =>
-                          controller.stopDictation(voiceScope, handle, signal)
+                          controller.stopDictation(voiceShown, handle, signal)
                         }
                         applyTranscript={(scope, result) =>
                           controller.applyDictation(scope, result)
                         }
                       />
                       <ConversationVoice
-                        key={`talk:${voiceScope.clientSessionId}:${voiceScope.serverEpoch}:${voiceScope.conversationId}:${voiceScope.selectionKey}`}
+                        key={`talk:${voiceShown.clientSessionId}:${voiceShown.serverEpoch}:${voiceShown.conversationId}:${voiceShown.selectionKey}`}
                         compact
                         chevron
                         startOnOpen={singleLine}
                         controller={controller}
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.talk
@@ -4936,6 +5793,7 @@ export default function Conversation({
                         }
                         incognito={incognito}
                         disabled={busy}
+                        opening={!voiceScope}
                         running={isRunning}
                         onBusy={setTalkBusy}
                         context={
@@ -4980,13 +5838,28 @@ export default function Conversation({
                       aria-label="Queue message"
                       title="Queue this message for the running response (Enter)"
                       disabled={draft.text.length > 16000 || sendBlocked}
-                      onClick={() => void action('conversation.steer')}
+                      onClick={queueTyped}
                     >
                       <ListPlus size={16} aria-hidden />
                       <span>Queue</span>
                     </Button>
                   )}
                   {!singleLine && needsModel && setupModelButton}
+                  {!isRunning && !keepGoingLive && !incognito && (
+                    <IconButton
+                      label="Keep going until it's done"
+                      hint={
+                        keepGoing
+                          ? 'Keep going is on: send what to do'
+                          : "Keep going until it's done"
+                      }
+                      className="composer-keep-going"
+                      pressed={keepGoing}
+                      onClick={() => setKeepGoing((value) => !value)}
+                    >
+                      <KeepGoingIcon size={18} aria-hidden />
+                    </IconButton>
+                  )}
                   <span className="composer-primary-slot">
                     {/* One button morphs between Send and Stop, so focus and
                       position hold while a response starts and ends. */}
@@ -5035,6 +5908,10 @@ export default function Conversation({
                 </div>
               </div>
             </div>
+            {/* OpenAI's official sign-in says, while a chat uses it, whose plan pays (C1). */}
+            {chatProvider === 'chatgpt_siwc' && (
+              <ChatGptPlanLine io={controller} />
+            )}
             <p id="message-composer-keys" className="visually-hidden">
               {touchFirst
                 ? 'Return adds a line; use Send to send.'
@@ -5071,24 +5948,26 @@ export default function Conversation({
                 {state.draftStatus === 'saving'
                   ? 'Saving draft…'
                   : state.draftStatus === 'conflict'
-                    ? 'Draft changed in another client. Your local text is preserved.'
+                    ? 'This message was also changed somewhere else. What you wrote here is kept.'
                     : state.draftStatus === 'failed'
                       ? 'Draft could not be saved. Keep this page open and reconnect.'
-                      : 'Draft saved'}
+                      : incognito
+                        ? 'Unsent text stays in this window'
+                        : 'Draft saved'}
               </small>
               {state.draftStatus === 'conflict' && (
                 <Button
                   variant="ghost"
                   onClick={() =>
                     overlay.open({
-                      title: 'Resolve draft conflict',
+                      title: 'Which text do you want to keep?',
                       description:
-                        'Choose which draft to keep. Messages are unchanged.',
+                        'You wrote this message here and in another window or on another device.',
                       content: <DraftConflict id={id} />,
                     })
                   }
                 >
-                  Resolve draft conflict
+                  Choose which to keep
                 </Button>
               )}
               {state.draftStatus === 'failed' && (

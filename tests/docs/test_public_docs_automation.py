@@ -57,8 +57,8 @@ def test_public_docs_inventory_has_core_sections() -> None:
     def opens_its_row(row: dict) -> bool:
         route = urlsplit(row["app_route"])
         page = f"/app-v2/settings/{row['page_id']}"
-        # A row that is its own page (an app such as Google) opens that page.
-        return (route.path == page and route.fragment == row["anchor"]) or (
+        # A row that is its own page (an app such as Google) opens that page; one that lives in Home, its tab.
+        return route.path == "/app-v2/" and route.query.startswith("tab=") or (route.path == page and route.fragment == row["anchor"]) or (
             route.path.startswith(page + "/") and not route.fragment
         )
 
@@ -236,8 +236,8 @@ def test_progressive_tools_and_skills_are_documented_at_public_entry_points() ->
 
 
 def test_reasoning_controls_are_documented_at_public_entry_points() -> None:
+    # The guide's wording is checked against the app by the docs drift checks, not pinned here.
     docs_root = ROOT / "docs-site" / "docs"
-    guide = (docs_root / "chat" / "reasoning-controls.mdx").read_text(encoding="utf-8")
     chat = (docs_root / "chat" / "index.mdx").read_text(encoding="utf-8")
     models = (docs_root / "configuration" / "models-and-providers.mdx").read_text(
         encoding="utf-8"
@@ -245,14 +245,6 @@ def test_reasoning_controls_are_documented_at_public_entry_points() -> None:
     channels = (docs_root / "integrations" / "channels.mdx").read_text(encoding="utf-8")
     sidebar = (ROOT / "docs-site" / "sidebars.ts").read_text(encoding="utf-8")
 
-    for phrase in (
-        "Provider default",
-        "one thread and one exact provider-qualified model",
-        "/reasoning budget 4096",
-        "retries once with Provider default",
-        "Settings -> Providers",
-    ):
-        assert phrase in guide
     assert "/docs/chat/reasoning-controls" in chat
     assert "/docs/chat/reasoning-controls" in models
     assert "`/reasoning`" in channels
@@ -487,6 +479,33 @@ def test_hand_curated_home_screenshot_matches_both_approved_copies() -> None:
     assert source.read_bytes() == published.read_bytes()
 
 
+def test_the_capture_refuses_a_page_build_older_than_the_clients_sources(tmp_path: Path) -> None:
+    import os
+
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    def write(relative: str, when: int) -> None:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, (when, when))
+
+    assert "no client build" in capture._client_build_problem(tmp_path)
+    write("frontend/index.html", 1_700_000_000)
+    write("frontend/src/App.tsx", 1_700_000_000)
+    write("contracts/client-platform/v1/typescript/client.ts", 1_700_000_000)
+    write("frontend/dist/.vite/manifest.json", 1_700_000_100)
+    assert capture._client_build_problem(tmp_path) == ""
+
+    write("frontend/src/App.test.tsx", 1_700_000_200)  # a test isn't built
+    assert capture._client_build_problem(tmp_path) == ""
+    for source in ("frontend/src/App.tsx", "contracts/client-platform/v1/typescript/client.ts"):
+        write(source, 1_700_000_200)
+        problem = capture._client_build_problem(tmp_path)
+        assert "older than the client's sources" in problem
+        assert capture.CLIENT_BUILD_COMMAND in problem
+        write(source, 1_700_000_000)
+
 def test_capture_preserves_hand_curated_screenshot_without_opening_a_browser() -> None:
     import scripts.docs.capture_real_ui_screenshots as capture
 
@@ -508,6 +527,56 @@ def test_capture_preserves_hand_curated_screenshot_without_opening_a_browser() -
     assert record["status"] == "ok"
     assert record["preserved"] is True
     assert record["reason"] == "hand-curated asset preserved"
+
+
+def test_phone_shots_are_a_connected_phone_and_computer_shots_are_not(tmp_path, monkeypatch) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    monkeypatch.setattr(capture, "REPORT", tmp_path / "report.json")
+    opened: dict[str, dict] = {}
+    routes: list[str] = []
+
+    class Page:
+        def route(self, pattern, _handler):
+            routes.append(pattern)
+
+        def goto(self, *_args, **_kwargs):
+            raise RuntimeError("far enough")
+
+        def close(self):
+            pass
+
+    class Browser:
+        def new_page(self, **kwargs):
+            opened[current] = kwargs
+            return Page()
+
+    for current in ("desktop", "mobile"):
+        capture._capture_one(Browser(), 1, current, {"viewport": current, "route": "/app-v2/", "capture_selector": "body"})
+    assert opened["mobile"]["has_touch"] and opened["mobile"]["is_mobile"]
+    assert "has_touch" not in opened["desktop"]
+    assert routes == ["**/api/v1/handshake"]
+
+    class Response:
+        def json(self):
+            return {
+                "application_capabilities": ["client:settings", "native:terminal", "computer:interactive"],
+                "place": {"kind": "this_computer", "host_name": None},
+                "authentication_kind": "local_owner",
+            }
+
+    class Route:
+        def fetch(self):
+            return Response()
+
+        def fulfill(self, *, response, json):
+            self.view = json
+
+    route = Route()
+    capture._as_connected_phone(route)
+    assert route.view["application_capabilities"] == ["client:settings"]
+    assert route.view["place"] == {"kind": "server", "host_name": None}
+    assert route.view["authentication_kind"] == "session"
 
 
 def test_mobile_screenshots_render_at_native_width() -> None:
@@ -785,6 +854,140 @@ def test_authorized_real_capture_does_not_offer_fake_provider_choices(
     assert env["ROW_BOT_DOCS_FAKE_PROVIDERS"] == "0"
 
 
+@pytest.mark.parametrize("real_data", [False, True])
+def test_the_captured_app_is_never_counted_as_an_installation(tmp_path: Path, monkeypatch, real_data) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launched: dict[str, object] = {}
+    monkeypatch.setenv("ROW_BOT_INSTALL_COUNT", "1")
+    monkeypatch.setattr(capture, "LOG_ROOT", tmp_path / "logs")
+    monkeypatch.setattr(capture.subprocess, "Popen", lambda *_a, **kwargs: launched.update(kwargs))
+    with ExitStack() as stack:
+        capture._launch_app(43123, tmp_path / "profile", stack, real_data=real_data, ollama_host="http://127.0.0.1:1")
+
+    assert launched["env"]["ROW_BOT_INSTALL_COUNT"] == "0"
+
+
+def test_the_demo_app_works_in_its_own_workspace_and_reads_a_present_search_model_offline(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launched: dict[str, object] = {}
+    monkeypatch.setattr(capture, "LOG_ROOT", tmp_path / "logs")
+    monkeypatch.setattr(capture.subprocess, "Popen", lambda *_a, **kwargs: launched.update(kwargs))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    profile = tmp_path / "profile"
+    with ExitStack() as stack:
+        capture._launch_app(43123, profile, stack, ollama_host="http://127.0.0.1:1", search_model_cache=tmp_path / "hf")
+    env = launched["env"]
+    assert env["ROW_BOT_WORKSPACE"] == str(profile / "docs-demo-workspace")
+    assert env["HF_HUB_CACHE"] == str(tmp_path / "hf")
+    assert env["HF_HUB_OFFLINE"] == "1"
+
+    launched.clear()
+    with ExitStack() as stack:
+        capture._launch_app(43123, profile, stack, ollama_host="http://127.0.0.1:1")
+    assert "HF_HUB_CACHE" not in launched["env"]
+
+
+def test_the_capture_browser_never_signs_in_to_a_microsoft_account(monkeypatch) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launches: list[dict] = []
+
+    def launch(**options):
+        launches.append(options)
+        if len(launches) == 1:
+            raise RuntimeError("that executable would not start")
+        return "browser"
+
+    monkeypatch.setattr(capture, "_managed_chromium", lambda: "C:/Program Files/Microsoft/Edge/Application/msedge.exe")
+    assert capture._browser_type(SimpleNamespace(chromium=SimpleNamespace(launch=launch))) == "browser"
+    assert all("--disable-features=msImplicitSignin" in options["args"] for options in launches)
+    assert len(launches) == 2
+
+
+def test_the_capture_browser_runs_at_the_scale_its_pages_emulate(monkeypatch) -> None:
+    # A browser at another scale than its page draws a design's scaled slide only in part.
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launches: list[dict] = []
+    monkeypatch.setattr(capture, "_managed_chromium", lambda: "")
+    pw = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **options: launches.append(options) or "browser"))
+
+    for viewport in ("desktop", "mobile"):
+        capture._browser_type(pw, capture._shot_scale({"viewport": viewport}))
+
+    assert [options["args"][-1] for options in launches] == [
+        f"--force-device-scale-factor={capture.DEVICE_SCALE['desktop']}",
+        f"--force-device-scale-factor={capture.DEVICE_SCALE['mobile']}",
+    ]
+
+
+def test_each_scale_gets_its_own_browser_and_a_failed_one_blocks_only_its_shots(monkeypatch, tmp_path: Path) -> None:
+    import contextlib
+    import sys
+    import types
+
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launched: list[int] = []
+    closed: list[int] = []
+
+    class Browser:
+        def __init__(self, scale: int) -> None:
+            self.scale = scale
+
+        def close(self) -> None:
+            closed.append(self.scale)
+
+    def browser_type(pw, scale=1):
+        launched.append(scale)
+        if scale == 1:
+            raise RuntimeError("no phone browser")
+        return Browser(scale)
+
+    playwright = types.ModuleType("playwright.sync_api")
+    playwright.sync_playwright = lambda: contextlib.nullcontext(object())
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", playwright)
+    monkeypatch.setattr(capture, "_safe_capture_data_dir", lambda *a, **k: (tmp_path, None))
+    monkeypatch.setattr(capture, "_free_port", lambda: 1)
+    monkeypatch.setattr(capture, "_port_open", lambda port: False)
+    monkeypatch.setattr(capture, "_start_demo_ollama", lambda stack: "")
+    monkeypatch.setattr(capture, "_launch_app", lambda *a, **k: (SimpleNamespace(poll=lambda: 0), "secret"))
+    monkeypatch.setattr(capture, "_wait_ping", lambda *a, **k: None)
+    monkeypatch.setattr(capture, "_browser_type", browser_type)
+    monkeypatch.setattr(capture, "_capture_one", lambda browser, port, shot_id, shot, **k: {
+        "id": shot_id, "status": "captured", "scale": browser.scale})
+
+    manifest = {
+        "hand": {"viewport": "desktop", "capture_policy": "hand-curated", "output": "hand.png"},
+        "desk-1": {"viewport": "desktop"},
+        "phone-1": {"viewport": "mobile"},
+        "desk-2": {"viewport": "desktop"},
+        "phone-2": {"viewport": "mobile"},
+    }
+    records = capture._capture_profile(manifest, "full", timeout=1, data_dir=tmp_path, seed_demo_data=False,
+                                       use_temp_data=False, authorize_real_data=False)
+    by_id = {record["id"]: record for record in records}
+
+    assert launched == [2, 1]  # once each, in the order shots need them; never for the hand-curated one
+    assert by_id["hand"].get("preserved") is True
+    assert by_id["desk-1"]["scale"] == by_id["desk-2"]["scale"] == 2
+    assert all(by_id[shot]["deferred"] and "no phone browser" in by_id[shot]["reason"] for shot in ("phone-1", "phone-2"))
+    assert closed == [2]
+
+
+def test_a_search_model_cache_is_refused_for_a_real_profile(tmp_path: Path) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    with pytest.raises(RuntimeError, match="demo profile only"):
+        capture.capture({}, scenario="full", authorize_real_data=True, search_model_cache=tmp_path / "hf")
+
+
 
 def test_demo_capture_runs_against_a_display_only_local_runtime(
     tmp_path: Path,
@@ -956,6 +1159,23 @@ def test_react_settings_pages_and_home_tabs_have_docs_routes() -> None:
     assert all((ROOT / tab["source"]).is_file() for tab in tabs)
 
 
+def test_the_settings_reference_opens_each_row_where_the_apps_own_search_does() -> None:
+    """An Apps row is in the Advanced view (settingsRowHref): a link to the plain page lands on the list."""
+    from scripts.docs.collect_inventory import _settings_model, collect_settings_controls
+
+    own_page = {(row["leaf"], row["anchor"]): row["href"] for row in _settings_model()["rows"] if row.get("href")}
+    routes = {(row["page_id"], row["anchor"]): row["app_route"] for row in collect_settings_controls()}
+
+    assert any(page == "apps" and key not in own_page for key in routes for page in [key[0]])
+    for (page, anchor), route in routes.items():
+        if (page, anchor) in own_page:
+            assert route == f"/app-v2{own_page[page, anchor]}"  # a row that is its own page opens it
+        elif page == "apps":
+            assert route == f"/app-v2/settings/apps?view=advanced#{anchor}"
+        else:
+            assert route == f"/app-v2/settings/{page}#{anchor}"
+
+
 def test_validator_rejects_fake_docs_screenshot_route(monkeypatch) -> None:
     import scripts.docs.validate_public_docs as validator
 
@@ -971,6 +1191,78 @@ def test_validator_rejects_fake_docs_screenshot_route(monkeypatch) -> None:
 
     monkeypatch.setattr(validator, "_load_yaml", fake_load)
     assert any("forbidden fake docs route" in error for error in validator.validate())
+
+
+def _validate_with_projects_page(monkeypatch, **changes) -> list[str]:
+    import scripts.docs.validate_public_docs as validator
+
+    original = getattr(validator._load_yaml, "__wrapped__", validator._load_yaml)
+
+    def fake_load(path: Path):
+        data = original(path)
+        if path.name in {"screenshots.yml", "screenshot_policies.yml"}:
+            data = json.loads(json.dumps(data))
+            shot = data["screenshots"]["projects-page"]
+            for key, value in changes.get(path.name, {}).items():
+                if value is None:
+                    shot.pop(key, None)
+                else:
+                    shot[key] = value
+        return data
+
+    fake_load.__wrapped__ = original  # A later call in the same test starts from the real files again.
+    monkeypatch.setattr(validator, "_load_yaml", fake_load)
+    return validator.validate()
+
+
+def test_a_cropped_screenshot_must_be_automated_and_name_what_it_shows(monkeypatch) -> None:
+    assert not any("projects-page" in error for error in _validate_with_projects_page(monkeypatch))
+
+    without_selector = _validate_with_projects_page(monkeypatch, **{"screenshots.yml": {"crop_selector": None}})
+    assert any("Cropped screenshot projects-page must be automated" in error for error in without_selector)
+    at_window_size = _validate_with_projects_page(
+        monkeypatch, **{"screenshot_policies.yml": {"dimension_policy": None}}
+    )
+    assert any("needs dimension_policy cropped" in error for error in at_window_size)
+
+
+def test_a_cropped_image_may_be_any_size_above_the_minimum(tmp_path: Path) -> None:
+    from PIL import Image
+
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    def errors_for(size: tuple[int, int]) -> list[str]:
+        path = tmp_path / f"{size[0]}x{size[1]}.png"
+        Image.effect_noise(size, 64).convert("RGB").save(path)
+        return capture._validate_image(path, {"viewport": "desktop", "dimension_policy": "cropped"})
+
+    assert not any("dimension" in error for error in errors_for((1504, 1006)))
+    assert any("below the desktop minimum" in error for error in errors_for((1200, 700)))
+
+
+def test_the_crop_covers_every_match_with_its_margin_inside_the_window() -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    class Item:
+        def __init__(self, box):
+            self.box = box
+
+        def bounding_box(self):
+            return self.box
+
+    class Page:
+        def __init__(self, boxes):
+            self.boxes = boxes
+
+        def locator(self, _selector):
+            return type("Locator", (), {"all": lambda _self: [Item(box) for box in self.boxes]})()
+
+    boxes = [{"x": 100, "y": 20, "width": 300, "height": 200}, {"x": 500, "y": 400, "width": 100, "height": 50}, None]
+    clip = capture._crop_clip(Page(boxes), {"crop_selector": ".panel", "crop_margin": 40}, 620, 1080)
+    assert clip == {"x": 60.0, "y": 0.0, "width": 560.0, "height": 490.0}
+    assert capture._crop_clip(Page(boxes), {}, 620, 1080) is None
+    with pytest.raises(RuntimeError, match="matched nothing visible"):
+        capture._crop_clip(Page([None]), {"crop_selector": ".gone"}, 620, 1080)
 
 
 def test_validator_allows_the_home_install_folders_but_not_the_checkouts_private_one() -> None:
@@ -993,3 +1285,12 @@ def test_validator_allows_the_home_install_folders_but_not_the_checkouts_private
 
 def test_public_docs_metadata_validates() -> None:
     assert validate() == []
+
+
+def test_the_docs_home_names_the_release_the_app_reports() -> None:
+    # scripts/cut_release.py stamps this line with the release; never typed by hand.
+    version = re.search(r'__version__ = "([^"]+)"',
+                        (ROOT / "src" / "row_bot" / "version.py").read_text(encoding="utf-8")).group(1)
+    home = (ROOT / "docs-site" / "docs" / "index.mdx").read_text(encoding="utf-8")
+
+    assert f"These pages describe Row-Bot {version}." in home.splitlines()

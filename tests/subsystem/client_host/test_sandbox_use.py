@@ -51,6 +51,16 @@ def person(talking, monkeypatch):  # noqa: F811
     _current_thread_id_var.reset(token)
 
 
+@pytest.fixture
+def a_run():
+    """A workflow's run is what's running, not the person's own turn."""
+    from row_bot.agent import _current_turn_kind_var
+
+    token = _current_turn_kind_var.set("workflow")
+    yield
+    _current_turn_kind_var.reset(token)
+
+
 def _answer(state, decision="approve") -> str:
     return browser_tool.sandbox("answer", sandbox=state.box, approval="appr-1", decision=decision)
 
@@ -161,8 +171,7 @@ def test_a_no_holds_until_the_person_writes_again_and_a_yes_goes_on(person, monk
     assert len(person.asked) == asked, "a yes isn't asked about again"
 
 
-def test_in_a_workflows_run_a_no_holds_whatever_its_next_prompt_is(person, monkeypatch):
-    monkeypatch.setattr("row_bot.agent.is_background_workflow", lambda: True)
+def test_in_a_workflows_run_a_no_holds_whatever_its_next_prompt_is(person, a_run):
     person.says = False
     _answer(person)
     asked = len(person.asked)

@@ -17,7 +17,7 @@ import pytest
 
 from row_bot.api.v1 import schemas as dto
 from row_bot.computer_use.client import CuaClient
-from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode, acknowledge_disclosure
+from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from row_bot.computer_use.service import ComputerUseService
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.fixtures.fake_desktop import FakeBar, FakeClock, FakeDesktop
@@ -50,7 +50,6 @@ def computer(platform, desktop, monkeypatch, clock):
     from row_bot.computer_use import service as module
     from row_bot.tools import approval_gate
 
-    acknowledge_disclosure()
     monkeypatch.setattr("row_bot.computer_use.readiness.readiness",
                         lambda **_kw: CuaReadiness(ReadinessCode.READY, "ready", executable="cua-driver"))
     FakeBar.instances.clear()

@@ -14,12 +14,14 @@ import {
   BookOpen,
   BookmarkCheck,
   BookmarkPlus,
+  Braces,
   ChevronDown,
   Copy,
   CornerDownRight,
   Cpu,
   Eye,
   GraduationCap,
+  Infinity as KeepGoingIcon,
   KeyRound,
   Pencil,
   RefreshCw,
@@ -37,6 +39,7 @@ import {
   LayoutTemplate,
   MousePointerClick,
   MoreHorizontal,
+  SquareTerminal,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -47,6 +50,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
+import { UsedMemories } from './UsedMemories';
 import {
   Button,
   CopyGlyph,
@@ -69,6 +73,7 @@ import {
 } from './read-aloud';
 import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
 import { publicBlockText, TranscriptBlocks } from './TranscriptBlocks';
+import { chatLinksAsWords } from './chat-links';
 import { KEPT_OUT_TARGET } from './chat-parity-markdown';
 import {
   TranscriptCards,
@@ -101,6 +106,9 @@ export type GeneratedMedia = {
   presented?: boolean;
   /** Shown before and presented since: marked final where it already shows. */
   final?: boolean;
+  /** A picture's or video's own size, when the chat knows it. */
+  width?: number;
+  height?: number;
 };
 
 /**
@@ -203,6 +211,8 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
                 caption={item.caption}
                 label={item.label}
                 downloadName={downloadName(item)}
+                width={item.width}
+                height={item.height}
               />
             );
             return item.final ? (
@@ -239,6 +249,8 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
                   mime={item.mime}
                   label={title || item.label}
                   downloadName={downloadName(item)}
+                  width={item.width}
+                  height={item.height}
                 />
               </figure>
             );
@@ -591,6 +603,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [asJson, setAsJson] = useState(false);
   const [readFailure, setReadFailure] = useState<ClientError | null>(null);
   const [editing, setEditing] = useState(false);
   const [forking, setForking] = useState(false);
@@ -611,6 +624,8 @@ export const TranscriptMessage = memo(function TranscriptMessage({
         : 'Tool result';
   const stop = stoppedMarker(keptOutShort(row));
   const shown = stop.blocks;
+  const drawn =
+    row.role === 'assistant' && shown.some((block) => block.type === 'surface');
   const text = expanded || visibleText(shown);
   const failure =
     row.role === 'assistant' && !expanded ? turnError(text) : null;
@@ -622,7 +637,9 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   useEffect(() => () => stopReading(speechOwner), [speechOwner]);
   async function copy() {
     try {
-      const result = await platform.writeClipboard(copyText || text);
+      const result = await platform.writeClipboard(
+        chatLinksAsWords(copyText || text, controller, conversationId),
+      );
       if (result.status !== 'ok') {
         setCopied(false);
         setError(copyUnavailableMessage());
@@ -1009,11 +1026,25 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             Sent from a page
           </small>
         )}
+        {row.note === 'keep_going' && (
+          // The person's message with ∞ on: Row-Bot goes on with it until it's done (5.6 K1).
+          <small className="message-source">
+            <KeepGoingIcon size={14} aria-hidden />
+            Keep going
+          </small>
+        )}
         {row.note === 'surface' && (
           // A press on a button of an interface Row-Bot drew: the button's words and what it sent.
           <small className="message-source">
             <MousePointerClick size={14} aria-hidden />
             Pressed in an interface
+          </small>
+        )}
+        {row.role === 'user' && row.from_editor && (
+          // Typed in an editor (row-bot mcp, E4): the person's own words, sent from there.
+          <small className="message-source" data-source="editor">
+            <SquareTerminal size={14} aria-hidden />
+            From {row.from_editor.name}
           </small>
         )}
         {row.content_status && row.content_status !== 'inline' && (
@@ -1081,6 +1112,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                 copyText={copyCode}
                 conversationId={conversationId ?? undefined}
                 messageId={row.message_id ?? undefined}
+                surfacesAsJson={asJson}
               />
             )}
           </div>
@@ -1129,6 +1161,18 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             Used a lesson
           </span>
         )}
+        {!!row.used_memories &&
+          hasText &&
+          !failure &&
+          conversationId &&
+          row.message_id && (
+            <UsedMemories
+              count={row.used_memories}
+              all={row.used_memories_all}
+              conversation={conversationId}
+              messageId={row.message_id}
+            />
+          )}
         {row.cut_short && (
           // The provider stopped this reply at its output token limit.
           <span
@@ -1191,6 +1235,17 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             >
               <CopyGlyph copied={copied} />
             </IconButton>
+            {drawn && (
+              // The drawn interface's JSON, on the person's tap rather than a guess from their words (F22).
+              <IconButton
+                size="sm"
+                label={asJson ? 'Show the drawing' : 'Show the JSON'}
+                pressed={asJson}
+                onClick={() => setAsJson((value) => !value)}
+              >
+                <Braces size={15} aria-hidden />
+              </IconButton>
+            )}
             {row.role === 'assistant' && (
               <IconButton
                 size="sm"

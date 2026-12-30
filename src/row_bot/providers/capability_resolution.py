@@ -76,6 +76,16 @@ def resolve_capability_metadata(
         except Exception:
             pass
 
+    if provider == "chatgpt_siwc":
+        try:
+            from row_bot.providers.chatgpt_siwc import list_chatgpt_siwc_model_infos_for_status
+
+            for model_info in list_chatgpt_siwc_model_infos_for_status():
+                if model_info.model_id == model:
+                    return ResolvedCapabilitySnapshot(model_info.capability_snapshot(), "chatgpt_siwc_status_catalog")
+        except Exception:
+            pass
+
     if provider == "claude_subscription":
         try:
             from row_bot.providers.claude_subscription import claude_plan_model_info
@@ -255,6 +265,10 @@ def _subscription_status_capability_snapshot(provider: str, model: str) -> dict[
             from row_bot.providers.xai_oauth import list_xai_oauth_model_infos_for_status
 
             infos = list_xai_oauth_model_infos_for_status()
+        elif provider == "chatgpt_siwc":
+            from row_bot.providers.chatgpt_siwc import list_chatgpt_siwc_model_infos_for_status
+
+            infos = list_chatgpt_siwc_model_infos_for_status()
         else:
             return {}
         for model_info in infos:

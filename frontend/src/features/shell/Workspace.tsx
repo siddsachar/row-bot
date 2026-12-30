@@ -99,6 +99,7 @@ import {
   settingsSwitches,
   type PaletteSwitch,
 } from './palette-switches';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import Navigation, { NavigationRail } from './Navigation';
 import PhoneTabBar, { phoneTabFor, type PhoneTab } from './PhoneTabBar';
@@ -121,13 +122,11 @@ import type {
   ResourceView,
   SearchHit,
 } from '../../api/types';
-import ResourcePanel from '../panels/ResourcePanel';
 import {
   onResourcePanelRequest,
   type ResourcePanelRequest,
 } from '../panels/panel-requests';
 import { designCommandSets } from '../panels/design-commands';
-import BrowserPane from '../browser/BrowserPane';
 import { BROWSER_PANEL, onBrowserPaneRequest } from '../browser/open-pane';
 import PagePanel from '../pages/PagePanel';
 import { SurfacePanel } from './surfaces/SurfacePanel';
@@ -136,13 +135,14 @@ import {
   SURFACE_PANEL_KIND,
   type SurfaceRequest,
 } from './surfaces/open-surface';
-import VideoPanel from '../video/VideoPanel';
+import { loadedPage, loadTheRest } from './loaded-page';
 import {
   VIDEO_PANEL_KIND,
   onVideoRequest,
   takeWaitingVideo,
   type VideoRequest,
 } from '../video/open-video';
+import { forgetVideosOf } from '../video/video-drafts';
 import {
   PAGE_PANEL_KIND,
   onPageRequest,
@@ -164,9 +164,13 @@ import { useBackgroundNotices } from './background-notices';
 import { useApprovalNotices } from './InPlaceApproval';
 import type { ProfileSummary } from '../settings/GoalProfileSettings';
 import { rememberOutsideSettings } from '../settings/return-path';
+import { showChat } from '../../api/read-place';
 import '../../ui/styles/phone-shell.css';
 
 const subscriptions = new PanelSubscriptions();
+const ResourcePanel = loadedPage(() => import('../panels/ResourcePanel'));
+const BrowserPane = loadedPage(() => import('../browser/BrowserPane'));
+const VideoPanel = loadedPage(() => import('../video/VideoPanel'));
 
 /** A phone's header names the place; Home is Row-Bot's own (D1). */
 const PHONE_TITLES: Record<PhoneTab, string> = {
@@ -359,7 +363,15 @@ function BrowserPanel({ visible }: { visible: boolean }) {
   return <BrowserPane conversationId={conversationId} visible={visible} />;
 }
 
-function PanelContent({
+function PanelContent(props: { panel: PanelInstance; visible: boolean }) {
+  return (
+    <Suspense fallback={<Skeleton label="Opening panel" />}>
+      <PanelView {...props} />
+    </Suspense>
+  );
+}
+
+function PanelView({
   panel,
   visible,
 }: {
@@ -418,7 +430,14 @@ function useStalled(waiting: boolean): boolean {
   }, [waiting]);
   return waiting && stalled;
 }
-function ReconnectingNotice({ onTryNow }: { onTryNow: () => void }) {
+/** `what` picks up by itself: the open chat, or Home with none open (R12). */
+function ReconnectingNotice({
+  onTryNow,
+  what = 'the chat',
+}: {
+  onTryNow: () => void;
+  what?: string;
+}) {
   return (
     <div className="reconnecting-notice" role="status">
       <div className="reconnecting-notice-head">
@@ -429,8 +448,8 @@ function ReconnectingNotice({ onTryNow }: { onTryNow: () => void }) {
         </Hint>
       </div>
       <p>
-        Row-Bot isn’t answering yet. What you last saw is kept, and the chat
-        picks up by itself when it’s back.
+        Row-Bot isn’t answering yet. What you last saw is kept, and {what} picks
+        up by itself when it’s back.
       </p>
     </div>
   );
@@ -441,6 +460,8 @@ export default function Workspace() {
     status: useClientSelector((value) => value.status),
     error: useClientSelector((value) => value.error),
     handshake: useClientSelector((value) => value.handshake),
+    // Panels stay open while the line is down: which Row-Bot they belong to doesn't change.
+    instance: useClientSelector((value) => lastKnown(value)?.instance_id),
     workspace: useClientSelector((value) => value.workspace),
     selectedConversationId: useClientSelector(
       (value) => value.selectedConversationId,
@@ -463,6 +484,9 @@ export default function Workspace() {
   // Proactive's palette commands and moments are read once the first screen
   // is up (Home's For you reads at once).
   const backgroundReady = useBackgroundReady();
+  useEffect(() => {
+    if (backgroundReady) void loadTheRest();
+  }, [backgroundReady]);
   const proactiveOn = useProactiveOn(backgroundReady ? undefined : null);
   const { store: proactive } = useProactive(backgroundReady ? undefined : null);
   const paletteSequence = useRef(0);
@@ -489,7 +513,7 @@ export default function Workspace() {
       rememberOutsideSettings(location.pathname + location.search);
   }, [settingsOpen, location.pathname, location.search]);
   const [layout, setLayout] = useWorkspaceLayout(
-    state.handshake?.instance_id,
+    state.instance,
     conversationId ?? 'home',
   );
   const creation = useNewChat();
@@ -581,6 +605,7 @@ export default function Workspace() {
   } | null>(null);
   const [maximizedPanelId, setMaximizedPanelId] = useState<string | null>(null);
   const [phoneSlot, setPhoneSlot] = useState<HTMLElement | null>(null);
+  const [phoneTitle, setPhoneTitle] = useState<HTMLElement | null>(null);
   const autoOpenDesign = useEffectEvent(
     (
       panel: (typeof samplePanels)[number],
@@ -810,17 +835,32 @@ export default function Workspace() {
     state.status === 'disconnected' &&
     Boolean(state.error) &&
     (homeOpen || !(chatOpening || routeOpen || compact || terminalSheet));
+  // A panel over the chat still shows this chat; Home and the other pages don't.
+  const shownChat = homeOpen || routeOpen ? null : state.selectedConversationId;
+  useLayoutEffect(() => {
+    showChat(shownChat);
+    return () => showChat(undefined);
+  }, [shownChat]);
   useLayoutEffect(() => {
     appPwaClient.showBanner(bannerShown);
     return () => appPwaClient.showBanner(false);
   }, [bannerShown]);
-  useEffect(() => {
+  // Before anything shows: the chat that was open stays on the page behind the others, and drawing a long one
+  // again took longer than opening the new one.
+  // Only as the address changes: a press in a list picks the chat first, and the address follows it.
+  const [drawnFor, setDrawnFor] = useState(conversationId);
+  const chatChanging =
+    Boolean(state.handshake && conversationId) &&
+    conversationId !== drawnFor &&
+    conversationId !== state.selectedConversationId;
+  useLayoutEffect(() => {
+    setDrawnFor(conversationId);
     if (
-      routeConversation &&
-      routeConversation !== controller.getSnapshot().selectedConversationId
+      conversationId &&
+      conversationId !== controller.getSnapshot().selectedConversationId
     )
-      void controller.selectConversation(decodeURIComponent(routeConversation));
-  }, [controller, routeConversation]);
+      void controller.selectConversation(conversationId);
+  }, [controller, conversationId]);
   // The open conversation was deleted in another window (or found deleted): go Home and say so, rather than
   // leave an empty chat with no composer on its address. Only the server saying so counts: a sign-in
   // replaced after a restart also closes the chat for a moment, and reopens it.
@@ -830,6 +870,7 @@ export default function Workspace() {
   // One the person is deleting here already says so, with Undo.
   const deletingHere = useDeletingConversations();
   useEffect(() => {
+    if (deletedConversation) forgetVideosOf(deletedConversation);
     if (!conversationId || deletedConversation !== conversationId) return;
     navigate('/', { replace: true });
     if (!deletingHere.has(conversationId))
@@ -844,10 +885,7 @@ export default function Workspace() {
       state.selectedConversationId !== conversationId
     )
       return;
-    const scope = JSON.stringify([
-      state.handshake?.instance_id,
-      conversationId,
-    ]);
+    const scope = JSON.stringify([state.instance, conversationId]);
     const source = restoredScope.current === scope ? 'update' : 'restore';
     restoredScope.current = scope;
     const result = reconcilePanelPresentation(currentLayout.current, {
@@ -877,7 +915,7 @@ export default function Workspace() {
     if (
       waiting &&
       (waiting.selectionVersion !== controller.getSelectionVersion() ||
-        waiting.instance !== state.handshake?.instance_id ||
+        waiting.instance !== state.instance ||
         (waiting.originRouteKey !== location.key &&
           !waiting.descriptor.resource_ref?.startsWith(`${conversationId}:`)))
     )
@@ -891,7 +929,7 @@ export default function Workspace() {
     state.suggestions,
     state.loadingConversation,
     state.selectedConversationId,
-    state.handshake?.instance_id,
+    state.instance,
   ]);
   useEffect(() => {
     const generation = state.generation;
@@ -1205,8 +1243,8 @@ export default function Workspace() {
         ? [
             {
               id: 'toggle-context',
-              label: 'Toggle Context',
-              keywords: 'context panel inspector resources agents',
+              label: 'Conversation details',
+              keywords: 'context panel inspector resources agents toggle',
               icon: <PanelRight size={16} />,
               shortcut: 'Mod+.',
               run: () => {
@@ -1314,7 +1352,7 @@ export default function Workspace() {
             if (profile) void creation.newChat('', profile);
           }}
           onOpenConversation={(row: ConversationView) => {
-            void controller.selectConversation(row.id);
+            void controller.askForConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}
@@ -1359,7 +1397,7 @@ export default function Workspace() {
           commands={[]}
           loadFiles={loadFiles}
           onOpenConversation={(row: ConversationView) => {
-            void controller.selectConversation(row.id);
+            void controller.askForConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}
@@ -1407,7 +1445,7 @@ export default function Workspace() {
       event.preventDefault();
       openCommands();
     } else if (shortcut(event, 'o', true) || shortcut(event, 'n')) {
-      if (state.status !== 'ready' || creation.creatingChat) return;
+      if (creation.creatingChat) return;
       event.preventDefault();
       overlay.close();
       void creation.newChat();
@@ -1906,9 +1944,15 @@ export default function Workspace() {
   const workspaceActions: WorkspaceActions = {
     resetLayout: () => update(resetLayout),
     startProfileChat: (profile) => void creation.newChat('', profile),
-    newChat: (draft) =>
+    newChat: (draft, options) =>
       void creation.newChat(draft, undefined, {
         send: false,
+        documents: options?.documents,
+      }),
+    newProjectChat: (project, firstMessage = '', options) =>
+      void creation.newChat(firstMessage, undefined, {
+        project,
+        coordinator: options?.coordinator,
       }),
     openAgentProfiles: (returnFocusTo) => {
       const session = goalProfileOwner?.get();
@@ -1922,6 +1966,7 @@ export default function Workspace() {
         });
     },
     phoneHeaderSlot: phoneSlot,
+    phoneTitleSlot: phoneTitle,
     // A phone has no drawer (D1): its tab bar goes to each place.
     compactControls: desktop
       ? undefined
@@ -2050,6 +2095,9 @@ export default function Workspace() {
       onNewIncognitoChat={() =>
         void creation.newChat('', undefined, { incognito: true })
       }
+      onNewProjectChat={(project) =>
+        void creation.newChat('', undefined, { project })
+      }
       onStartProfileChat={(profile) => void creation.newChat('', profile)}
       creatingChat={creation.creatingChat}
       onPanel={(panel, options) =>
@@ -2106,9 +2154,12 @@ export default function Workspace() {
                 <>
                   {phoneTab && (
                     <span className="compact-controls-title">
-                      {PHONE_TITLES[phoneTab]}
+                      {location.pathname.startsWith('/projects')
+                        ? 'Projects'
+                        : PHONE_TITLES[phoneTab]}
                     </span>
                   )}
+                  <span className="phone-title-slot" ref={setPhoneTitle} />
                   <span className="phone-header-end">
                     {/* A phone has no sidebar: a sandbox or a view-only tab says so here (R7). */}
                     {phoneNotices}
@@ -2131,23 +2182,19 @@ export default function Workspace() {
         {creation.error && (
           <aside className="shell-recovery" role="alert">
             <span>{creation.error}</span>
-            {creation.pending && (
-              <Button
-                disabled={creation.creatingChat}
-                onClick={() => void creation.newChat()}
-              >
-                Check new chat
-              </Button>
-            )}
-            {creation.canReview && (
-              <Button onClick={creation.reviewMissingReceipt}>
-                Stop checking
-              </Button>
-            )}
+            <Button
+              disabled={creation.creatingChat}
+              onClick={() => void creation.tryAgain()}
+            >
+              Try again
+            </Button>
           </aside>
         )}
         {homeOpen && state.error && state.status === 'reconnecting' ? (
-          <ReconnectingNotice onTryNow={() => void controller.reconnect()} />
+          <ReconnectingNotice
+            what="Home"
+            onTryNow={() => void controller.reconnect()}
+          />
         ) : homeOpen && state.error ? (
           <ErrorState
             title={connectionTitle(state.status)}
@@ -2253,6 +2300,7 @@ export default function Workspace() {
                         hidden={
                           homeOpen ||
                           routeOpen ||
+                          chatChanging ||
                           Boolean(compact) ||
                           terminalSheet
                         }
@@ -2277,7 +2325,12 @@ export default function Workspace() {
                                 onTryNow={() => void controller.reconnect()}
                               />
                             )}
-                            <Skeleton label="Opening conversation" />
+                            {/* A chat that is opening shows this in its own
+                            transcript: a second one above it would push the
+                            chat down and back up as it opens. */}
+                            {!state.loadingConversation && (
+                              <Skeleton label="Opening conversation" />
+                            )}
                           </>
                         ) : state.error && state.status === 'reconnecting' ? (
                           <ReconnectingNotice
@@ -2353,7 +2406,10 @@ export default function Workspace() {
                         >
                           <Home
                             onAsk={(text, options) =>
-                              void creation.newChat(text, undefined, options)
+                              void creation.newChat(text, undefined, {
+                                ...options,
+                                home: true,
+                              })
                             }
                             asking={creation.creatingChat}
                             onPanel={(panel, options) =>

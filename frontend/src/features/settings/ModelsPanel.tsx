@@ -27,6 +27,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { usePlace } from '../../api/place';
+import { readFirst } from '../../api/read-place';
 import {
   Button,
   Input,
@@ -62,6 +63,7 @@ import {
 const LISTED_NOTE =
   'Your models come first. Star more in a provider or the Catalog below.';
 import DefaultModelPicker from './DefaultModelPicker';
+import VideoWatchRow, { videoWatchShown } from './VideoWatchRow';
 import { modelRefName, splitModelLabel } from '../shell/model-choices';
 
 type Surface = 'chat' | 'vision' | 'image' | 'video' | 'voice';
@@ -95,14 +97,9 @@ const agentFields: {
     label: 'Stop a helper after (seconds)',
     help: '0 means no limit. Time waiting in line doesn’t count.',
   },
-  {
-    key: 'goal_max_turns',
-    label: 'Most rounds for a goal',
-    help: '0 means no limit. New goals start with this; each goal can change it.',
-  },
 ];
 /** Fields where 0 switches the limit off. */
-const ZERO_OFF = new Set(['child_timeout_seconds', 'goal_max_turns']);
+const ZERO_OFF = new Set(['child_timeout_seconds']);
 /** The smallest reading limit the server accepts. */
 const MIN_CONTEXT = 16384;
 const media: {
@@ -207,9 +204,12 @@ export default function ModelsPanel({
   session,
   connections,
   openExternal,
+  searchModel,
 }: {
   controller: ClientController;
   session: DefaultModelSession;
+  /** Defaults › Search model (A1): its rows, then its index health under them. */
+  searchModel?: (part: 'row' | 'advanced') => ReactNode;
   /** The connected providers; `models` lists one provider's models in its sheet. */
   connections?: (models: (card: ProviderLiveCard) => ReactNode) => ReactNode;
   /** Opens a web page outside Row-Bot (the Ollama download). */
@@ -250,10 +250,12 @@ export default function ModelsPanel({
 
   useEffect(() => {
     const abort = new AbortController();
+    // The page draws nothing without these three.
+    const signal = readFirst(abort.signal);
     void Promise.all([
-      controller.modelsSettings(abort.signal),
-      controller.defaultModel(abort.signal),
-      controller.agentRuntimeSettings(abort.signal),
+      controller.modelsSettings(signal),
+      controller.defaultModel(signal),
+      controller.agentRuntimeSettings(signal),
     ]).then(
       ([settings, defaultModel, agentSettings]) => {
         if (abort.signal.aborted) return;
@@ -437,7 +439,7 @@ export default function ModelsPanel({
   }
   async function saveMedia(
     surface: Saved,
-    action: 'default' | 'enabled' | 'camera',
+    action: 'default' | 'enabled' | 'camera' | 'watch_route',
     value: string | boolean | number,
   ) {
     const previous = state;
@@ -460,6 +462,10 @@ export default function ModelsPanel({
         },
         camera_index:
           action === 'camera' ? (value as number) : previous.camera_index,
+        video_watch:
+          action === 'watch_route' && previous.video_watch
+            ? { ...previous.video_watch, route: value as string }
+            : previous.video_watch,
       });
     }
     try {
@@ -470,7 +476,9 @@ export default function ModelsPanel({
           ? { selection_ref: value as string }
           : action === 'enabled'
             ? { enabled: value as boolean }
-            : { camera_index: value as number }),
+            : action === 'watch_route'
+              ? { route: value as string }
+              : { camera_index: value as number }),
       };
       const saved = await controller.updateModelSurface(body);
       setState(saved);
@@ -479,9 +487,15 @@ export default function ModelsPanel({
           ? `${label} turned ${value ? 'on' : 'off'}`
           : action === 'camera'
             ? 'Camera saved'
-            : value
-              ? `${label} is now ${optionName(saved[surface].options, value as string)}`
-              : `${label} now follows the main model`,
+            : action === 'watch_route'
+              ? `Videos are watched with ${
+                  saved.video_watch?.options?.find(
+                    (option) => option.value === value,
+                  )?.label ?? 'Row-Bot’s frames'
+                }`
+              : value
+                ? `${label} is now ${optionName(saved[surface].options, value as string)}`
+                : `${label} now follows the main model`,
       );
     } catch (cause) {
       setError(clientError(cause).message);
@@ -779,7 +793,12 @@ export default function ModelsPanel({
               icon={<Glyph size={16} aria-hidden />}
               tone={tone}
               off={!on}
-              anchor={`${surface}-model`}
+              anchor={
+                surface === 'vision' &&
+                !(on && videoWatchShown(state.video_watch))
+                  ? 'vision-model video-watch'
+                  : `${surface}-model`
+              }
               bind={false}
               className="settings-job-row"
               status={
@@ -864,9 +883,21 @@ export default function ModelsPanel({
                 }
               />
             ),
+            surface === 'vision' && on && (
+              <VideoWatchRow
+                key="video-watch"
+                watch={state.video_watch}
+                disabled={!!busy}
+                onChoose={(route) =>
+                  void saveMedia('vision', 'watch_route', route)
+                }
+              />
+            ),
           ];
         })}
+        {searchModel?.('row')}
       </SettingsGroup>
+      {searchModel?.('advanced')}
       <LocalModelsSettings controller={controller} />
       {sheetModel && (
         <LocalModelSheet
@@ -922,7 +953,7 @@ export default function ModelsPanel({
             bind={false}
             help={
               contextKind === 'local'
-                ? `For cloud models only. ${brainName || 'Your main model'} runs ${place.on}: how much it reads is in its own settings.`
+                ? `For cloud models only. How much ${brainName || 'your main model'} reads is in its own settings.`
                 : state.context.native_max
                   ? `${brainName} can read about ${state.context.native_max.toLocaleString()} tokens at once, roughly ${pages(state.context.native_max)} pages. ${
                       state.context.selected_cap == null
@@ -1000,7 +1031,7 @@ export default function ModelsPanel({
                     <Input
                       type="number"
                       min={ZERO_OFF.has(key) ? 0 : 1}
-                      max={key === 'goal_max_turns' ? 1000 : 1000000}
+                      max={1000000}
                       step={1}
                       value={agentDraft[key] ?? ''}
                       onChange={(event) =>

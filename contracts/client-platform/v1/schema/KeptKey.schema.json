@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "description": "An old key of the person's that an import replaced, still kept as a backup. Never the key itself.",
+  "properties": {
+    "in_use": {
+      "default": false,
+      "title": "In Use",
+      "type": "boolean"
+    },
+    "kept_as": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Kept As",
+      "type": "string"
+    },
+    "kept_at": {
+      "default": "",
+      "maxLength": 64,
+      "title": "Kept At",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 200,
+      "title": "Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kept_as",
+    "name"
+  ],
+  "title": "KeptKey",
+  "type": "object"
+}

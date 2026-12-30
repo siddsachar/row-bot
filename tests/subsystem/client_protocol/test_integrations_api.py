@@ -61,6 +61,28 @@ def test_recommendations_are_passive_and_packages_are_inspected_only_after_conse
                                    preview_id=inspected["preview_id"])["plugin_id"] == inspected["plugin_id"]
 
 
+def test_an_apps_card_reads_its_details_while_background_reads_wait(service, isolated):
+    """The app's card in a chat, and its re-reads while it connects, are views: never behind a busy chat's reads."""
+    from fastapi.testclient import TestClient
+    from row_bot.api.v1.routes import create_client_platform_app
+    from row_bot.api.v1.security import ClientSecurity, ProtocolError
+    from tests.helpers.access import person_window
+
+    security = ClientSecurity("fixture-instance", clock=lambda: 10)
+    app = create_client_platform_app(service, security=security, choices=lambda: {"models": [], "capabilities": []},
+                                     session_authenticator=person_window)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
+        handshake, headers = bootstrap(client)
+        items = client.get("/api/v1/integrations/items", headers=headers).json()["items"]
+        work = next(row for row in items if row["name"] == "Work")
+        current = security._sessions[handshake["client_session_id"]]
+        with pytest.raises(ProtocolError, match="rate_limited"):
+            for _ in range(1000):
+                security.rate(current, "query")
+        detail = client.get("/api/v1/integrations/detail", params={"item_id": work["id"]}, headers=headers)
+        assert detail.status_code == 200, detail.text
+
+
 def test_inventory_http_auth_and_read_have_no_effects(service, isolated, monkeypatch):
     from row_bot.plugins import loader
     monkeypatch.setattr(loader, "load_plugins", lambda *a, **k: pytest.fail("inventory executed plugin"))

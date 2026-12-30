@@ -24,6 +24,15 @@ class ChannelSecretRejected(ValueError):
     """A secret the person is saving that can't work; the message says why, in words."""
 
 
+@dataclass(frozen=True)
+class CheckedSecret:
+    """What a secret being saved reaches, and the values it offers another of the channel's fields to pick from
+    instead of typing (SMS1: the Twilio account's numbers, for the phone number), by that field's key."""
+
+    reaches: str
+    choices: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+
 # ── Capability flags ─────────────────────────────────────────────────
 
 @dataclass
@@ -205,10 +214,11 @@ class Channel(ABC):
         """Set up to deliver to: configured, and for a channel that links a device, linked (B345)."""
         return self.is_configured() is True
 
-    def check_secret(self, key: str, value: str) -> str | None:
+    def check_secret(self, key: str, value: str) -> str | CheckedSecret | None:
         """Check a secret the person is saving, on Save only: a short line naming what it reaches
-        ("@row_bot in Acme"), or None when there is nothing to check. Raises ``ChannelSecretRejected`` when it
-        can't work; any other failure (the service unreachable, say) leaves it unchecked, and it is saved."""
+        ("@row_bot in Acme"), or a ``CheckedSecret`` that also offers values to pick from, or None when there is
+        nothing to check. Raises ``ChannelSecretRejected`` when it can't work; any other failure (the service
+        unreachable, say) leaves it unchecked, and it is saved."""
         return None
 
     def setup_link(self, key: str, value: str) -> str | None:

@@ -247,6 +247,98 @@ def test_cloud_embedding_provider_is_not_locally_serialized(monkeypatch):
     assert not isinstance(provider, embedding_providers._SerializedLocalEmbeddings)
 
 
+@pytest.fixture
+def openai_search(monkeypatch):
+    """The OpenAI search model over a stand-in for its service, where a character is a token; and what it was asked."""
+    import httpx
+    import tiktoken
+
+    import row_bot.embedding_providers as embedding_providers
+
+    asked = []
+
+    def service(_transport, request):
+        texts = json.loads(request.content)["input"]
+        asked.append((str(request.url), texts))
+        status = 400 if any("refused" in text or len(text) > 8_191 for text in texts) else 200
+        if sum(map(len, texts)) > 300_000:
+            status = 413
+        if status != 200:
+            return httpx.Response(status, json={"error": {"message": "refused"}}, request=request)
+        return httpx.Response(200, request=request, json={
+            "object": "list", "model": "m", "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            "data": [{"object": "embedding", "index": index, "embedding": [1.0, 0.0] if "a" in text else [0.0, 1.0]}
+                     for index, text in enumerate(texts)]})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", service)
+    monkeypatch.setattr(embedding_providers, "get_key", lambda _name: "test-key")
+    for name in ("encoding_for_model", "get_encoding"):
+        monkeypatch.setattr(tiktoken, name, lambda *_args: pytest.fail("asked for a word list from another server"))
+    return embedding_providers._build_provider({"provider": "cloud", "cloud_model": "openai:text-embedding-3-small",
+                                                "dimension": 256}), asked
+
+
+def test_openai_search_asks_only_openai_and_once(openai_search):
+    provider, asked = openai_search
+
+    assert provider.embed_query("a question") == [1.0, 0.0]
+    assert provider.embed_documents(["a", "b"]) == [[1.0, 0.0], [0.0, 1.0]]
+    address = "https://api.openai.com/v1/embeddings"
+    assert asked == [(address, ["a question"]), (address, ["a", "b"])]
+
+
+def test_a_memory_longer_than_openai_takes_is_still_searchable_beside_the_others(openai_search):
+    provider, asked = openai_search
+    long = "aaa " * 6_000 + "bbb " * 2_000  # Three quarters of it is about a.
+
+    first, vector, last = provider.embed_documents(["a", long, "b"])
+
+    assert (first, last) == ([1.0, 0.0], [0.0, 1.0])
+    parts = asked[-1][1]
+    assert "".join(parts) == long and all(part.endswith(" ") for part in parts)  # Nothing lost, no word cut.
+    about_a = sum(len(part) for part in parts if "a" in part) / len(long)
+    length = (about_a ** 2 + (1 - about_a) ** 2) ** 0.5
+    assert vector == pytest.approx([about_a / length, (1 - about_a) / length])
+    assert len(asked) == 4  # Refused together; the two short ones; the long one whole, and in parts.
+
+
+@pytest.mark.parametrize("text", ["漢" * 20_000, "🧭" * 9_000, "b" * 20_000],
+                         ids=["chinese", "emoji", "one word"])
+def test_a_long_question_without_spaces_is_cut_between_characters(openai_search, text):
+    provider, asked = openai_search
+
+    assert provider.embed_query(text) == [0.0, 1.0]
+    assert len(asked) == 2 and "".join(asked[-1][1]) == text
+
+
+def test_texts_that_are_too_much_together_are_asked_in_as_few_requests_as_fit(openai_search):
+    provider, asked = openai_search
+
+    assert provider.embed_documents(["a" * 8_000] * 80) == [[1.0, 0.0]] * 80
+    assert [len(texts) for _url, texts in asked] == [80, 37, 37, 6]
+
+
+def test_the_longest_memory_takes_few_requests(openai_search):
+    provider, asked = openai_search
+
+    provider.embed_query("word " * 400_000)  # 2 MB, the most a memory may hold.
+    assert len(asked) == 8
+
+
+@pytest.mark.parametrize(("texts", "requests"), [
+    (["a", "refused"], 1),
+    (["a", "refused", "a" * 20_000], 2),
+    (["a", "refused", *["a" * 8_000] * 80], 2),
+    (["refused" * 4_000], 2),
+], ids=["short", "beside a long text", "in a large request", "a long text itself"])
+def test_an_openai_refusal_that_is_not_for_length_is_asked_again_once_at_most(openai_search, texts, requests):
+    provider, asked = openai_search
+
+    with pytest.raises(RuntimeError, match="OpenAI couldn't run the search model"):
+        provider.embed_documents(texts)
+    assert len(asked) == requests
+
+
 def test_embedding_resource_release_keeps_stable_local_execution_lane(monkeypatch):
     from langchain_core.embeddings import Embeddings
     import row_bot.embedding_providers as embedding_providers
@@ -277,7 +369,8 @@ def test_embedding_resource_release_keeps_stable_local_execution_lane(monkeypatc
     assert len(set(worker_ids)) == 1
 
 
-def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
+@pytest.mark.parametrize("model", ["qwen3-0.6b", "nomic-v1.5", "mxbai-large-v1"])
+def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path, model):
     import langchain_huggingface
     import row_bot.embedding_providers as embedding_providers
 
@@ -306,7 +399,7 @@ def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
     provider = embedding_providers._build_local_provider(
         {
             "provider": "local",
-            "local_model": "mxbai-large-v1",
+            "local_model": model,
             "cloud_model": "openai:text-embedding-3-small",
             "dimension": None,
             "batch_size": 16,
@@ -314,11 +407,37 @@ def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
     )
 
     assert captured["model_kwargs"]["local_files_only"] is True
+    assert not captured["model_kwargs"].get("trust_remote_code")  # never runs code a model repository names
     assert captured["model_kwargs"]["device"] == "cpu"
     assert captured["encode_kwargs"]["batch_size"] == 16
     assert captured["model_name"] == str(tmp_path)
     assert isinstance(provider, embedding_providers._SerializedLocalEmbeddings)
     assert isinstance(provider.inner, FakeHuggingFaceEmbeddings)
+
+
+@pytest.mark.slow
+def test_nomic_loads_from_what_download_fetches(monkeypatch, tmp_path):
+    """Nomic's config names a second repository for its own code. Download fetches only the model's, so the search
+    model has to load without the other one (a tiny model here, with the config's shape)."""
+    from transformers import BertTokenizer, NomicBertConfig, NomicBertModel
+
+    import row_bot.embedding_providers as embedding_providers
+
+    words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "pear", "tree"]
+    (tmp_path / "vocab.txt").write_text("\n".join(words), encoding="utf-8")
+    BertTokenizer(str(tmp_path / "vocab.txt")).save_pretrained(tmp_path)
+    NomicBertModel(NomicBertConfig(vocab_size=len(words), hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
+                                   intermediate_size=16, head_dim=8)).save_pretrained(tmp_path)
+    config = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    config["auto_map"] = {"AutoConfig": "nomic-ai/nomic-bert-2048--configuration_hf_nomic_bert.NomicBertConfig",
+                          "AutoModel": "nomic-ai/nomic-bert-2048--modeling_hf_nomic_bert.NomicBertModel"}
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(embedding_providers, "_require_cached_snapshot", lambda _model_key: tmp_path)
+
+    provider = embedding_providers._build_local_provider(
+        {"provider": "local", "local_model": "nomic-v1.5", "dimension": None, "batch_size": 2})
+
+    assert len(provider.embed_query("pear tree")) == 16
 
 
 def test_concurrent_recall_callers_share_one_normal_load(monkeypatch):
@@ -573,7 +692,12 @@ def test_a_model_downloaded_before_5_5_is_still_found_where_it_is(monkeypatch, t
 def test_download_reuses_cached_snapshot_without_network(monkeypatch, tmp_path):
     import huggingface_hub
     import row_bot.embedding_providers as embedding_providers
+    from tests.helpers.fake_hugging_face import write_snapshot
 
+    # Every file of it is here (a partly downloaded one is finished instead).
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "shared-cache"))
+    write_snapshot(tmp_path / "models" / "cache" / "embeddings")
     calls = []
     monkeypatch.setattr(
         embedding_providers,
@@ -590,6 +714,36 @@ def test_download_reuses_cached_snapshot_without_network(monkeypatch, tmp_path):
 
     assert result == tmp_path
     assert calls == []
+
+
+def test_documents_reads_word_and_epub_files_from_a_staged_copy_with_no_extension(case_dir):
+    """H1: every Word file and EPUB failed in Documents ("unstructured package not found"). They are read by
+    the same reader a chat uses, from the staged copy, whose own name has no extension."""
+    import row_bot.documents as documents
+    from row_bot.document_text import OLD_WORD_REFUSAL
+    from tests.fixtures.office_files import docx_bytes, epub_bytes
+
+    word = case_dir / "staged-word"
+    word.write_bytes(docx_bytes([f"Paragraph {number} of the field guide." for number in range(1, 3_001)],
+                                table=[["Species", "Count"], ["Heron", "4"]]))
+    pages = list(documents.iter_document_pages(word, original_extension=".docx"))
+    assert len(pages) > 1 and [page.metadata["page"] for page in pages] == list(range(len(pages)))
+    assert all(len(page.page_content) <= documents.TEXT_PAGE_CHARS for page in pages)
+    text = "\n".join(page.page_content for page in pages)
+    assert text.startswith("Paragraph 1 of the field guide.\n") and text.endswith("Species | Count\nHeron | 4")
+
+    book = case_dir / "staged-book"
+    book.write_bytes(epub_bytes([("The Harbour", "Boats come in."), ("The Lamp", "It turns at night.")],
+                                blank_page=True))
+    pages = list(documents.iter_document_pages(book, original_extension=".epub"))
+    assert [(page.metadata["page"], page.metadata["title"], page.page_content) for page in pages] == [
+        (0, "The Harbour", "Boats come in."), (1, "The Lamp", "It turns at night.")]
+
+    old = case_dir / "staged-old"
+    old.write_bytes(b"\xd0\xcf\x11\xe0")
+    with pytest.raises(ValueError, match=r"^Old Word files \(\.doc\) can't be read") as refused:
+        list(documents.iter_document_pages(old, original_extension=".doc"))
+    assert str(refused.value) == OLD_WORD_REFUSAL
 
 
 def test_markdown_loader_uses_builtin_encoding_fallback(case_dir):

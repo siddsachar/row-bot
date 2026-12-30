@@ -1,11 +1,36 @@
-import type { ModelChoice } from '../../api/types';
+import { Cloud, HardDrive, Server, type LucideIcon } from 'lucide-react';
+import type { CachedModelRow, ModelChoice } from '../../api/types';
 import { humanizeToken } from '../../ui/format';
 
-/** Providers whose models run on this machine. */
-const LOCAL_PROVIDERS = new Set(['ollama', 'lmstudio', 'lm_studio', 'local']);
+/**
+ * The icon for where a model runs, as far as Row-Bot knows: this computer, a
+ * server the person connected, or a provider's cloud. None when it doesn't know.
+ */
+export function modelPlaceIcon(
+  place: ModelChoice['execution_location'],
+): LucideIcon | null {
+  switch (place) {
+    case 'local':
+      return HardDrive;
+    case 'remote':
+      return Server;
+    case 'cloud':
+      return Cloud;
+    default:
+      return null;
+  }
+}
 
-export function isLocalProvider(providerId: string) {
-  return LOCAL_PROVIDERS.has(providerId.toLowerCase());
+/**
+ * Whether a catalog row's model can be chosen: ready, or a server's model
+ * Row-Bot checks when it is first used ("unknown" until then).
+ */
+export function modelUsable(row: CachedModelRow): boolean {
+  return (
+    row.configured &&
+    (row.runtime_ready || row.runtime_state === 'unknown') &&
+    row.installed !== false
+  );
 }
 
 /** "Claude Opus 4.8 - Claude Subscription" → name and provider label. */
@@ -42,8 +67,15 @@ export type ModelGroup = {
   id: string;
   label: string;
   connected: boolean;
+  /** Its models run on this computer. */
   local: boolean;
   models: ModelChoice[];
+};
+
+/** A group's name when its models' labels carry none. */
+const PROVIDER_NAMES: Record<string, string> = {
+  // ChatGPT's official sign-in is its own group, beside the Codex one (C1).
+  chatgpt_siwc: 'ChatGPT (official)',
 };
 
 /** Provider groups in catalog order; connected providers first. */
@@ -56,15 +88,17 @@ export function groupModels(models: readonly ModelChoice[]): ModelGroup[] {
         id: model.provider_id,
         label:
           splitModelLabel(model.label).provider ||
+          PROVIDER_NAMES[model.provider_id] ||
           humanizeToken(model.provider_id),
         connected: false,
-        local: model.billing === 'local' || isLocalProvider(model.provider_id),
+        local: false,
         models: [],
       };
       groups.set(model.provider_id, group);
     }
     group.models.push(model);
     if (model.available) group.connected = true;
+    if (model.execution_location === 'local') group.local = true;
   }
   const ordered = [...groups.values()];
   return [

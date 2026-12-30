@@ -10,6 +10,7 @@ marker is removed, so ``pip install`` works in it. Settings › Storage shows it
 
 from __future__ import annotations
 
+from row_bot.refusals import BLOCKED_PREFIX
 import json
 import logging
 import os
@@ -44,6 +45,15 @@ def install_root() -> Path:
     from row_bot.mcp_client.requirements import runtimes_dir
 
     return runtimes_dir() / _FOLDER
+
+
+def _check_start_path(root: Path) -> None:
+    """Before downloading: Windows must start it, and load its libraries, where uv will put it."""
+    from row_bot.windows_start_paths import managed_python, refusal
+
+    reason = refusal("Python", **managed_python(root, VERSION))
+    if reason is not None:
+        raise PythonRuntimeError(reason)
 
 
 def size_words() -> str:
@@ -108,15 +118,19 @@ def on_path(path: str) -> str | None:
 def consent_request(tool: str) -> dict[str, Any]:
     """The card: short, with where from, how it's checked and the folder under Details."""
     from row_bot.data_paths import display_path, downloads_dir
+    from row_bot.mcp_client.requirements import managed_command_path
 
     size = size_words()
+    # uv, which fetches it, comes first when it isn't here: 15 to 17 MB on every system (uv 0.14, December 2026).
+    first = "" if managed_command_path("uv", "uv") else " and uv, the tool that installs it (about 17 MB),"
     return {
         "tool": tool,
         "label": "Install Python",
         "question": "Install Python for your projects?",
+        "approve_verb": "Install",
         "description": (
-            f"This command needs Python, and this computer has none. Row-Bot downloads Python {VERSION} ({size}), "
-            "checks it, and keeps it in its models folder. You can remove it in Settings › Storage. "
+            f"This command needs Python, and this computer has none. Row-Bot downloads Python {VERSION} ({size}){first} "
+            "from GitHub, checks it, and keeps it in its models folder. You can remove it in Settings › Storage. "
             "This happens once."),
         "risk_class": "medium",
         "args": {"download": f"Python {VERSION} ({size})", "from": f"{HOST}, by uv",
@@ -125,7 +139,9 @@ def consent_request(tool: str) -> dict[str, Any]:
 
 
 def consent_risks() -> tuple[str, ...]:
-    return (f"downloads Python ({size_words()}) from GitHub and keeps it in Row-Bot's models folder",)
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK
+
+    return (OWN_DOWNLOAD_RISK, f"downloads Python ({size_words()}) from GitHub and keeps it in Row-Bot's models folder")
 
 
 def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:
@@ -142,7 +158,7 @@ def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:
     refusal, line = approval_check(
         consent_request(tool),
         risks=consent_risks(),
-        blocked_message=("BLOCKED: This command needs Python, which this computer doesn't have, and installing it "
+        blocked_message=(f"{BLOCKED_PREFIX}This command needs Python, which this computer doesn't have, and installing it "
                          "needs approval, but this chat is on Block. Ask the person to install Python themselves "
                          "or change the approval level."),
         cancelled_message=("The person said no: Row-Bot didn't install Python, and the command didn't run. "
@@ -199,6 +215,7 @@ def install() -> dict[str, str]:
         if found is not None:
             return found
         root = install_root()
+        _check_start_path(root)
         root.mkdir(parents=True, exist_ok=True)
         disk_space.require(root, DOWNLOAD_BYTES + DISK_BYTES)
         cache = root / ".uv-cache"

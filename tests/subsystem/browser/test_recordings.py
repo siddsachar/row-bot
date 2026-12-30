@@ -1,5 +1,6 @@
 """Recording Row-Bot's browser (F2): starting asks by the approval level, stopping never does, and a
-recording runs until it's stopped, carrying on in parts before a video outgrows the chat (V8).
+recording runs until it's stopped, carrying on in parts before a video outgrows the chat (V8). One Row-Bot
+started stops by itself after an hour, and after 10 minutes in which its page didn't change (5.6).
 
 The approval tests use a fake capture (nothing records); the encoder tests write a real H.264
 MP4 from a few pictures through PyAV, with a clock that runs fast.
@@ -8,6 +9,7 @@ MP4 from a few pictures through PyAV, with a clock that runs fast.
 from __future__ import annotations
 
 import io
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,7 +40,7 @@ def browser(tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     manager = BrowserSessionManager()
     monkeypatch.setattr(browser_tool, "_session_manager", manager)
-    state = SimpleNamespace(mode="approve", answer=True, asked=[], reviewed=[], captures=[],
+    state = SimpleNamespace(mode="approve", answer=True, asked=[], reviewed=[], captures=[], limits=[],
                             verdict=ReviewVerdict("approve", "You asked for a recording of the sign-up."))
     monkeypatch.setattr(browser_tool, "_get_thread_id", lambda: "conversation-a")
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: state.mode)
@@ -49,9 +51,11 @@ def browser(tmp_path, monkeypatch):
     session = manager.get_session("conversation-a")
     monkeypatch.setattr(session, "current_url", lambda _thread="default": "http://localhost:5173/signup")
 
-    def start_recording(path, *, size_limit, on_end, show_pointer=False, thread_id="default"):
+    def start_recording(path, *, size_limit, on_end, show_pointer=False, thread_id="default", max_seconds=0.0,
+                        idle_seconds=0.0):
         capture = _Capture(on_end)
         state.captures.append((thread_id, show_pointer, size_limit, capture))
+        state.limits.append((max_seconds, idle_seconds))
         return capture
 
     monkeypatch.setattr(session, "start_recording", start_recording)
@@ -70,15 +74,18 @@ def test_ask_asks_before_recording_and_says_what_is_recorded(browser):
 
     [asked] = browser.asked
     assert asked["question"] == "Record Row-Bot's browser in this chat?"
-    assert "until it's stopped" in asked["description"] and "Password and card fields are hidden" in asked["description"]
+    assert "while it works on this reply (an hour at most)" in asked["description"]
+    assert "Password and card fields are hidden" in asked["description"]
     assert result.startswith("Recording rec-") and (
-        "recording Row-Bot's browser in this chat until it's stopped. Stop it when the steps are done." in result)
+        "recording Row-Bot's browser in this chat until it's stopped, this turn ends, 60 minutes pass or the page "
+        "doesn't change for 10 minutes. Stop it when the steps are done." in result)
     assert "drawn pointer" not in result
     [(conversation, show_pointer, size_limit, _capture)] = browser.captures
     assert (conversation, show_pointer, size_limit) == ("conversation-a", False, recordings.SIZE_LIMIT), \
-        "no time limit, and no pointer drawn unless asked (V8)"
+        "no pointer drawn unless asked (V8)"
+    assert browser.limits == [(3600, 600)], "an hour at most, and 10 minutes with no change on the page (5.6)"
     [record] = recordings.list_recordings("conversation-a")
-    assert recordings.view(record)["max_seconds"] == 0
+    assert recordings.view(record)["max_seconds"] == 3600 and record.started_by == "agent"
 
 
 def test_a_pointer_is_drawn_only_when_asked(browser):
@@ -286,6 +293,89 @@ def test_a_long_recording_carries_on_in_parts_before_a_video_outgrows_the_chat(t
     assert decoded == recorder.frames, "every frame is in one part or the next"
 
 
+class _Changing(_Clock):
+    """A clock whose page shows a new picture every time it's read (a page that keeps changing), or one of
+    ``cycle`` pictures in turn (a caret blinking)."""
+
+    def __init__(self, step: float, pictures: list[bytes], cycle: int = 0) -> None:
+        super().__init__(step)
+        self.pictures, self.cycle, self.read, self.offering = pictures, cycle or len(pictures), 0, False
+
+    def __call__(self) -> float:
+        now = super().__call__()
+        if self.recorder is not None and not self.offering:
+            self.offering = True  # A new picture reads the clock too.
+            self.recorder.offer_frame(self.pictures[self.read % self.cycle])
+            self.offering = False
+            self.read += 1
+        return now
+
+
+def _pictures(count: int) -> list[bytes]:
+    return [_jpeg((10 + 6 * number, 40, 200 - 4 * number)) for number in range(count)]
+
+
+@needs_encoder
+def test_a_recording_stops_and_is_saved_once_its_page_hasnt_changed_for_its_idle_time(tmp_path):
+    """5.6: a recording ran on an idle page for 20 hours. Its page showed the same picture from the start."""
+    ended: list[tuple[str, Path | None]] = []
+    clock = _Clock(0.05)
+    recorder = _recorder(tmp_path / "rec.mp4", clock, idle_seconds=2.0, max_seconds=60.0,
+                         on_end=lambda reason, video: ended.append((reason, video)))
+    recorder.offer_frame(_jpeg((200, 30, 30)))
+    recorder.start()
+    assert recorder.join(20)
+
+    assert ended == [("idle", tmp_path / "rec.mp4")], "stopped, with its video kept"
+    assert 1.9 <= clock.now <= 3.0, "after its idle time, not at its limit"
+
+
+@needs_encoder
+def test_a_blinking_caret_isnt_a_change_but_a_page_that_keeps_changing_records_to_its_limit(tmp_path):
+    ended: list[str] = []
+    blinking = _Changing(0.05, _pictures(2))
+    recorder = _recorder(tmp_path / "blink.mp4", blinking, idle_seconds=2.0, max_seconds=60.0,
+                         on_end=lambda reason, _video: ended.append(reason))
+    recorder.start()
+    assert recorder.join(20)
+    assert ended == ["idle"], "two pictures in turn are the same page"
+
+    changing = _Changing(0.05, _pictures(200))
+    recorder = _recorder(tmp_path / "rec.mp4", changing, idle_seconds=2.0, max_seconds=6.0,
+                         on_end=lambda reason, _video: ended.append(reason))
+    recorder.start()
+    assert recorder.join(20)
+    assert ended[1] == "limit" and changing.now >= 6.0, "never idle while it changes: it stops at its limit"
+
+
+def test_what_is_done_on_the_page_keeps_a_recording_going_as_its_pictures_do(tmp_path):
+    clock = _Clock(0.0)
+    recorder = PageRecorder(tmp_path / "rec.mp4", size_limit=10_000_000, on_end=lambda *_: None, clock=clock,
+                            idle_seconds=600, max_seconds=3600)
+    recorder.started_at = recorder.changed_at = 1.0  # As start() sets them.
+    picture = _jpeg((200, 30, 30))
+
+    clock.now = 400.0
+    recorder.offer_frame(picture)
+    assert recorder.due_stop() == "", "a new picture is a change"
+    clock.now = 900.0
+    recorder.offer_frame(picture)
+    assert recorder.due_stop() == "", "the same picture again isn't, but 10 minutes haven't passed since"
+    clock.now = 1000.0
+    assert recorder.due_stop() == "idle"
+    recorder.act("click", (0.1, 0.1, 0.1, 0.1), "Save")
+    assert recorder.due_stop() == "", "a click on the page is something happening"
+    clock.now = 1500.0
+    recorder.pointer(0.5, 0.5)
+    recorder.beat("work")
+    clock.now = 2050.0
+    assert recorder.due_stop() == ""
+    clock.now = 3601.0
+    assert recorder.due_stop() == "limit", "an hour at most, however busy"
+    assert PageRecorder(tmp_path / "x.mp4", size_limit=1, on_end=lambda *_: None, clock=clock).due_stop() == "", \
+        "a recording without either limit never stops by itself"
+
+
 @needs_encoder
 def test_a_recording_stops_when_the_disk_has_no_room_for_another_part(tmp_path, monkeypatch):
     from row_bot.browser import recording
@@ -402,7 +492,7 @@ def test_beats_are_marked_while_recording_and_kept_with_the_saved_recording(brow
 
     session = browser_tool._session_manager.get_session("conversation-a")
     monkeypatch.setattr(session, "start_recording", lambda path, *, size_limit, on_end, show_pointer=False,
-                        thread_id="default": browser.captures.append(_Pointed(on_end)) or browser.captures[-1])
+                        thread_id="default", **_limits: browser.captures.append(_Pointed(on_end)) or browser.captures[-1])
     assert "isn't being recorded" in _record("beat", beat="work")
     _record("start")
     assert _record("beat", beat="work", note="Waiting for the build") == "Marked work at 0:12: sped up in the video."
@@ -425,8 +515,8 @@ def test_beats_are_marked_while_recording_and_kept_with_the_saved_recording(brow
     assert recordings._load(recordings._record_path(record)).beats == record.beats
 
 
-def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, monkeypatch):
-    """V8: each part is a file of the chat, in order; the capture's own files are removed, after a crash too."""
+def test_a_recording_in_parts_saves_each_part_and_only_then_do_its_working_files_go(browser, monkeypatch):
+    """V8: each part is a file of the chat, in order; the capture's own files are removed then, and kept after a crash."""
     from row_bot.application import attachments
 
     saved: list[tuple[str, str, bytes]] = []
@@ -450,7 +540,16 @@ def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, 
     assert (record.status, record.media_ref, record.later_parts) == (
         "saved", "conversation-a:1", ["conversation-a:2", "conversation-a:3"])
     assert record.size_bytes == sum(len(data) for _name, _output, data in saved)
-    assert "in 3 parts" in recordings.summary(record)
+    told = recordings.summary(record)
+    assert "in 3 parts" in told
+    assert told.endswith(" Part 2: conversation-a:2. Part 3: conversation-a:3. The video tool joins the parts into "
+                         f"one video (inputs: {record.recording_id})."), "every part named, and how to join them"
+    record.stopped_by = "idle"
+    assert recordings.summary(record).startswith(
+        f"Recording {record.recording_id}: stopped after 10 minutes with no change on the page. Saved ")
+    record.stopped_by, record.max_seconds = "limit", 3600
+    assert recordings.summary(record).startswith(
+        f"Recording {record.recording_id}: stopped at its 60-minute limit. Saved ")
     record.stopped_by = "disk"
     assert recordings.summary(record).startswith(
         f"Recording {record.recording_id}: stopped early because the disk was full. Saved "), \
@@ -459,7 +558,7 @@ def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, 
     assert recordings._load(recordings._record_path(record)).later_parts == record.later_parts
     assert not any(part.exists() for part in parts), "the capture's own files go"
 
-    # Row-Bot closed while a long recording ran: at the next start its parts go too.
+    # Row-Bot closed while a long recording ran: at the next start its parts are still there (5.6).
     left = recordings.Recording(recording_id="rec-0badc0de", conversation_id="conversation-a", kind="browser",
                                 started_at=1.0, max_seconds=0)
     leftovers = [Path(recordings.working_path(left)), Path(recordings.working_path(left)).with_name("rec-0badc0de-2.mp4")]
@@ -467,7 +566,7 @@ def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, 
         leftover.write_bytes(b"part")
     recordings._save(left)
     assert recordings.sweep_leftovers() == 1
-    assert not any(leftover.exists() for leftover in leftovers)
+    assert recordings.kept_videos(recordings.get("rec-0badc0de")) == leftovers
     assert first.parent.exists(), "only that recording's files"
 
 
@@ -590,3 +689,20 @@ def test_on_a_touch_screen_a_tap_shows_where_it_lands_and_fades_with_no_pointer_
     image = Image.new("RGB", (390, 844), (0, 0, 0))
     draw_touch(image, 0.5, 0.6, 0.5, 1.0, size=24)
     assert image.getpixel((195, 506))[0] > 100, "a soft round mark where it lands"
+
+
+@pytest.mark.parametrize(("stopped_by", "status", "problem"), [
+    ("turn_ended", "saved", ""), ("idle", "saved", ""), ("you", "failed", "deleted"), ("limit", "failed", "too_large")])
+def test_a_record_says_only_what_5_5_can_read_and_still_all_of_it_here(tmp_path, monkeypatch, stopped_by, status, problem):
+    """5.5 answers a chat's whole list of recordings with an error when one record says a word it doesn't know."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    record = recordings.Recording(recording_id="rec-0123abcd", conversation_id="chat", kind="browser", started_at=5.0,
+                                  max_seconds=0, status=status, stopped_by=stopped_by, problem=problem)
+    recordings._save(record)
+
+    [path] = (tmp_path / "data").rglob("rec-0123abcd.json")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["stopped_by"] in {"", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"}
+    assert saved["problem"] in {"", "not_saved", "too_large", "nothing_recorded"}
+    read = recordings._load(path)
+    assert (read.stopped_by, read.status, read.problem) == (stopped_by, status, problem)

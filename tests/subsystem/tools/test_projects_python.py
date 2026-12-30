@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+import platform
+import re
 import sys
 from pathlib import Path
 
@@ -94,16 +96,17 @@ def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(she
     theirs.mkdir(parents=True)
     (theirs / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n", encoding="utf-8")
 
-    first = shell.ShellTool().execute("python --version")
-    second = shell.ShellTool().execute("pip --version")
+    first = shell.ShellTool().execute("pip show requests")
+    second = shell.ShellTool().execute("pip list")
 
     assert [card["label"] for card in cards] == ["Install Python"], "asked once, then silent"
     assert cards[0]["question"] == "Install Python for your projects?"
     size = {"win32": "22", "darwin": "25"}.get(sys.platform, "35")
     assert cards[0]["description"].startswith("This command needs Python, and this computer has none. Row-Bot "
-                                              f"downloads Python 3.13 (about {size} MB), checks it,")
+                                              f"downloads Python 3.13 (about {size} MB) and uv, the tool that installs "
+                                              "it (about 17 MB), from GitHub, checks it,")
     assert cards[0]["args"]["kept in"] and cards[0]["args"]["from"] == "github.com, by uv", "the rest under Details"
-    assert ran == ["python --version", "pip --version"] and "Python 3.13.9" in first and "Python 3.13.9" in second
+    assert ran == ["pip show requests", "pip list"] and "Python 3.13.9" in first and "Python 3.13.9" in second
     install = next(call for call in calls if call[1:3] == ["python", "install"])
     assert "--no-bin" in install and "--no-registry" in install, "nothing outside Row-Bot's folder"
     find = next(call for call in calls if call[1:3] == ["python", "find"])
@@ -116,6 +119,51 @@ def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(she
         "cpython-3.13.9-test"], "uv's link is gone: it would count Python twice and dangle after a move"
 
 
+@pytest.mark.parametrize("uv", [None, "uv"])
+def test_the_card_names_uv_only_where_it_has_to_be_fetched_too(shell, monkeypatch, uv):
+    from row_bot import python_runtime
+
+    monkeypatch.setattr("row_bot.mcp_client.requirements.managed_command_path", lambda _runtime, _command: uv)
+    said = python_runtime.consent_request("run_command")["description"]
+
+    first = "" if uv else " and uv, the tool that installs it (about 17 MB),"
+    assert f"downloads Python 3.13 ({python_runtime.size_words()}){first} from GitHub, checks it," in said
+
+
+def test_looking_whether_python_is_there_never_offers_to_install_it(shell, monkeypatch, tmp_path):
+    """U107: "python --version" among a video's first checks asked for a 22 MB download the video never needed."""
+    cards, calls, ran = _cards(shell, monkeypatch, "allow"), [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("python --version")
+
+    assert cards == [] and calls == [] and ran == ["python --version"]
+    assert "Python isn't on this computer yet. If the work needs it, run the command that uses it" in output
+    for look in ("python -V; pip --version", "py --version 2>&1", "where.exe ffmpeg; python --version; echo done"):
+        assert not shell._runs(shell._PYTHON_COMMAND, look), look
+
+
+def test_ffprobe_is_never_a_reason_to_download_and_the_answer_says_what_reads_a_video(shell, monkeypatch, tmp_path):
+    """U107: Row-Bot's ffmpeg has no ffprobe, so its download never helped, and the model went on to look for Python."""
+    from row_bot import ffmpeg_runtime
+
+    cards, ran = _cards(shell, monkeypatch, "allow"), []
+    monkeypatch.setattr(ffmpeg_runtime, "find", lambda: None)
+    monkeypatch.setattr(shell.ShellTool, "_gate", lambda *_a, **_k: ("", ""))
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("ffprobe walk.mp4")
+
+    assert not [card for card in cards if card["label"] == "Download ffmpeg"]
+    assert ran == ["ffprobe walk.mp4"] and "There is no ffprobe here, and none is needed: video, edit_video" in output
+
+
+@pytest.mark.parametrize("command", ["python --version; python tidy.py", "python --version -c 'print(1)'"])
+def test_a_command_that_also_runs_python_still_offers_it(shell, command):
+    assert shell._runs(shell._PYTHON_COMMAND, command)
+
+
 def test_declining_installs_nothing_and_the_command_does_not_run(shell, monkeypatch, tmp_path):
     from row_bot import python_runtime
 
@@ -124,10 +172,10 @@ def test_declining_installs_nothing_and_the_command_does_not_run(shell, monkeypa
     _fake_uv(monkeypatch, calls)
     monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
 
-    output = shell.ShellTool().execute("python3 --version")
+    output = shell.ShellTool().execute("pip list")
 
     assert ran == [] and calls == [] and python_runtime.installed() is None
-    assert output.endswith("$ python3 --version\nThe person said no: Row-Bot didn't install Python, and the command "
+    assert output.endswith("$ pip list\nThe person said no: Row-Bot didn't install Python, and the command "
                            "didn't run. Don't install Python another way unless they ask.")
 
 
@@ -139,9 +187,9 @@ def test_on_block_nothing_is_installed_or_run(shell, monkeypatch, tmp_path):
     _fake_uv(monkeypatch, calls)
     monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
 
-    output = shell.ShellTool().execute("python --version")
+    output = shell.ShellTool().execute("pip show requests")
 
-    assert output.endswith("$ python --version\nBLOCKED: This command needs Python, which this computer doesn't "
+    assert output.endswith("$ pip show requests\nBLOCKED: This command needs Python, which this computer doesn't "
                            "have, and installing it needs approval, but this chat is on Block. Ask the person to "
                            "install Python themselves or change the approval level.")
     assert ran == [] and calls == [] and python_runtime.installed() is None
@@ -153,9 +201,9 @@ def test_a_computer_with_its_own_python_is_never_asked(shell, monkeypatch, tmp_p
     monkeypatch.setenv("PATH", str(tmp_path / "their-python"))
     monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
 
-    shell.ShellTool().execute("python --version")
+    shell.ShellTool().execute("pip show requests")
 
-    assert cards == [] and ran == ["python --version"]
+    assert cards == [] and ran == ["pip show requests"]
 
 
 def test_the_windows_store_stand_in_is_not_python(shell):
@@ -268,7 +316,7 @@ def test_a_full_disk_says_so_and_nothing_runs(shell, monkeypatch, tmp_path):
     monkeypatch.setattr(disk_space, "free_bytes", lambda _path: 10_000_000)
     monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
 
-    output = shell.ShellTool().execute("python --version")
+    output = shell.ShellTool().execute("pip show requests")
 
     assert "Python couldn't be installed: Needs" in output and "Don't delete files to make room." in output
     assert ran == [] and calls == [] and python_runtime.installed() is None
@@ -286,9 +334,9 @@ def test_a_failed_install_says_to_tell_the_person_never_to_try_again(shell, monk
         False, "uv", "Failed to install uv: " + "the download stopped " * 40))
     monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
 
-    output = shell.ShellTool().execute("pip --version")
+    output = shell.ShellTool().execute("pip list")
 
-    said = output.split("$ pip --version\n", 1)[1]
+    said = output.split("$ pip list\n", 1)[1]
     assert said.startswith("Python couldn't be installed: Failed to install uv: the download stopped")
     assert said.endswith(". Tell the person; don't install Python another way unless they ask.")
     assert len(said) < 420 and "again" not in said.lower()
@@ -322,3 +370,25 @@ def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch)
     assert len(written) == 5, written
     assert all(path.is_file() and path.read_text(encoding="utf-8") == text for path, text in written.items()), (
         "everything it pointed at is still there, unchanged")
+
+
+def test_a_models_folder_too_deep_for_windows_is_said_before_python_downloads(tmp_path, monkeypatch):
+    """uv puts Python in cpython-<version>-windows-<machine>-none: Windows must start it there, libraries and all."""
+    from row_bot import python_runtime, windows_start_paths
+
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", True)
+    models = tmp_path / ("m" * (220 - len(str(tmp_path)) - 1))
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(models))
+    monkeypatch.setattr(python_runtime, "_uv", lambda: pytest.fail("uv ran"))
+
+    with pytest.raises(python_runtime.PythonRuntimeError) as refused:
+        python_runtime.install()
+
+    assert str(refused.value).startswith("Row-Bot can't start Python: its longest file's path is")
+    fits = int(re.search(r"Choose a models folder with a shorter path of (\d+) characters", str(refused.value))[1])
+    # Its longest library, 250 characters at most: past that Windows won't load it.
+    library = "\\python\\cpython-3.13.99-windows-x86_64-none\\DLLs\\_multiprocessing.pyd"
+    if platform.machine().lower() in {"amd64", "x86_64"}:
+        assert fits + len(str(python_runtime.install_root().parent)) - len(str(models)) + len(library) == 250
+    assert not python_runtime.install_root().exists()

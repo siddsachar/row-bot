@@ -286,6 +286,10 @@ def test_a_delta_past_its_bound_is_published_complete_and_old_generations_retire
     # Two deltas fit the bound; the third change is published complete; the next save reads that.
     assert bases == [first, first, None, selected[2]]
 
+    # Windows can hold a generation's files for a moment after they are read (a virus scan). It is tried again at
+    # the next publish; here at once, since no save follows.
+    if kg.memory_vector_status()["retirement_pending"]:
+        kg._retire_vector_generations()
     # Kept: the selected delta and the complete generation it reads (also the previous one).
     directories = {path.name for path in (kg._VECTOR_DIR / "generations").iterdir()}
     assert directories == {selected[3], selected[2]}

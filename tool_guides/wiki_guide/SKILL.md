@@ -20,8 +20,10 @@ WIKI VAULT:
   • To export the current conversation as a wiki page → use
     wiki_export_conversation.
   • To read a wiki article → use wiki_read.
-  • To get vault statistics → use wiki_stats.
-  • To force a full rebuild → use wiki_rebuild.
+  • To get the vault's numbers and folder → use row_bot_status 'memory'.
+  • To rebuild every file → only the person can, in Settings › Memory &
+    documents: ⋯ › Rebuild vault files, under Markdown copy (Obsidian).
+    Tell them that; there is no tool for it.
 - When the user says "save to my wiki", "add this to my notes", or
   similar: save the information via save_memory (the wiki page will be
   created/updated automatically).  Do NOT use workspace_write_file.

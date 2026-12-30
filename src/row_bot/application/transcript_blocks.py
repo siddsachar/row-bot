@@ -115,12 +115,12 @@ def _chart(text: str) -> tuple[dict[str, Any] | None, str]:
 
 
 def _segments(
-    text: str, *, links: bool = True, components: bool = False
+    text: str, *, links: bool = True, components: bool = False, loose: bool = True
 ) -> list[tuple[str, dict[str, Any] | str]]:
     matches: list[tuple[int, int, str, Any]] = []
     if components:
         # A reply's answer components (F3); a fence that doesn't fit stays in the text as code.
-        matches.extend(component_spans(text))
+        matches.extend(component_spans(text, loose=loose))
     for match in _MERMAID_FENCE_RE.finditer(text):
         source = match.group(1).strip()
         if source and len(source) <= MAX_MERMAID_CHARS:
@@ -158,8 +158,12 @@ def _segments(
     return output or [("markdown", link(sanitize_remote_images(text, allow_safe_images=False)))]
 
 
-def canonical_transcript_blocks(row: dict[str, Any]) -> dict[str, Any]:
-    """Return a copied row with ordered, stable, bounded public blocks."""
+def canonical_transcript_blocks(row: dict[str, Any], *, code_asked: bool = False) -> dict[str, Any]:
+    """Return a copied row with ordered, stable, bounded public blocks.
+
+    *code_asked*: the person's message before this reply asked for the code ("Show me the JSON"), so JSON
+    the reply writes without a rowbot tag is shown as code, never drawn (F3).
+    """
 
     raw = row.get("blocks")
     if not isinstance(raw, list) or row.get("content_status") == "lazy":
@@ -188,6 +192,7 @@ def canonical_transcript_blocks(row: dict[str, Any]) -> dict[str, Any]:
                 auto_fence_mermaid(remaining),
                 links=row.get("role") != "tool",
                 components=row.get("role") == "assistant",
+                loose=not code_asked,
             )
         for kind, value in candidates:
             if len(projected) >= MAX_BLOCKS:

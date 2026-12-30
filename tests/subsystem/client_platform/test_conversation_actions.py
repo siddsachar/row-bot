@@ -344,6 +344,25 @@ def test_an_export_is_offered_under_the_chats_title_as_a_safe_name(title: str, e
     assert export_file_name(title, "pdf") == expected[:-3] + ".pdf"
 
 
+def test_an_export_names_a_linked_chat_instead_of_linking_it(isolated_service):
+    from langchain_core.messages import AIMessage, HumanMessage
+    from row_bot import threads
+    from row_bot.application.attachments import read_attachment
+
+    kitchen = threads.create_thread("New kitchen", seed_default_skills=False)
+    conversation = threads.create_thread("Today", seed_default_skills=False)
+    threads.append_checkpoint_messages(conversation, [
+        HumanMessage(id="ask", content="Which chat was the kitchen one?"),
+        AIMessage(id="done", content=f"It was [Kitchen](/conversations/{kitchen})."),
+    ])
+    review = _review(isolated_service, conversation, "conversation.export", "0", {})
+
+    exported = _execute(isolated_service, conversation, _command("conversation.export", review, {}))
+
+    text = read_attachment(exported["export"]["attachment_ref"])[1].decode()
+    assert "It was New kitchen." in text and "/conversations/" not in text
+
+
 def test_an_export_says_where_an_image_was_made_and_leaves_out_empty_steps(isolated_service):
     """The bicycle chat (9 Nov) exported three empty "## Row-Bot" sections and no sign of its two images."""
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage

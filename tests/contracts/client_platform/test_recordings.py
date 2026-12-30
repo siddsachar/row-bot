@@ -103,10 +103,40 @@ def generate(platform, client, trace, label, *, steps=None):
 
 
 @pytest.mark.slow
-def test_record_f_p01_normal_native_identity(platform, client):
+def test_record_f_p01_normal_native_identity(platform, client, monkeypatch):
+    from row_bot.application import model_wait
+
     trace = RecordedProtocolTrace("F-P01")
     subscription = subscribe(client, trace)
-    generate(platform, client, trace, "normal-output")
+    # A local model's first wait: its server says it loads, once, before the first output (P1-6c).
+    monkeypatch.setattr(model_wait, "POLL_SECONDS", 60.0)
+    monkeypatch.setattr(model_wait, "_probe", lambda model_ref: lambda: "loading")
+    # Each of the three turns holds its stream until its wait is said: with output first, the wait is never said.
+    held, held_for_approval, held_after_approval = StreamBarrier(), StreamBarrier(), StreamBarrier()
+
+    def let_go_after_its_wait(barrier, turn):
+        assert barrier.entered.wait(10)
+        for _ in range(180):
+            events = platform.events_since("conversation-a", "0")["events"]
+            if sum(event["type"] == "generation.wait" for event in events) == turn:
+                break
+            barrier.release.wait(0.05)
+        else:
+            raise AssertionError(f"Turn {turn} never said that it waits")
+        barrier.release.set()
+
+    native_id = fixture_id("normal-output:native")
+    fake = ScriptedAgentStream((held, ("thinking", None), ("token", "Synthetic normal-output"),
+        CheckpointCommit((AIMessage(content="Synthetic normal-output", id=native_id),), native_id),
+        ("done", "Synthetic normal-output")))
+    platform.stream_factory = fake.stream
+    response = post_command(client, trace, "conversation.submit", "normal-output", {
+        "submission_id": fixture_id("normal-output"), "text": "Synthetic prompt normal-output",
+        "attachment_refs": [], "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}})
+    assert response.status_code == 202, response.text
+    handle = platform.registry.get(response.json()["execution_id"])
+    let_go_after_its_wait(held, 1)
+    assert handle.producer_done.wait(10) and handle.status == "completed"
     from row_bot import threads
 
     context_handle = platform.registry.register("conversation-a")
@@ -142,12 +172,14 @@ def test_record_f_p01_normal_native_identity(platform, client):
     tool_id, tool_ai_id, result_id, final_id = map(fixture_id, (
         "approval-tool", "approval-tool-ai", "approval-tool-result", "approval-final-ai"))
     fake = ScriptedAgentStream((
+        held_for_approval,
         CheckpointCommit((AIMessage(content="", id=tool_ai_id,
             tool_calls=[{"id": tool_id, "name": "fixture_action", "args": {}}]),), tool_ai_id),
         ("tool_call", {"id": tool_id, "message_id": tool_ai_id}),
         ("interrupt", [{"__interrupt_id": fixture_id("approval-interrupt"), "tool": "fixture_action",
                         "description": "Synthetic fixture action requires approval", "args": {}}]),
     ), (
+        held_after_approval,
         CheckpointCommit((ToolMessage(content="Synthetic tool result", id=result_id, tool_call_id=tool_id),)),
         ("tool_done", {"id": tool_id, "message_id": tool_ai_id}),
         ("token", "Synthetic approved completion"),
@@ -160,6 +192,7 @@ def test_record_f_p01_normal_native_identity(platform, client):
         "attachment_refs": [], "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}})
     assert pending.status_code == 202, pending.text
     paused = platform.registry.get(pending.json()["execution_id"])
+    let_go_after_its_wait(held_for_approval, 2)
     assert paused.producer_done.wait(10) and paused.status == "waiting_approval"
     approval = client.get("/api/v1/approvals/" + paused.approval_id)
     assert approval.status_code == 200, approval.text
@@ -173,6 +206,7 @@ def test_record_f_p01_normal_native_identity(platform, client):
     assert resumed.status_code == 202, resumed.text
     trace.record("CommandReceipt", resumed.json())
     settled = platform.registry.get(resumed.json()["execution_id"])
+    let_go_after_its_wait(held_after_approval, 3)
     assert settled.producer_done.wait(10) and settled.status == "completed"
     assert [call["kind"] for call in fake.calls] == ["submit", "resume"]
     assert fake.calls[1]["approved"] is True

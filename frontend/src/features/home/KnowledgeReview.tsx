@@ -8,11 +8,15 @@ import { typeSlot } from './knowledge-palette';
 import { When, plural } from './home-format';
 
 export type KnowledgeLifecycleAction =
-  'knowledge.archive' | 'knowledge.restore' | 'knowledge.resolve';
+  | 'knowledge.archive'
+  | 'knowledge.restore'
+  | 'knowledge.resolve'
+  | 'knowledge.make_general';
 
 /**
- * Memories Row-Bot was unsure about, from the whole saved library (not only
- * the part the map shows): open, edit, keep or archive each one (B264).
+ * Memories that wait for the person's check: Row-Bot was unsure about them, or
+ * the person held them. From the whole saved library (not only the part the
+ * map shows): open, edit, keep or archive each one (B264).
  */
 export default function KnowledgeReview({
   load,
@@ -21,6 +25,7 @@ export default function KnowledgeReview({
   onOpen,
   onEdit,
   onLifecycle,
+  suggestionsWaiting = false,
 }: {
   /** One page of the memories that need review. */
   load: (cursor?: string, signal?: AbortSignal) => Promise<EntitySummaryPage>;
@@ -36,6 +41,8 @@ export default function KnowledgeReview({
     action: KnowledgeLifecycleAction,
     subject: string,
   ) => Promise<boolean>;
+  /** Clean-up suggestions wait below: with nothing here, one quiet line. */
+  suggestionsWaiting?: boolean;
 }) {
   const [page, setPage] = useState<EntitySummaryPage | null>(null);
   const [error, setError] = useState('');
@@ -86,6 +93,17 @@ export default function KnowledgeReview({
   }
 
   const items = page?.availability === 'available' ? page.items : [];
+  if (
+    suggestionsWaiting &&
+    !error &&
+    page?.availability === 'available' &&
+    !items.length
+  )
+    return (
+      <p className="home-caption" role="status">
+        No other memories need review.
+      </p>
+    );
   return (
     <section
       className="knowledge-review"
@@ -96,8 +114,8 @@ export default function KnowledgeReview({
         <h3 id="knowledge-review-title">Needs review</h3>
         <p>
           {page?.availability === 'available' && page.total
-            ? `${plural(page.total, 'memory', 'memories')} Row-Bot was unsure about. Mark each one as reviewed, edit it or archive it.`
-            : 'Memories Row-Bot was unsure about appear here.'}
+            ? `${plural(page.total, 'memory waits', 'memories wait')} for you to check. Mark each one as reviewed, edit it or archive it.`
+            : 'Memories Row-Bot was unsure about, and those you hold for review, appear here.'}
         </p>
       </header>
       {!page && !error && (

@@ -771,7 +771,7 @@ def learning_tokens(copy: Path) -> dict[str, Any]:
 
     import sqlite3
 
-    from row_bot.learning.spending import LEARNING_PURPOSES, is_local_provider
+    from row_bot.learning.spending import LEARNING_PURPOSES, is_local_model
 
     ledger = copy / "usage.db"
     if not ledger.is_file():
@@ -779,13 +779,16 @@ def learning_tokens(copy: Path) -> dict[str, Any]:
     marks = ", ".join("?" for _ in LEARNING_PURPOSES)
     with contextlib.closing(sqlite3.connect(f"{ledger.resolve().as_uri()}?mode=ro", uri=True)) as connection:
         rows = connection.execute(
-            "SELECT created_at, provider, purpose, COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)"
+            "SELECT created_at, provider, model, purpose, COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)"
             f" FROM model_usage WHERE purpose IN ({marks})", LEARNING_PURPOSES).fetchall()
     months: dict[str, Any] = {}
-    local_cache: dict[str, bool] = {}
-    for created_at, provider, purpose, tokens in rows:
+    local_cache: dict[tuple[str, str], bool] = {}
+    for created_at, provider, model, purpose, tokens in rows:
         month = datetime.fromtimestamp(float(created_at or 0)).strftime("%Y-%m")
-        where = "local" if local_cache.setdefault(str(provider), is_local_provider(str(provider or ""))) else "cloud"
+        used = (str(provider or ""), str(model or ""))
+        if used not in local_cache:
+            local_cache[used] = is_local_model(*used)
+        where = "local" if local_cache[used] else "cloud"
         entry = months.setdefault(month, {"cloud": 0, "local": 0, "purposes": {}})
         entry[where] += int(tokens or 0)
         name = purpose if purpose in PURPOSES.values else "other"

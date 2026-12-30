@@ -35,11 +35,13 @@ import {
 import {
   VideoEditIoContext,
   editLive,
+  editStatus,
   editTitle,
   useVideoEdits,
 } from './video-edits';
 import {
-  AGENT_STATE_WORDS,
+  CHAT_STATE_WORDS,
+  FOLDER_WAIT,
   AgentStatus,
   agentLive,
   type AgentState,
@@ -68,7 +70,7 @@ export function ContextLive({ conversationId }: { conversationId: string }) {
 }
 
 function WaitingSection({ conversationId }: { conversationId: string }) {
-  const { waits, ended, stop, control } = useWaits();
+  const { waits, ended, stop, control, unstopped } = useWaits();
   const mine = [...waits, ...ended].filter(
     (wait) => wait.conversation_id === conversationId,
   );
@@ -88,6 +90,7 @@ function WaitingSection({ conversationId }: { conversationId: string }) {
               wait={wait}
               stop={stop}
               control={control}
+              stopFailed={unstopped.has(wait.wait_id)}
             />
           ) : (
             <li key={wait.wait_id} className="context-live-item">
@@ -149,7 +152,7 @@ function RunningSection({ conversationId }: { conversationId: string }) {
     ...edits.items.filter(editLive).map((view) => ({
       id: `edit:${view.edit_id}`,
       name: editTitle(view),
-      meta: view.progress == null ? 'Working' : `${view.progress}%`,
+      meta: editStatus(view, null).label,
       stopLabel: `Stop ${editTitle(view)}`,
       stop: async () => {
         if (editIo) edits.merge(await editIo.stop(view.edit_id));
@@ -285,6 +288,7 @@ function waitingWords(results: number, messages: number) {
 /** What a chat is doing, in one line after its state. */
 function chatLine(link: ConversationLinkView) {
   if (link.waiting) return waitingWords(0, link.waiting);
+  if (link.folder_wait) return FOLDER_WAIT;
   if (link.state === 'working') return link.step ? stepLine(link.step) : '';
   return link.state === 'waiting' ? link.waits_on : link.last;
 }
@@ -331,7 +335,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
   const chats = links
     .filter(
       (link) =>
-        link.conversation_id && Object.hasOwn(AGENT_STATE_WORDS, link.state),
+        link.conversation_id && Object.hasOwn(CHAT_STATE_WORDS, link.state),
     )
     .map((link) => ({ link, state: link.state as AgentState }))
     .sort((a, b) => Number(agentLive(b.state)) - Number(agentLive(a.state)));
@@ -418,7 +422,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
             agentLive(now) &&
             (link.stopping || stopped.includes(link.conversation_id!));
           const line = stopping ? '' : chatLine(link);
-          const word = stopping ? 'Stopping…' : AGENT_STATE_WORDS[now];
+          const word = stopping ? 'Stopping…' : CHAT_STATE_WORDS[now];
           return (
             <li
               key={link.link_id}

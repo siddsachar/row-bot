@@ -22,9 +22,8 @@ _app_initiated: bool | None = None
 def last_exit_was_app_initiated() -> bool:
     """Whether Row-Bot restarted itself into this run (installing an update, Repair).
 
-    Goals that were working when Row-Bot closed come back paused after a normal
-    launch; only a restart Row-Bot caused lets them carry on by themselves
-    (decision D4, ``goals.settle_interrupted_goals``). The update path records
+    Linked chats deliver what they owed each other only after a restart Row-Bot
+    caused (Keep going carries on after any restart, 5.6 K3). The update path records
     the reason in ``state.json`` when it switches and relaunches
     (``updates.switcher``); the first call consumes it and this run keeps the
     answer, so the next launch is a normal one again. A quit, a crash, a

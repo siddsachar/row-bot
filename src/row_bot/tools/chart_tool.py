@@ -24,6 +24,7 @@ import plotly.graph_objects as go
 import plotly.io as pio
 import pandas as pd
 from langchain_core.tools import StructuredTool
+from langgraph.errors import GraphBubbleUp
 from pydantic import BaseModel, Field
 
 from row_bot.tools.base import BaseTool
@@ -76,47 +77,18 @@ _MAX_PLOT_ROWS = 10_000
 
 # ── Pydantic input schema ───────────────────────────────────────────────
 class _CreateChartInput(BaseModel):
+    # Optional columns are "" when not given (not null): each costs less in every request (tools audit WP6).
     chart_type: Literal[
         "bar", "horizontal_bar", "line", "scatter", "pie", "donut", "histogram", "box", "area", "heatmap"
-    ] = Field(
-        description="Chart type. For grouped or stacked bars use 'bar' with several y_column names."
-    )
-    data_source: str = Field(
-        description=(
-            "Inline CSV/TSV (e.g. 'City,Population\\nLondon,9000000'), a workspace CSV, Excel, JSON, "
-            "JSONL or TSV file path, or the name of a file attached in this conversation."
-        )
-    )
-    x_column: Optional[str] = Field(
-        default=None,
-        description="Column name for the X axis (categories or values).",
-    )
-    y_column: Optional[str] = Field(
-        default=None,
-        description=(
-            "Column name for the Y axis.  For multiple series, separate "
-            "column names with a comma: 'revenue,cost'."
-        ),
-    )
-    color_column: Optional[str] = Field(
-        default=None,
-        description="Optional column to use for colour grouping / legend.",
-    )
-    title: Optional[str] = Field(
-        default=None,
-        description="Chart title.  If omitted a sensible default is generated.",
-    )
-    sheet: Optional[str] = Field(
-        default=None,
-        description="(Excel only) Sheet name to read.  Defaults to the first sheet.",
-    )
-    save_to_file: Optional[str] = Field(
-        default=None,
-        description=(
-            "Also save the chart as a PNG in the workspace (e.g. 'sales_chart.png'); the result gives "
-            "its path, for sending by Telegram or email."
-        ),
-    )
+    ] = Field(description="Grouped or stacked bars: 'bar' with several y_column names.")
+    data_source: str = Field(description="Inline CSV (e.g. 'City,Population\\nLondon,9000000'), a workspace "
+                                         "CSV/Excel/JSON/TSV file, or a file attached in this chat.")
+    x_column: str = ""
+    y_column: str = Field(default="", description="Several series: 'revenue,cost'.")
+    color_column: str = Field(default="", description="Groups the colours and legend.")
+    title: str = ""
+    sheet: str = Field(default="", description="Excel: the sheet (default the first).")
+    save_to_file: str = Field(default="", description="Also save it as a workspace PNG, e.g. 'sales.png'.")
 
 
 # ── Data loading helper ─────────────────────────────────────────────────
@@ -132,6 +104,14 @@ def _looks_like_inline_data(s: str) -> bool:
     """Return True if *s* appears to be inline CSV/TSV rather than a path."""
     normed = _normalise_newlines(s)
     return "\n" in normed.strip() and ("," in normed or "\t" in normed)
+
+
+def _tracker_export(path: Path) -> bool:
+    """A table the tracker made for a chart: it lies in Row-Bot's data folder, and the tracker names it for this."""
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    exports = get_row_bot_data_dir(create=False) / "tracker" / "exports"
+    return path.is_absolute() and path.resolve().parent == exports.resolve()
 
 
 def _load_data(data_source: str, sheet: str | None) -> pd.DataFrame:
@@ -154,26 +134,15 @@ def _load_data(data_source: str, sheet: str | None) -> pd.DataFrame:
             buf = io.BytesIO(cached_bytes)
             return _read_df(buf, suffix, sheet)
 
-    # 2) Try as a workspace file path
-    path = Path(data_source)
-    if not path.is_absolute():
-        # Resolve relative to the filesystem tool's configured workspace root
-        bases: list[Path] = []
-        try:
-            from row_bot.tools import registry as _reg
-            fs_tool = _reg.get_tool("filesystem")
-            if fs_tool:
-                ws_root = fs_tool.get_config("workspace_root", "")
-                if ws_root:
-                    bases.append(Path(ws_root))
-        except Exception:
-            pass
-        bases.append(Path.cwd())
-        for base in bases:
-            candidate = base / path
-            if candidate.exists():
-                path = candidate
-                break
+    # 2) A file, found as the file tools find one: elsewhere on this computer asks first, private data never.
+    from row_bot.data_paths import workspace_folder
+    from row_bot.tools import filesystem_tool
+
+    path = Path(data_source.strip())
+    if not _tracker_export(path):
+        path, refusal = filesystem_tool.ask_to_read(data_source, str(workspace_folder()), tool="create_chart")
+        if refusal:
+            raise PermissionError(refusal)
     if path.exists():
         suffix = path.suffix.lower()
         return _read_df(str(path), suffix, sheet)
@@ -422,6 +391,9 @@ def _create_chart(
     save_to_file: str | None = None,
 ) -> str:
     """Create a chart and return a JSON marker for the UI to render."""
+    # The schema's "" (not given) is None here.
+    x_column, y_column, color_column = x_column or None, y_column or None, color_column or None
+    title, sheet, save_to_file = title or None, sheet or None, save_to_file or None
 
     chart_type = chart_type.strip().lower()
     if chart_type in _MERMAID_DIAGRAM_TYPES:
@@ -441,6 +413,8 @@ def _create_chart(
 
     try:
         df = _load_data(data_source, sheet)
+    except GraphBubbleUp:
+        raise  # The person is being asked.
     except Exception as e:
         return f"Error loading data: {e}"
 
@@ -502,24 +476,17 @@ def _create_chart(
 
     # Optionally save as PNG image
     if save_to_file:
+        from row_bot.data_paths import workspace_folder
+        from row_bot.tools import filesystem_tool
+
+        save_name = save_to_file.strip()
+        if not save_name.lower().endswith(".png"):
+            save_name += ".png"
+        save_path, refusal = filesystem_tool.ask_to_save(save_name, str(workspace_folder()), tool="create_chart",
+                                                         what="a new picture")
+        if refusal:
+            return f"{result}\n\n⚠️ Could not save chart image: {refusal}"
         try:
-            save_name = save_to_file.strip()
-            if not save_name.lower().endswith(".png"):
-                save_name += ".png"
-            # Resolve to workspace root
-            save_path = Path(save_name)
-            if not save_path.is_absolute():
-                try:
-                    from row_bot.tools import registry as _reg
-                    fs_tool = _reg.get_tool("filesystem")
-                    if fs_tool:
-                        ws_root = fs_tool.get_config("workspace_root", "")
-                        if ws_root:
-                            save_path = Path(ws_root) / save_name
-                except Exception:
-                    pass
-                if not save_path.is_absolute():
-                    save_path = Path.cwd() / save_name
             save_path.parent.mkdir(parents=True, exist_ok=True)
             fig.write_image(str(save_path), width=1200, height=700, scale=2)
             result += f"\n\n📁 Chart saved to: {save_path}"
@@ -560,10 +527,8 @@ class ChartTool(BaseTool):
                 name="create_chart",
                 # Chart types are the chart_type enum; data formats are on data_source.
                 description=(
-                    "Create an interactive chart from tabular data when the person asks to plot, chart "
-                    "or visualise data, or a chart would explain it. Columns are picked automatically "
-                    "when x/y are not given. Not for flowcharts, process diagrams or relationship "
-                    "graphs: write Mermaid for those."
+                    "Chart tabular data when the person asks to plot or visualise it, or a chart would explain "
+                    "it; columns are picked when x/y aren't given. Flowcharts and diagrams: write Mermaid."
                 ),
                 args_schema=_CreateChartInput,
             )

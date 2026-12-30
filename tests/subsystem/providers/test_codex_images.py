@@ -42,8 +42,12 @@ def _signed_in(monkeypatch, *, plan="plus", refreshed=None):
                                    account_id="synthetic-account", plan_type=plan)
 
     monkeypatch.setattr(codex, "codex_runtime_credentials", credentials)
-    monkeypatch.setattr(codex, "refresh_codex_token", lambda token: refreshed)
-    monkeypatch.setattr(codex, "save_codex_oauth_tokens", lambda token_set, **_k: tokens.update(access="synthetic-renewed"))
+
+    def renew(_stale, **_kw):
+        tokens.update(access="synthetic-renewed")
+        return refreshed
+
+    monkeypatch.setattr(codex, "refresh_saved_codex", renew)
     monkeypatch.setattr(codex, "check_codex_token_health",
                         lambda **_k: codex.CodexTokenHealth("valid", "", credentials()))
 
@@ -75,6 +79,14 @@ def test_a_chatgpt_plan_makes_an_image_on_the_codex_backend(chatgpt_images):
     assert call.headers["ChatGPT-Account-ID"] == "synthetic-account"
     assert call.json == {"model": "gpt-image-2", "prompt": "a lighthouse at dawn", "n": 1,
                          "background": "opaque", "quality": "high", "size": "1536x1024"}
+
+
+def test_a_chatgpt_plan_gets_the_size_asked(chatgpt_images):
+    chatgpt_images.client.responses.append(_Response({"data": [{"b64_json": PNG}]}))
+
+    chatgpt_images.tool._generate_image("a lighthouse at dawn", size="2560x1440")
+
+    assert chatgpt_images.client.calls[0].json["size"] == "2560x1440"
 
 
 def test_a_chatgpt_plan_edits_the_last_image(chatgpt_images, monkeypatch):

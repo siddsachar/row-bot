@@ -212,6 +212,7 @@ def test_coding_tasks_run_only_with_a_container(ready):
     assert with_container["left_out"] == [] and "small_coding" in {row["kind"] for row in with_container["rows"]}
 
 
+@pytest.mark.slow
 def test_the_main_models_results_are_kept_so_a_comparison_doesnt_spend_tokens_again(ready):
     _comparer(ready).run(1)
     first = FakeWorker.instances[-1].asked
@@ -693,6 +694,7 @@ def test_without_its_starting_model_the_verdict_never_claims_no_difference_from_
     ((9_786_060_672, 9_786_060_672), 32_607, "interleaved"),  # the 9B and its starting model fit together
     ((16_810_714_592, 16_810_714_592), 81_920, "interleaved"),
 ])
+@pytest.mark.slow
 def test_models_that_cant_stay_loaded_together_run_one_after_the_other_with_the_same_results(
         ready, monkeypatch, sizes, card_mib, order):
     """C1, 28 Oct: a 27B and its starting model swapped on the card task by task (about 16 s a task). Each model's

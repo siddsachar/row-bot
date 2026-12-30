@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
-import logging
 import os
 from pathlib import Path
 import re
@@ -18,9 +17,11 @@ import threading
 from time import perf_counter
 from typing import Any
 
+from row_bot import memory_switch, memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 _RECALL_TRACE_FILE = get_row_bot_data_dir() / "memory_recall_trace.json"
 _RECALL_TRACE_MAX = 100
@@ -64,6 +65,22 @@ _OPEN_REQUEST = re.compile(
     r"|should i|what (?:can|could|should) i|help me (?:choose|pick|decide|plan|find)|do you think (?:i|we) should"
     r"|do you think (?:it|that) (?:might|could) be|(?:could|might) there be a reason)\b",
     re.IGNORECASE)
+# A request to find, book or buy something is planned around the person's standing preferences ("I only travel by
+# train"), which the request rarely resembles in meaning: "the cheapest flight to Edinburgh" scored 0.41 against that
+# preference on qwen and Sol (R10, 12 Dec), and 0.26 on a new profile's local embedder (F6, 22 Dec). The best of
+# the preferences retrieved for it come in whatever their score: a capped block, not a lower bar.
+PLAN_PREFERENCES_MAX = 2
+_PLAN_REQUEST = re.compile(
+    r"\b(?:find|get|book|order|reserve) (?:me|us)\b|\bbook (?:a|an|the|my|our)\b|\b(?:buy|cheapest|reserve)\b"
+    r"|\b(?:look|search|shop) for\b|\bplan (?:a|an|the|my|our)\b|\bwhere (?:can|should) (?:i|we) (?:buy|get|stay)\b"
+    # "Plan me a weekend trip", "help us plan the summer" (U109); not "the plan me and Tom made".
+    r"|(?<!\bthe )(?<!\bour )\bplan (?:me|us) (?:a|an|the|my|our|some|one|two|three|\d+)\b|\bhelp (?:me|us) (?:to )?plan\b"
+    # How to get somewhere. "How do I get to the settings page?" is no journey, so those words need a day or a start.
+    r"|\bhow (?:should|shall) (?:i|we) (?:best )?(?:get|travel|go) (?:to|from|there)\b"
+    r"|\b(?:how (?:do|can|could|would) (?:i|we)(?: best)?|(?:best|easiest|quickest|fastest) way (?:for (?:me|us) )?to)"
+    r" (?:get|travel|go) (?:from\b|(?:to|there)\b[^.?!\n]{0,80}\b(?:today|tonight|tomorrow"
+    r"|(?:on|by|this|next|at the) (?:weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day))\b)",
+    re.IGNORECASE)
 FOLLOW_UP_TERMS = 3  # A latest message with fewer words than this is read with the one before it.
 RUNTIME_REQUEST_MAX_TERMS = 6
 
@@ -106,25 +123,26 @@ class MemoryRecallDecision:
 def fallback_next_action(code: str) -> str:
     """How the person fixes a search by meaning that failed."""
     from row_bot.embedding_providers import search_model_fix
+    from row_bot.search_model_files import SEARCH_MODEL_PLACE
 
     if fix := search_model_fix(code):
         return fix
     if code == "memory_index_pending":
-        return ("It catches up by itself. If this keeps showing, open Settings › Documents › Advanced, "
+        return (f"It catches up by itself. If this keeps showing, open {SEARCH_MODEL_PLACE} › Search index, "
                 "then under Memory index choose Rebuild.")
     if code == "local_model_timeout":
         return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
     if code == "local_runtime_import_failed":
         return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
-        return "To fix it, open Settings › Documents, then under Search model files choose Download."
+        return f"To fix it, open {SEARCH_MODEL_PLACE}, then under Search model files choose Download."
     if code in {"memory_index_missing", "memory_index_stale"}:
         action = "under Memory index choose Rebuild"
     elif code in {"document_index_stale", "document_index_unreadable"}:
         action = "under Document index choose Rebuild"
     else:
-        return "To fix it, open Settings › Documents, then under Search model files choose Repair."
-    return f"To fix it, open Settings › Documents › Advanced, then {action}."
+        return f"To fix it, open {SEARCH_MODEL_PLACE}, then under Search model files choose Repair."
+    return f"To fix it, open {SEARCH_MODEL_PLACE} › Search index, then {action}."
 
 
 def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
@@ -133,8 +151,10 @@ def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
     if code in {"memory_index_missing", "memory_index_stale", "memory_index_pending"}:
         try:
             from row_bot.embedding_providers import get_local_embedding_status
-            if get_local_embedding_status()["state"] == "missing":
-                return "local_model_missing", "The search model isn't downloaded yet."
+            state = get_local_embedding_status()["state"]
+            if state in {"missing", "partial"}:
+                return "local_model_missing", ("The search model isn't downloaded yet." if state == "missing"
+                                               else "The search model is only partly downloaded.")
         except Exception:
             logger.debug("Could not check the local search model", exc_info=True)
     return code, detail
@@ -500,6 +520,8 @@ def build_auto_recall(
         return MemoryRecallDecision(allowed, reason, query, selected, candidates_seen, trace)
 
     gating_started = perf_counter()
+    if not memory_switch.memory_on():
+        return _finish(False, "memory_off", [], 0, gating_started=gating_started)
     if not latest:
         return _finish(False, "empty_latest_user_text", [], 0, gating_started=gating_started)
     if _is_greeting_only(latest):
@@ -513,6 +535,8 @@ def build_auto_recall(
     retrieve_ms = 0.0
     try:
         import row_bot.knowledge_graph as kg
+        from row_bot import project_memory
+        from row_bot.memory_evolution import on_hold
 
         retrieve_started = perf_counter()
         if kg.count_entities() <= 0:
@@ -520,6 +544,10 @@ def build_auto_recall(
             return _finish(False, "no_memories", [], 0, gating_ms=gating_ms, retrieve_ms=retrieve_ms)
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
+        plan_request = bool(_PLAN_REQUEST.search(latest))
+        # A project's chat recalls its own memories and general memory, never another project's (P5).
+        project_id = project_memory.chat_project(thread_id)
+        scopes = project_memory.Scopes()
         candidates = kg.retrieve_memory_candidates(
             query,
             top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
@@ -528,7 +556,13 @@ def build_auto_recall(
             max_results=24,
             include_keyword=True,
             diagnostics=retrieval_diagnostics,
+            accept=scopes.accept(project_id),
         )
+        # One held for review is turned down below, with its reason; no link names it either.
+        held = {candidate.get("subject", "") for candidate in candidates if on_hold(candidate)}
+        for candidate in candidates if held else ():
+            candidate["relations"] = [link for link in candidate.get("relations") or []
+                                      if not held & {link.get("from"), link.get("to")}]
         retrieve_ms = (perf_counter() - retrieve_started) * 1000.0
         trace.update(retrieval_diagnostics)
         if retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}:
@@ -554,6 +588,7 @@ def build_auto_recall(
     is_broad = len(query_terms) <= 2 and not bool(query_terms & _PERSONAL_ANCHORS) and not open_request
     wants_history = bool(query_terms & _HISTORY_WORDS)
     scored: list[tuple[float, dict, dict]] = []
+    standing: list[tuple[float, dict, dict]] = []  # A plan request's preferences (PLAN_PREFERENCES_MAX).
     rejected: list[dict] = []
 
     semantic_ran = retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}
@@ -567,6 +602,8 @@ def build_auto_recall(
         tier = _memory_tier(candidate, props)
         score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
                                               semantic_baseline=semantic_baseline)
+        if scopes.own(candidate, project_id):
+            rank += project_memory.OWN_PROJECT_BOOST
         if status in {"archived", "contradicted", "needs_review"}:
             rejected.append({**debug, "reason": f"status_{status}"})
             continue
@@ -575,6 +612,11 @@ def build_auto_recall(
             continue
         if not _resource_is_anchored(candidate, query, tier):
             rejected.append({**debug, "reason": "resource_not_anchored"})
+            continue
+        # "Help me plan…" and "How should I get to…" are open requests too: what clears that bar comes in as usual.
+        if (plan_request and str(candidate.get("entity_type") or candidate.get("category") or "") == "preference"
+                and not (open_request and score >= AUTO_RECALL_OPEN_MIN_SCORE)):
+            standing.append((rank, candidate, {**debug, "standing_preference": True}))
             continue
         min_score = (AUTO_RECALL_OPEN_MIN_SCORE if open_request and tier != "resource"
                      else AUTO_RECALL_BROAD_MIN_SCORE if is_broad else AUTO_RECALL_MIN_SCORE)
@@ -594,6 +636,10 @@ def build_auto_recall(
             if debug["relevance"] < best - AUTO_RECALL_RELATIVE_CUTOFF:
                 rejected.append({**debug, "reason": "far_below_best"})
         scored = [item for item in scored if item[2]["relevance"] >= best - AUTO_RECALL_RELATIVE_CUTOFF]
+    standing.sort(key=lambda item: item[0], reverse=True)
+    for item in standing[PLAN_PREFERENCES_MAX:]:
+        rejected.append({**item[2], "reason": "standing_preference_limit"})
+    scored += standing[:PLAN_PREFERENCES_MAX]
     if not scored:
         trace.update({
             "candidates_seen": len(candidates),
@@ -660,6 +706,7 @@ def build_auto_recall(
         "candidates_seen": len(candidates),
         "selected_count": len(selected),
         "open_request": open_request,
+        "plan_request": plan_request,
         "top_scores": [debug for _score, _cand, debug in scored[:5]],
         "rejected": rejected[:8],
     })
@@ -778,19 +825,34 @@ def touch_selected_memories(decision: MemoryRecallDecision) -> None:
         logger.debug("Failed to touch selected recalled memories", exc_info=True)
 
 
+def in_incognito_chat(thread_id: object) -> bool:
+    """Whether the recall ran in an incognito chat (an unreadable chat store counts as incognito)."""
+    if not isinstance(thread_id, str) or not thread_id:
+        return False
+    try:
+        from row_bot.threads import incognito_state
+
+        return bool(incognito_state(thread_id).incognito)
+    except Exception:
+        logger.debug("Could not read whether a chat is incognito", exc_info=True)
+        return True
+
+
+def _unnamed(items: list[dict]) -> list[dict]:
+    return [{key: value for key, value in item.items() if key != "subject"} for item in items]
+
+
 def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0) -> None:
-    """Append a compact recall decision trace for debugging UX outcomes."""
+    """Append a compact recall decision trace for debugging UX outcomes.
+
+    An incognito chat's recall is never written: the shared log (Activity, a memory's uses) would tie the
+    memories to that chat. The chat's own turn record still lists what its replies used.
+    """
+    if in_incognito_chat(decision.trace.get("thread_id")):
+        return
     try:
         path = Path(_RECALL_TRACE_FILE)
         path.parent.mkdir(parents=True, exist_ok=True)
-        existing: list[dict[str, Any]] = []
-        if path.exists():
-            try:
-                loaded = json.loads(path.read_text(encoding="utf-8") or "[]")
-                if isinstance(loaded, list):
-                    existing = loaded
-            except (json.JSONDecodeError, OSError):
-                existing = []
         entry = {
             "ts": datetime.now().isoformat(),
             "allowed": decision.allowed,
@@ -813,13 +875,23 @@ def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0)
             "semantic_status": decision.trace.get("semantic_status"),
             "semantic_fallback_code": decision.trace.get("semantic_fallback_code"),
             "semantic_wait_ms": decision.trace.get("semantic_wait_ms"),
-            "top_scores": decision.trace.get("top_scores", [])[:5],
-            "rejected": decision.trace.get("rejected", [])[:5],
+            # By id alone: Activity looks the name up, so a deleted memory's isn't kept here.
+            "top_scores": _unnamed(decision.trace.get("top_scores", [])[:5]),
+            "rejected": _unnamed(decision.trace.get("rejected", [])[:5]),
         }
-        existing.append(entry)
-        path.write_text(
-            json.dumps(existing[-_RECALL_TRACE_MAX:], ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with memory_traces.LOCK:
+            existing: list[dict[str, Any]] = []
+            if path.exists():
+                try:
+                    loaded = json.loads(path.read_text(encoding="utf-8") or "[]")
+                    if isinstance(loaded, list):
+                        existing = loaded
+                except (json.JSONDecodeError, OSError):
+                    existing = []
+            existing.append(entry)
+            path.write_text(
+                json.dumps(existing[-_RECALL_TRACE_MAX:], ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
     except Exception:
         logger.debug("Failed to write memory recall trace", exc_info=True)

@@ -160,6 +160,7 @@ def test_another_device_signs_in_with_microsofts_code(microsoft, monkeypatch):
     target(*args)  # Pending once, then the person allowed it.
     done = owner.read_account_auth_receipt(owner_id="local", command_id=waiting["command_id"])
     assert done["phase"] == "completed" and done["snapshot"]["state"] == "connected"
+    assert done["message"] == f"Signed in as {ADDRESS}."  # Who, not "authorization saved".
     assert [request.form["grant_type"] for request in microsoft.seen("POST", "/common/oauth2/v2.0/token")] == [
         microsoft_account.DEVICE_GRANT] * 2
     assert account_tokens.read("microsoft")["refresh_token"] == microsoft.refresh_token
@@ -273,6 +274,7 @@ def test_with_row_bots_own_app_outlook_signs_in_with_nothing_to_register(microso
     assert (before["configured"], before["app"], before["state"]) == (True, "row_bot", "not_authenticated")
     receipt = _send("start")
     assert receipt["phase"] == "completed" and receipt["snapshot"]["state"] == "connected", receipt
+    assert receipt["message"] == f"Signed in as {ADDRESS}."
     (authorize,) = microsoft.seen("GET", "/common/oauth2/v2.0/authorize")
     assert authorize.query["client_id"] == CLIENT_ID  # Work, school and personal accounts alike.
     assert account_tokens.read("microsoft")["client_id"] == CLIENT_ID

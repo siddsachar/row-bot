@@ -115,3 +115,28 @@ it('opens the Proactive place the desktop pet asks for, and nothing else', () =>
     ['/?tab=overview&why=0123456789abcdef'],
   ]);
 });
+
+it('opens Apps for an install link a second start brought, and nothing else (EC-M1)', () => {
+  navigate.mockClear();
+  render(<OpenConversationRequests />);
+  const page = 'settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp&kind=mcp';
+  act(() => {
+    for (const detail of [
+      page,
+      'settings/apps?add_refused=1',
+      'settings/system',
+      'settings/apps?add=http%3A%2F%2Fmcp.example.com',
+      'settings/apps?add=https%3A%2F%2Fmcp.example.com&run=calc',
+      'settings/apps?add=https%3A%2F%2Fmcp.example.com&kind=command',
+      '../conversations/x',
+      { page },
+    ])
+      window.dispatchEvent(
+        new CustomEvent('row-bot-open-install-link', { detail }),
+      );
+  });
+  expect(navigate.mock.calls).toEqual([
+    [`/${page}`],
+    ['/settings/apps?add_refused=1'],
+  ]);
+});

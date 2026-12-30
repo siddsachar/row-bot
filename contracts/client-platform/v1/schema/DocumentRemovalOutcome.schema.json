@@ -81,7 +81,7 @@
         {
           "maxLength": 128,
           "minLength": 1,
-          "pattern": "^[A-Za-z0-9_-]+$",
+          "pattern": "^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$",
           "type": "string"
         },
         {
@@ -118,6 +118,8 @@
       "items": {
         "enum": [
           "raw_copy",
+          "unverified_raw_copy",
+          "shared_raw_copy",
           "document_source",
           "document_index",
           "legacy_index",
@@ -128,7 +130,7 @@
         ],
         "type": "string"
       },
-      "maxItems": 8,
+      "maxItems": 10,
       "title": "Retained Kinds",
       "type": "array"
     },

@@ -366,6 +366,7 @@ def test_client_library_and_detail_are_bounded_path_free_and_passive(
         "revision": page["items"][0]["revision"],
         "instructions_preview": "Use the approved tools.",
         "truncated": False,
+        "say_to_run": [],
     }
     assert detail["skill"]["instructions"] == "Use the approved tools."
     assert str(library.DATA_DIR) not in json.dumps([page, detail])

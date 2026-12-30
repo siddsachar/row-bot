@@ -89,7 +89,7 @@ def test_after_a_media_call_in_the_history_the_next_turn_binds_the_media_groups(
 
     assert STICKY_SET <= set(bound)
     assert not STICKY_SET & set(on_demand)
-    assert {"task_delete", "wikipedia", "row_bot_fix"} <= set(on_demand)  # the rest stays on demand
+    assert {"task_delete", "tracker_log", "row_bot_fix"} <= set(on_demand)  # the rest stays on demand
     assert chat.graph()[0].keys() == bound.keys()  # stable from turn to turn
 
 

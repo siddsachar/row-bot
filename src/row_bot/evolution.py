@@ -10,12 +10,15 @@ import platform
 import re
 import sys
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.new_files import write_new
 from row_bot.tools.approval_gate import gate_action
 
 logger = logging.getLogger(__name__)
@@ -376,10 +379,17 @@ def learning_draft(proposal: dict[str, Any]) -> bool:
 
 
 def learning_untested(proposal: dict[str, Any]) -> bool:
-    """A change Learning drafted that hasn't passed its tests yet: never applied (L3b tests and uses it)."""
+    """A change Learning drafted that hasn't passed its tests yet: never applied (L3b tests and uses it), nor one
+    whose test was too small to tell a gain from chance (X10)."""
 
     learning = _safe_payload(proposal.get("payload")).get("learning")
-    return isinstance(learning, dict) and learning.get("state") != "tested"
+    if not isinstance(learning, dict):
+        return False
+    if learning.get("state") != "tested":
+        return True
+    from row_bot.learning.changes import too_small_to_tell
+
+    return too_small_to_tell(learning.get("test"))
 
 
 def update_learning(proposal_id: str, learning: dict[str, Any], *, status: str | None = None,
@@ -410,6 +420,28 @@ def update_learning(proposal_id: str, learning: dict[str, Any], *, status: str |
     return None
 
 
+def reopen_undone(proposal_id: str) -> dict[str, Any] | None:
+    """A Learning change the person took back is ready again, with the test it passed, and what remembered the undoing
+    goes with it. Only their own Turn on again asks for this. None when it isn't one they took back."""
+
+    store = _load_store()
+    for proposal in store.get("proposals", []):
+        payload = _safe_payload(proposal.get("payload"))
+        learning = payload.get("learning")
+        if proposal.get("id") != proposal_id:
+            continue
+        if not isinstance(learning, dict) or proposal.get("status") != "rejected" or learning.get("state") != "undone":
+            return None
+        proposal.update(payload={**payload, "learning": {**learning, "state": "tested"}}, status="ready",
+                        updated_at=_now())
+        proposal.pop("rejection_reason", None)
+        store["rejected_proposals"] = [item for item in store.get("rejected_proposals", [])
+                                       if item.get("proposal_id") != proposal_id]
+        _save_store(store)
+        return proposal
+    return None
+
+
 def remove_learning_drafts(attempt_ids: set[str] | None = None) -> int:
     """Remove the changes Learning drafted that were never used (and their rejection memory): all of them
     ("Delete learning data"), or those drafted from ``attempt_ids`` (their source chat was deleted or
@@ -433,6 +465,44 @@ def remove_learning_drafts(attempt_ids: set[str] | None = None) -> int:
     store["outcomes"] = [item for item in store.get("outcomes", []) if str(item.get("proposal_id")) not in gone]
     _save_store(store)
     return len(gone)
+
+
+def forget_deleted_lessons(gone: Callable[[str], bool]) -> list[str]:
+    """Blank the words of Learning's lessons that were deleted, or whose memory was, once it is *gone* (5.6 F2): a
+    lesson Row-Bot saved for itself is that memory, and one Learning wrote is while it's in use. One the person took
+    back with Undo keeps its words: they can edit it and test it again. Returns the ids of their lesson records."""
+
+    if not _store_path().exists():
+        return []
+    store = _load_store()
+    lessons: list[str] = []
+    emptied: set[str] = set()
+    for proposal in store.get("proposals", []):
+        if not isinstance(proposal, dict):
+            continue
+        payload = _safe_payload(proposal.get("payload"))
+        learning = payload.get("learning")
+        if proposal.get("proposal_type") != "lesson" or not isinstance(learning, dict):
+            continue
+        memory_id = str(learning.get("memory_id") or "")
+        is_memory = bool(memory_id) and (learning.get("origin") == "agent_saved"
+                                         or proposal.get("status") in ("applied", "verified"))
+        if not (learning.get("state") == "deleted" or is_memory) or (memory_id and not gone(memory_id)):
+            continue
+        if learning.get("lesson_id"):
+            lessons.append(str(learning["lesson_id"]))
+        if not (proposal.get("title") or payload.get("text")):
+            continue
+        # Its fingerprint is its title in other letters, and its rationale is about what it says.
+        proposal.update(title="", rationale="", fingerprint="", status="rejected",
+                        payload={**payload, "text": "", "learning": {**learning, "state": "deleted"}})
+        emptied.add(str(proposal.get("id")))
+    if emptied:
+        for rejection in store.get("rejected_proposals", []):
+            if isinstance(rejection, dict) and str(rejection.get("proposal_id")) in emptied:
+                rejection.update(title="", fingerprint="")
+        _save_store(store)
+    return lessons
 
 
 def redact_secrets(text: str) -> str:
@@ -1215,6 +1285,10 @@ def build_create_skill_proposal(
     )
 
 
+def _instructions_digest(skill: Any) -> str:
+    return hashlib.sha256(str(skill.instructions or "").encode("utf-8")).hexdigest()
+
+
 def build_patch_skill_proposal(
     *,
     target_skill: str,
@@ -1230,6 +1304,8 @@ def build_patch_skill_proposal(
         "target_skill": target_skill,
         "updated_instructions": str(updated_instructions or ""),
         "reason": str(reason or ""),
+        # The skill as it was when this was written: applied later, it must not undo an edit made since.
+        "written_for": _instructions_digest(skill) if skill else "",
     }
     return create_proposal(
         insight_ids=insight_ids or [],
@@ -1551,10 +1627,10 @@ def _updated_instructions_for_patch(skill: Any, payload: dict[str, Any]) -> str:
 def _preview_for_gate(proposal: dict[str, Any]) -> str:
     preview = proposal.get("preview") if isinstance(proposal.get("preview"), dict) else {}
     if proposal.get("proposal_type") == "patch_skill":
-        return str(preview.get("diff") or "")[:3000]
+        return str(preview.get("diff") or "")
     if proposal.get("proposal_type") == "send_feedback":
         draft = preview.get("feedback_draft") if isinstance(preview.get("feedback_draft"), dict) else {}
-        return str(draft.get("body") or "")[:3000]
+        return str(draft.get("body") or "")
     if proposal.get("proposal_type") == "create_skill":  # Read as words on the person's card, never as data (F10).
         name = str(preview.get("display_name") or preview.get("skill_name") or "")
         lines = [f"Adds the skill “{name}”: {str(preview.get('description') or '').strip()}"]
@@ -1569,8 +1645,8 @@ def _preview_for_gate(proposal: dict[str, Any]) -> str:
             shown += (f"… (the first 1,200 characters; about {int(preview.get('estimated_tokens') or 0):,} tokens "
                       "in all)")
         lines += ["", "Its instructions:", shown]
-        return "\n".join(lines)[:3000]
-    return json.dumps(preview, indent=2, ensure_ascii=False)[:3000]
+        return "\n".join(lines)
+    return json.dumps(preview, indent=2, ensure_ascii=False)
 
 
 def apply_proposal(
@@ -1615,6 +1691,11 @@ def apply_proposal(
             "validation": validation,
         }
 
+    edited = _patch_skill_edited_since(proposal) if proposal_type == "patch_skill" else ""
+    if edited:  # Before any card: nobody is asked to approve what won't be done.
+        update_proposal_status(proposal_id, "failed", error=edited)
+        return {"ok": False, "message": edited, "action_run": None}
+
     if require_approval and proposal_type in MUTATING_PROPOSAL_TYPES:
         blocked = gate_action(
             {
@@ -1623,7 +1704,7 @@ def apply_proposal(
                 "description": _preview_for_gate(proposal),
                 "args": {"proposal_id": proposal_id, "proposal_type": proposal_type},
             },
-            blocked_message="BLOCKED: Controlled self-evolution mutations are disabled in Block approval mode.",
+            blocked_message=f"{BLOCKED_PREFIX}Controlled self-evolution mutations are disabled in Block approval mode.",
         )
         if blocked:
             return {"ok": False, "message": blocked, "action_run": None}
@@ -1771,6 +1852,24 @@ def _backup_skill_content(skill: Any, action_id: str, reason: str) -> str:
     return str(backup_path)
 
 
+def _patch_skill_edited_since(proposal: dict[str, Any]) -> str:
+    """Why a skill change isn't applied: the skill was edited after it was written, so it isn't the change the
+    card shows. One saved before 5.6 says what it was written for only by its preview. "" when it still is."""
+    payload = _safe_payload(proposal.get("payload"))
+    skill = _resolve_skill(str(payload.get("target_skill") or payload.get("name") or "").strip())
+    if not skill:
+        return ""
+    if payload.get("written_for"):
+        same = payload["written_for"] == _instructions_digest(skill)
+    elif "updated_instructions" in payload:
+        now = build_skill_diff_preview(skill.name, _updated_instructions_for_patch(skill, payload))
+        same = now["diff"] == _safe_payload(proposal.get("preview")).get("diff", now["diff"])
+    else:
+        same = True
+    return "" if same else (f"{skill.display_name} was edited after this change was written, so nothing was changed. "
+                            "Suggest the change again for the skill as it is now.")
+
+
 def _apply_patch_skill(proposal: dict[str, Any], action_id: str) -> dict[str, Any]:
     payload = _safe_payload(proposal.get("payload"))
     target = str(payload.get("target_skill") or payload.get("name") or "").strip()
@@ -1783,6 +1882,9 @@ def _apply_patch_skill(proposal: dict[str, Any], action_id: str) -> dict[str, An
         raise ValueError("Skills module not available") from exc
     if is_tool_guide(skill):
         raise ValueError("Tool guides cannot be patched through skill proposals.")
+    edited = _patch_skill_edited_since(proposal)  # Again: it may have been edited while the card waited.
+    if edited:
+        raise ValueError(edited)
     updated = _updated_instructions_for_patch(skill, payload)
     reason = str(payload.get("reason") or proposal.get("rationale") or "")
     rollback_ref = _backup_skill_content(skill, action_id, reason)
@@ -1884,10 +1986,10 @@ def write_local_feedback_report(draft: dict[str, str]) -> str:
     reports = _feedback_reports_dir()
     reports.mkdir(parents=True, exist_ok=True)
     safe_slug = normalize_skill_name(draft.get("title", "feedback_report")) or "feedback_report"
-    path = reports / f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{safe_slug}.md"
+    name = f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{safe_slug}"
     body = f"# {draft.get('title', 'Feedback Report')}\n\n{draft.get('body', '')}\n"
-    path.write_text(redact_text(body, max_chars=MAX_FEEDBACK_BODY_CHARS + 500), encoding="utf-8")
-    return str(path)
+    text = redact_text(body, max_chars=MAX_FEEDBACK_BODY_CHARS + 500)
+    return str(write_new(reports, name, text.encode("utf-8"), suffix=".md"))
 
 
 def _apply_send_feedback(proposal: dict[str, Any]) -> dict[str, Any]:

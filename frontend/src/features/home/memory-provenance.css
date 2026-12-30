@@ -1,0 +1,38 @@
+/* Where a memory came from and where it was used (5.6 F1), in its panel. */
+.knowledge-provenance {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+.knowledge-provenance h3 {
+  margin: 0;
+  font-size: var(--text-13);
+}
+.knowledge-provenance p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.knowledge-provenance ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.knowledge-provenance li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+.knowledge-provenance li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.knowledge-provenance li time {
+  color: var(--text-muted);
+}

@@ -70,6 +70,11 @@ function GlobalBuddy() {
   const [pack, setPack] = useState<BuddyPack | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // While Row-Bot isn't answering, Buddy says so with the banner (R12): its
+  // last status would still say Ready.
+  const reconnecting = useClientSelector(
+    (state) => state.status === 'reconnecting',
+  );
   // Buddy's reads wait until the first screen is up (B29).
   const ready = useBackgroundReady();
   useEffect(() => {
@@ -141,6 +146,7 @@ function GlobalBuddy() {
         snapshot.preferences.bubble_verbosity !== 'quiet' &&
         !snapshot.preferences.collapsed
       }
+      notice={reconnecting ? 'Reconnecting…' : undefined}
       onSettings={() => navigate('/settings/buddy')}
       onUndock={
         buddyPlacement.supported

@@ -57,6 +57,91 @@ function setup(page: RowBotSandboxPage, row?: { at: string }) {
   return { controller, platform };
 }
 
+it('lends a sandbox the GitHub sign-in, or takes it back, from its menu', async () => {
+  const user = userEvent.setup();
+  const { controller } = setup({
+    available: true,
+    sign_ins: [],
+    items: [
+      box({ github: 'off' }),
+      box({
+        sandbox_id: 'box-1a1b1c1d',
+        name: 'Lent',
+        github: 'on',
+        sign_ins: ['GitHub (lent)'],
+      }),
+      box({ sandbox_id: 'box-2a2b2c2d', name: 'None here', github: 'none' }),
+    ],
+  });
+  const menu = async (name: string) =>
+    user.click(
+      await screen.findByRole('button', { name: `More actions for ${name}` }),
+    );
+  await menu(box({}).name);
+  await user.click(
+    screen.getByRole('menuitem', { name: /Lend your GitHub sign-in/ }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    box({}).sandbox_id,
+    'lend-github',
+  );
+  await menu('Lent');
+  await user.click(
+    screen.getByRole('menuitem', { name: /Stop lending GitHub/ }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-1a1b1c1d',
+    'stop-github',
+  );
+  await menu('None here');
+  expect(screen.queryByRole('menuitem', { name: /GitHub/ })).toBeNull();
+});
+
+it('says a lent sign-in needs signing in again, with the way to do it', async () => {
+  setup({
+    items: [
+      box({
+        sign_ins: ['ChatGPT / Codex (lent)'],
+        sign_in_problems: [
+          { provider_id: 'codex', name: 'ChatGPT / Codex', why: 'ended' },
+        ],
+      }),
+      box({
+        sandbox_id: 'box-1a1b1c1d',
+        name: 'Fine',
+        sign_ins: ['ChatGPT / Codex (lent)'],
+      }),
+      box({
+        sandbox_id: 'box-2a2b2c2d',
+        name: 'Unread',
+        sign_ins: ['Grok (lent)'],
+        sign_in_problems: [
+          { provider_id: 'xai_oauth', name: 'Grok', why: 'unread' },
+        ],
+      }),
+    ],
+    available: true,
+    sign_ins: [],
+  });
+
+  const [ended, fine, unread] = await screen.findAllByRole('listitem');
+  expect(ended).toHaveTextContent(
+    'ChatGPT / Codex needs signing in again before this sandbox can use it.',
+  );
+  expect(
+    within(ended!).getByRole('link', { name: 'Sign in again' }),
+  ).toHaveAttribute('href', '/app-v2/settings/models?provider=codex');
+  expect(within(fine!).queryByRole('link')).toBeNull();
+  // A keychain that couldn't be read for a moment doesn't ask for a new sign-in.
+  expect(unread).toHaveTextContent(
+    'Row-Bot couldn’t read your Grok sign-in just now.',
+  );
+  expect(unread).not.toHaveTextContent('signing in again');
+  expect(
+    within(unread!).getByRole('link', { name: 'Check the sign-in' }),
+  ).toHaveAttribute('href', '/app-v2/settings/models?provider=xai_oauth');
+});
+
 it('lists sandboxes with their state, opens a running one signed in, and confirms before deleting', async () => {
   const { controller, platform } = setup({
     items: [box()],
@@ -129,6 +214,22 @@ it('makes a new sandbox, empty: there is no pack to choose', async () => {
     name: 'Invoice trial',
     sign_ins: [],
   });
+});
+
+it('suggests the name a new unnamed sandbox will get: Sandbox, then Sandbox 2', async () => {
+  setup({
+    items: [
+      box({ sandbox_id: 'box-1', name: 'Sandbox' }),
+      box({ sandbox_id: 'box-2', name: 'sandbox 2' }),
+    ],
+    sign_ins: [],
+    available: true,
+  });
+  const form = await screen.findByRole('group', { name: 'New sandbox' });
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'Sandbox 3',
+  );
 });
 
 it('lends a new sandbox only the sign-ins the person switches on, none by default, and shows what each one uses', async () => {

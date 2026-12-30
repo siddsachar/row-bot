@@ -26,7 +26,8 @@ import type { LiveFrame } from './types';
  * - `monitor`: what Monitor lists as needing the person, and Row-Bot's own
  *   update (checked, found, moving, ready).
  * - `models`: the saved model catalog: refreshed, or a provider connected or
- *   disconnected (B411).
+ *   disconnected (B411); a server added, or a model's check ended. The
+ *   controller reads the pickers' models and the open chat again.
  * - `notices`: a new background notice, for windows with no conversation
  *   stream to carry it (Home, a new chat).
  * - `learning`: Row-Bot Learning (preview): a version, a comparison, the
@@ -61,7 +62,9 @@ export type LiveTopic =
   | 'skill_offers'
   | 'waits'
   | 'appearance'
-  | 'links';
+  | 'links'
+  | 'chat_documents'
+  | 'projects';
 
 /** How often a screen re-reads anyway, for when the live stream is unavailable. */
 export const LIVE_FALLBACK_MS = 60_000;
@@ -101,6 +104,11 @@ export class LiveUpdates {
   private run: AbortController | null = null;
   private failures = 0;
   private streamFailures = 0;
+  /**
+   * Told when this window's own stream fails (R12): with no conversation's
+   * stream open, as on Home, it is the only sign Row-Bot stopped answering.
+   */
+  onDrop: ((error: unknown) => void) | null = null;
 
   constructor(
     private readonly transport: LiveTransport,
@@ -133,6 +141,13 @@ export class LiveUpdates {
     return () => {
       listeners.delete(onChange);
     };
+  }
+
+  /** Where `topic` stands: the same words while nothing changed it. */
+  at(topic: LiveTopic): string {
+    return this.seen
+      ? `${this.seen.epoch}:${this.seen.topics[topic] ?? 0}`
+      : '';
   }
 
   /** Whether frames are arriving now. */
@@ -208,6 +223,7 @@ export class LiveUpdates {
         this.receiving = false;
         // The next frame is a reconnect: read everything again.
         this.resync = true;
+        this.onDrop?.(error);
         const delay = RETRY_MS[Math.min(this.failures, RETRY_MS.length) - 1];
         await this.wait(delay * (0.8 + this.random() * 0.4), signal);
       }

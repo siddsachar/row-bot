@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Callable
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
@@ -317,6 +318,7 @@ class Harness:
         self.clock = _clock(datetime(2026, 10, 11, 9, 0, 5, tzinfo=timezone.utc))
         self.context_window = CONTEXT_WINDOW
         self.memories: list[dict] = []
+        self.deleted: set[str] = set()
         self.groups: tuple[str, ...] = DEFAULT_GROUPS
         self.skill_records: tuple = ()
         self.app_scope: dict | None = None
@@ -348,6 +350,7 @@ class Harness:
         monkeypatch.setattr("row_bot.memory_policy.build_auto_recall", self._recall)
         monkeypatch.setattr("row_bot.memory_policy.touch_selected_memories", lambda decision: None)
         monkeypatch.setattr("row_bot.memory_policy.record_recall_trace", lambda decision, **kwargs: None)
+        monkeypatch.setattr("row_bot.knowledge_graph.still_saved", lambda ids: set(ids) - self.deleted)
         monkeypatch.setattr("row_bot.learning.ways_of_working_text", lambda: self.ways)
 
     def _recall(self, *args: Any, **kwargs: Any) -> SimpleNamespace:
@@ -712,6 +715,123 @@ def test_a_new_way_of_working_costs_one_cache_miss_on_its_first_turn(agent_modul
     assert "Say which file each figure came from." in json.dumps(first["system"])
     assert "Say which file each figure came from." not in json.dumps(last["system"])
     assert_prefix(first, second)
+
+
+def test_a_deleted_memory_costs_one_cache_miss_on_the_next_turn(agent_module, monkeypatch) -> None:
+    # What an earlier turn recalled leaves the request once; from then on every request is a prefix again.
+    harness = Harness(agent_module, monkeypatch, SHAPES[0])
+    harness.memories = [MEMORY_A, MEMORY_B]
+    state = harness.new_turn(None, "Summarise notes.txt for me.", turn="t1")
+    _step(state, "call_1", "read_file", {"path": "notes.txt"}, _paragraphs("notes", 6))
+    before = harness.agent_request(state, turn="t1")
+    harness.memories, harness.deleted = [MEMORY_B], {"mem_a"}
+    _step(state, "call_2", "memory_delete", {"memory_id": "mem_a"}, "Deleted.")
+    last = harness.agent_request(state, turn="t1")
+    assert_prefix(before, last)  # Not in the turn that deleted it.
+    _answer(state, "Here are the notes in three bullets.")
+
+    state = harness.new_turn(state, "Now compare them with last quarter.", turn="t2")
+    first = harness.agent_request(state, turn="t2")
+    _step(state, "call_3", "read_file", {"path": "last_quarter.txt"}, _paragraphs("old", 6))
+    second = harness.agent_request(state, turn="t2")
+    _answer(state, "Compared.")
+    state = harness.new_turn(state, "Thanks. Anything else?", turn="t3")
+    third = harness.agent_request(state, turn="t3")
+
+    with pytest.raises(PrefixBroken):
+        assert_prefix(last, first)
+    assert MEMORY_A["description"] in json.dumps(last) and MEMORY_A["description"] not in json.dumps(first)
+    assert MEMORY_B["description"] in json.dumps(first)
+    assert_prefix(first, second)
+    assert_prefix(second, third)
+
+
+class _PreservedThinkingAPI:
+    """A fake Messages API with Anthropic's prefix check: a thinking block passes only when everything before it, and
+    the thinking block sent before it, are as they were when it was written; a request that fails it is refused."""
+
+    def __init__(self) -> None:
+        self.written: dict[str, tuple] = {}
+        self.sent: list[list[str]] = []
+        self.refused: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = _without_cache_control(json.loads(request.content))
+        before: list[Any] = [body.get("system"), body.get("tools")]
+        thinking: list[str] = []
+        for message in body["messages"]:
+            blocks = message["content"] if isinstance(message["content"], list) else [
+                {"type": "text", "text": message["content"]}]
+            for block in blocks:
+                if block["type"] != "thinking":
+                    before.append((message["role"], block))
+                    continue
+                text = block["thinking"]
+                was_before, was_after = self.written[text]
+                if was_before != json.dumps(before) or (thinking and thinking[-1] != was_after):
+                    self.refused.append(text)
+                    return httpx.Response(400, json={"type": "error", "error": {
+                        "type": "invalid_request_error", "message": f"messages: {text} is bound to a different conversation."}})
+                thinking.append(text)
+        self.sent.append(thinking)
+        text = f"thought {len(self.sent)}"
+        self.written[text] = (json.dumps(before), thinking[-1] if thinking else None)
+        calls = len(self.sent) % 2  # Each turn looks something up once, then answers.
+        return httpx.Response(200, json={
+            "id": f"msg_{len(self.sent)}", "type": "message", "role": "assistant", "model": body["model"],
+            "content": [{"type": "thinking", "thinking": text, "signature": "signed"},
+                        {"type": "tool_use", "id": f"call_{text[8:]}", "name": "read_file", "input": {"path": "n.txt"}}
+                        if calls else {"type": "text", "text": "Done."}],
+            "stop_reason": "tool_use" if calls else "end_turn", "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+
+def test_after_a_delete_and_an_undo_the_thinking_sent_to_anthropic_still_fits(agent_module, monkeypatch) -> None:
+    # Opus 5.6 refuses a request whose thinking has a gap, or follows a message that changed.
+    from row_bot.providers.transports import anthropic_cancellable
+
+    api = _PreservedThinkingAPI()
+    real_client = anthropic_cancellable.cancellable_http_client
+    monkeypatch.setattr(anthropic_cancellable, "cancellable_http_client",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(api), **kwargs))
+
+    def ask(client: Any, messages: list, tools: list) -> AIMessage:
+        model, kwargs = _bound(client, tools)
+        return model.invoke(messages, **kwargs)
+
+    harness = Harness(agent_module, monkeypatch, Shape(
+        "opus", "anthropic", "claude-opus-5-6", True, _anthropic_client("claude-opus-5-6", max_retries=0), ask))
+    state: dict | None = None
+
+    def turn(name: str, *recalled: dict, during: set[str] | None = None) -> list[list[str]]:
+        """One turn of two calls, with what each sent; *during* is what is deleted once the first has answered."""
+        nonlocal state
+        harness.memories = list(recalled)
+        state = harness.new_turn(state, f"Question {name}.", turn=name)
+        answer = harness.agent_request(state, turn=name)
+        state["messages"].append(answer)
+        if during is not None:
+            harness.deleted = during
+        call, = answer.tool_calls
+        state["messages"].append(_tool_result(call["id"], "read_file", "Milk."))
+        answer = harness.agent_request(state, turn=name)
+        state["messages"].append(answer)
+        return [[text.removeprefix("thought ") for text in sent] for sent in api.sent[-2:]]
+
+    assert turn("t1") == [[], ["1"]]
+    assert turn("t2", MEMORY_A) == [["1", "2"], ["1", "2", "3"]]
+    assert turn("t3", MEMORY_B) == [["1", "2", "3", "4"], ["1", "2", "3", "4", "5"]]
+    # Deleted in the middle of a turn: the turn goes on with all of it. Then what saw the memory goes, and stays away.
+    assert turn("t4", during={"mem_b"}) == [["1", "2", "3", "4", "5", "6"], ["1", "2", "3", "4", "5", "6", "7"]]
+    assert turn("t5") == [["1", "2", "3", "4"], ["1", "2", "3", "4", "9"]]
+    assert turn("t6") == [["1", "2", "3", "4", "9", "10"], ["1", "2", "3", "4", "9", "10", "11"]]
+    # A second delete, of a memory shown earlier: less is left, never a gap.
+    harness.deleted = {"mem_a", "mem_b"}
+    assert turn("t7") == [["1", "2"], ["1", "2", "13"]]
+    # Undone: what was written before the deletes fits again, what was written in between does not.
+    harness.deleted = set()
+    assert turn("t8") == [["1", "2", "3", "4", "5", "6", "7", "8"], ["1", "2", "3", "4", "5", "6", "7", "8", "15"]]
+    assert api.refused == []
 
 
 # ── DEBUG prefix diff ───────────────────────────────────────────────────────

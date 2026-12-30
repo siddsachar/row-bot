@@ -20,6 +20,7 @@ from row_bot.proactive import sources as proactive_sources
 from row_bot.proactive.model import Candidate, Evidence
 from row_bot.proactive.watchers import Watcher
 
+PROMISE_KEPT_SECONDS = 86400  # A promise's moment runs out this long after the promise was due.
 FOLLOW_UP_WINDOW_DAYS = 7
 EMITTED_KEPT = 1000
 ASK_DAYS = 30
@@ -85,6 +86,11 @@ def due_at(when: str | None, now: float) -> float:
     return max(now, (today.replace(hour=9) + timedelta(days=ahead)).timestamp())
 
 
+def promised_at(moment: dict[str, Any]) -> float | None:
+    """When the promise a moment is about is due (Not now moves the moment, never the promise); None for any other."""
+    return moment["expires_at"] - PROMISE_KEPT_SECONDS if moment["dedupe_key"].startswith("promise:") else None
+
+
 def ask_words(text: str) -> frozenset[str]:
     return frozenset(word.strip("'’-") for word in _WORD.findall((text or "").lower()) if word not in _STOP)
 
@@ -101,6 +107,11 @@ def _when_words(due: float, now: float) -> str:
     if moment.date() == today + timedelta(days=1):
         return "tomorrow"
     return moment.strftime("%A")
+
+
+def _in(thread: Any) -> str:
+    """" (work@company.com)": the Google account a thread is in, while several are connected."""
+    return f" ({thread.account})" if getattr(thread, "account", "") else ""
 
 
 class MailWatcher(Watcher):
@@ -126,7 +137,7 @@ class MailWatcher(Watcher):
                 waited = int((now - thread.at) // 86400)
                 found.append(Candidate(
                     kind="follow_up", key=f"follow_up:{source.name}:{thread.thread_id}",
-                    title=f"No reply from {thread.other} about “{thread.subject}”",
+                    title=f"No reply from {thread.other} about “{thread.subject}”" + _in(thread),
                     summary=f"The person wrote to {thread.other} {waited} days ago and has had no reply.",
                     evidence=(Evidence("thread", thread.thread_id, thread.subject, source.name,
                                        seen=thread.last_message_id),),
@@ -136,7 +147,7 @@ class MailWatcher(Watcher):
                 waited = int((now - thread.at) // 86400)
                 found.append(Candidate(
                     kind="follow_up", key=f"waiting:{source.name}:{thread.thread_id}",
-                    title=f"{thread.other} is waiting on your reply about “{thread.subject}”",
+                    title=f"{thread.other} is waiting on your reply about “{thread.subject}”" + _in(thread),
                     summary=f"{thread.other} wrote {waited} days ago; the person hasn't replied.",
                     evidence=(Evidence("thread", thread.thread_id, thread.subject, source.name,
                                        seen=thread.last_message_id),),
@@ -209,7 +220,7 @@ class ChatsWatcher(Watcher):
             summary=f"In the chat “{line.conversation_title}”, the person said they'd {what}, "
                     f"due {_when_words(due, now)}.",
             evidence=(Evidence("conversation", line.conversation_id, line.conversation_title, "chats", seen=line.id),),
-            topic=what, due_at=due, expires_at=due + 86400,
+            topic=what, due_at=due, expires_at=due + PROMISE_KEPT_SECONDS,
             actions=({"id": "continue_in_chat", "label": "Carry on in that chat"},))]
 
     @staticmethod

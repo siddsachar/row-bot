@@ -43,6 +43,7 @@ type Section = {
   connected: boolean;
   local: boolean;
   billing: ModelChoice['billing'];
+  where?: ModelChoice['execution_location'];
   /** Rows from several providers, so each names its own. */
   mixed?: boolean;
   rows: Row[];
@@ -55,16 +56,30 @@ const BILLING_LABELS: Record<NonNullable<ModelChoice['billing']>, string> = {
   local: 'Local · free',
 };
 
-/** How a provider is paid for, so one model reached two ways never surprises. */
-export function billingLabel(billing: ModelChoice['billing']): string {
+/**
+ * How a provider is paid for, so one model reached two ways never surprises.
+ * A server of yours on another computer is free, but not local.
+ */
+export function billingLabel(
+  billing: ModelChoice['billing'],
+  where?: ModelChoice['execution_location'],
+): string {
+  if (billing === 'local' && (where === 'remote' || where === 'cloud'))
+    return 'Free';
   return billing ? BILLING_LABELS[billing] : '';
 }
 
-export function BillingTag({ billing }: { billing: ModelChoice['billing'] }) {
+export function BillingTag({
+  billing,
+  where,
+}: {
+  billing: ModelChoice['billing'];
+  where?: ModelChoice['execution_location'];
+}) {
   if (!billing) return null;
   return (
     <span className="model-billing" data-billing={billing}>
-      {BILLING_LABELS[billing]}
+      {billingLabel(billing, where)}
     </span>
   );
 }
@@ -299,6 +314,7 @@ export default function ModelList({
         connected: group.connected,
         local: group.local,
         billing: group.models.find((model) => model.billing)?.billing ?? null,
+        where: group.local ? 'local' : group.models[0]?.execution_location,
         rows: modelRows(group.id, group.models),
       });
     return result;
@@ -461,7 +477,7 @@ export default function ModelList({
         )}
         {row.parent ? (
           <span className="model-picker-option-provider">
-            {billingLabel(row.model.billing)}
+            {billingLabel(row.model.billing, row.model.execution_location)}
           </span>
         ) : (
           section.mixed &&
@@ -622,7 +638,7 @@ export default function ModelList({
                   </span>
                 )}
                 {section.key.startsWith('provider:') && (
-                  <BillingTag billing={section.billing} />
+                  <BillingTag billing={section.billing} where={section.where} />
                 )}
               </div>
               {section.rows.map((row) => option(section, row))}

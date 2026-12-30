@@ -71,7 +71,7 @@ def memory_import_stack(tmp_path, monkeypatch, reload_for_data_dir):
     kg._skip_reindex = True
     close: dict[str, float] = {}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         hits = []
@@ -79,13 +79,13 @@ def memory_import_stack(tmp_path, monkeypatch, reload_for_data_dir):
             entity = kg.get_entity(entity_id)
             if entity is not None and score >= threshold:
                 hits.append({**entity, "score": score})
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     monkeypatch.setattr(kg, "semantic_search", semantic_search)
     model = FakeModel()
     monkeypatch.setattr("row_bot.providers.background.invoke_background", model)
     monkeypatch.setattr(service, "_model", lambda: {"name": "fixture-model", "provider": "Local",
-                                                    "on_this_computer": True})
+                                                    "execution_location": "local"})
     service.close_batches()
     yield SimpleNamespace(kg=kg, memory=memory, evolution=evolution, service=service, close=close, model=model,
                           root=tmp_path / "data" / service.FOLDER)

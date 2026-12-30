@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
+import concurrent.futures
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ from pathlib import Path
 import secrets
 import sys
 import threading
+import traceback
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -55,6 +57,9 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 logger = logging.getLogger(__name__)
+# Why an event stream ended when its window deleted the subscription: it does so to
+# follow something new (each turn, each model choice) and as it closes (S10).
+RELEASED = "the window released it, to follow something new or as it closed"
 _APPLICATION_CAPABILITIES = (
     "client:conversations",
     "client:resources",
@@ -124,6 +129,7 @@ _STATUS = {
     "rules_unavailable": 503,
     "cursor_expired": 410,
     "invalid_command": 422,
+    "project_default_hands_off": 422,
     "invalid_task_query": 422,
     "task_metadata_unavailable": 503,
     "invalid_knowledge_query": 422,
@@ -153,6 +159,7 @@ _STATUS.update(
         "capability_unavailable": 403,
         "resource_unavailable": 404,
         "resource_revision_conflict": 409,
+        "resource_target_changed": 409,
         "resource_ambiguous": 409,
         "resource_limit": 413,
         "resource_binding_revoked": 403,
@@ -214,6 +221,9 @@ _STATUS.update(
         "migration_apply_busy": 429,
         "migration_confirmation_required": 409,
         "migration_receipt_missing": 404,
+        "migration_key_backup_missing": 409,
+        "migration_key_restore_failed": 503,
+        "migration_key_delete_failed": 503,
     }
 )
 _STATUS.update(
@@ -250,10 +260,14 @@ _STATUS.update(
             "directory_revision_conflict",
             "snapshot_revision_conflict",
             "draft_revision_conflict",
+            "draft_incognito",
             "answer_state_revision_conflict",
             "answer_choice_taken",
             "answer_state_full",
             "board_full",
+            "project_revision_conflict",
+            "project_archived",
+            "project_documents_full",
         ),
         409,
     )
@@ -456,6 +470,8 @@ _STATUS.update(
         "learning_change_busy": 409,
         "learning_skill_changed": 409,
         "learning_skill_changed_in_use": 409,
+        "learning_change_needs_more_work": 409,
+        "learning_change_source_gone": 409,
         "learning_method_changed": 409,
         "learning_question_changed": 409,
         "learning_hugging_face_unavailable": 409,
@@ -563,6 +579,21 @@ _STATUS.update(
         "export_size_limit": 413,
     }
 )
+# Say to run (5.6): a phrase refused on save, with its plain reason; nothing is saved.
+_STATUS.update(
+    dict.fromkeys(
+        (
+            "say_to_run_invalid",
+            "say_to_run_too_long",
+            "say_to_run_filler",
+            "say_to_run_end_voice",
+            "say_to_run_answer",
+            "say_to_run_run_control",
+        ),
+        422,
+    )
+)
+_STATUS.update({"say_to_run_taken": 409, "voice_phrase_gone": 404})
 _STATUS.update(
     dict.fromkeys(
         (
@@ -744,6 +775,9 @@ _STATUS.update(
     dict.fromkeys(("knowledge_missing", "knowledge_operation_unavailable"), 404)
 )
 _STATUS["knowledge_unavailable"] = 503
+_STATUS["knowledge_undo_expired"] = 410  # Undo of a forget-by-source ran out (30 days).
+_STATUS["knowledge_forget_too_many"] = 413
+_STATUS["knowledge_copy_not_deleted"] = 409  # A forget's kept copy is still there (its file is in use, say).
 _STATUS.update(
     dict.fromkeys(
         (
@@ -754,6 +788,7 @@ _STATUS.update(
             "wiki_conflict",
             "wiki_cancelled",
             "wiki_enumeration_incomplete",
+            "wiki_note_not_deleted",
         ),
         409,
     )
@@ -800,6 +835,7 @@ _STATUS.update(
             "endpoint_slow",
             "endpoint_key_rejected",
             "endpoint_key_missing",
+            "endpoint_no_model_list",
             "endpoint_private_address",
             "endpoint_address_blocked",
         ),
@@ -1091,6 +1127,7 @@ _STATUS.update(
         "cloud_key_missing": 409,
         "cloud_voice_failed": 503,
         "cloud_speech_failed": 503,
+        "speech_engine_closed": 503,
         "voice_provider_unavailable": 409,
         "audio_decode_unavailable": 503,
         "unsupported_audio_type": 415,
@@ -1172,6 +1209,11 @@ _STATUS.update(
         "process_policy_denied": 403,
         "process_unavailable": 404,
         "recording_unavailable": 404,
+        "recording_not_kept": 409,
+        "recording_no_room": 507,
+        "recording_cut_short": 409,
+        "recording_too_large": 413,
+        "recording_not_saved": 409,
         "local_address_unavailable": 404,
         "video_edit_unavailable": 404,
         "video_project_unavailable": 404,
@@ -1179,6 +1221,7 @@ _STATUS.update(
         "video_project_invalid": 422,
         "video_project_needs_ffmpeg": 409,
         "video_project_not_made": 409,
+        "video_project_asks_voice": 409,
         "video_brand_invalid": 422,
         "row_bot_sandbox_unavailable": 404,
         "wait_unavailable": 404,
@@ -1240,7 +1283,7 @@ _STATUS.update(
 # An MCP Registry listing that changed or went away since the person saw it (B405): a 409 in words, never a 503.
 _STATUS.update(dict.fromkeys(('registry_entry_removed', 'registry_recipe_changed', 'registry_recipe_unsupported',
                               'registry_identity_missing'), 409))
-_STATUS.update(dict.fromkeys(('plan_changed', 'plan_unsupported', 'plan_not_resumable', 'invalid_access_preset', 'invalid_integration_query', 'invalid_mcp_auth', 'invalid_mcp_target', 'mcp_auth_busy', 'mcp_auth_callback_invalid', 'mcp_auth_callback_unavailable', 'mcp_auth_configuration_changed', 'mcp_auth_connection_unavailable', 'mcp_auth_denied', 'mcp_auth_expired', 'mcp_auth_flow_unavailable', 'mcp_auth_not_completed', 'mcp_auth_state_invalid', 'mcp_oauth_http_required', 'mcp_auth_endpoint_invalid', 'mcp_auth_issuer_mismatch', 'mcp_auth_origin_mismatch', 'mcp_auth_redirect_refused', 'mcp_credentials_endpoint_changed', 'mcp_credentials_too_large', 'mcp_credentials_unavailable', 'invalid_credential_reference', 'mcp_durable_storage_required', 'mcp_sign_in_required', 'mcp_package_recipe_unsupported', 'mcp_package_install_scripts_unsupported', 'mcp_package_locked_dependencies_required', 'mcp_package_integrity_required', 'mcp_package_integrity_changed', 'mcp_package_invalid', 'mcp_package_node_required', 'mcp_package_preparation_required', 'mcp_package_preview_capacity', 'mcp_package_preview_expired', 'mcp_package_source_invalid', 'mcp_package_too_large', 'package_link_or_collision', 'unsafe_package_path', 'hermes_recipe_unsupported', 'package_download_too_large', 'package_preview_changed', 'package_preview_expired', 'package_source_not_supported', 'package_source_removed', 'plugin_child_owned', 'plugin_child_parent_owned', 'plugin_child_source_immutable', 'plugin_mcp_state_unavailable', 'plugin_package_state_unavailable'), 409))
+_STATUS.update(dict.fromkeys(('plan_changed', 'plan_unsupported', 'plan_not_resumable', 'invalid_access_preset', 'invalid_integration_query', 'invalid_mcp_auth', 'invalid_mcp_target', 'mcp_auth_busy', 'mcp_auth_callback_invalid', 'mcp_auth_callback_unavailable', 'mcp_auth_configuration_changed', 'mcp_auth_connection_unavailable', 'mcp_auth_denied', 'mcp_auth_expired', 'mcp_auth_flow_unavailable', 'mcp_auth_not_completed', 'mcp_auth_state_invalid', 'mcp_oauth_http_required', 'mcp_auth_endpoint_invalid', 'mcp_auth_issuer_mismatch', 'mcp_auth_origin_mismatch', 'mcp_auth_redirect_refused', 'mcp_credentials_endpoint_changed', 'mcp_credentials_too_large', 'mcp_credentials_unavailable', 'invalid_credential_reference', 'mcp_durable_storage_required', 'mcp_sign_in_required', 'mcp_package_recipe_unsupported', 'mcp_package_install_scripts_unsupported', 'mcp_package_locked_dependencies_required', 'mcp_package_integrity_required', 'mcp_package_integrity_changed', 'mcp_package_invalid', 'mcp_package_node_required', 'mcp_package_preparation_required', 'mcp_package_preview_capacity', 'mcp_package_preview_expired', 'mcp_package_source_invalid', 'mcp_package_too_large', 'mcp_package_unreadable', 'package_link_or_collision', 'unsafe_package_path', 'hermes_recipe_unsupported', 'package_download_too_large', 'package_preview_changed', 'package_preview_expired', 'package_source_not_supported', 'package_source_removed', 'plugin_child_owned', 'plugin_child_parent_owned', 'plugin_child_source_immutable', 'plugin_mcp_state_unavailable', 'plugin_package_state_unavailable'), 409))
 # An address pasted back to finish a sign-in from another device: not that address, another sign-in's, already
 # used, or its sign-in has ended.
 _STATUS.update({"mcp_auth_address_invalid": 422, "mcp_auth_address_other": 409, "mcp_auth_address_used": 409,
@@ -1337,6 +1380,17 @@ def _is_sandbox() -> bool:
     return is_sandbox()
 
 
+def _raised_by(exc: BaseException) -> str:
+    """What went wrong and where, for the log: the error's type and its last place in Row-Bot, never its message."""
+    seen = {id(exc)}  # Errors can name each other as cause: stop at the first one met again.
+    while (cause := exc.__cause__ or exc.__context__) is not None and id(cause) not in seen:
+        exc = cause
+        seen.add(id(exc))
+    places = traceback.extract_tb(exc.__traceback__)
+    own = [place for place in places if "row_bot" in Path(place.filename).parts] or places
+    return f"{type(exc).__name__} at {Path(own[-1].filename).name}:{own[-1].lineno}" if own else type(exc).__name__
+
+
 def problem(exc: Exception) -> JSONResponse:
     code = getattr(exc, "code", "dependency_unavailable")
     # Retained readers use exact ValueError codes; never expose arbitrary messages.
@@ -1347,6 +1401,8 @@ def problem(exc: Exception) -> JSONResponse:
         # The code alone, never the message: it names the missing mapping.
         logger.warning("Unmapped error code %r from %s", code, type(exc).__name__)
         code = "dependency_unavailable"
+    elif code == "dependency_unavailable":
+        logger.warning("A request ended with %s: %s", code, _raised_by(exc))
     status = getattr(
         exc,
         "status",
@@ -1418,6 +1474,32 @@ async def _body(request: Request, model, maximum: int = JSON_LIMIT):
         raise ProtocolError("invalid_command", 422) from None
 
 
+def result_from_loop(pending: Coroutine[Any, Any, Any], loop: asyncio.AbstractEventLoop, *, waits: int = 30,
+                     each: float = 0.5) -> Any:
+    """What ``pending`` answers on the server's loop, waited for on a worker thread: 15 s of a busy server.
+
+    Counted in short waits rather than by the clock, so a computer that stood still meanwhile (asleep, or out of
+    memory) still gives the loop its time. A server that closes ends the wait at once. No answer is a refusal.
+    """
+    if not loop.is_running():
+        pending.close()
+        raise ProtocolError("authentication_required", 401)
+    try:
+        future = asyncio.run_coroutine_threadsafe(pending, loop)
+    except BaseException:
+        pending.close()
+        raise
+    try:
+        for _ in range(waits):
+            if concurrent.futures.wait([future], timeout=each).done:
+                return future.result()
+            if not loop.is_running():
+                raise ProtocolError("authentication_required", 401)
+        raise TimeoutError("The server's loop gave no answer")
+    finally:
+        future.cancel()  # Nothing, once it has answered.
+
+
 async def _context(request: Request, *, reuse: bool = False) -> AccessContext:
     """The request's access, checked again. ``reuse``, for a check that delivers nothing: this request's
     last check, while under a second old (P9)."""
@@ -1461,6 +1543,7 @@ def cached_choices() -> dict:
                 "available": option["available"],
                 "unavailable_reason": option["unavailable_reason"],
                 "billing": option["billing"],
+                "execution_location": option.get("execution_location", "unknown"),
                 "chat_only": bool(option.get("chat_only")),
                 # Learning (preview, D11): a personal-model version, tagged Personal in the picker.
                 "personal": withheld(option["provider_id"], option["selection_ref"]),
@@ -1574,17 +1657,19 @@ def create_router(
                 await cleanup
             except asyncio.CancelledError:
                 pass
-            uploads.close()
+            # On a thread: a request may hold what these three wait for while its own check waits for this loop,
+            # and the server then stood still, closing, until that check gave up (15 s).
+            await asyncio.to_thread(uploads.close)
             # Never loaded means no archive was sent to restore from.
             data_backups = sys.modules.get("row_bot.application.client_data_backup")
             if data_backups is not None:
                 data_backups.close_uploads()
             memory_imports = sys.modules.get("row_bot.application.memory_import")
             if memory_imports is not None:
-                memory_imports.close_batches()
+                await asyncio.to_thread(memory_imports.close_batches)
             memory_reviews = sys.modules.get("row_bot.application.memory_review")
             if memory_reviews is not None:
-                memory_reviews.close_runs()
+                await asyncio.to_thread(memory_reviews.close_runs)
             with terminal_clients_lock:
                 closing_terminals = tuple(terminal_clients.values())
                 terminal_clients.clear()
@@ -1669,19 +1754,7 @@ def create_router(
         loop = asyncio.get_running_loop()
 
         def validate() -> None:
-            if not loop.is_running():
-                raise ProtocolError("authentication_required", 401)
-            pending = _context(request)
-            try:
-                future = asyncio.run_coroutine_threadsafe(pending, loop)
-            except BaseException:
-                pending.close()
-                raise
-            try:
-                latest = future.result(timeout=5)
-            except BaseException:
-                future.cancel()
-                raise
+            latest = result_from_loop(_context(request), loop)
             security.session(latest, current.id, current.csrf)
 
         return validate
@@ -2594,8 +2667,12 @@ def create_router(
             await websocket.close(code=1008)
             return
         await websocket.accept()
+        # The hello is waited for while a ticket it could carry still lives (30 s at most), not just a fixed
+        # few seconds: a server busy for a moment (a model loading) closed sockets whose hello was on its way.
+        # Never less than 5 s: a window may open the socket before it asks for its ticket.
+        tickets = [store for store in (transport, getattr(service, "wake", None)) if store is not None]
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(max(5.0, *(store.ticket_seconds_left() for store in tickets))):
                 hello = await websocket.receive_text()
             message = json.loads(hello) if len(hello) <= 1024 else None
             if not isinstance(message, dict) or message.get("type") != "hello":
@@ -2941,15 +3018,16 @@ def create_router(
 
     @router.get("/conversations")
     async def conversations(
-        request: Request, limit: int = 50, cursor: str | None = None, group: str = "all"
+        request: Request, limit: int = 50, cursor: str | None = None, group: str = "all",
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        if not 1 <= limit <= 200 or (cursor and len(cursor) > 2048):
+        if not 1 <= limit <= 200 or (cursor and len(cursor) > 2048) or len(project) > 128:
             raise ProtocolError("invalid_command", 422)
         return await respond(
             request,
             dto.ConversationPage,
-            await call(service.list_conversations, limit, cursor, group),
+            await call(service.list_conversations, limit, cursor, group, project),
         )
 
     @router.get("/conversations/{conversation_id}")
@@ -3514,9 +3592,10 @@ def create_router(
         conversation_id: str | None = None,
         cursor: str | None = None,
         limit: int = 25,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        if not 1 <= limit <= 50 or len(query) > 200 or (cursor and len(cursor) > 2048):
+        if not 1 <= limit <= 50 or len(query) > 200 or (cursor and len(cursor) > 2048) or len(project) > 128:
             raise ProtocolError("invalid_command", 422)
         from row_bot.application.conversation_search import search
         from row_bot.application.client_platform import ClientPlatformError
@@ -3528,6 +3607,7 @@ def create_router(
             conversation_id=conversation_id,
             cursor=cursor,
             limit=limit,
+            project=project,
         )
         if conversation_id:
             await readable_conversation(conversation_id)
@@ -3621,6 +3701,17 @@ def create_router(
         await readable_conversation(conversation_id)
         return await respond(request, dto.ConversationComposer, result)
 
+    @router.post("/conversations/{conversation_id}/attachments/fit")
+    async def attachment_fit(conversation_id: str, request: Request) -> JSONResponse:
+        """How much of each draft file the chat's model would see (H1), for the composer's tiles. Read only."""
+        await session(request, lane="view")
+        body = await _body(request, dto.AttachmentFitRequest, 16 * 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.attachment_context import attachment_fit as fit
+
+        result = await call(fit, conversation_id, list(body.attachment_refs), body.model_ref or None)
+        return await respond(request, dto.AttachmentFitView, result)
+
     @router.post("/conversations/{conversation_id}/setting-changes/undo")
     async def undo_setting_change(conversation_id: str, request: Request) -> JSONResponse:
         """The person's Undo on a setting Row-Bot changed: their own action, so nothing is asked."""
@@ -3631,6 +3722,62 @@ def create_router(
 
         result = await call(undo, conversation_id, body.message_id)
         return await respond(request, dto.SettingChangeUndoResult, result)
+
+    @router.get("/conversations/{conversation_id}/used-memories")
+    async def used_memories(conversation_id: str, request: Request, message_id: str) -> JSONResponse:
+        """The memories one reply used, read when the person opens its details (G2)."""
+        await session(request, lane="view")
+        if not 0 < len(message_id) <= 256:
+            raise ProtocolError("invalid_command", 422)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import read_used_memories
+
+        result = await call(read_used_memories, conversation_id, message_id)
+        return await respond(request, dto.UsedMemoriesView, result)
+
+    @router.post("/conversations/{conversation_id}/used-memories/hold")
+    async def hold_used_memory_for_review(conversation_id: str, request: Request) -> JSONResponse:
+        """Hold for review on a memory a reply used: it waits in Knowledge's Review, with Undo (G2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.UsedMemoryHoldRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import hold_for_review
+
+        result = await call(hold_for_review, conversation_id, body.message_id, body.memory_id)
+        return await respond(request, dto.UsedMemoryHoldResult, result)
+
+    @router.post("/conversations/{conversation_id}/used-memories/hold/undo")
+    async def undo_hold_used_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Undo Hold for review: the memory comes back exactly as it was, unless it was changed since (G2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.UsedMemoryHoldRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import undo_hold_for_review
+
+        result = await call(undo_hold_for_review, conversation_id, body.message_id, body.memory_id)
+        return await respond(request, dto.UsedMemoryHoldResult, result)
+
+    @router.post("/conversations/{conversation_id}/saved-memories/undo")
+    async def forget_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Undo on the Remembered chip: the person's own action, so nothing is asked (G1)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SavedMemoryForgetRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.saved_memory_undo import forget_saved_memory as forget
+
+        result = await call(forget, conversation_id, body.message_id, body.revision)
+        return await respond(request, dto.SavedMemoryUndoResult, result)
+
+    @router.post("/conversations/{conversation_id}/saved-memories/redo")
+    async def restore_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Redo after that Undo: the memory comes back exactly as it was, while its copy is held (G1)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.saved_memory_undo import restore_saved_memory as restore
+
+        result = await call(restore, conversation_id, body.message_id)
+        return await respond(request, dto.SavedMemoryUndoResult, result)
 
     @router.get("/guides/page")
     async def guide_page(request: Request, route: str) -> JSONResponse:
@@ -3829,6 +3976,19 @@ def create_router(
         await call(service._metadata, conversation_id)
         return await respond(request, dto.ClientQueueView, asdict(result))
 
+    @router.get("/conversations/{conversation_id}/linked-chats")
+    async def linked_chats(conversation_id: str, request: Request, ids: str) -> JSONResponse:
+        """The names of the chats an answer here links to, by their ids."""
+        await session(request)
+        from row_bot.chat_links import MAX_LOOKUPS, is_chat_id, look_up
+
+        asked = ids.split(",")
+        if len(asked) > MAX_LOOKUPS or not all(is_chat_id(item) for item in asked):
+            raise ProtocolError("invalid_command", 422)
+        await readable_conversation(conversation_id)
+        found = await call(look_up, asked, viewer=conversation_id)
+        return await respond(request, dto.LinkedChatNames, {"items": found})
+
     @router.get("/conversations/{conversation_id}/links")
     async def conversation_links(conversation_id: str, request: Request) -> JSONResponse:
         """The conversations this one started, proposed or messaged, with what each is doing."""
@@ -3892,6 +4052,20 @@ def create_router(
                 body.model_dump(mode="json"),
                 dispatch_validation(request, current),
             ),
+        )
+
+    @router.post("/conversations/{conversation_id}/draft/handover")
+    async def draft_handover(conversation_id: str, request: Request) -> JSONResponse:
+        """An incognito chat's text from before it stayed in its window, for the first window that opens it."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DraftHandoverRequest)
+        from row_bot.application.conversation_drafts import hand_over
+
+        return await respond(
+            request,
+            dto.DraftHandover,
+            await call(hand_over, service, conversation_id, str(body.claim), body.kept,
+                       dispatch_validation(request, current)),
         )
 
     async def command(
@@ -4553,7 +4727,7 @@ def create_router(
                     "credential": {
                         name: value
                         for name, value in result["credential"].items()
-                        if name != "display_name"
+                        if name not in {"display_name", "kept_keys"}
                     },
                 }
             return await respond(request, dto.CommandReceipt, result)
@@ -4864,7 +5038,9 @@ def create_router(
             scope, validate = await wiki_scope(request, current, folder_grant)
         else:
             scope, validate = None, dispatch_validation(request, current)
-        result = await call(read_wiki_status, scope=scope, validate=validate)
+        # At this computer Row-Bot checks its own saved folder; another device is told to look there.
+        result = await call(read_wiki_status, scope=scope, validate=validate,
+                            saved=on_this_computer(await _context(request)))
         return await respond(request, dto.WikiStatus, result)
 
     @router.post("/settings/wiki/open-folder")
@@ -4879,6 +5055,24 @@ def create_router(
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.WikiOpenFolderResult, result)
+
+    @router.get("/settings/wiki/copies")
+    async def wiki_copies(request: Request) -> JSONResponse:
+        """Where older copies with the person's own notes are. Slow the first time, so no other page asks."""
+        current = await session(request)
+        from row_bot.application.settings_snapshot import read_wiki_copies
+
+        result = await call(read_wiki_copies, validate=dispatch_validation(request, current))
+        return await respond(request, dto.WikiCopies, result)
+
+    @router.delete("/settings/wiki/kept-notes/{note_id}")
+    async def wiki_kept_note_delete(note_id: str, request: Request) -> JSONResponse:
+        """Delete one file of the person's own notes from a deleted memory's article."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.wiki_commands import delete_kept_note
+
+        result = await call(delete_kept_note, note_id, validate=dispatch_validation(request, current))
+        return await respond(request, dto.WikiKeptNoteDeleted, result)
 
     @router.get("/settings/wiki/articles")
     async def wiki_articles(
@@ -5336,6 +5530,15 @@ def create_router(
         result = await call(settle_item, await plan_context(request, current), item_id=body.item_id)
         return await respond(request, dto.IntegrationDetail, result)
 
+    @router.post("/integrations/items/stop")
+    async def integration_item_stop(request: Request) -> JSONResponse:
+        """Stop an app that is still starting (its files are being checked)."""
+        current = await session(request, lane="control")
+        body = await _body(request, dto.IntegrationSettleRequest, 1024)
+        from row_bot.application.client_integrations import stop_item
+        result = await call(stop_item, await plan_context(request, current), item_id=body.item_id)
+        return await respond(request, dto.IntegrationDetail, result)
+
     @router.post("/integrations/uploads")
     async def integration_upload(request: Request) -> JSONResponse:
         """A picked .zip, .skill or .mcpb file, kept privately and only read."""
@@ -5356,7 +5559,7 @@ def create_router(
 
     @router.get("/integrations/detail")
     async def integration_detail_v2(request: Request, item_id: str, revision: str = "") -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")  # An app's card in a chat, and its page, as they show.
         from row_bot.application.client_integrations import read_item
         detail, _plan = await call(read_item, owner_id=await integration_owner(request), item_id=item_id, revision=revision,
             validate=dispatch_validation(request, current), context=await plan_context(request, current))
@@ -5395,7 +5598,7 @@ def create_router(
         security.consume_nonce(current, "integrations:plan:" + body.item_id, body.digest, body.digest,
             body.consent_token, str(body.plan_id))
         result = await call(start_plan, context, plan_id=str(body.plan_id), item_id=body.item_id, revision=body.revision,
-            intent=body.intent, digest=body.digest, preset=body.preset, overrides=dict(body.overrides), cleanup=body.cleanup,
+            intent=body.intent, digest=body.digest, preset=body.preset, overrides=dict(body.overrides), spends=list(body.spends), cleanup=body.cleanup,
             background=True)
         return await respond(request, dto.InstallPlan, result)
 
@@ -5910,13 +6113,14 @@ def create_router(
         return await respond(request, dto.ProfileReceipt, result)
 
     @router.get("/knowledge/graph")
-    async def knowledge_graph(request: Request, limit: int = 250) -> JSONResponse:
+    async def knowledge_graph(request: Request, limit: int = 250, project: str = "") -> JSONResponse:
         await session(request)
         from row_bot.knowledge_views import read_knowledge_graph
 
         result = await call(
             read_knowledge_graph,
             limit=limit,
+            project=project,
         )
         return await respond(request, dto.KnowledgeGraphSnapshot, asdict(result))
 
@@ -6087,7 +6291,8 @@ def create_router(
         from row_bot.application.recording_views import read_recordings
 
         result = await call(read_recordings, (conversation_id or "")[:256] or None)
-        return await respond(request, dto.RecordingPage, result)
+        here = on_this_computer(await _context(request))
+        return await respond(request, dto.RecordingPage, {**result, "on_this_computer": here})
 
     @router.get("/recordings/{recording_id}")
     async def recording(request: Request, recording_id: str) -> JSONResponse:
@@ -6108,6 +6313,31 @@ def create_router(
         if result is None:
             raise ProtocolError("recording_unavailable", 404)
         return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/save")
+    async def save_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.recording_views import save_recording
+        from row_bot.recordings import SaveAgainError
+
+        try:
+            result = await call(save_recording, _recording_id(recording_id))
+        except SaveAgainError as error:
+            code = f"recording_{error.code}"
+            raise ProtocolError(code, _STATUS[code]) from None
+        if result is None:
+            raise ProtocolError("recording_unavailable", 404)
+        return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/reveal")
+    async def reveal_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        # Show in folder opens the file manager on this computer's screen.
+        require_this_computer(await _context(request))
+        from row_bot.application.recording_views import reveal_recording
+
+        result = await call(reveal_recording, _recording_id(recording_id))
+        return await respond(request, dto.ArtifactExportRevealResult, result)
 
     # Video edits (F3): a person sees and stops every one; stopping needs no approval.
     def _edit_id(value: str) -> str:
@@ -6405,7 +6635,7 @@ def create_router(
     @router.get("/waits")
     async def waits_page(request: Request) -> JSONResponse:
         """What conversations wait for (5.3.1): the composer, the sidebar and Home show them."""
-        await session(request)
+        await session(request, lane="view")
         return await respond(request, dto.WaitPage, await call(_wait_page))
 
     @router.post("/waits/{wait_id}/stop")
@@ -6910,6 +7140,8 @@ def create_router(
             return item
 
         run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "stop-use": stop_use,
+               "lend-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, True),
+               "stop-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, False),
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
                "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:
@@ -6982,7 +7214,20 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot.application.video_project_views import make_video_project
 
-        result = await _project_call(make_video_project, _project_id(project_id))
+        # A page opened before 5.6 sends no body: nothing was asked, so nothing is agreed.
+        body = (await _body(request, dto.VideoProjectMake, 4 * 1024) if request.headers.get("content-type")
+                else dto.VideoProjectMake())
+        result = await _project_call(lambda: make_video_project(_project_id(project_id), voice=body.voice,
+                                                                characters=body.characters))
+        return await respond(request, dto.VideoProjectView, result)
+
+    @router.post("/video-projects/{project_id}/stop")
+    async def stop_video_project_route(request: Request, project_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.video_project_views import stop_video_project
+
+        body = await _body(request, dto.VideoProjectStop, 4 * 1024)
+        result = await _project_call(stop_video_project, _project_id(project_id), body.number)
         return await respond(request, dto.VideoProjectView, result)
 
     # Files sent to the person's devices or a chat app (F7). Every signed-in device is the owner's,
@@ -7090,6 +7335,69 @@ def create_router(
         except media_library.MediaError:
             raise ProtocolError("not_found", 404) from None
         return await respond(request, dto.OutputPage, page)
+
+    @router.post("/conversations/{conversation_id}/files/delete-plan")
+    async def chat_file_delete_plan(conversation_id: str, request: Request) -> JSONResponse:
+        """What Delete on one tile of the chat's Files takes, or what uses it: read before the person is asked."""
+        await session(request, lane="view")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import DeleteError, in_use, item
+
+        def plan() -> dict | None:
+            try:
+                found = item(body.ref, conversation_id)
+            except DeleteError:
+                return None
+            return {"title": found.title[:240], "parts": found.parts, "versions": found.versions,
+                    "size_bytes": found.size_bytes, "why": in_use(found)[:600]}
+
+        planned = await call(plan)
+        if planned is None:
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.ChatFileDeletePlan, planned)
+
+    async def _file_delete_call(method: Callable, *args: Any) -> dict:
+        from row_bot.chat_file_delete import DeleteError
+
+        def run() -> dict:
+            try:
+                return {"item": method(*args), "why": ""}
+            except DeleteError as exc:
+                return {"item": None, "why": str(exc)[:600]}
+
+        return await call(run)
+
+    @router.post("/conversations/{conversation_id}/files/delete")
+    async def chat_file_delete(conversation_id: str, request: Request) -> JSONResponse:
+        """The person deletes one tile of the chat's Files: gone in ten minutes, Undo until then."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import delete
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(delete, body.ref, conversation_id))
+
+    @router.get("/deleted-files/{hold_id}")
+    async def deleted_file(hold_id: str, request: Request) -> JSONResponse:
+        """What a step deleted, for its card: no item once it can't be undone any more."""
+        await session(request, lane="view")
+        from row_bot.chat_file_delete import find, undone
+
+        item = await call(find, hold_id[:32])
+        return await respond(request, dto.ChatFileDeleteResult, {
+            "item": item, "why": "", "back": item is None and await call(undone, hold_id[:32])})
+
+    @router.post("/conversations/{conversation_id}/files/undo-delete")
+    async def chat_file_undo_delete(conversation_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileUndo, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import undo
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(undo, body.hold_id, conversation_id))
 
     @router.put("/media/tags")
     async def media_tags(request: Request) -> JSONResponse:
@@ -7207,6 +7515,108 @@ def create_router(
 
         return await respond(request, dto.BoardView, await call(unpin, service, pin_id[:64]))
 
+    @router.get("/projects")
+    async def project_list(request: Request, archived: bool = False) -> JSONResponse:
+        """The projects (5.6), most recently used first; archived ones too when asked."""
+        await session(request)
+        from row_bot.chat_projects import list_projects
+
+        items = await call(list_projects, include_archived=archived)
+        return await respond(request, dto.ProjectList, {"items": items})
+
+    @router.post("/projects")
+    async def project_create(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectCreateRequest, 64 * 1024)
+        from row_bot.chat_projects import create_project
+
+        fields = body.model_dump(exclude_none=True)
+        return await respond(request, dto.ProjectView, await call(create_project, fields.pop("name"), **fields))
+
+    @router.post("/projects/moves")
+    async def project_move(request: Request) -> JSONResponse:
+        """Move chats into a project or out of any, in one write."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectMoveRequest, 160 * 1024)
+        from row_bot.chat_projects import move_conversations
+
+        was = await call(move_conversations, body.conversation_ids, body.project_id)
+        moved = sum(before != body.project_id for before in was.values())
+        return await respond(request, dto.ProjectMoveResult, {"moved": moved, "was": was})
+
+    @router.post("/projects/{project_id}")
+    async def project_update(project_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectUpdateRequest, 64 * 1024)
+        from row_bot.chat_projects import update_project
+
+        fields = body.model_dump(exclude_none=True)
+        source = fields.pop("defaults_from_conversation", None)
+        if source:
+            from row_bot.application.chat_project_commands import defaults_of_conversation
+
+            fields["defaults"] = await call(defaults_of_conversation, source)
+        elif "defaults" in fields:
+            from row_bot.application.chat_project_commands import chosen_defaults
+
+            fields["defaults"] = await call(chosen_defaults, project_id[:128], fields["defaults"])
+        return await respond(request, dto.ProjectView,
+                             await call(update_project, project_id[:128], **fields))
+
+    @router.post("/projects/{project_id}/delete")
+    async def project_delete(project_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectDeleteRequest, 1024)
+        from row_bot.application.chat_project_commands import delete_project
+
+        return await respond(request, dto.ProjectDeleteResult,
+                             await call(delete_project, service, project_id[:128], delete_chats=body.delete_chats))
+
+    @router.get("/projects/{project_id}/documents")
+    async def project_documents_view(project_id: str, request: Request) -> JSONResponse:
+        """A project's documents from Knowledge (5.6 P4); removed ones are left out."""
+        await session(request)
+        from row_bot.project_documents import view
+
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
+    @router.post("/projects/{project_id}/documents")
+    async def project_documents_add(project_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectDocumentsAddRequest, 16 * 1024)
+        from row_bot.project_documents import add, view
+
+        await call(add, project_id[:128], body.document_ids)
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
+    @router.post("/projects/{project_id}/documents/{document_id}")
+    async def project_document_update(project_id: str, document_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectDocumentUpdateRequest, 1024)
+        from row_bot.chat_projects import set_always_include
+        from row_bot.project_documents import view
+
+        await call(set_always_include, project_id[:128], document_id[:128], body.always_include)
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
+    @router.delete("/projects/{project_id}/documents/{document_id}")
+    async def project_document_remove(project_id: str, document_id: str, request: Request) -> JSONResponse:
+        """Take a document out of a project; it stays in Knowledge."""
+        await session(request, lane="mutation")
+        from row_bot.chat_projects import unlink_document
+        from row_bot.project_documents import view
+
+        await call(unlink_document, project_id[:128], document_id[:128])
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
+    @router.post("/projects/{project_id}/restore")
+    async def project_restore(project_id: str, request: Request) -> JSONResponse:
+        """Undo a project's deletion, with the chats deleted with it."""
+        await session(request, lane="mutation")
+        from row_bot.application.chat_project_commands import restore_project
+
+        return await respond(request, dto.ProjectRestoreResult, await call(restore_project, project_id[:128]))
+
     @router.post("/conversations/{conversation_id}/visual-frame")
     async def visual_frame(conversation_id: str, request: Request) -> JSONResponse:
         """One frame address for a visual in a reply (F3): served once, sandboxed, with no network."""
@@ -7257,6 +7667,14 @@ def create_router(
 
         result = await call(set_hourly_network_checks, body.hourly_network_checks)
         return await respond(request, dto.SystemDiagnosis, result)
+
+    # Copy diagnostics (P2-10): Settings › System › Logs shows this text first; only the person copies it.
+    @router.get("/system/diagnostics")
+    async def system_diagnostics(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import diagnostics_copy
+
+        return await respond(request, dto.DiagnosticsCopy, await call(diagnostics_copy.build))
 
     # Install stats (N6): Settings › System › Privacy.
     @router.get("/system/install-count")
@@ -7395,6 +7813,10 @@ def create_router(
             validate=dispatch_validation(request, current),
             device=await account_device(request),
             x_account=body.x_account,
+            products=body.products,
+            keep_memories=body.keep_memories,
+            add_account=body.add_account,
+            google_account=body.google_account,
         )
         return await respond(request, dto.AccountAuthReceipt, result)
 
@@ -7453,6 +7875,22 @@ def create_router(
         )
         if result["account"] != account:
             raise ProtocolError("action_denied", 403)
+        return await respond(request, dto.AccountAuthReceipt, result)
+
+    @router.post("/accounts/{account}/auth/commands/{command_id}/address")
+    async def account_auth_address(
+        account: str, command_id: UUID, request: Request
+    ) -> JSONResponse:
+        """Finish a Google sign-in from another device with the address its browser ended on (EC-G3). The address
+        is only read (its state and code), never fetched; the session that sends it must be signed in."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.PlanSignInRequest, 16384)
+        from row_bot.application.client_account_oauth import accept_pasted_address
+
+        result = await call(
+            accept_pasted_address, owner_id=current.id, command_id=str(command_id), account=account,
+            address=body.address, validate=dispatch_validation(request, current),
+        )
         return await respond(request, dto.AccountAuthReceipt, result)
 
     @router.get("/system/migration/sources")
@@ -7544,14 +7982,32 @@ def create_router(
         )
         return await respond(request, dto.MigrationApplyReceipt, result)
 
-    @router.get("/system/migration/apply/{command_id}")
-    async def migration_receipt(command_id: UUID, request: Request) -> JSONResponse:
-        current = await session(request)
-        from row_bot.application.client_migration import read_migration_receipt
+    @router.post("/system/migration/apply/{command_id}/restore-key")
+    async def migration_restore_key(command_id: UUID, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.MigrationKeyRestoreRequest, 4096)
+        from row_bot.application.client_migration import restore_migration_key
 
         result = await call(
-            read_migration_receipt, owner_id=current.id, command_id=str(command_id)
+            restore_migration_key, command_id=str(command_id), item_id=body.item_id
         )
+        return await respond(request, dto.MigrationApplyReceipt, result)
+
+    @router.post("/system/migration/kept-keys")
+    async def change_kept_key(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.KeptKeyRequest, 4096)
+        from row_bot.application import client_migration
+
+        result = await call(client_migration.change_kept_key, kept_as=body.kept_as, operation=body.operation)
+        return await respond(request, dto.KeptKeys, result)
+
+    @router.get("/system/migration/apply/{command_id}")
+    async def migration_receipt(command_id: UUID, request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.client_migration import read_migration_receipt
+
+        result = await call(read_migration_receipt, command_id=str(command_id))
         return await respond(request, dto.MigrationApplyReceipt, result)
 
     @router.get("/setup/onboarding")
@@ -7788,6 +8244,20 @@ def create_router(
         )
         return await respond(request, dto.DreamRunReceipt, result)
 
+    @router.get("/knowledge/search-health")
+    async def knowledge_search_health(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.search_health import read_search_health
+
+        return await respond(request, dto.SearchHealthView, await call(read_search_health))
+
+    @router.get("/knowledge/at-a-glance")
+    async def knowledge_at_a_glance(request: Request) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.application.knowledge_glance import read_at_a_glance
+
+        return await respond(request, dto.KnowledgeAtAGlance, await call(read_at_a_glance))
+
     @router.get("/knowledge/entities/editor")
     async def knowledge_editor(
         request: Request, entity_id: str | None = None
@@ -7850,6 +8320,7 @@ def create_router(
             "knowledge.archive",
             "knowledge.restore",
             "knowledge.resolve",
+            "knowledge.make_general",
         }
         if body.type not in kinds or str(body.client_session_id) != current.id:
             raise ProtocolError("invalid_command", 422)
@@ -7901,6 +8372,8 @@ def create_router(
             "catalog_revision": body.catalog_revision,
             "targets": [item.model_dump(mode="json") for item in body.targets],
         }
+        if body.source is not None:
+            payload["source"] = body.source.model_dump(mode="json")
         result = await call(
             read_knowledge_maintenance_review,
             body.action,
@@ -7958,15 +8431,71 @@ def create_router(
                 str(body.command_id),
             )
 
+        command = body.model_dump(mode="json")
+        if command["payload"].get("source") is None:
+            command["payload"].pop("source", None)
         result = await call(
             execute_knowledge_maintenance_command,
-            body.model_dump(mode="json"),
+            command,
             owner_id=current.id,
             key=key,
             validate=validate_access,
             validate_review=validate_review,
         )
         return await respond(request, dto.KnowledgeMaintenanceReceipt, result)
+
+    @router.post("/knowledge/maintenance/commands/{command_id}/undo")
+    async def knowledge_forget_undo(command_id: UUID, request: Request) -> JSONResponse:
+        """Undo a forget-by-source (5.6 F2): put back exactly what it kept, for 30 days."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.knowledge_commands import undo_forget_source
+
+        result = await call(
+            undo_forget_source,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetUndoReceipt, result)
+
+    @router.get("/knowledge/forget-copies")
+    async def knowledge_forget_copies(request: Request, kind: str, source_id: str) -> JSONResponse:
+        """What can still be brought back from one chat's or document's forgets (5.6 F2)."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copies
+
+        result = await call(
+            read_forget_copies,
+            kind=kind,
+            source_id=source_id,
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopies, result)
+
+    @router.get("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy(command_id: UUID, request: Request) -> JSONResponse:
+        """What stays in the wiki vault when a forget's kept copy is deleted now."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copy
+
+        result = await call(
+            read_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyReview, result)
+
+    @router.delete("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy_delete(command_id: UUID, request: Request) -> JSONResponse:
+        """Delete a forget's kept copy now, before its 30 days (5.6 F2)."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.knowledge_commands import delete_forget_copy
+
+        result = await call(
+            delete_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyDeleted, result)
 
     @router.get("/knowledge/relations")
     async def knowledge_relations(
@@ -8078,6 +8607,7 @@ def create_router(
         tier: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
         from row_bot.knowledge_views import list_saved_entities
@@ -8095,6 +8625,7 @@ def create_router(
                     tier=tier,
                     cursor=cursor,
                     limit=limit,
+                    project=project,
                 )
             ),
         )
@@ -8109,6 +8640,60 @@ def create_router(
             dto.KnowledgeEntityDetail,
             asdict(await call(read_saved_entity_detail, entity_id)),
         )
+
+    @router.get("/knowledge/entities/{entity_id}/provenance")
+    async def saved_entity_provenance(entity_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.knowledge_views import read_memory_provenance
+
+        return await respond(
+            request,
+            dto.KnowledgeMemoryProvenance,
+            asdict(await call(read_memory_provenance, entity_id)),
+        )
+
+    @router.get("/knowledge/entities/{entity_id}/earlier")
+    async def earlier_memory_text(entity_id: str, request: Request) -> JSONResponse:
+        """What a copy on this computer says of a memory and the memory doesn't say any more (U50)."""
+        await session(request, lane="view")
+        from row_bot.earlier_texts import read_view
+
+        return await respond(request, dto.KnowledgeEarlierText, await call(read_view, entity_id))
+
+    @router.post("/knowledge/entities/{entity_id}/earlier")
+    async def change_earlier_memory_text(entity_id: str, request: Request) -> JSONResponse:
+        """Add the picked sentences back, take them out again, or stop saying so. The person's own press."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.KnowledgeEarlierRequest, 8 * 1024)
+        from row_bot.earlier_texts import act
+
+        result = await call(
+            act,
+            entity_id,
+            body.action,
+            list(body.sentence_ids),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeEarlierResult, result)
+
+    @router.get("/knowledge/entities/{entity_id}/unasked")
+    async def unasked_memory_changes(entity_id: str, request: Request) -> JSONResponse:
+        """What a chat's last update of a memory changed though the person said nothing of it (U92)."""
+        await session(request, lane="view")
+        from row_bot.unasked_changes import read_view
+
+        return await respond(request, dto.KnowledgeUnaskedChanges, await call(read_view, entity_id))
+
+    @router.post("/knowledge/entities/{entity_id}/unasked")
+    async def put_back_memory_change(entity_id: str, request: Request) -> JSONResponse:
+        """Put one of them back, or undo that. The person's own press."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.KnowledgeUnaskedRequest, 1024)
+        from row_bot.unasked_changes import act
+
+        result = await call(act, entity_id, body.action, body.change_id,
+                            validate=dispatch_validation(request, current))
+        return await respond(request, dto.KnowledgeUnaskedResult, result)
 
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
@@ -8139,23 +8724,85 @@ def create_router(
         status: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        from row_bot.knowledge_views import list_saved_documents
+        from row_bot.chat_projects import document_projects
+        from row_bot.knowledge_views import GENERAL, list_saved_documents
 
-        return await respond(
-            request,
-            dto.DocumentSummaryPage,
-            asdict(
-                await call(
-                    list_saved_documents,
-                    query=query,
-                    status=status,
-                    cursor=cursor,
-                    limit=limit,
-                )
-            ),
+        # As the memories learned from them: an archived project keeps its documents, so they aren't general. When
+        # the projects can't be read, the list can't be read either, rather than say a document is in none.
+        belongs = await call(document_projects) if project else {}
+        linked = [item for item, projects in belongs.items() if project == GENERAL or project in projects]
+        page = asdict(
+            await call(
+                list_saved_documents,
+                query=query,
+                status=status,
+                cursor=cursor,
+                limit=limit,
+                project=project,
+                linked=linked,
+            )
         )
+        try:
+            from row_bot.chat_projects import projects_using
+
+            using = await call(projects_using, [item["id"] for item in page["items"]])
+        except Exception:
+            logger.debug("Projects using documents unavailable", exc_info=True)
+            using = {}
+        for item in page["items"]:
+            item["projects"] = using.get(item["id"], [])
+        return await respond(request, dto.DocumentSummaryPage, page)
+
+    @router.get("/knowledge/documents/{document_id}/passage")
+    async def saved_document_passage(
+        document_id: str,
+        request: Request,
+        page: int | None = None,
+        part: int | None = None,
+    ) -> JSONResponse:
+        """The words an answer's citation points at (H5)."""
+        await session(request, lane="view")
+        from row_bot.document_citations import read_passage
+        from row_bot.document_index import DocumentSearchUnavailable
+
+        try:
+            passage = await call(read_passage, document_id[:128], page=page if page and page > 0 else None,
+                                 part=part if part is not None and part >= 0 else None)
+        except DocumentSearchUnavailable:
+            raise ProtocolError("dependency_unavailable", 503) from None
+        return await respond(request, dto.DocumentPassage, asdict(passage))
+
+    @router.get("/knowledge/documents/{document_id}")
+    async def saved_document_detail(
+        document_id: str,
+        request: Request,
+        sections_cursor: str | None = None,
+        facts_cursor: str | None = None,
+    ) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.knowledge_views import read_document_detail
+
+        detail = asdict(
+            await call(
+                read_document_detail,
+                document_id,
+                sections_cursor=sections_cursor,
+                facts_cursor=facts_cursor,
+            )
+        )
+        if detail["document"] is not None:
+            try:
+                from row_bot.chat_projects import projects_using
+
+                using = await call(projects_using, [detail["document"]["id"]])
+            except Exception:
+                logger.debug("Projects using the document unavailable", exc_info=True)
+                using = {}
+            detail["document"]["projects"] = using.get(detail["document"]["id"], [])
+        return await respond(request, dto.DocumentDetail, detail)
 
     @router.post("/knowledge/documents/removal-review")
     async def document_removal_review(request: Request) -> JSONResponse:
@@ -8733,7 +9380,7 @@ def create_router(
         from row_bot.runtime import admissions
         from row_bot.approval_policy import normalize_approval_mode
 
-        # Settings › Documents processes without a conversation: the default
+        # Knowledge › Documents processes without a conversation: the default
         # approvals (Ask: the reviewed confirmation is the approval), no agent
         # profile, and the documents model or the default model.
         settings_scope = conversation == SETTINGS_PROCESSING_SCOPE
@@ -8768,7 +9415,7 @@ def create_router(
                 "model_override": selection,
                 "approval_mode": normalize_approval_mode(row.get("approval_mode")),
                 "agent_profile_id": row.get("agent_profile_id") or "",
-                "policy_revision": security.policy_revision,
+                "policy_revision": security.policy_but_memory,
             }
             freeze_profile(value)
             freeze_reasoning(value, "" if settings_scope else conversation)
@@ -8816,6 +9463,25 @@ def create_router(
         policy.validate_admission(proof)
         return policy
 
+    @router.get("/conversations/{conversation_id}/documents")
+    async def conversation_documents_view(conversation_id: str, request: Request) -> JSONResponse:
+        """The documents this chat is pointed at (5.6 H3); removed ones are left out."""
+        await session(request, lane="view")
+        await readable_conversation(conversation_id)
+        from row_bot.conversation_documents import view
+
+        return await respond(request, dto.ConversationDocuments, await call(view, conversation_id))
+
+    @router.post("/conversations/{conversation_id}/documents")
+    async def conversation_documents_point(conversation_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ConversationDocumentsRequest, 4 * 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.conversation_documents import point_at, view
+
+        await call(lambda: point_at(conversation_id, body.document_ids, all_documents=body.all))
+        return await respond(request, dto.ConversationDocuments, await call(view, conversation_id))
+
     @router.post("/conversations/{conversation_id}/documents/processing/review")
     async def document_processing_review(
         conversation_id: str, request: Request
@@ -8835,7 +9501,7 @@ def create_router(
                 for row in snapshot["batches"]
             ):
                 raise ProtocolError("document_queue_changed", 409)
-            return policy.review(body.batch_id, common._digest(snapshot))
+            return policy.review(body.batch_id, common._digest(snapshot), body.depth)
 
         value = await call(review)
         value["review_id"] = security.approval_nonce(
@@ -8904,7 +9570,9 @@ def create_router(
             jobs = None
             if previous is None:
                 reviewed = policy.review(
-                    body.payload["batch_id"], body.payload["revision"]
+                    body.payload["batch_id"],
+                    body.payload["revision"],
+                    body.payload.get("depth", "read"),
                 )
                 validate_review(wire, reviewed)
                 jobs = document_service()
@@ -8925,6 +9593,124 @@ def create_router(
         return await respond(
             request, dto.DocumentProcessingReceipt, await call(execute)
         )
+
+    @router.post("/conversations/{conversation_id}/documents/keep/review")
+    async def document_keep_review(
+        conversation_id: str, request: Request
+    ) -> JSONResponse:
+        """What keeping this chat's file in Knowledge would do (H2). Read only."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DocumentKeepReviewRequest, 1024)
+        await readable_conversation(conversation_id)
+        validate = dispatch_validation(request, current)
+        security.bind_worker_validation(current, validate)
+        from row_bot.application.attachment_documents import read_keep_review
+        from row_bot.runtime.admissions import keyed_digest
+
+        value = await call(
+            lambda: read_keep_review(
+                conversation_id,
+                body.attachment_ref,
+                policy=processing_policy(current.id, conversation_id),
+                validate=validate,
+            )
+        )
+        view = {
+            **{
+                key: value[key]
+                for key in dto.DocumentKeepReview.model_fields
+                if key in value
+            },
+            **value["files"][0],
+            "review_id": None,
+        }
+        if value["state"] == "ready":
+            view["review_id"] = security.approval_nonce(
+                current,
+                "document-keep:" + conversation_id,
+                value["intent_digest"],
+                keyed_digest(value),
+            )
+        return await respond(request, dto.DocumentKeepReview, view)
+
+    @router.get("/conversations/{conversation_id}/documents/keep/commands/{command_id}")
+    async def document_keep_receipt(
+        conversation_id: str, command_id: UUID, request: Request
+    ) -> JSONResponse:
+        current = await session(request)
+        validate = dispatch_validation(request, current)
+        security.bind_worker_validation(current, validate)
+        from row_bot.application.attachment_documents import read_keep_command
+
+        value = await call(
+            lambda: read_keep_command(
+                command_id=str(command_id),
+                policy=processing_policy(current.id, conversation_id),
+                validate=validate,
+            )
+        )
+        return await respond(request, dto.DocumentKeepReceipt, value)
+
+    @router.post("/conversations/{conversation_id}/documents/keep/commands")
+    async def document_keep_command(
+        conversation_id: str, request: Request
+    ) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, Command, 4096)
+        if (
+            body.type != "document.keep"
+            or body.payload.get("conversation_id") != conversation_id
+            or request.headers.get("idempotency-key") != str(body.command_id)
+        ):
+            raise ProtocolError("invalid_command", 422)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("action_denied", 403)
+        validate = dispatch_validation(request, current)
+        security.bind_worker_validation(current, validate)
+        from row_bot.application.attachment_documents import execute_keep
+        from row_bot.runtime.admissions import keyed_digest, read_command_metadata
+
+        wire = body.model_dump(mode="json")
+
+        def validate_action(kind: str) -> None:
+            validate()
+            if kind != "document.keep":
+                raise ProtocolError("action_denied", 403)
+
+        def validate_review(original: dict, review: dict) -> None:
+            validate()
+            security.consume_nonce(
+                current,
+                "document-keep:" + conversation_id,
+                review["intent_digest"],
+                keyed_digest(review),
+                original["payload"]["review_id"],
+                original["command_id"],
+            )
+
+        def execute() -> dict:
+            jobs = None
+            if read_command_metadata(current.id, str(body.command_id)) is None:
+                jobs = document_service()
+                jobs.processing_policy_resolver = resolve_processing_policy
+            value = asyncio.run(
+                execute_keep(
+                    wire,
+                    service=jobs,
+                    key=str(body.command_id),
+                    policy=processing_policy(current.id, conversation_id),
+                    validate=validate,
+                    validate_action=validate_action,
+                    validate_review=validate_review,
+                )
+            )
+            if jobs is not None and value.get("processing") == "admitted":
+                from row_bot.document_jobs import ensure_document_supervisor
+
+                ensure_document_supervisor(jobs)
+            return value
+
+        return await respond(request, dto.DocumentKeepReceipt, await call(execute))
 
     @router.post("/documents/uploads/review")
     async def document_upload_review(request: Request) -> JSONResponse:
@@ -10205,6 +10991,7 @@ def create_router(
                 selection_ref=body.selection_ref,
                 enabled=body.enabled,
                 camera_index=body.camera_index,
+                route=body.route,
                 validate=dispatch_validation(request, current),
             )
         except ValueError as exc:
@@ -10310,6 +11097,21 @@ def create_router(
         except ValueError as exc:
             raise ProtocolError(str(exc), 422) from None
         return await respond(request, dto.ModelVisibilityState, result.as_dict())
+
+    @router.post("/settings/models/check")
+    async def models_check(request: Request) -> JSONResponse:
+        # The person pressed Check on one model of a server they added. It runs in the background, and the
+        # models topic tells every open page when it ended.
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.ModelCheckRequest, 2048)
+        from row_bot.providers.custom import start_check
+
+        await call(dispatch_validation(request, current))
+        if not await call(start_check, body.model_ref):
+            raise ProtocolError("model_configuration_unavailable", 409)
+        return await respond(
+            request, dto.ModelCheckState, {"model_ref": body.model_ref}
+        )
 
     @router.get("/settings/models/agents")
     async def models_agent_settings(request: Request) -> JSONResponse:
@@ -11704,14 +12506,28 @@ def create_router(
             raise ProtocolError("not_found", 404)
         return area_id
 
+    async def storage_state(request: Request) -> JSONResponse:
+        from row_bot import restored_data, storage_areas
+
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView, {
+            **view, "open_available": on_this_computer(await _context(request)),
+            "restored_damage": await call(restored_data.found)})
+
     @router.get("/storage")
     async def storage_view(request: Request) -> JSONResponse:
         await session(request)
-        from row_bot import storage_areas
+        return await storage_state(request)
 
-        view = await call(storage_areas.view)
-        return await respond(request, dto.StorageView,
-                             {**view, "open_available": on_this_computer(await _context(request))})
+    @router.delete("/storage/restored-damage")
+    async def storage_dismiss_restored_damage(request: Request) -> JSONResponse:
+        # The person read what an earlier restore damaged (U108): it stays away until another restore does.
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        from row_bot.application.client_diagnosis import dismiss_restored_data
+
+        await call(dismiss_restored_data)
+        return await storage_state(request)
 
     @router.get("/storage/areas/{area_id}/free-up")
     async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
@@ -11729,6 +12545,42 @@ def create_router(
         from row_bot import storage_areas
 
         return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
+
+    def documents_area(area_id: str) -> None:
+        from row_bot import storage_areas
+
+        if area_id != storage_areas.DOCUMENTS:
+            raise ProtocolError("not_found", 404)
+
+    @router.post("/storage/areas/{area_id}/held/put-back")
+    async def storage_put_back(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        documents_area(area_id)
+        body = await _body(request, dto.StorageHeldRequest, 1024)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.put_back, body.hold_id))
+
+    @router.post("/storage/areas/{area_id}/held/delete")
+    async def storage_delete_held(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        documents_area(area_id)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.delete_held))
+
+    @router.post("/storage/areas/{area_id}/removed/delete")
+    async def storage_delete_removed(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        documents_area(area_id)
+        body = await _body(request, dto.StorageRemovedRequest, 1024)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp,
+                             await call(storage_areas.delete_removed, body.copy_id, last_text=body.last_text))
 
     @router.post("/storage/areas/{area_id}/open")
     async def storage_open(area_id: str, request: Request) -> JSONResponse:
@@ -12763,12 +13615,12 @@ def create_router(
 
     @router.get("/approvals/{approval_id}")
     async def approval_view(
-        approval_id: str, request: Request, include_summary: bool = False
+        approval_id: str, request: Request, include_summary: bool = False, whole: bool = False
     ) -> JSONResponse:
         # The card the person is looking at, like a conversation view: it does
         # not wait behind the background reads that a reply sets off.
         current = await session(request, lane="view")
-        view = await call(service.get_approval, approval_id)
+        view = await call(service.get_approval, approval_id, whole=whole)
         ttl = 300.0
         if view.get("expires_at"):
             expiry = datetime.fromisoformat(view["expires_at"].replace("Z", "+00:00"))
@@ -12793,6 +13645,9 @@ def create_router(
                 "reason",
                 "actions",
                 "changed",
+                "file_changes",
+                "changes",
+                "cut",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",
@@ -12803,6 +13658,7 @@ def create_router(
                 "rule_eligible",
                 "reviewer_reason",
                 "question",
+                "approve_verb",
                 "questions",
                 "memory_text",
                 "folder",
@@ -13050,7 +13906,7 @@ def create_router(
                         heartbeat = security.clock()
                     await asyncio.sleep(0.25)
                 if not sub.streaming:
-                    ended = "the window unsubscribed"
+                    ended = RELEASED
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
@@ -13059,6 +13915,10 @@ def create_router(
                 ended = f"failed ({type(error).__name__})"
                 raise
             finally:
+                if sub.released:
+                    # A window that follows something new releases its stream at the
+                    # same moment it drops the request: not a lost window (S10).
+                    ended = RELEASED
                 security.leave_stream(sub)
                 logger.info("Event stream ended after %.0f s: %s (session %s)",
                             security.clock() - started, ended, current.id[:8])
@@ -13384,6 +14244,14 @@ def create_router(
             except TaskSettingsError as exc:
                 raise ProtocolError(exc.code, _STATUS.get(exc.code, 422)) from exc
             name = "workflow-webhook.json"
+        elif source.kind == "memory_export":
+            from row_bot.application.memory_export import MemoryExportError, build_memory_export
+
+            try:
+                exported = await call(build_memory_export, scope=source.scope, validate=validate)
+            except MemoryExportError as exc:
+                raise ProtocolError(exc.code, _STATUS.get(exc.code, 503)) from exc
+            name, data = exported.file_name, exported.data
         else:
             try:
                 data = base64.b64decode(source.content_base64, validate=True)

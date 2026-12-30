@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from bs4 import BeautifulSoup, Tag
 
@@ -88,6 +89,8 @@ def resize_project_canvas(
     aspect_ratio: str,
     label: str | None = None,
     source: str = "resize",
+    author: str = "user",
+    save: Callable[[DesignerProject], None] = save_project,
 ) -> dict[str, object]:
     """Resize a project and auto-fit every page to the new canvas."""
 
@@ -111,9 +114,9 @@ def resize_project_canvas(
             ),
         }
 
-    prepare_project_mutation(project, f"resize_{previous_ratio}_to_{aspect_ratio}")
+    prepare_project_mutation(project, f"resize_{previous_ratio}_to_{aspect_ratio}", author=author)
     fitted_pages = apply_canvas_size(project, aspect_ratio, source=source, label=resolved_label)
-    save_project(project)
+    save(project)
 
     return {
         "aspect_ratio": aspect_ratio,

@@ -1,7 +1,8 @@
 import { formatBytes } from '../shell/MediaPreview';
 import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Check, FileUp, X } from 'lucide-react';
+import { Check, FileUp, Plus, X } from 'lucide-react';
 import { Button, ErrorState, IconButton } from '../../ui/primitives';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { plural } from '../home/home-format';
 import { useTouchFirst } from '../../ui/use-media';
@@ -63,7 +64,7 @@ function metadata(files: readonly File[]): DocumentUploadFile[] {
         Array.from(file.name).some(
           (character) => character.charCodeAt(0) < 32,
         ) ||
-        !/\.(pdf|docx?|txt|md|html?|epub)$/i.test(file.name) ||
+        !/\.(pdf|docx|txt|md|html?|epub)$/i.test(file.name) ||
         !Number.isSafeInteger(file.size) ||
         file.size <= 0 ||
         file.size > maximum,
@@ -194,8 +195,10 @@ export function createDocumentUploadsSession(
         });
       } catch (error) {
         emit({
-          error:
-            'Choose up to 50 files Row-Bot can read, none empty and each up to 256 MB.',
+          // An old Word file says what to do with it (H1's words).
+          error: files.some((file) => /\.doc$/i.test(file.name))
+            ? "Old Word files (.doc) can't be read. Open it in Word, save it as .docx (Word Document), and add that file instead."
+            : 'Choose up to 50 files Row-Bot can read, none empty and each up to 256 MB.',
         });
         throw error;
       }
@@ -257,6 +260,19 @@ export function createDocumentUploadsSession(
           await read(() => transport.receipt(attempt!.command.command_id)),
         );
       }, true),
+    /** The files stay chosen; an upload that waited for its answer is let go of, never sent again by itself. */
+    signedOut() {
+      epoch += 1;
+      operation = null;
+      attempt = null;
+      emit({
+        review: null,
+        receipt: null,
+        busy: false,
+        pending: false,
+        error: state.pending ? MAY_BE_SAVED : '',
+      });
+    },
     purge() {
       epoch += 1;
       attempt = null;
@@ -281,14 +297,20 @@ export function DocumentUploads({
   modelControl,
   onAddAndProcess,
   onView,
+  compact = false,
+  memoryOff = false,
 }: {
   session: DocumentUploadsSession;
   /** The "Read documents with" choice, shown beside the actions (F26). */
   modelControl?: ReactNode;
-  /** Opens processing for the batch just added: "Add and process" (F26). */
+  /** Opens processing for the batch just added: "Add and read" (F26). */
   onAddAndProcess?: (batchId: string) => void;
   /** Shows the added batch in Your documents. */
   onView?: () => void;
+  /** One line to tap, for a phone whose documents are what counts. */
+  compact?: boolean;
+  /** Memory is off: files are only made searchable, so nothing here promises reading. */
+  memoryOff?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const inputId = useId();
@@ -307,10 +329,10 @@ export function DocumentUploads({
   };
   // One list: chosen files turn into one "added" line once the upload lands (F26).
   const added = state.receipt?.status === 'completed' ? state.receipt : null;
-  const [processing, setProcessing] = useState(false);
+  const [processing, setProcessing] = useState<'' | 'read' | 'search'>('');
   const add = (andProcess: boolean) =>
     invoke(async () => {
-      setProcessing(andProcess);
+      setProcessing(!andProcess ? '' : memoryOff ? 'search' : 'read');
       await session.start();
       const receipt = session.getSnapshot().receipt;
       if (andProcess && receipt?.status === 'completed' && receipt.batch_id)
@@ -319,6 +341,9 @@ export function DocumentUploads({
   const duplicates =
     added?.files?.filter((file) => file.status === 'skipped_duplicate')
       .length ?? 0;
+  // The same file twice is one document (U87).
+  const count = (added?.files?.length ?? state.files.length) - duplicates;
+  const one = count === 1;
   return (
     <section
       aria-label="Document uploads"
@@ -327,6 +352,7 @@ export function DocumentUploads({
     >
       <div
         className="document-dropzone"
+        data-compact={compact ? 'true' : undefined}
         data-dragging={dragging ? 'true' : undefined}
         data-disabled={disabled ? 'true' : undefined}
         onDragEnter={(event) => {
@@ -356,19 +382,25 @@ export function DocumentUploads({
         <div className="document-dropzone-text">
           <strong>{touch ? 'Add files' : 'Drop files here'}</strong>
           <small>
-            PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each.
+            {compact
+              ? 'PDF, Word, EPUB… up to 256 MB'
+              : 'PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each. Spreadsheets go in a chat.'}
           </small>
         </div>
-        <label htmlFor={inputId} className="button document-dropzone-choose">
-          Choose files…
-        </label>
+        {compact ? (
+          <Plus size={18} aria-hidden />
+        ) : (
+          <label htmlFor={inputId} className="button document-dropzone-choose">
+            Choose files…
+          </label>
+        )}
         <input
           id={inputId}
           aria-label="Choose documents"
           className="document-dropzone-input"
           type="file"
           multiple
-          accept=".pdf,.doc,.docx,.txt,.md,.html,.htm,.epub"
+          accept=".pdf,.docx,.txt,.md,.html,.htm,.epub"
           disabled={disabled}
           onChange={(event) => choose(Array.from(event.target.files ?? []))}
         />
@@ -399,7 +431,7 @@ export function DocumentUploads({
       )}
       {state.files.length > 0 && !added && (
         <div className="document-add-actions">
-          {modelControl}
+          {!memoryOff && modelControl}
           <div className="action-cluster">
             {onAddAndProcess && (
               <Button
@@ -407,7 +439,7 @@ export function DocumentUploads({
                 disabled={disabled}
                 onClick={() => add(true)}
               >
-                Add and process
+                {memoryOff ? 'Add and make searchable' : 'Add and read'}
               </Button>
             )}
             <Button
@@ -432,18 +464,27 @@ export function DocumentUploads({
         <p role="status" className="document-added">
           <Check size={15} aria-hidden />
           <span>
-            {plural(added.files?.length ?? state.files.length, 'document')}{' '}
-            added
+            {count
+              ? `${plural(count, 'document')} added`
+              : 'Nothing new to add'}
             {duplicates > 0 && ` (${duplicates} already in your documents)`}
-            {processing
-              ? '. Check the details and start processing in Your documents.'
-              : added.files?.length === 1
-                ? '. It waits, paused, until you process it.'
-                : '. They wait, paused, until you process them.'}
+            {!count
+              ? '.'
+              : memoryOff
+                ? processing
+                  ? `. Memory is off, so Row-Bot only makes ${one ? 'it' : 'them'} searchable, below.`
+                  : `. ${one ? 'It waits' : 'They wait'} until you choose Make searchable.`
+                : processing === 'search'
+                  ? `. Memory is on now, so choose below whether Row-Bot reads ${one ? 'it' : 'them'}.`
+                  : processing
+                    ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
+                    : one
+                      ? '. It waits until you start reading it.'
+                      : '. They wait until you start reading them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>
-              View in Your documents
+              Show in the list
             </Button>
           )}
         </p>

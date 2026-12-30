@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -24,7 +25,7 @@ pytestmark = pytest.mark.subsystem
 class _Fake:
     """A loopback HTTP server answering GET ``routes`` with JSON; it records every path it was asked."""
 
-    def __init__(self, routes: dict[str, object]) -> None:
+    def __init__(self, routes: dict[str, object], *, wait: float = 0.0) -> None:
         fake = self
         self.asked: list[str] = []
 
@@ -34,6 +35,8 @@ class _Fake:
 
             def do_GET(self) -> None:  # noqa: N802
                 fake.asked.append(self.path)
+                if wait:
+                    time.sleep(wait)
                 payload = routes.get(self.path)
                 body = (payload if isinstance(payload, bytes) else json.dumps(payload).encode()) if payload else b""
                 self.send_response(200 if payload is not None else 404)
@@ -76,6 +79,9 @@ def servers(tmp_path, monkeypatch):
         Known("ollama", "Ollama", ollama.port, "/api/tags"), Known("lmstudio", "LM Studio", studio.port, "/v1/models"),
         Known("vllm", "vLLM", dead, "/v1/models"), Known("llama_cpp", "llama.cpp server", page.port, "/v1/models")))
     monkeypatch.setattr(found, "_own_port", lambda: -1)
+    # A busy runner can be slow to answer from the fakes' threads; the limit for an answer is the product's
+    # (test_a_server_slow_to_answer_is_still_found), not this file's subject.
+    monkeypatch.setattr(found, "PROBE_SECONDS", 15.0)
     # The check of a connected model runs after Use answers: here, when a test runs it.
     checks: list = []
     monkeypatch.setattr(found, "in_background", checks.append)
@@ -94,6 +100,24 @@ def test_running_servers_are_found_with_their_chat_models_and_nothing_else_is_li
     assert studio["base_url"] == f"http://127.0.0.1:{servers['studio'].port}/v1" and studio["provider_id"] is None
     # Each was asked once, for its standard model list.
     assert servers["ollama"].asked == ["/api/tags"] and servers["studio"].asked == ["/v1/models"]
+
+
+@pytest.mark.slow
+def test_a_server_slow_to_answer_is_still_found(tmp_path, monkeypatch):
+    """An Ollama that takes 1.5 s to list its models (a busy computer, a model loading) is listed: only the
+    connection has the short limit, which a server that is there meets at once."""
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    slow = _Fake({"/api/tags": {"models": [{"name": "qwen3.8:27b"}]}}, wait=1.5)
+    try:
+        monkeypatch.setattr(found, "known", lambda: (Known("ollama", "Ollama", slow.port, "/api/tags"),))
+        monkeypatch.setattr(found, "_own_port", lambda: -1)
+
+        view = found.detect()
+    finally:
+        slow.close()
+
+    assert [(server["kind"], server["models"]) for server in view["servers"]] == [("ollama", ["qwen3.8:27b"])]
 
 
 def test_row_bots_own_port_is_never_asked(servers, monkeypatch):

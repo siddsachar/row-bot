@@ -150,6 +150,7 @@ export default function SignInWait({
           <LoaderCircle size={16} aria-hidden />
           Finishing signing in to {name}…
         </p>
+        {stop && <div className="app-dialog-actions">{stop}</div>}
       </div>
     );
 
@@ -205,9 +206,13 @@ export default function SignInWait({
   }
 
   if (delivery === 'paste') {
+    // Finish waits for the loopback address (its scheme may be left off);
+    // the server still checks the rest.
+    const pasted = address.trim();
+    const looks = /^(http:\/\/)?127\.0\.0\.1[:/]/i.test(pasted);
     const submit = async (event: FormEvent) => {
       event.preventDefault();
-      if (!address.trim()) return;
+      if (!looks) return;
       setSending(true);
       setError('');
       try {
@@ -259,15 +264,17 @@ export default function SignInWait({
                 spellCheck={false}
                 placeholder="http://127.0.0.1/…"
                 value={address}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? errorId : undefined}
+                aria-invalid={error || (pasted && !looks) ? true : undefined}
+                aria-describedby={
+                  error || (pasted && !looks) ? errorId : undefined
+                }
                 onChange={(event) => {
                   setAddress(event.target.value);
                   setError('');
                 }}
               />
             </Field>
-            {error && (
+            {error ? (
               <small
                 id={errorId}
                 role="alert"
@@ -275,6 +282,15 @@ export default function SignInWait({
               >
                 {error}
               </small>
+            ) : (
+              pasted &&
+              !looks && (
+                <small id={errorId} className="settings-dialog-error">
+                  That isn&apos;t the address yet. Copy it from the address bar
+                  once {name} sends you there: it starts with{' '}
+                  <code>http://127.0.0.1</code>.
+                </small>
+              )
             )}
           </li>
         </ol>
@@ -284,7 +300,7 @@ export default function SignInWait({
           <Button
             type="submit"
             variant="primary"
-            disabled={busy || sending || !address.trim()}
+            disabled={busy || sending || !looks}
           >
             {sending ? 'Finishing…' : 'Finish'}
           </Button>

@@ -3,8 +3,9 @@
  * sheet keeps its own visible way out (the scrim, Close, Escape); the swipe is
  * a shortcut for the thumb. It starts on a downward pull from the handle
  * strip, or from anywhere while nothing under the finger is scrolled down, so
- * scrolling a long list back up never closes it. It closes the sheet the way
- * Escape would.
+ * scrolling a long list back up never closes it. It closes the sheet with its
+ * own Close where it has one, since a notice over it takes the first Escape;
+ * otherwise the way Escape would.
  */
 
 import { holdBack } from './back-stack';
@@ -105,7 +106,9 @@ export function installSheetSwipe(doc: Document = document): () => void {
         Math.min(CLOSE_DISTANCE, sheet.offsetHeight / 3 || CLOSE_DISTANCE) ||
       (dy >= FLICK_DISTANCE && speed >= FLICK_SPEED);
     if (closes) {
-      pressEscape(sheet);
+      const button = sheet.querySelector<HTMLElement>('[data-sheet-close]');
+      if (button) button.click();
+      else pressEscape(sheet);
       // A sheet that stays open (a form that refuses to close) settles back.
       if (sheet.isConnected) release(sheet);
       return;
@@ -196,7 +199,24 @@ export function installSheetBack(doc: Document = document): () => void {
   };
   // A sheet that ignored Escape: Back does not stop at it again.
   const ignored = new WeakSet<Element>();
-  let pending: ReturnType<typeof setTimeout> | undefined;
+  let pending = false;
+  /**
+   * Sheets a choice was made in this task: Radix opens what the choice opens
+   * before the sheet closes, and that waits to take the sheet's entry.
+   */
+  const choosing = new Set<Element>();
+  const chose = (event: Event) => {
+    const item =
+      event.target instanceof view.Element
+        ? event.target.closest('[role^="menuitem"]')
+        : null;
+    if (!item) return;
+    for (const sheet of held.keys())
+      if (sheet.contains(item)) {
+        choosing.add(sheet);
+        view.setTimeout(() => choosing.delete(sheet), 0);
+      }
+  };
   const scan = () => {
     const open =
       media?.matches === true
@@ -213,17 +233,25 @@ export function installSheetBack(doc: Document = document): () => void {
       if (!held.has(sheet))
         held.set(
           sheet,
-          holdBack(() => {
-            held.delete(sheet);
-            if (pressEscape(sheet))
-              // Still open after its Escape (a level up): a new entry.
-              pending ??= setTimeout(() => {
-                pending = undefined;
-                scan();
-              }, 0);
-            else ignored.add(sheet);
-            publish();
-          }),
+          holdBack(
+            () => {
+              held.delete(sheet);
+              if (pressEscape(sheet)) {
+                // Radix takes the Escape whether it closes the sheet or goes up a level. Once
+                // React has drawn which (its flush is queued first), a sheet still open gets a new
+                // entry, before another Back can arrive and leave the page instead.
+                if (!pending) {
+                  pending = true;
+                  queueMicrotask(() => {
+                    pending = false;
+                    scan();
+                  });
+                }
+              } else ignored.add(sheet);
+              publish();
+            },
+            { open: () => isOpen(sheet) && !choosing.has(sheet) },
+          ),
         );
     publish();
   };
@@ -240,11 +268,13 @@ export function installSheetBack(doc: Document = document): () => void {
     scan();
   };
   media?.addEventListener?.('change', watch);
+  // Capture: before the item's own handlers, which open what it chose.
+  doc.addEventListener('click', chose, true);
   watch();
   return () => {
     media?.removeEventListener?.('change', watch);
+    doc.removeEventListener('click', chose, true);
     observer.disconnect();
-    if (pending !== undefined) clearTimeout(pending);
     for (const release of held.values()) release();
     held.clear();
     publish();

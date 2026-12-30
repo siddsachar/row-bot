@@ -186,6 +186,13 @@ def _fields(value: object, *, partial: bool = False) -> dict:
     return result
 
 
+def _phrases(config: dict) -> dict[str, list[str]]:
+    """Say to run phrases the person set, by skill (the voice module loads only when skills are read)."""
+    from row_bot.voice.phrases import skill_phrases
+
+    return skill_phrases(config)
+
+
 def _public(
     item: dict,
     enabled: dict,
@@ -193,6 +200,7 @@ def _public(
     *,
     detail: bool = False,
     public: bool = False,
+    say_to_run: list[str] | None = None,
 ) -> dict:
     skill = item["skill"]
     value = {
@@ -212,6 +220,8 @@ def _public(
         "revision": item["revision"],
         "instructions_preview": skill.instructions[:320],
         "truncated": len(skill.instructions) > 320,
+        # Say to run: the phrases the person set for it in Settings (never from its SKILL.md).
+        "say_to_run": list(say_to_run or []),
     }
     if detail:
         value["instructions"] = skill.instructions
@@ -289,7 +299,8 @@ def read_skill_library(
         ).lower()
         if needle and needle not in haystack:
             continue
-        row = _public(item, snapshot["enabled"], snapshot["pinned"], public=is_public)
+        row = _public(item, snapshot["enabled"], snapshot["pinned"], public=is_public,
+                      say_to_run=_phrases(snapshot["config"]).get(item["skill"].name))
         row["_tokens"] = skills.estimate_text_tokens(skill.instructions)
         rows.append(row)
 
@@ -357,7 +368,8 @@ def read_skill_detail(skill_id: str, *, validate: Callable[[], None]) -> dict:
     result = {
         "schema_version": 1,
         "library_revision": snapshot["revision"],
-        "skill": _public(item, snapshot["enabled"], snapshot["pinned"], detail=True),
+        "skill": _public(item, snapshot["enabled"], snapshot["pinned"], detail=True,
+                         say_to_run=_phrases(snapshot["config"]).get(item["skill"].name)),
     }
     if len(json.dumps(result, ensure_ascii=True).encode()) > _MAX_PUBLIC_BYTES:
         raise _error("skills_response_too_large")
@@ -519,19 +531,28 @@ def _review(action: str, payload: dict) -> tuple[dict, dict]:
     target: dict | None = None
     after: dict | None = None
     if action == "skill.preference":
+        phrases = payload.get("preference") == "say_to_run"
         if (
             set(payload) != {"revision", "name", "preference", "value"}
-            or payload.get("preference") not in {"availability", "pin_defaults"}
-            or type(payload.get("value")) is not bool
+            or payload.get("preference") not in {"availability", "pin_defaults", "say_to_run"}
+            or (not phrases and type(payload.get("value")) is not bool)
+            or (phrases and not isinstance(payload.get("value"), list))
         ):
             raise _error("invalid_skill_command")
         name = _name(payload["name"])
         target = snapshot["items"].get(name)
         if target is None or skills.is_tool_guide(target["skill"]):
             raise _error("invalid_skill_target")
-        normalized.update(
-            name=name, preference=payload["preference"], value=payload["value"]
-        )
+        value = payload["value"]
+        if phrases:
+            # Say to run: only the person sets it, here; a phrase Talk already listens for is refused.
+            from row_bot.voice.phrases import PhraseError, checked
+
+            try:
+                value = checked(value, kind="skill", item_id=name)
+            except PhraseError as exc:
+                raise _error(exc.code) from None
+        normalized.update(name=name, preference=payload["preference"], value=value)
     elif action in {"skill.create", "skill.import"}:
         if action == "skill.create":
             if set(payload) != {"revision", "name", "fields"}:

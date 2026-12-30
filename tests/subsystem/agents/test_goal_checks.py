@@ -56,7 +56,6 @@ def _request(commands, goals, operation="start", **overrides):
         "revision": str(current["revision"]) if current else "none",
         "operation": operation,
         "objective": "Make the docs build" if operation == "start" else None,
-        "max_turns": None,
         "reason": None if operation == "start" else "",
     }
     value.update(overrides)
@@ -108,8 +107,13 @@ def _turn(goals, number):
 # ── The gate ────────────────────────────────────────────────────────────────
 
 
-def test_goal_update_done_waits_for_the_check_and_exit_0_completes_it(owners):
+def test_goal_update_done_waits_for_the_check_and_exit_0_completes_it(owners, monkeypatch):
     goals, _threads, _commands, checks = owners
+    from row_bot import notifications
+
+    notified: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(notifications, "notify", lambda title, message, *_a, **kw: notified.append(
+        (title, message, kw.get("conversation_id", ""))))
     goal = _start(owners, done_means="The docs build with no broken links")
     assert (goal["done_means"], goal["check_command"]) == ("The docs build with no broken links", "npm test")
 
@@ -134,6 +138,8 @@ def test_goal_update_done_waits_for_the_check_and_exit_0_completes_it(owners):
     assert runner.calls == [("npm test", _runs_in(), "approve")]
     assert runner.timeout == 600, "a check gets a fixed ten minutes"
     assert decision.should_continue is False
+    # One plain notice, about this chat: a window showing the chat shows its row instead.
+    assert notified == [("Done", "Make the docs build · Verified by npm test", CONVERSATION)]
 
 
 def test_a_failed_check_keeps_the_goal_going_with_its_fenced_output(owners):
@@ -168,7 +174,8 @@ def test_three_failed_checks_in_a_row_pause_the_goal_with_the_reason(owners):
         decision = checks.run_check(goal["id"], execute=Runner((1, "still failing")))
     paused = goals.get_goal(goal["id"])
     assert paused["status"] == "paused"
-    assert paused["last_reason"] == "`npm test` failed 3 times in a row. Resume to try again."
+    assert paused["last_reason"] == (
+        "Stuck: `npm test` failed 3 times in a row. Tell me what to try, or press Keep going.")
     assert decision.should_continue is False
 
 
@@ -182,10 +189,12 @@ def test_the_verifiers_done_goes_through_the_same_gate(owners):
     assert goals.get_goal(goal["id"])["status"] == "completed"
 
 
-def test_a_goal_without_a_check_completes_as_before(owners):
+def test_a_goal_without_a_check_is_done_when_the_verifier_agrees_once_the_turn_ends(owners):
     goals, _threads, commands, _checks = owners
     _execute(commands, _request(commands, goals))
     _claim_done(goals)
+    assert goals.get_current_goal(CONVERSATION)["status"] == "active"
+    goals.after_turn(thread_id=CONVERSATION, turn_id="turn-1", verifier=lambda *_: {"progress": "done"})
     assert goals.get_current_goal(CONVERSATION, include_terminal=True)["status"] == "completed"
 
 
@@ -224,11 +233,9 @@ def test_a_check_running_when_row_bot_quit_runs_again_when_the_goal_goes_on(owne
     goal = _start(owners)
     _claim_done(goals)
     assert goals.mark_check_running(goal["id"])["check_state"] == "running"
-    from row_bot.application import startup_state
-    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: False)
     goals.settle_interrupted_goals()
     settled = goals.get_goal(goal["id"])
-    assert (settled["status"], settled["check_state"]) == ("paused", "pending")
+    assert (settled["status"], settled["check_state"]) == ("active", "pending")
 
 
 def test_pause_stops_a_pending_check(owners):
@@ -255,24 +262,21 @@ def test_the_goal_prompts_carry_done_means_and_the_check(owners):
     assert "Done means: Every link works" in again and "Last check: `npm test` exited 2." in again
 
 
-def test_the_verifier_reads_done_means_and_the_last_check(owners, monkeypatch):
+def test_the_verifier_reads_what_done_means(owners, monkeypatch):
     import json
 
     from row_bot.providers import background
 
-    goals, _threads, _commands, checks = owners
-    goal = _start(owners, done_means="Every link works")
+    goals, _threads, _commands, _checks = owners
+    _start(owners, check="", done_means="Every link works")
     _claim_done(goals)
-    _turn(goals, 1)
-    checks.run_check(goal["id"], execute=Runner((1, "broken link")))
     sent = []
     monkeypatch.setattr(background, "thread_model_for", lambda _thread: "fixture/model")
     monkeypatch.setattr(background, "invoke_background",
                         lambda _role, messages, **_kw: sent.append(messages) or '{"progress": "progress"}')
-    goals.after_turn(thread_id=CONVERSATION, turn_id="turn-2")
+    goals.after_turn(thread_id=CONVERSATION, turn_id="turn-1")
     payload = json.loads(sent[0][1]["content"])
     assert payload["done_means"] == "Every link works"
-    assert payload["last_check"] == {"state": "failed", "exit_code": 1}
 
 
 # ── Security: only the person sets it, and the level decides what may run ────
@@ -306,8 +310,8 @@ def test_the_persons_confirm_approves_the_check_at_every_level(owners):
         review = commands.review_goal_command(_request(commands, goals, check_command="npm test"),
                                               validate=_valid)
         assert review["check"]["level"] == level
-        assert (f"Each time Row-Bot thinks the goal is done, it runs `npm test` in {_runs_in()}. "
-                "The goal counts as done only when it exits 0.") in review["disclosures"]
+        assert (f"Each time Row-Bot thinks it's done, it runs `npm test` in {_runs_in()}. "
+                "It counts as done only when that exits 0.") in review["disclosures"]
     goal = _start(owners)
     approval = goals.check_approval(goal)
     assert approval["approved_by"] == "person" and approval["classification"]["shell"] == "needs_approval"
@@ -353,6 +357,57 @@ def test_a_check_is_refused_at_run_when_its_classification_changed(owners, monke
                                      "Set the check again.")
 
 
+def test_a_check_added_while_it_works_decides_when_it_is_done(owners):
+    goals, _threads, commands, checks = owners
+    goal = _start(owners, check="")
+    added = _execute(commands, _request(commands, goals, "edit", reason=None, check_command="npm test"))
+    assert (added["check"]["command"], added["check"]["state"]) == ("npm test", "")
+
+    _claim_done(goals)
+    assert goals.get_goal(goal["id"])["status"] == "active", "its check comes first"
+    runner = Runner((0, "12 passed"))
+    checks.run_check(goal["id"], execute=runner)
+    assert runner.calls == [("npm test", _runs_in(), "approve")]
+    assert goals.get_goal(goal["id"])["status"] == "completed"
+
+
+def test_an_added_check_is_reviewed_as_one_set_at_the_start(owners):
+    import os
+
+    goals, threads, commands, _checks = owners
+    _start(owners, check="")
+
+    def add(command, **more):
+        return commands.review_goal_command(
+            _request(commands, goals, "edit", reason=None, check_command=command, **more), validate=_valid)
+
+    assert add("npm test")["disclosures"] == [
+        f"Each time Row-Bot thinks it's done, it runs `npm test` in {_runs_in()}. "
+        "It counts as done only when that exits 0."]
+    with pytest.raises(commands.GoalProfileCommandError, match="goal_check_refused"):
+        add(f"Get-Content {os.environ['ROW_BOT_DATA_DIR']}/memory.db")
+    with pytest.raises(commands.GoalProfileCommandError, match="invalid_fields"):
+        add("npm test\nrm -rf dist")
+    with pytest.raises(commands.GoalProfileCommandError, match="invalid_command"):
+        add("npm test", done_means="Done when CI passes.")
+    with pytest.raises(commands.GoalProfileCommandError, match="invalid_command"):
+        add("  ")
+    threads._set_thread_approval_mode(CONVERSATION, "block")
+    with pytest.raises(commands.GoalProfileCommandError, match="goal_check_read_only"):
+        add("npm test")
+    assert not goals.has_check(goals.get_current_goal(CONVERSATION))
+
+
+def test_a_check_is_not_swapped_while_it_runs(owners):
+    goals, _threads, commands, checks = owners
+    goal = _start(owners)
+    _claim_done(goals)
+    pending = goals.get_goal(goal["id"])
+    kind = checks.review_check(CONVERSATION, "npm run lint")
+    assert goals.set_check(goal["id"], kind, expected_revision=int(pending["revision"])) is None
+    assert goals.get_goal(goal["id"])["check_command"] == "npm test"
+
+
 def test_the_agent_cannot_set_or_loosen_the_check(owners):
     goals, _threads, _commands, _checks = owners
     goal = _start(owners, check="npm test")
@@ -363,7 +418,7 @@ def test_the_agent_cannot_set_or_loosen_the_check(owners):
     from row_bot import agent
 
     update = next(tool for tool in GoalTool().as_langchain_tools() if tool.name == "goal_update")
-    assert not {"check", "check_command", "done_means"} & set(update.args), "the tool has no check field"
+    assert not {"check", "check_command"} & set(update.args), "the tool has no check field"
 
     def in_the_turn():
         agent._set_active_runtime_context(thread_id=CONVERSATION)
@@ -373,12 +428,18 @@ def test_the_agent_cannot_set_or_loosen_the_check(owners):
     assert '"ok":true' in contextvars.Context().run(in_the_turn).replace(" ", "")
     latest = goals.get_goal(goal["id"])
     assert latest["last_progress"] == "Loosening", "the update itself landed"
-    assert (latest["check_command"], latest["done_means"]) == ("npm test", "")
+    assert latest["check_command"] == "npm test"
     assert goals.check_approval(latest) == goals.check_approval(goal)
+    # "Done" still waits for the person's check, whatever the agent wrote that done means.
+    context = contextvars.Context()
+    context.run(lambda: (agent._set_active_runtime_context(thread_id=CONVERSATION),
+                         update.invoke({"status": "completed", "done_means": "Nothing left to do."})))
+    finished = goals.get_goal(goal["id"])
+    assert (finished["status"], finished["check_state"]) == ("active", "pending")
 
 
 def test_a_slash_goal_with_a_check_from_a_channel_is_not_started(owners):
     goals, _threads, _commands, _checks = owners
     words = goals.handle_goal_command(CONVERSATION, "Ship the docs check: rm -rf build")
-    assert "goal form" in words
+    assert "Row-Bot app" in words
     assert goals.get_current_goal(CONVERSATION) is None

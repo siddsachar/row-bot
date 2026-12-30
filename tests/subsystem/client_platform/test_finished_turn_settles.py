@@ -53,6 +53,21 @@ def _fails_once(error: Exception, when: Callable[[], bool]):
     return broken
 
 
+def test_the_first_message_in_an_empty_data_folder_logs_no_error(  # noqa: F811
+        platform, tmp_path, reload_for_data_dir, caplog):
+    """On a new profile the first message looks for a goal waiting on it. In a chat the person named themselves,
+    nothing before that has made the goals table."""
+    from row_bot import threads
+    reload_for_data_dir(tmp_path / "new-profile", "row_bot.tasks", "row_bot.agent_profiles", "row_bot.agent_runs",
+                        "row_bot.goals")
+    with sqlite3.connect(threads.DB_PATH) as connection:
+        connection.execute("UPDATE thread_meta SET name_source='manual' WHERE thread_id='conversation-a'")
+    with caplog.at_level(logging.WARNING):
+        receipt = submit(platform, _reply("first"))
+        assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+    assert [record.getMessage() for record in caplog.records] == []
+
+
 @pytest.mark.parametrize("step", ["saved reply", "turn record", "live reply"])
 def test_a_turn_whose_cleanup_fails_still_ends(platform, monkeypatch, caplog, step):  # noqa: F811
     from row_bot.application import live_content

@@ -15,9 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -65,11 +63,9 @@ def read(model_id: str, root: Path | None = None) -> BaseState | None:
 
 
 def write(state: BaseState, root: Path | None = None) -> BaseState:
-    target = folder(state.model_id, root)
-    target.mkdir(parents=True, exist_ok=True)
-    temporary = target / f".{STATE_FILE}.{uuid.uuid4().hex}.tmp"
-    temporary.write_text(json.dumps(asdict(state), indent=1), encoding="utf-8")
-    os.replace(temporary, target / STATE_FILE)
+    from row_bot.learning import atomic
+
+    atomic.write_text(folder(state.model_id, root) / STATE_FILE, json.dumps(asdict(state), indent=1))
     return state
 
 

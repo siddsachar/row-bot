@@ -308,7 +308,7 @@ private knowledge model, as a checked-by-default 671 MB download. It is separate
 from the chat model and provides semantic memory and document search. The
 download starts only when the owner finishes setup and can be skipped; bounded
 lexical and graph recall continue until it is installed later from
-**Settings -> Documents**. Other model downloads remain explicit owner actions.
+**Settings -> Models**. Other model downloads remain explicit owner actions.
 Reusing the same `/data` volume keeps those caches available after an offline
 restart. Local embeddings use a CPU-only baseline; GPU/CUDA acceleration and
 host GPU access are not assumed.

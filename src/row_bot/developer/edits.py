@@ -3,18 +3,22 @@ from __future__ import annotations
 import pathlib
 import re
 import subprocess
+from contextlib import contextmanager
 from dataclasses import dataclass
 from collections.abc import Callable
 import hashlib
 import os
 import stat
 import sys
+import tempfile
 import time
 import uuid
 
 from row_bot import text_files
+from row_bot.data_paths import is_private_data_path, private_data_in
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import ChangeSet, FileChange
+from row_bot.developer.git_places import folder_prefix, looks_like_git_folder, own_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
 from row_bot.developer.storage import get_workspace
@@ -76,6 +80,114 @@ def _workspace_root(workspace_id: str) -> pathlib.Path:
     return root
 
 
+GIT_FOLDER_REFUSAL = "Row-Bot doesn't change Git's own files here."
+# Characters macOS leaves out when it compares file names, as Git's own check has them.
+_IGNORED_IN_NAMES = dict.fromkeys([*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF])
+
+
+def is_git_name(name: str) -> bool:
+    """Whether a file system may read *name* as ``.git``: letter case, trailing dots and spaces, a stream suffix or
+    a short name. ``.gitignore``, ``.gitattributes`` and ``.github`` are names of their own."""
+    plain = name.translate(_IGNORED_IN_NAMES).split(":", 1)[0].rstrip(". ").casefold()
+    return plain == ".git" or re.fullmatch(r"git~\d+", plain) is not None
+
+
+def _is_git_folder(folder: pathlib.Path) -> bool:
+    """Git's own folder by what it is: the ``.git`` beside it, or a repository's data under another name
+    (``git init --separate-git-dir``, a bare repository)."""
+    if not os.path.lexists(folder):
+        return False
+    beside = folder.parent / ".git"
+    return (os.path.lexists(beside) and os.path.samefile(folder, beside)) or looks_like_git_folder(folder)
+
+
+def in_git_folder(written: str, target: pathlib.Path, root: pathlib.Path | None = None) -> bool:
+    """Whether *written*, which leads to *target* once links are followed, is inside Git's own folder, at any depth
+    below *root* (the whole path without one). What can't be read counts as inside."""
+    names = [*written.replace("\\", "/").split("/"), *(target.relative_to(root) if root else target).parts]
+    folders = [folder for folder in (target, *target.parents)
+               if root is None or (folder != root and folder.is_relative_to(root))]
+    try:
+        return any(is_git_name(name) for name in names) or any(_is_git_folder(folder) for folder in folders)
+    except OSError:
+        return True
+
+
+def refuse_git_folder(root: pathlib.Path, rel_path: str, target: pathlib.Path) -> None:
+    """Every file edit goes through here: none of them writes to Git's own folder, at any approval level.
+
+    *target* is where *rel_path* leads once links are followed; both are checked, at any depth. What can't be read
+    is refused too.
+    """
+    if in_git_folder(rel_path, target, root):
+        raise ValueError(GIT_FOLDER_REFUSAL)
+
+
+def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> dict[str, bool]:
+    """The same for every path Git itself reads from *patch*, whatever its headers look like (quoted names,
+    renames, no ``a/`` and ``b/``), and for the old name of what it moves. Returns them all, and whether it changes the lines of each."""
+    named: dict[str, bool] = {}
+    with git_without_folder_settings(root) as env:
+        for direction in ([], ["-R"]):
+            listed = subprocess.run(["git", "apply", "--numstat", "-z", *direction, "-"], cwd=str(root),
+                                    input=patch.encode("utf-8"), capture_output=True, timeout=30, env=env)
+            if listed.returncode:
+                continue  # Git can't read it, so it won't apply it either: it says why.
+            for row in listed.stdout.split(b"\0"):
+                *counts, name = row.split(b"\t", 2)
+                path = name.decode("utf-8", errors="surrogateescape")
+                if path:
+                    refuse_git_folder(root, path, _inside_root(root, path))
+                    named[path] = named.get(path, False) or (not direction and counts != [b"0", b"0"])
+    return named
+
+
+# What decides how a patch reads and writes a file's lines; nothing here can name a program.
+_PATCH_SETTINGS = ("core.autocrlf", "core.eol", "core.safecrlf", "core.symlinks", "core.fileMode",
+                   "core.attributesFile", "apply.ignoreWhitespace")
+
+
+@contextmanager
+def git_without_folder_settings(folder: pathlib.Path, *, like: pathlib.Path | None = None):
+    """An environment for Git with *folder* as its files that reads none of the settings kept in *folder*.
+
+    Git gets a new folder of its own, outside *folder*. It still reads the person's own settings, and from the
+    code folder *like* only how lines and attributes are handled. Without a repository there, Git finds none here
+    either, and leaves ``.gitattributes`` alone as it does there.
+    """
+    from row_bot.developer.review import _git_read_metadata
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    with tempfile.TemporaryDirectory(prefix="row-bot-git-") as temporary:
+        own = pathlib.Path(temporary).resolve()
+        settings = []
+        if like is not None and os.path.lexists(like / ".git"):
+            for name in ("objects", "refs", "info"):
+                (own / name).mkdir()
+            (own / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+            settings.append(("core.bare", "false"))
+            for name in _PATCH_SETTINGS:
+                code, value = _git_read_metadata(str(like), ["config", "--get", name])
+                if code == 0:
+                    settings.append((name, value.decode("utf-8").rstrip("\r\n")))
+            code, found = _git_read_metadata(str(like), ["rev-parse", "--git-path", "info/attributes"])
+            attributes = like / found.decode("utf-8").rstrip("\r\n") if code == 0 else None
+            if attributes is not None and attributes.is_file():
+                (own / "info" / "attributes").write_bytes(attributes.read_bytes())
+        env.update(GIT_DIR=str(own), GIT_WORK_TREE=str(folder), GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
+                   GIT_CONFIG_COUNT=str(len(settings)))
+        for index, (name, value) in enumerate(settings):
+            env[f"GIT_CONFIG_KEY_{index}"], env[f"GIT_CONFIG_VALUE_{index}"] = name, value
+        yield env
+
+
+def _inside_root(root: pathlib.Path, path: str) -> pathlib.Path:
+    target = (root / path).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"Patch path escapes workspace: {path}")
+    return target
+
+
 def _validate_relative_path(root: pathlib.Path, rel_path: str, *, strip_git_prefix: bool = True) -> pathlib.Path:
     clean = (rel_path or "").strip().replace("\\", "/")
     if not clean or clean == "/dev/null":
@@ -89,6 +201,11 @@ def _validate_relative_path(root: pathlib.Path, rel_path: str, *, strip_git_pref
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Patch path escapes workspace: {rel_path}") from exc
+    refuse_git_folder(root, clean, target)
+    if private_data_in(root) and is_private_data_path(target):
+        from row_bot.tools.filesystem_tool import private_path_refusal
+
+        raise ValueError(private_path_refusal())
     return target
 
 
@@ -128,6 +245,7 @@ def paths_from_patch(root: pathlib.Path, patch: str) -> list[str]:
 def preview_patch(workspace_id: str, patch: str) -> str:
     root = _workspace_root(workspace_id)
     paths = paths_from_patch(root, patch)
+    refuse_git_folder_patch(root, patch)
     return "Patch looks structurally valid for:\n" + "\n".join(f"- {path}" for path in paths)
 
 
@@ -161,14 +279,29 @@ def apply_patch_to_workspace(
 
     root = _workspace_root(workspace_id)
     paths = paths_from_patch(root, patch)
+    changing = {path for path, lines in refuse_git_folder_patch(root, patch).items() if lines}
+
+    def stored() -> dict[str, bytes | None]:
+        found = {path: _validate_relative_path(root, path, strip_git_prefix=False) for path in {*paths, *changing}}
+        return {path: target.read_bytes() if target.is_file() else None for path, target in found.items()}
     before: dict[str, str | None] = {}
     for path in paths:
         target = _validate_relative_path(root, path, strip_git_prefix=False)
         before[path] = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
 
+    # A patch's paths count from the code folder, also when that is a folder inside a bigger repository: there Git
+    # works from the repository's own folder, as it reads the two kinds of patch headers differently anywhere else.
+    inside, env = folder_prefix(root), own_git_environment(root)
+    if inside is None:
+        raise ValueError("Git didn't say where this folder is in its repository, so Row-Bot didn't apply the patch. "
+                         "Try again.")
+    prefix, kept = pathlib.PurePosixPath(inside), stored()
+    top = root.parents[len(prefix.parts) - 1] if prefix.parts else root
+    apply = ["git", "apply", *([f"--directory={prefix}"] if prefix.parts else [])]
     check = subprocess.run(
-        ["git", "apply", "--check", "--whitespace=nowarn", "-"],
-        cwd=str(root),
+        [*apply, "--check", "--whitespace=nowarn", "-"],
+        cwd=str(top),
+        env=env,
         input=patch.encode("utf-8"),
         capture_output=True,
         timeout=30,
@@ -178,8 +311,9 @@ def apply_patch_to_workspace(
         raise ValueError((diagnostic.decode("utf-8", errors="replace") if isinstance(diagnostic, bytes) else diagnostic).strip())
 
     applied = subprocess.run(
-        ["git", "apply", "--whitespace=nowarn", "-"],
-        cwd=str(root),
+        [*apply, "--whitespace=nowarn", "-"],
+        cwd=str(top),
+        env=env,
         input=patch.encode("utf-8"),
         capture_output=True,
         timeout=30,
@@ -188,8 +322,13 @@ def apply_patch_to_workspace(
         diagnostic = applied.stderr or applied.stdout or "Patch failed while applying."
         raise ValueError((diagnostic.decode("utf-8", errors="replace") if isinstance(diagnostic, bytes) else diagnostic).strip())
 
+    # Git can leave a file out and still report success: what it left out isn't called applied.
+    now = stored()
+    left_out = sorted(path for path in kept if kept[path] == now[path] and (path in changing or now[path] is None))
     files: list[FileChange] = []
     for path in paths:
+        if path in left_out:
+            continue
         target = _validate_relative_path(root, path, strip_git_prefix=False)
         after = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
         before_text = before[path]
@@ -214,7 +353,10 @@ def apply_patch_to_workspace(
         thread_id=thread_id,
         summary=summary or "Developer patch",
         files=files,
-    )
+    ) if files else None
+    if left_out:
+        raise ValueError(f"Git didn't change {', '.join(left_out)}, so the patch isn't applied there."
+                         + (" What it did change is listed in Changes." if files else ""))
     return change_set, decision
 
 
@@ -638,7 +780,7 @@ def _apply_reviewed_patch(*, workspace_id, thread_id, patch, approval_mode, summ
             before_text=publication.before_text)
     validate()
     change = change_ledger.record_change_set(workspace_id=workspace_id, thread_id=thread_id,
-        summary=summary or "Import sandbox changes", files=[files[path] for path in captured], command_id=command_id,
+        summary=summary or "Import container changes", files=[files[path] for path in captured], command_id=command_id,
         guarded_import={"kind": "workspace.import.v1", "command_id": command_id,
             "files": progress["files"],
             "parents": {path: captured[path]["parent_identity"] for path in captured},
@@ -695,7 +837,10 @@ def write_file_to_workspace(
     return change_set, decision
 
 
-def revert_change_set(workspace_id: str, change_set_id: str) -> str:
+def change_set_to_undo(
+    workspace_id: str, change_set_id: str,
+) -> tuple[ChangeSet, list[tuple[pathlib.Path, bytes | None, bytes | None]]]:
+    """A change set, with each file of it as it is now and as undoing it leaves it; ValueError when it can't be undone."""
     root = _workspace_root(workspace_id)
     matches = [
         item for item in change_ledger.list_change_sets(workspace_id=workspace_id, include_reverted=False)
@@ -717,16 +862,28 @@ def revert_change_set(workspace_id: str, change_set_id: str) -> str:
             raise ValueError(
                 f"Refusing to revert {file_change.path}: file changed after the agent edit."
             )
+    files = []
     for file_change in change_set.files:
         target = _validate_relative_path(root, file_change.path, strip_git_prefix=False)
-        if file_change.before_text is None:
+        now, before = target.read_bytes() if target.exists() else None, file_change.before_text
+        if before is None:
+            was = None
+        elif now is None:  # Deleted since: with this computer's line endings.
+            was = before.replace("\n", os.linesep).encode("utf-8")
+        else:
+            was = text_files.encode_like(before, now)
+        files.append((target, now, was))
+    return change_set, files
+
+
+def revert_change_set(workspace_id: str, change_set_id: str) -> str:
+    change_set, files = change_set_to_undo(workspace_id, change_set_id)
+    for target, _now, before in files:
+        if before is None:
             target.unlink(missing_ok=True)
             continue
-        if target.exists():
-            target.write_bytes(text_files.encode_like(file_change.before_text, target.read_bytes()))
-            continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(file_change.before_text, encoding="utf-8")
+        target.write_bytes(before)
     change_ledger.mark_reverted(change_set.id)
     return f"Reverted {len(change_set.files)} file(s) from change set {change_set.id}."
 
@@ -1020,10 +1177,35 @@ def _has_edit_xattrs(path: pathlib.Path | int) -> bool:
             raise FileEditError("file_metadata_unavailable")
         listed = {os.fsdecode(name) for name in names.raw[:size].split(b"\0") if name}
         return bool(listed - _SYSTEM_EDIT_XATTRS)
+    return bool(set(_listed_xattrs(path)) - _LABEL_EDIT_XATTRS)
+
+
+# On Linux, SELinux labels every file, and a new file gets its folder's default
+# label, so a replacement keeps the label only when that default matches. The
+# label is compared as part of the metadata: the edit goes through when the
+# replacement ends up with the original's label, and is refused if it would
+# change. Every other attribute still refuses the edit, as it would be lost.
+_LABEL_EDIT_XATTRS = frozenset({"security.selinux"})
+
+
+def _listed_xattrs(path: pathlib.Path | int) -> list[str]:
     if not hasattr(os, "listxattr"):
         raise FileEditError("file_metadata_unavailable")
-    return bool(os.listxattr(path) if isinstance(path, int)
-                else os.listxattr(path, follow_symlinks=False))
+    return os.listxattr(path) if isinstance(path, int) else os.listxattr(path, follow_symlinks=False)
+
+
+def _edit_xattr_labels(path: pathlib.Path | int) -> bytes:
+    """The labels a replacement must carry too, to compare; refuses any attribute a replacement would lose."""
+    if _has_edit_xattrs(path):
+        raise FileEditError("file_metadata_unavailable")
+    if sys.platform == "darwin":
+        return b""
+    labels = b""
+    for name in sorted(set(_listed_xattrs(path)) & _LABEL_EDIT_XATTRS):
+        value = (os.getxattr(path, name) if isinstance(path, int)
+                 else os.getxattr(path, name, follow_symlinks=False))
+        labels += b"\0" + name.encode("ascii") + b"=" + bytes(value)
+    return labels
 
 
 def file_edit_metadata_digest(path: pathlib.Path | int) -> str:
@@ -1040,9 +1222,8 @@ def file_edit_metadata_digest(path: pathlib.Path | int) -> str:
         if os.name == "nt":
             value = _windows_edit_metadata(path)
         else:
-            if _has_edit_xattrs(path):
-                raise FileEditError("file_metadata_unavailable")
-            value = f"{before.st_uid}:{before.st_gid}:{stat.S_IMODE(before.st_mode)}".encode("ascii")
+            labels = _edit_xattr_labels(path)
+            value = f"{before.st_uid}:{before.st_gid}:{stat.S_IMODE(before.st_mode)}".encode("ascii") + labels
         after = os.fstat(path) if isinstance(path, int) else path.lstat()
         if _edit_identity(before) != _edit_identity(after):
             raise FileEditError("file_revision_conflict")
@@ -1068,6 +1249,7 @@ def _edit_path(root: pathlib.Path, relative_path: str) -> pathlib.Path:
         target = parent / parts[-1]
         if os.path.lexists(target):
             scoped_workspace_path(root, "/".join(parts))
+        refuse_git_folder(root.resolve(), relative_path, target.resolve())
         return target
     except (OSError, ValueError):
         raise FileEditError("workspace_path_denied") from None

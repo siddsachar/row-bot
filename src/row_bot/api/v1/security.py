@@ -83,6 +83,8 @@ class Subscription:
     acknowledged: int = 0
     delivered: int = 0
     streaming: bool = False
+    # The window deleted it: to follow something new, or as it closed (S10).
+    released: bool = False
 
 
 class ClientSecurity:
@@ -105,10 +107,24 @@ class ClientSecurity:
 
     @property
     def policy_revision(self) -> str:
+        return self._policy_revision_of()
+
+    @property
+    def policy_but_memory(self) -> str:
+        """The revision of everything but the memory switch, for reading documents: turning memory off is no reason
+        to fail one that is being read. It stops there by itself, and ends as only made searchable."""
+        return self._policy_revision_of(leave_out=("memory", "saved_revision", "tool_configs", "global_config"))
+
+    def _policy_revision_of(self, leave_out: tuple[str, ...] = ()) -> str:
         if self._policy is None:
             return self._policy_revision
         try:
-            snapshot = json.dumps(self._policy(), sort_keys=True, separators=(",", ":")).encode()
+            policy = self._policy()
+            # Of what the tools say. "but_memory" stands for the saved file, and so for the two loaded from it,
+            # which can change with nothing saved: a reload drops defaults that were filled in only in memory.
+            for name in leave_out:
+                policy.get("native", {}).pop(name, None)
+            snapshot = json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()
         except Exception:
             raise ProtocolError("dependency_unavailable", 503) from None
         return str(int.from_bytes(hmac.new(self._key, snapshot, hashlib.sha256).digest()[:8], "big"))
@@ -455,6 +471,7 @@ class ClientSecurity:
     def unsubscribe(self, sub: Subscription) -> None:
         with self._lock:
             sub.streaming = False
+            sub.released = True
             self._subscriptions.pop(sub.id, None)
 
     def approval_nonce(self, session: ClientSession, approval_id: str, revision: str,

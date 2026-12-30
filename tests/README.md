@@ -31,10 +31,11 @@ uv run python scripts/run_test_matrix.py nightly    # everything, slow tests inc
 
 - Pull requests (`ci.yml`, required check `CI / ci-ok`): quality checks, client
   checks, the deterministic suite once on Linux without the `slow` tests (split
-  into shards with `ROW_BOT_TEST_SHARD=k/N`, coverage recorded but not gated),
+  into shards with `ROW_BOT_TEST_SHARD=k/N`),
   the `platform` tests on Windows and macOS, and the browser smoke set.
-- Nightly (`nightly.yml`): the whole suite with the slow tests on Linux, Windows
-  and macOS (Linux and macOS in two shards each), the browser nightly set, a
+- Nightly (`nightly.yml`): the whole suite with the slow tests on Linux (with
+  coverage), Windows and macOS (Linux and macOS in two shards each), the client's unit tests with
+  the clock 7 and 60 days ahead, so a fixed date that runs out is seen early, the browser nightly set, a
   Linux package smoke and the docs reference check; weekly installer-verify and
   Firefox/WebKit.
 

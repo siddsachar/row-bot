@@ -10,20 +10,23 @@ import json
 import pytest
 
 from row_bot import evolution
-from row_bot.learning import behaviour, changes, diagnosis, spending
+from row_bot.learning import behaviour, changes, diagnosis, evaluation, spending
 from row_bot.learning.contracts import Attempt, LessonRecord
 from row_bot.learning.packs import visible_tasks
 from row_bot.learning.spending import TokenMeter
 from row_bot.learning.store import LearningStore
-from tests.fixtures.learning import save_learning_settings
+from tests.fixtures.learning import CapturedWork, save_learning_settings
 from tests.fixtures.learning_eval import ScriptedClient, guidance_of, oracle
 from tests.fixtures.memory_stack import fresh_memory_stack
 
 pytestmark = pytest.mark.subsystem
 
 LESSON = "When two documents share a title, answer from the current one and say which."
-PLAN = changes.TestPlan(own=0, other=0, visible_own=3, visible_other=1, hidden_own=0, harder_own=0,
+PLAN = changes.TestPlan(own=0, other=0, visible_own=6, visible_other=1, hidden_own=0, harder_own=0,
                         repeats=1, runtime=False)
+# Fewer tasks of its kind than the test can tell any difference from chance with (MIN_CLUSTERS_TO_TELL).
+SMALL = changes.TestPlan(own=0, other=0, visible_own=3, visible_other=1, hidden_own=0, harder_own=0,
+                         repeats=1, runtime=False)
 
 
 def _draft(kind: str = "lesson", *, text: str = LESSON, kind_of_work: str = "document_lookups",
@@ -100,7 +103,7 @@ def test_a_draft_is_tested_with_and_without_it_and_offered_only_when_better(stor
 
     assert result.verdict == "better"
     own, rest = result.rows
-    assert (own["label"], own["total"], own["without"], own["with"]) == ("Document lookups it hadn’t seen", 3, 0, 3)
+    assert (own["label"], own["total"], own["without"], own["with"]) == ("Document lookups it hadn’t seen", 6, 0, 6)
     # Coding tasks need a container (none here): one transform and one tool workflow.
     assert (rest["label"], rest["total"], rest["without"], rest["with"]) == ("Other tasks", 2, 2, 2)
     assert "Small test, so expect some variation." in result.note
@@ -110,7 +113,7 @@ def test_a_draft_is_tested_with_and_without_it_and_offered_only_when_better(stor
     assert kept.outcome == "improved" and kept.test_run_ids and not kept.kept
     # Both arms ran the same tasks at the same budget, as learning_test calls.
     runs = [run for run in store.find("test_run") if run.id in kept.test_run_ids]
-    assert {run.total for run in runs} == {5} and len({run.comparison_set for run in runs}) == 1
+    assert {run.total for run in runs} == {8} and len({run.comparison_set for run in runs}) == 1
 
 
 def test_a_draft_that_is_no_better_is_not_used_and_not_proposed_again_without_new_evidence(store):
@@ -142,6 +145,73 @@ def test_with_too_little_of_its_kind_to_test_a_draft_keeps_waiting(store):
     assert result.verdict == "too_few" and changes.view_state(changes.get(change)) == "waiting_to_test"
 
 
+def test_a_gain_on_too_few_chats_to_tell_is_never_ready_nor_used_by_itself_and_waits(store, memories, learning_on):
+    # Three tasks of its kind, each its own cluster: fewer than the test can tell from chance, however they came out.
+    save_learning_settings(learning_on, apply_mode="automatic")
+    change = _draft()
+
+    result = _tester(store, _helps_on({"document_lookups"}), plan=SMALL).test(change)
+
+    assert result.verdict == "too_few" and result.too_small
+    assert (result.rows[0]["total"], result.rows[0]["without"], result.rows[0]["with"]) == (3, 0, 3)
+    proposal = changes.get(change)
+    assert changes.view_state(proposal) == "waiting_to_test" and proposal["status"] == "draft"
+    with pytest.raises(changes.ChangeError) as error:
+        changes.use(change)
+    assert error.value.code == "not_ready"
+    # The night counts it as unclear, never as ready or used, and tests it again when more work like it comes.
+    assert changes.due() and changes.due()[0]["id"] == change
+
+
+@pytest.mark.parametrize("test", [
+    {"verdict": "better", "too_small": True, "own": {"problems": 3, "clusters": 3, "difference": 1.0}},
+    {"verdict": "better", "own": {"problems": 4, "difference": 0.5}},  # recorded before the flag was kept
+])
+def test_a_gain_on_too_few_chats_recorded_ready_before_x10_is_tested_again_never_used(store, memories, test):
+    change = _draft()
+    evolution.update_learning(change, {"state": "tested", "test": test}, status="ready")
+
+    assert changes.view_state(changes.get(change)) == "waiting_to_test"
+    with pytest.raises(changes.ChangeError) as error:
+        changes.use(change)
+    assert error.value.code == "not_ready"
+    applied = evolution.apply_proposal(change, require_approval=False, approved_by_user=True)
+    assert not applied["ok"] and applied["message"] == "Learning hasn't tested this change yet."
+    assert [item["id"] for item in changes.due()] == [change]
+
+
+def test_a_test_too_small_to_tell_runs_again_only_once_new_chats_like_it_are_kept_back(
+        learning_on, memories, writer, chats, clock):
+    # A retest with nothing new of its kind would run the same tasks and give the same answer: neither the night
+    # nor Test now runs it until new work like it is kept back to test it on.
+    store = LearningStore(learning_on, clock=clock)
+    store.create()
+    change = _draft()
+    tester = _tester(store, _helps_on({"document_lookups"}), plan=SMALL, clock=clock)
+    assert tester.test(change).verdict == "too_few"
+    ran = len(tester.client.calls)
+
+    assert changes.block(changes.get(change))["new_chats"] == 0
+    assert not changes.retest_worth_it(tester, changes.get(change))
+    night = changes.test_waiting(tester, night="2026-10-23")
+    assert (night.state, night.tested, len(tester.client.calls)) == ("nothing", 0, ran)
+
+    work = CapturedWork(writer, chats, clock)
+    for index in range(8):  # every 4th decision nobody corrected is kept back: two new chats like it
+        work.turn(f"lookup-{index}", f"According to the rota policy, how many on shift {index}?", f"Answer {index}.",
+                  tool=False, person_message=True)
+        clock.advance(60)
+    clock.advance(3600)
+    evaluation.refresh_audit(store=store, asked_by="nightly")
+
+    assert changes.retest_worth_it(tester, changes.get(change))
+    assert changes.block(changes.get(change))["new_chats"] == 2
+    again = changes.test_waiting(tester, night="2026-10-24")
+    assert again.unclear == 1 and len(tester.client.calls) > ran
+    # Tested again on what there is now: it waits for more once more.
+    assert changes.block(changes.get(change))["new_chats"] == 0
+
+
 def test_the_monthly_limit_stops_a_test_and_the_draft_waits(store, monkeypatch):
     # Runs that cost more than the estimate: the test starts, and the limit stops it before a call that would pass it.
     monkeypatch.setattr(spending, "RUN_TOKENS", 1)
@@ -157,11 +227,11 @@ def test_the_monthly_limit_stops_a_test_and_the_draft_waits(store, monkeypatch):
 
 
 def test_a_test_that_doesnt_fit_what_the_month_has_left_runs_smaller_and_finishes(store):
-    # FL1: five tasks a side don't fit 250K at about 32K a run, the change's own three do.
+    # FL1: eight tasks a side don’t fit 400K at about 32K a run, the change’s own six do.
     change = _draft()
 
     result = changes.Tester(store=store, client=ScriptedClient(_helps_on({"document_lookups"}), tokens=(2_000, 100)),
-                            plan=PLAN, meter=lambda: TokenMeter(250_000), main_ref=lambda: "",
+                            plan=PLAN, meter=lambda: TokenMeter(400_000), main_ref=lambda: "",
                             container=lambda: False).test(change)
 
     assert result.verdict != "stopped"
@@ -275,6 +345,120 @@ def test_a_way_of_working_goes_into_use_as_a_new_overlay_version_and_undo_restor
     assert behaviour.read().active == 0 and behaviour.section_text() == ""
 
 
+# ── Turn on again (U95) ─────────────────────────────────────────────────────
+
+
+def _lesson_row(change: str) -> dict:
+    from row_bot.application import client_learning
+
+    [row] = [item for item in client_learning.read_learning_lessons(validate=lambda: None)["items"]
+             if item["change_id"] == change]
+    return row
+
+
+def test_a_lesson_turned_off_can_be_turned_on_again_with_the_test_it_passed(store, memories):
+    change = _tested(store)
+    test = changes.block(changes.get(change))["test"]
+    changes.use(change)
+    changes.undo(change)
+    runs = len(store.find("test_run"))
+    assert (_lesson_row(change)["status"], _lesson_row(change)["turn_on"]) == ("off", "yes")
+
+    again = changes.turn_on(change)
+
+    meta = changes.block(again)
+    assert changes.view_state(again) == "in_use" and meta["used_by"] == "person"
+    assert meta["test"] == test and len(store.find("test_run")) == runs  # Nothing was tested anew.
+    assert memories.get_entity(meta["memory_id"])["description"] == LESSON
+    assert changes.lesson_memories() == {meta["memory_id"]: change}
+    assert store.get("lesson", meta["lesson_id"]).status == "in_use"
+    assert (_lesson_row(change)["status"], _lesson_row(change)["turn_on"]) == ("in_use", None)
+    assert evolution.list_rejected_proposals() == []  # It isn't remembered as turned down.
+    changes.undo(change)
+    assert memories.get_entity(meta["memory_id"]) is None and _lesson_row(change)["turn_on"] == "yes"
+
+
+def test_a_way_of_working_undone_can_be_turned_on_again_and_stays_off_when_its_place_is_full(store, memories):
+    change = _tested(store, kind="behaviour", title="Check the calendar first",
+                     text="Check the calendar before booking.", kind_of_work="tool_workflows")
+    changes.use(change)
+    changes.undo(change)
+
+    changes.turn_on(change)
+
+    assert "Check the calendar before booking." in behaviour.section_text()
+    changes.undo(change)
+    for number in range(behaviour.MAX_PER_SLOT):
+        behaviour.use(f"other_{number}", "tool_guidance", f"Way {number}.")
+    with pytest.raises(changes.ChangeError) as refused:
+        changes.turn_on(change)
+    assert refused.value.code == "slot_full"
+    assert changes.view_state(changes.get(change)) == "not_used" and changes.can_turn_on(changes.get(change)) == "yes"
+
+
+@pytest.mark.parametrize("gone", ["chat deleted", "chat left out", "learning data deleted"])
+def test_a_lesson_whose_source_is_gone_says_so_and_stays_off(store, memories, gone):
+    store.put(Attempt(id="att_1", change_kind="lesson", hypothesis="h", created_at=1.0,
+                      kind_of_work="document_lookups", source_thread_ids=("chat_1", "chat_2")))
+    change = _tested(store, attempt_id="att_1")
+    changes.use(change)
+    if gone == "chat deleted":
+        store.purge_thread("chat_1")
+    elif gone == "chat left out":
+        store.set_chat_opt_out("chat_1", True)
+    else:
+        store.delete_all()
+    assert changes.view_state(changes.get(change)) == "in_use"  # In use, it stays in use.
+    changes.undo(change)
+    before = memories.list_entity_summaries("self_knowledge")
+
+    assert (_lesson_row(change)["status"], _lesson_row(change)["turn_on"]) == ("off", "source_gone")
+    with pytest.raises(changes.ChangeError) as refused:
+        changes.turn_on(change)
+
+    assert refused.value.code == "source_gone"
+    assert changes.view_state(changes.get(change)) == "not_used"
+    assert memories.list_entity_summaries("self_knowledge") == before == []
+
+
+def test_a_change_its_test_found_no_better_can_t_be_turned_on(store, memories):
+    change = _draft()
+    _tester(store, _helps_on(set())).test(change)
+
+    with pytest.raises(changes.ChangeError) as refused:
+        changes.turn_on(change)
+
+    assert refused.value.code == "not_ready" and changes.view_state(changes.get(change)) == "not_used"
+
+
+def test_a_lesson_edited_or_turned_down_since_can_t_be_turned_on_again(store, memories):
+    edited = _tested(store, title="Say which document you used")
+    changes.use(edited)
+    changes.undo(edited)
+    changes.edit(edited, "Say which document the answer came from.")
+    turned_down = _tested(store, title="Ask which one")
+    changes.dont_suggest(turned_down)
+
+    for change in (edited, turned_down):
+        assert changes.can_turn_on(changes.get(change)) == ""
+        with pytest.raises(changes.ChangeError) as refused:
+            changes.turn_on(change)
+        assert refused.value.code == "not_ready"
+    assert memories.list_entity_summaries("self_knowledge") == []
+
+
+def test_row_bot_never_turns_a_change_on_again_by_itself(store, memories, learning_on):
+    change = _tested(store)
+    changes.use(change)
+    changes.undo(change)
+    save_learning_settings(learning_on, apply_mode="automatic")
+
+    report = changes.test_waiting(_tester(store, _helps_on({"document_lookups"})), night="2026-12-29")
+
+    assert (report.state, report.used) == ("nothing", 0)
+    assert changes.view_state(changes.get(change)) == "not_used"
+
+
 def test_ways_of_working_in_use_stay_in_use_after_learning_is_turned_off_or_its_data_deleted(store, memories, learning_on):
     change = _tested(store, kind="behaviour", title="Check the calendar first", text="Check the calendar before booking.",
                      kind_of_work="tool_workflows")
@@ -353,6 +537,16 @@ def test_automatic_mode_uses_a_change_that_passes_its_tests_by_itself(store, mem
     proposal = changes.get(change)
 
     assert changes.view_state(proposal) == "in_use" and changes.block(proposal)["used_by"] == "automatic"
+
+
+def test_automatic_mode_leaves_a_lesson_for_the_person_while_memory_is_off(store, memories, learning_on, monkeypatch):
+    save_learning_settings(learning_on, apply_mode="automatic")
+    monkeypatch.setattr("row_bot.memory_switch.memory_on", lambda: False)
+    change = _tested(store)
+
+    assert changes.view_state(changes.get(change)) == "ready"  # a lesson is a memory
+    assert memories.list_entities() == []
+    assert changes.view_state(changes.use(change)) == "in_use"  # the person may still use it
 
 
 def test_automatic_mode_never_uses_a_change_resting_only_on_tool_or_web_content(store, memories, learning_on):
@@ -436,6 +630,10 @@ def test_a_lesson_row_bot_saved_for_itself_can_be_tested_and_is_never_used_by_it
     assert changes.block(used)["memory_id"] == saved["id"]  # the same memory, no copy
     changes.undo(str(draft["id"]))
     assert memories.get_entity(saved["id"]) is not None  # Undo keeps the memory it was
+    row = _lesson_row(str(draft["id"]))
+    assert (row["status"], row["turn_on"]) == ("tested_better", "yes")
+    again = changes.turn_on(str(draft["id"]))
+    assert changes.view_state(again) == "in_use" and changes.block(again)["memory_id"] == saved["id"]
 
 
 def test_deleting_a_lesson_in_use_takes_it_out_of_use_and_deletes_its_memory(store, memories):
@@ -516,11 +714,14 @@ def test_a_reply_whose_turn_recalled_a_lesson_in_use_says_used_a_lesson(learning
 
 
 def test_a_lesson_whose_memory_was_removed_elsewhere_shows_removed_until_the_removal_is_undone(store, memories):
+    from row_bot import kept_copies
     from row_bot.application import client_learning
 
     change = _tested(store)
     memory_id = changes.block(changes.use(change))["memory_id"]
     saved = memories.get_entity(memory_id)
+    copy = kept_copies.folder(kept_copies.FORGOTTEN) / "held.json"  # What a Forget keeps for its Undo.
+    kept_copies.write(copy, {"status": "held", "undo_until": kept_copies.now() + 60, "entities": [saved]})
 
     def lesson() -> tuple[str, int]:
         [item] = [item for item in client_learning.read_learning_lessons(validate=lambda: None)["items"]
@@ -535,3 +736,8 @@ def test_a_lesson_whose_memory_was_removed_elsewhere_shows_removed_until_the_rem
 
     memories.restore_entities([saved])  # its Undo
     assert lesson() == ("in_use", 1)
+
+    kept_copies.remove(copy)
+    assert memories.delete_entity(memory_id)  # Deleted for good: the lesson goes with it.
+    items = client_learning.read_learning_lessons(validate=lambda: None)["items"]
+    assert [item for item in items if item["origin"] == "learning"] == []

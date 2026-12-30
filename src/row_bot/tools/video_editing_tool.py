@@ -7,11 +7,11 @@ voice cleaned and b-roll laid over it, and ``moments`` finds a clip's shots and 
 speech, with a frame of each, so Row-Bot can cut to "the funny bits".
 the tool waits a little, then the chat's card shows its progress with Stop and, once it is
 saved, the video with a player. Results go to the conversation's files (new files, so nothing
-is replaced and nothing asks); ``save`` copies a finished one into the workspace folder, where
-replacing a file asks first.
+is replaced and nothing asks); ``save`` copies a finished one into the workspace folder, by
+the approval level as every tool's files there.
 
 Approvals: downloading ffmpeg the first time (a network download, by the approval level), the
-local speech model the first time an edit hears what's said, and replacing a workspace file. Reading the chat's files and the
+local speech model the first time an edit hears what's said, and saving or replacing a workspace file. Reading the chat's files and the
 workspace, and running ffmpeg on them, needs none.
 """
 
@@ -27,6 +27,7 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -111,9 +112,10 @@ def _covers(steps) -> dict:
 
 
 def _check(inputs: list[str]) -> str:
-    """The finished check of any video: its loudness, black and still stretches, and one look at a review sheet of
-    frames across it by the person's vision model."""
-    from row_bot import ffmpeg_runtime, video_edits
+    """The finished check of any video: its loudness, black and still stretches, one look at a review sheet of frames
+    across it and one at the stretches its read flagged, moving, by the person's vision model; then how to check it
+    closer if the person asks (``video_check.closer``)."""
+    from row_bot import ffmpeg_runtime, video_check, video_edits, video_watch
     from row_bot.media_sources import SourceError
     from row_bot.video_editing import EditError
 
@@ -139,16 +141,18 @@ def _check(inputs: list[str]) -> str:
             checks, sheet = video_edits.check_file(ffmpeg, path, Path(folder), conversation_id=conversation,
                                                    name=output_name(f"{Path(source.label).stem} review",
                                                                     default="video review", suffix=".jpg"),
-                                                   label=source.label)
-        except EditError as error:
+                                                   label=source.label, key=video_watch.video_key(source))
+        except (EditError, video_watch.WatchError) as error:
             return str(error)
     verdict = "passed: ready to share" if checks.passed else "NOT passed: fix these, then check it again"
     shown = f"\nReview sheet: {sheet} in this chat's files (the checks include one look at it)." if sheet else ""
-    return f"Checks for {source.label} {verdict}:\n" + "\n".join(f"- {line}" for line in checks.lines) + shown
+    return (f"Checks for {source.label} {verdict}:\n" + "\n".join(f"- {line}" for line in checks.lines) + shown
+            + "\n" + video_check.closer(inputs[0]))
 
 
 def ffmpeg_consent(purpose: str, tool: str) -> tuple[str, str, bool]:
-    """(refusal, approval line, download): asks to download ffmpeg the first time, by the approval level."""
+    """(refusal, approval line, download): asks to download ffmpeg the first time, the person under Auto
+    too."""
     from row_bot import ffmpeg_runtime
     from row_bot.tools.approval_gate import approval_check
 
@@ -160,7 +164,7 @@ def ffmpeg_consent(purpose: str, tool: str) -> tuple[str, str, bool]:
     refusal, line = approval_check(
         ffmpeg_runtime.consent_request(purpose, tool, wheel=wheel),
         risks=ffmpeg_runtime.consent_risks(wheel),
-        blocked_message=("BLOCKED: Video editing needs ffmpeg, and downloading it needs approval, but this chat "
+        blocked_message=(f"{BLOCKED_PREFIX}Video editing needs ffmpeg, and downloading it needs approval, but this chat "
                          "is on Block. Install ffmpeg yourself or change the approval level."),
         cancelled_message="The person didn't allow downloading ffmpeg; nothing was downloaded or edited.",
     )
@@ -295,6 +299,15 @@ def _write_file(target: Path, data: bytes, *, replace: bool) -> None:
         partial.unlink(missing_ok=True)
 
 
+def _size_of(ref: str) -> int | None:
+    from row_bot.application.attachments import AttachmentError, read_attachment
+
+    try:
+        return len(read_attachment(ref)[1])
+    except (AttachmentError, OSError):
+        return None  # Saving it says so.
+
+
 def _save(edit_id: str, path: str) -> str:
     from row_bot.application.attachments import AttachmentError, read_attachment
     from row_bot.media_sources import SourceError, workspace, workspace_target
@@ -322,19 +335,37 @@ def _save(edit_id: str, path: str) -> str:
         targets = [(workspace_target(place.root, relative), ref) for relative, ref in files]
     except SourceError as exc:
         return str(exc)
+    from row_bot.tools import filesystem_tool
+
     existing = [relative for (_target, relative, exists), _ref in targets if exists]
+    first = targets[0][0][1]
+    # What is in it isn't shown, and its card says so, as a new PDF's or picture's does.
+    try:
+        change = filesystem_tool.made_files(
+            first if len(targets) == 1 else f"{Path(first).parent.as_posix()} ({len(targets)} pictures)",
+            [(target, relative) for (target, relative, _exists), _ref in targets], tool="edit_video",
+            what=("new pictures" if len(targets) > 1 else "a new picture" if edit.kind == "frames"
+                  else "a new GIF" if edit.mime_type == "image/gif" else "a new video"),
+            covers=[ref for _target, ref in targets],
+            sizes=lambda: [_size_of(ref) for _target, ref in targets] if edit.kind == "frames" else [edit.size_bytes])
+    except OSError:
+        return f"{existing[0] if existing else first} can't be read, so nothing was saved. Choose a new name."
     line = ""
     if existing:
         total = edit.size_bytes if edit.kind == "video" else 0
-        refusal, line = approval_check(
-            _replace_approval(existing[0] if len(existing) == 1 else str(path), len(existing),
-                              size_words(total) if total else f"{len(existing)} pictures"),
+        refusal, line = filesystem_tool.ask_showing(change, _replace_approval(
+            existing[0] if len(existing) == 1 else str(path), len(existing),
+            size_words(total) if total else f"{len(existing)} pictures"), lambda card: approval_check(
+            card,
             risks=("overwrites an existing file in the workspace",),
-            blocked_message="BLOCKED: Replacing a file needs approval, and this chat is on Block. Choose a new name.",
+            blocked_message=f"{BLOCKED_PREFIX}Replacing a file needs approval, and this chat is on Block. Choose a new name.",
             cancelled_message="The person didn't allow replacing the file; nothing was saved.",
-        )
+        ))
         if refusal:
             return refusal
+    # A new file asks as every tool's new files do: on Ask, not on Auto or Hands-off, and never on Block.
+    elif refusal := filesystem_tool.change_refusal(change):
+        return refusal
     written: list[str] = []
     for (target, relative, exists), ref in targets:
         try:
@@ -357,36 +388,33 @@ def _save(edit_id: str, path: str) -> str:
 
 class _Step(BaseModel):
     op: Literal["trim", "cut", "tidy", "speed", "text", "zoom", "crop", "captions", "sound", "cover"]
-    start: float | None = Field(default=None, description="Seconds.")
-    end: float | None = Field(default=None, description="Seconds.")
-    factor: float | None = Field(default=None, description="speed: 2 = twice as fast, 0.5 = half.")
-    label: bool = Field(default=True, description="speed: show the speed, e.g. 2×.")
-    text: str = Field(default="", description="text: the words. captions: SRT. trim, cut, cover: the words said "
-                                              "there ('a … b' from a to b; start, end: where to look).")
-    position: Literal["top-left", "top", "top-right", "center", "bottom-left", "bottom", "bottom-right"] | None = None
+    start: float | None = None  # seconds, as the description says
+    end: float | None = None
+    factor: float | None = Field(default=None, description="speed: 2 = twice as fast.")
+    label: bool = Field(default=True, description="speed: the 2× badge.")
+    text: str = Field(default="", description="text: the words. captions: SRT. trim, cut, cover: words said "
+                                              "('a … b').")
+    position: Literal["top-left", "top", "top-right", "center", "bottom-left", "bottom", "bottom-right"] \
+        | None = None
     style: Literal["badge", "title", "caption"] | None = None
     region: list[float] | None = Field(default=None, description="zoom, crop: [x, y, width, height], 0-1.")
-    source: str = Field(default="", description="sound: a voice or music file by name (speak, make_music). cover: "
-                                                "a clip or picture shown over it (its sound goes on).")
+    source: str = Field(default="", description="sound: a voice or music file. cover: a clip or picture.")
     role: Literal["voice", "music", "original"] | None = Field(
-        default=None, description="sound: voice at start; music under it (ducked); original = the video's own.")
-    volume: float | None = Field(default=None, description="sound: 1 as it is, 0.3 music default, 0 silent.")
-    clean: bool = Field(default=False, description="sound, role original: clean the voice (less noise and echo, "
-                                                   "even level).")
+        default=None, description="sound: voice from start; music ducked under.")
+    volume: float | None = Field(default=None, description="sound: 1 as it is (music 0.3).")
+    clean: bool = Field(default=False, description="sound: clean its voice.")
 
 
 class _EditInput(BaseModel):
     action: Literal["edit", "frames", "moments", "check", "status", "stop", "save"] = "edit"
-    inputs: list[str] = Field(default_factory=list, description=(
-        "Videos, in order (several are joined): rec-…, edit-…, a file in this chat by name, or a workspace path."))
-    steps: list[_Step] = Field(default_factory=list, description=(
-        "Applied in order; times are on the video as it is after earlier steps. A region is fractions of the "
-        "picture; zoom fills the picture with it for a while."))
-    name: str = Field(default="", description="File name for the result, e.g. demo.mp4.")
-    edit_id: str = Field(default="", description="status, stop, save: the edit (edit-…).")
-    path: str = Field(default="", description="save: where in the workspace, e.g. videos/demo.mp4.")
-    count: int = Field(default=0, description="frames: how many, evenly spread (default 6).")
-    times: list[float] = Field(default_factory=list, description="frames: at these seconds instead.")
+    inputs: list[str] = Field(default_factory=list, description="Videos, joined in order: rec-…, edit-…, chat "
+                                                                "or workspace files.")
+    steps: list[_Step] = Field(default_factory=list, description="In order; times are after earlier steps.")
+    name: str = Field(default="", description="A file name.")
+    edit_id: str = ""
+    path: str = Field(default="", description="save: a workspace path.")
+    count: int = Field(default=0, description="frames: default 6.")
+    times: list[float] = Field(default_factory=list, description="frames: at these seconds.")
 
 
 def _edit_video(action: str = "edit", inputs: list[str] | None = None, steps: list | None = None,
@@ -437,14 +465,10 @@ class VideoEditingTool(BaseTool):
                 func=_edit_video,
                 name="edit_video",
                 description=(
-                    "Edit videos with ffmpeg into one H.264 MP4 saved to this chat (shown with a player): trim, "
-                    "join, speed (with a 2× label), text badges or titles, zoom (punch-in), crop, captions (SRT), "
-                    "sound (voice lines at times, music ducked under them, one loudness); cut or trim by the words "
-                    "said, tidy (pauses and fillers), clean voice, cover (b-roll). action=moments lists a clip's "
-                    "shots and what's said, a frame of each. action=frames saves stills; check gives a finished video the finished check (loudness, black and still stretches, "
-                    "one look at its frames): check a video before you present it as a final. status/stop follow an "
-                    "edit in the background; save copies it into "
-                    "the workspace. The first use may ask to download ffmpeg."
+                    "Edit videos into one MP4 in this chat (times in seconds): trim, join, speed, text, zoom, crop, "
+                    "captions, sound, cuts by the words said, tidy (pauses, fillers), cover (b-roll). moments: a "
+                    "clip's shots and words; frames: stills; check: a finished video's checks, run before calling "
+                    "it final. status, stop: an edit (edit_id); save: into the workspace. May ask to download ffmpeg."
                 ),
                 args_schema=_EditInput,
             ),

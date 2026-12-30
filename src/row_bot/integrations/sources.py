@@ -12,13 +12,12 @@ from functools import cache
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
 from row_bot.hosting import on_server
-from row_bot.integrations import apps, facts, icons, index
+from row_bot.integrations import apps, facts, icons, index, inputs, pack, registry_rules, upkeep
 from row_bot.integrations.safe import public_url
 
 
@@ -124,6 +123,11 @@ class Source:
                 "enabled": self.eligibility == "eligible", "status": "unavailable" if self.access == "unavailable" else "empty",
                 "message": self.message, "fetched_at": None, "snapshot_version": "", "snapshot_digest": "", "truncated": False, **fields}
 
+    def shipped_status(self) -> dict:
+        """The status of a catalog that is a file of the pack: it says so when the pack was refused."""
+        refused = pack.message()
+        return self.status(status="unavailable", message=refused) if refused else self.status(status="cached")
+
     def search(self, search: Search) -> Found:
         return Found(statuses=[self.status()])
 
@@ -159,7 +163,9 @@ def mcp_identity(install: dict | None, version: str = "", registry: str = "", *,
         fixed += sorted(["?" + name, value] for name, value in parse_qsl(parts.query) if "{" not in value)
         suffix = "#" + hashlib.sha256(json.dumps(fixed).encode()).hexdigest()[:12] if fixed else ""
         suffix += "#own-client" if own_client else ""
-        return f"mcp:endpoint:{install.get('transport', '')}:{parts.hostname.lower()}{parts.path.rstrip('/') or '/'}{suffix}"
+        # A choice between whole hosts is known by the first: two vendors' ``https://{region}/mcp`` are not one server.
+        host = next(iter(inputs.named_hosts(parts.hostname, install.get("inputs") or [])), parts.hostname)
+        return f"mcp:endpoint:{install.get('transport', '')}:{host.lower()}{parts.path.rstrip('/') or '/'}{suffix}"
     refs = apps.recipe_refs(install)
     if refs:
         return "mcp:" + refs[0] + ("@" + version if version else "")
@@ -213,21 +219,26 @@ class _McpCatalog(Source):
         if canonical:  # A Registry record: its server part when it has no title, its owner as publisher.
             name = canonical.rpartition("/")[2] if name == canonical else name
             publisher = apps.publisher_of(canonical.partition("/")[0])
-        supported = launchable(entry.install)
+        claimed = (apps.not_made_by(refs, name, canonical.rpartition("/")[2], about=entry.description)
+                   if canonical and app is None else None)
+        install = entry.install or {}  # As ``facts.mcp_setup`` says of its plan: a key of the person's own still connects.
+        closed = self.id != "recommended" and not install.get("headers") and apps.cannot_sign_in(install.get("url", ""))
+        supported = launchable(entry.install) and not closed
         known = metadata.get("auth_mode") in {"oauth", "api_key", "none"} or not (entry.install or {}).get("url") or bool(
             app and app.auth in {"oauth", "api_key", "none"})
         updated = index.epoch(metadata.get("updated_at", ""))
         shipped = shipped_signals(entry.url, canonical, updated)
         row = _available("mcp", entry.source + ":" + entry.id, name, app=app, source=entry.source,
+            not_made_by=claimed.id if claimed else "",
             verified=apps.verified(app, refs), setup_tier=0 if supported and known else 1 if supported else 2,
             updated_at=updated, icon=icons.entry_icon(app, metadata.get("icon", ""), name),
             # A Registry record is also known by its server part ("reddit-mcp-buddy"), as the index matches it.
-            keywords=[canonical.rpartition("/")[2]] if canonical else [], has_icon=bool(metadata.get("icon")),
+            keywords=[canonical.rpartition("/")[2], *metadata.get("also", ())] if canonical else [], has_icon=bool(metadata.get("icon")),
             sign_in=sign_in(entry.install, metadata.get("auth_mode", ""), entry.requires_auth),
             signals=shipped["signals"], pushed_at=shipped["pushed_at"], archived=shipped["archived"],
             fork_parent=shipped["fork_parent"], fork=shipped["fork"], first_published=shipped["first_published"],
             identities=facts.merge_keys(entry.install, entry.url, name),
-            unsupported="" if supported else "No supported launch recipe is available; use advanced configuration.",
+            unsupported="" if supported else "Row-Bot can't sign in to this app yet." if closed else "No supported launch recipe is available; use advanced configuration.",
             description=entry.description[:2048], source_url=public_url(entry.url), publisher=publisher[:160],
             compatibility="not_inspected" if supported else "unsupported", license=metadata.get("license") or shipped["licence"],
             pin=metadata.get("version_policy", ""), version=str(metadata.get("version", ""))[:128],
@@ -237,12 +248,18 @@ class _McpCatalog(Source):
             evidence_stage="inspected" if self.id == "recommended" else "listed",
             # Set in a reviewed recipe only once a live account worked through Row-Bot (the live harness).
             tested_with_row_bot=self.id == "recommended" and metadata.get("tested_with_row_bot") is True)
+        # Another listing of any address its reviewed way answers at (the Registry's record) is the same server.
+        way = apps.way_at(row["id"], row["canonical_identity"]) if self.id == "recommended" and row["app"] else None
+        transport = (entry.install or {}).get("transport", "")
+        row["identities"] += [mcp_identity({"transport": transport, "url": url}) for url in (way.addresses() if way else ())]
         row["blockers"] += [facts.blocker("note", note) for note in entry.notes[:8]]
+        row["upkeep"] = upkeep.listed(row, metadata.get("status", ""))
         return row, {"kind": "mcp", "entry": entry}
 
     def search(self, search: Search) -> Found:
+        from row_bot.mcp_client import registry_signals
         found = Found()
-        for entry in self.entries():
+        for entry in registry_signals.during(self.entries()):
             app = apps.match(["curated:" + entry.id.lower()] + apps.recipe_refs(entry.install))
             if matches(search.query, entry.id, entry.name, entry.description, entry.publisher, apps.text(app)):
                 found.add(*self.row(entry))
@@ -262,7 +279,7 @@ class Curated(_McpCatalog):
 
     def search(self, search: Search) -> Found:
         found = super().search(search)
-        found.statuses.append(self.status(status="cached"))
+        found.statuses.append(self.shipped_status())
         return found
 
 
@@ -277,6 +294,7 @@ class Registry(_McpCatalog):
         return index.lookup(reference.removeprefix(self.id + ":"))
 
     def search(self, search: Search) -> Found:
+        from row_bot.mcp_client import registry_signals
         from row_bot.mcp_client.registry_snapshot import MAX_AGE, read_header
         try:
             results, total, current, hidden = index.search(search.query, everything=search.everything, labels=search.labels,
@@ -287,11 +305,13 @@ class Registry(_McpCatalog):
                 shipped = read_header()
             except (OSError, ValueError, EOFError, lzma.LZMAError):
                 shipped = {}
+            if refused := pack.message():
+                return Found(statuses=[self.status(status="unavailable", message=refused)])
             return Found(statuses=[self.status(status="pending", message=f"Preparing the Registry {on_server()}.",
                 fetched_at=shipped.get("captured_at"), snapshot_version="v0.1" if shipped else "",
                 snapshot_digest=shipped.get("digest", ""))])
         found = Found(hidden=hidden)
-        for entry in results:
+        for entry in registry_signals.during(results):
             found.add(*self.row(entry))
         fetched = max(current["captured_at"], current.get("updated_at", 0))
         found.statuses.append(self.status(status="stale" if time.time() - fetched > MAX_AGE else "cached", fetched_at=fetched,
@@ -302,7 +322,7 @@ class Registry(_McpCatalog):
         """Records changed since the mirror's watermark (all of them when it is old), merged into
         a new index generation; then new Registry icons. Failure leaves the mirror as it was."""
         from datetime import datetime, timedelta, timezone
-        from row_bot.mcp_client import registry_snapshot
+        from row_bot.mcp_client import registry_signals, registry_snapshot
         current = index.ensure()
         try:
             mark = datetime.strptime(current["watermark"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
@@ -310,20 +330,27 @@ class Registry(_McpCatalog):
         except ValueError:
             fresh = False
         since = (mark - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ") if fresh else ""
-        result = registry_snapshot.sync(since=since, etag=current.get("etag", "") if since else "", cancelled=cancelled)
-        if not result["not_modified"]:
-            rows = {e.metadata["canonical_name"]: e for e in index.rows(current)} if since else {}
-            rows.update((e.metadata["canonical_name"], e) for e in result["entries"])
-            for name in result["deleted"]:
-                rows.pop(name, None)
-            current = index.build(rows.values(), captured_at=current["captured_at"], etag=result["etag"],
-                                  watermark=max(current["watermark"], result["watermark"], key=registry_snapshot.instant),
-                                  updated_at=time.time(), cancelled=cancelled)
+        changed = index.Staged()  # A long gap can change most of the Registry; it waits on disk, not in memory.
+        try:
+            result = registry_snapshot.sync(since=since, etag=current.get("etag", "") if since else "", cancelled=cancelled,
+                                            into=changed)
+            count = len(changed) + len(result["deleted"])
+            if not result["not_modified"]:
+                # What a release leaves out stays out (``registry_rules``).
+                known, deleted = (lambda: index.rows(current)) if since else tuple, set(result["deleted"])
+                left_out = registry_rules.settle((entry for entry in known() if index.canonical(entry) not in deleted),
+                                                 changed, lambda name: registry_signals.record(name)[0])
+                current = index.build(index.merged(known(), changed, deleted.union(*left_out.values())),
+                                      captured_at=current["captured_at"], etag=result["etag"],
+                                      watermark=max(current["watermark"], result["watermark"], key=registry_snapshot.instant),
+                                      updated_at=time.time(), cancelled=cancelled)
+        finally:
+            changed.close()
         try:  # The mirror is already updated; icons are a best-effort extra.
             cached = icons.cache_remote(index.icon_urls(current), cancelled=cancelled)["cached"]
         except (OSError, ValueError):
             cached = 0
-        return {"changed": len(result["entries"]) + len(result["deleted"]), "entries": current["count"], "icons": cached}
+        return {"changed": count, "entries": current["count"], "icons": cached}
 
 
 class WindowsConnectors(_McpCatalog):
@@ -504,7 +531,7 @@ class Native(Source):
 
     def search(self, search: Search) -> Found:
         from row_bot.application import plugin_commands
-        if search.refresh:  # Search online catalogs: the index is read again (no words of the search are sent).
+        if search.refresh:  # Refresh catalogs: the index is read again (no words of the search are sent).
             from row_bot.plugins import marketplace
             marketplace.fetch_index(force_refresh=True)
         found, cursor = Found(), None
@@ -593,7 +620,7 @@ class Skills(Source):
 def featured_skills() -> dict[str, dict]:
     """The featured library: references to pinned folders in official and maintainer repositories,
     each with the licence checked at that commit. Nothing third-party is bundled."""
-    raw = json.loads(Path(__file__).with_name("skills.json").read_text(encoding="utf-8"))
+    raw = pack.load("skills.json", {"schema_version": 1, "skills": []})
     if raw.get("schema_version") != 1:
         raise ValueError("invalid_skill_catalog")
     found = {}
@@ -662,7 +689,7 @@ class FeaturedSkills(Source):
             if matches(search.query, skill["name"], skill["summary"], skill["publisher"], *skill["synonyms"], *skill["jobs"],
                        app.name if app else ""):
                 found.add(*self.row(skill, installed))
-        found.statuses.append(self.status(status="cached"))
+        found.statuses.append(self.shipped_status())
         return found
 
     def lookup(self, reference: str) -> dict | None:
@@ -860,21 +887,26 @@ def wanted(labels: frozenset[str] | None, where: str, no_sign_in: bool) -> Calla
 
 
 def way_order(row: dict, app: apps.App | None) -> tuple:
-    """One app's ways to connect, recommended first: reviewed ways (the vendor's own, or built into
-    Row-Bot) before community ones, then the app's own order (Tavily: web search, then hosted)."""
+    """One app's ways to connect, recommended first: reviewed ways (the vendor's own, reviewed as its entry's, or
+    built into Row-Bot) before community ones; the vendor's ended ways and its admins' tools after its others; the one its
+    entry leads with (Zoom meetings, not Zoom Docs); then the app's own order (Tavily: web search, then hosted)."""
     how = method(row)
     kind = row["owner_ref"].split(":", 1)[0] if how == "built_in" else "local_mcp" if how == "local" else "hosted_mcp"
     kind = {"account": "account", "channel": "channel", "tool": "api_key_tool"}.get(kind, kind)
     variants = app.variants if app else ()
-    return (row["compatibility"] == "unsupported", not (row["verified"] or how == "built_in"),
-            variants.index(kind) if kind in variants else len(variants), how == "local", row["name"].casefold(), row["id"])
+    way = apps.way_at(row["id"], row["canonical_identity"]) if app and app.ways else None
+    own = row["id"].startswith("mcp:curated:")  # Set up as reviewed, before the Registry's copy of the same server.
+    admin, lead = (way.audience == "admin", way.lead) if way else (False, False)
+    # An ended way comes after every other, even one Row-Bot can't set up by itself: it never leads.
+    return (upkeep.ended(row), row["compatibility"] == "unsupported", not (row["verified"] or how == "built_in" or way and own), admin, not lead,
+            variants.index(kind) if kind in variants else len(variants), how == "local", not own, row["name"].casefold(), row["id"])
 
 
 def best_match(rows: list[dict]) -> str | None:
     """The first result leads as the best match only when its name matched and Row-Bot or the vendor stands
-    behind it, or many people use it and it is kept up (standing)."""
+    behind it, or many people use it and it is kept up (standing). An archived or deprecated one never does."""
     first = rows[0] if rows else None
-    if first is None or first.get("match") not in {"exact", "name"}:
+    if first is None or first.get("match") not in {"exact", "name"} or upkeep.ended(first):
         return None
     return first["id"] if first["label"] != "community" or first["standing"] >= BEST_STANDING else None
 
@@ -893,10 +925,12 @@ def rank(rows: list[dict], query: str, keep: Callable[[dict], bool] = lambda row
 
     def key(row: dict) -> tuple:
         app = row["app"] or {}
-        return order(match=MATCHES.index(row["match"]) if row["match"] else EXACT, label=row["label"],
+        relevance, *rest = order(match=MATCHES.index(row["match"]) if row["match"] else EXACT, label=row["label"],
                      featured_rank=row["featured_rank"] or app.get("featured_rank"), quality=row["quality"],
                      setup=setup_order(method(row), row["setup_tier"]), popularity=row["popularity"],
                      precedence=precedence(row), name=row["name"], ident=row["id"])
+        return relevance, upkeep.ended(row), *rest  # Ended servers come after the live ones that match as well.
+
     def absorb(primary: dict, row: dict) -> None:
         primary["attributions"].extend(a for a in row["attributions"] if a not in primary["attributions"])
         primary["forks"] += row["forks"]
@@ -967,8 +1001,9 @@ def rank(rows: list[dict], query: str, keep: Callable[[dict], bool] = lambda row
     return grouped
 
 
-def import_json(entry) -> str:
-    """A disabled, review-required MCP configuration for a catalog entry, as an import."""
+def import_json(entry, taken: frozenset[str] = frozenset()) -> str:
+    """A disabled, review-required MCP configuration for a catalog entry, as an import, under a name not ``taken``."""
     from row_bot.mcp_client.marketplace import entry_to_server_config
     name = re.sub(r"[^A-Za-z0-9_. -]", "-", entry.name).strip()[:64] or "Connection"
+    name = next(free for free in (name, *(f"{name[:60]} {n}" for n in range(2, 1000))) if free not in taken)
     return json.dumps({"mcpServers": {name: entry_to_server_config(entry)}})

@@ -21,7 +21,10 @@ from row_bot import knowledge_views, wiki_vault as wiki
 from row_bot.application import knowledge_commands as common
 from row_bot.data_paths import get_memory_db_path
 from row_bot.file_ownership import directory_identity
+from row_bot.log_redaction import memory_logger
 from row_bot.runtime import admissions
+
+logger = memory_logger(__name__)
 
 _ACTIONS = {"wiki.configure", "wiki.publish", "wiki.rebuild", "wiki.import", "wiki.sync"}
 _FILE_BYTES = 2 * 1024 * 1024
@@ -58,6 +61,16 @@ def open_configured_wiki_folder(
         return {"status": "unavailable"}
     except (OSError, ValueError):
         return {"status": "unavailable"}
+
+
+def delete_kept_note(note_id: str, *, validate: Callable[[], None]) -> dict[str, str]:
+    """Delete one file of a person's notes the settings page lists, for good. Twice is once."""
+    validate()
+    try:
+        wiki.delete_kept_notes(note_id)
+    except (OSError, ValueError):  # Still there (a file held open, say): never reported as deleted.
+        raise common._error("wiki_note_not_deleted") from None
+    return {"id": note_id, "status": "deleted"}
 
 
 @dataclass(frozen=True)
@@ -178,7 +191,38 @@ def _article_id(scope: WikiScope, relative: str) -> str:
     return admissions.keyed_digest({"wiki_scope": scope.id, "relative": relative}, read_only=True)
 
 
-def read_wiki_status(*, scope: WikiScope | None, validate: Callable[[], None]) -> dict:
+def _saved_vault_status(cfg: dict) -> dict:
+    """How the vault folder in Row-Bot's own settings stands: counts only, and no scope to act with.
+
+    Row-Bot writes in that folder itself, so checking it needs no fresh pick; the path is the server's own and never a
+    client's. Reading or changing an article from Settings still needs the folder chosen in the desktop window.
+    """
+    try:
+        path = Path(cfg["vault_path"])
+        if not path.is_absolute() or cfg["vault_path"].replace("\\", "/").startswith("//"):
+            raise ValueError  # A network folder that doesn't answer would hold the page up.
+        scope = WikiScope("saved-vault", path, directory_identity(path, parent=True))
+        _guard(scope)
+        if not cfg["enabled"]:
+            return {"availability": "available"}
+        counts = _counts(scope, _inventory(scope)[0])
+        _guard(scope)  # Still the folder that was read.
+    except (OSError, ValueError, common.ClientPlatformError):
+        return {"availability": "unavailable"}
+    return {"availability": "available", **counts}
+
+
+def _counts(scope: WikiScope, rows: list[dict]) -> dict:
+    """The articles, as every place counts them, and what waits for the person, whatever file it is."""
+    record = wiki.written_record(scope.vault / "wiki")
+    present = (row["relative"] for row in rows if row["status"] != "missing")
+    return {"articles": wiki.count_articles(present, record), "edited": sum(row["status"] == "edited" for row in rows),
+            "conflicts": sum(row["status"] in {"conflict", "legacy_review", "missing"} for row in rows)}
+
+
+def read_wiki_status(*, scope: WikiScope | None, validate: Callable[[], None], saved: bool = False) -> dict:
+    """The vault's status in the folder chosen just now (*scope*), or, for a person at this computer (*saved*), in the
+    folder Row-Bot already keeps the vault in."""
     validate()
     try:
         cfg, revision = wiki.read_control_config()
@@ -192,9 +236,9 @@ def read_wiki_status(*, scope: WikiScope | None, validate: Callable[[], None]) -
             # is not the currently configured vault. Only inspect managed wiki
             # content after the canonical configuration points at this scope.
             if Path(cfg["vault_path"]).absolute() == scope.vault:
-                rows, _ = _inventory(scope)
-                result.update(articles=len(rows), edited=sum(row["status"] == "edited" for row in rows),
-                              conflicts=sum(row["status"] in {"conflict", "legacy_review", "missing"} for row in rows))
+                result.update(_counts(scope, _inventory(scope)[0]))
+        elif saved:
+            result.update(_saved_vault_status(cfg))
     except (OSError, ValueError, common.ClientPlatformError):
         result = {"schema_version": 1, "revision": common._digest("unavailable"), "enabled": False,
                   "availability": "unavailable", "scope_id": None, "articles": None, "edited": None, "conflicts": None}
@@ -353,6 +397,7 @@ def read_wiki_receipt(*, owner_id: str, authority_id: str, command_id: str, scop
             or saved.get("code") not in {None, "wiki_conflict", "wiki_outcome_uncertain"}):
         raise common._error("wiki_operation_unavailable")
     result = {key: saved[key] for key in ("command_id", "status", "action", "count", "conflicts", "code")}
+    result["left"] = saved.get("left") or []
     validate()
     return result
 
@@ -397,7 +442,7 @@ def execute_wiki_command(command: dict, *, owner_id: str, authority_id: str, key
     authority()
     proof = {"scope": _receipt_scope(owner_id, authority_id, scope)}
     result = {"command_id": command_id, "status": "partial", "action": action, "count": 0,
-              "conflicts": 0, "code": "wiki_outcome_uncertain", "_wiki": proof}
+              "conflicts": 0, "code": "wiki_outcome_uncertain", "left": [], "_wiki": proof}
     try:
         prior = admissions.claim_command(owner_id, key, command, "wiki", initial_result=result)
     except admissions.AdmissionError as caught:
@@ -445,11 +490,14 @@ def execute_wiki_command(command: dict, *, owner_id: str, authority_id: str, key
                         for article in review["articles"]:
                             authority()
                             row = _article(scope, article["article_id"])
-                            ok = wiki.import_from_vault(row["entity_id"], wiki._wiki_path(row["relative"]),
+                            problem = wiki.sync_article(row["entity_id"], wiki._wiki_path(row["relative"]),
                                 expected_db_revision=article["db_revision"], expected_vault_hash=article["vault_hash"],
                                 validate=authority)
-                            result["count"] += int(ok)
-                            result["conflicts"] += int(not ok)
+                            if problem is None:
+                                result["count"] += 1
+                            else:
+                                result["conflicts"] += 1
+                                result["left"].append({"title": row["title"], "reason": problem})
             result.update(status="completed", code="wiki_conflict" if result["conflicts"] else None)
             if action != "wiki.configure":
                 authority()
@@ -457,7 +505,11 @@ def execute_wiki_command(command: dict, *, owner_id: str, authority_id: str, key
                 manifest["wiki_command"] = {"owner_id": owner_id, "key": key, "result": result}
                 wiki._write_manifest(manifest, validate=authority)
         admissions.complete_command(owner_id, key, result)
-    except Exception:
+    except Exception as caught:
+        # The person sees only that the outcome isn't sure; the log says what stopped it.
+        logger.warning("%s stopped early: %d done, %d left (%s)", action, result["count"], result["conflicts"],
+                       caught if isinstance(caught, common.ClientPlatformError) else type(caught).__name__,
+                       exc_info=not isinstance(caught, common.ClientPlatformError))
         if error is not None:
             raise error
         return receipt()

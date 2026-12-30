@@ -75,7 +75,10 @@ def _pick(client, proof, path: Path) -> str:
     return picked.json()["reference"]
 
 
-def test_back_up_then_restore_on_the_next_start_only_after_confirming(places):
+def test_back_up_then_restore_on_the_next_start_only_after_confirming(places, monkeypatch):
+    from row_bot import memory_switch
+
+    monkeypatch.setattr(memory_switch, "memory_on", lambda: False)
     profile, backups = places
     client, _service, _active = client_app()
     with client:
@@ -95,6 +98,7 @@ def test_back_up_then_restore_on_the_next_start_only_after_confirming(places):
         assert reviewed.status_code == 200, reviewed.text
         review = reviewed.json()["review"]
         assert review["source_name"] == archive.name and len(review["review_id"]) == 64
+        assert review["turns_memory_on"] is True  # Off now, and on in the backup.
         # Looking at a backup changes nothing.
         assert _settled(client, headers)["pending_restore"] is None
 
@@ -110,6 +114,44 @@ def test_back_up_then_restore_on_the_next_start_only_after_confirming(places):
         cancelled = _command(client, headers, "cancel_restore")
         assert cancelled.json()["state"]["pending_restore"] is None
         assert (profile / "tools_config.json").read_text(encoding="utf-8") == '{"enabled": ["web_search"]}'
+
+
+ON, OFF, UNREADABLE = '{"tools": {"memory": true}}', '{"tools": {"memory": false}}', "{ not json"
+
+
+@pytest.mark.parametrize("now", [ON, OFF, UNREADABLE, None], ids=["on", "off", "unreadable", "default"])
+@pytest.mark.parametrize("then", [ON, OFF, UNREADABLE, None], ids=["was-on", "was-off", "was-unreadable", "was-default"])
+def test_the_review_says_when_memory_will_be_on_again_and_the_restore_does_that(places, monkeypatch, now, then):
+    from row_bot import memory_switch
+
+    profile, backups = places
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(profile))
+    settings = profile / "tools_config.json"
+
+    def save(text):
+        settings.unlink(missing_ok=True)
+        if text is not None:  # None: nothing saved yet, where memory is on.
+            settings.write_text(text, encoding="utf-8")
+
+    def finished():
+        for thread in threading.enumerate():
+            if thread.name.startswith("row-bot-data-"):
+                thread.join(timeout=60)
+        assert data._JOB["status"] == "completed"
+
+    save(then)
+    data.backup()
+    finished()
+    archive = next(backups.glob("*.zip"))
+    save(now)
+    before = memory_switch.memory_on()
+    review = data.inspect_restore(archive)
+    data.restore(review["review_id"])
+    finished()
+    assert memory_switch.memory_on() is before  # Nothing changes until the next start.
+
+    assert profile_restore.apply_pending(profile)["status"] == "applied"
+    assert review["turns_memory_on"] is (memory_switch.memory_on() and not before)
 
 
 def test_a_foreign_archive_is_refused_before_anything_is_staged(places, tmp_path):

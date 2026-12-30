@@ -61,6 +61,10 @@ function accounts(state: State, configured = state !== 'not_configured') {
     x: item({ account_id: 'x' }),
     outlook_mail: outlook('outlook_mail'),
     outlook_calendar: outlook('outlook_calendar'),
+    google_drive: item({ account_id: 'google_drive' }),
+    google_docs: item({ account_id: 'google_docs' }),
+    google_sheets: item({ account_id: 'google_sheets' }),
+    google_tasks: item({ account_id: 'google_tasks' }),
   } satisfies Accounts;
 }
 
@@ -126,7 +130,7 @@ function mount(
         account: 'microsoft',
         action: 'start',
         phase: 'cancelled',
-        message: 'Authentication cancelled.',
+        message: 'Sign-in stopped.',
         snapshot: snapshot(),
       }),
     ),
@@ -179,7 +183,7 @@ beforeEach(() => sessionStorage.clear());
 it('guides the one-time app registration and saves the app’s client ID', async () => {
   const { controller } = mount('not_configured', 'this_computer');
   const guide = screen.getByRole('region', { name: 'Connect Outlook' });
-  expect(within(outlookRow()).getByText('Not connected')).toBeVisible();
+  expect(within(outlookRow()).getByText('Not signed in')).toBeVisible();
   expect(guide).toHaveTextContent('Name it Row-Bot');
   expect(guide).toHaveTextContent(
     'any organizational directory and personal Microsoft accounts',
@@ -232,7 +236,7 @@ it('signs in with Row-Bot’s Microsoft app: nothing to register, and your own a
   });
   expect(start).toBeEnabled();
   expect(outlookRow()).toHaveTextContent(
-    'Mail and calendar. Sending and invitations always ask first.',
+    'Mail and calendar. Sending and invitations ask you first.',
   );
   expect(screen.getByText('1 step')).toBeVisible(); // Signing in is all there is.
   // The registration is folded away under the sign-in, not a step to do.
@@ -263,27 +267,31 @@ it('signs in from another device with Microsoft’s code', async () => {
   expect(platform.openExternal).toHaveBeenCalledWith(
     'https://microsoft.com/devicelogin',
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(controller.cancelAccountAuth).toHaveBeenCalled());
   await waitFor(() => expect(screen.queryByText('ABCD-EFGH')).toBeNull());
 });
 
 it('shows who is signed in, and a sign-in that stopped working asks to sign in again', async () => {
   mount('connected', 'this_computer');
-  expect(within(outlookRow()).getByText('Connected')).toBeVisible();
-  expect(within(outlookRow()).getByText(ADDRESS)).toBeVisible();
+  expect(within(outlookRow()).getByText('Signed in')).toBeVisible();
+  // Who is signed in, then what Hands-off changes, said once for every row below.
+  expect(
+    within(outlookRow()).getByText(
+      (_text, node) =>
+        node?.textContent === `${ADDRESS}With Hands-off, nothing asks first.`,
+    ),
+  ).toBeVisible();
   expect(
     await within(outlookRow()).findByRole('button', { name: 'Check Outlook' }),
   ).toBeVisible();
   expect(screen.getByText('How to set up Outlook')).toBeVisible(); // Folded, done.
-  expect(
-    screen.getByRole('switch', { name: 'Outlook mail access' }),
-  ).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Outlook mail' })).toBeChecked();
 });
 
-it('a revoked sign-in reads Needs reconnecting with Sign in again', async () => {
+it('a revoked sign-in reads Sign-in expired with Sign in again', async () => {
   const { controller } = mount('invalid', 'this_computer');
-  expect(within(outlookRow()).getByText('Needs reconnecting')).toBeVisible();
+  expect(within(outlookRow()).getByText('Sign-in expired')).toBeVisible();
   expect(outlookRow()).toHaveTextContent(
     `${ADDRESS} · sign in again to keep using it`,
   );

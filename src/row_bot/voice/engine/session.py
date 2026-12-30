@@ -34,6 +34,7 @@ from row_bot.voice.engine.spoken import (
     approval_summary,
     progress_line,
     spoken_answer,
+    spoken_end,
     status_line,
 )
 from row_bot.voice.engine.speech import MAX_UTTERANCE_SECONDS
@@ -89,8 +90,9 @@ class VoiceLink(Protocol):
 
 @dataclass(frozen=True)
 class TurnOutcome:
-    kind: Literal["submitted", "control", "rejected"]
-    # Fixed words to say back (a control's answer), never model text.
+    # "phrase": a Say to run phrase started a workflow; its fixed line is said and the voice chat gets no turn.
+    kind: Literal["submitted", "control", "phrase", "rejected"]
+    # Fixed words to say back (a control's answer, a phrase's start line), never model text.
     speakable: str = ""
     code: str = ""
     # Which control it was ("status", "cancel", "follow_up"): a status is answered from the run's progress.
@@ -124,6 +126,11 @@ class VoiceHost(Protocol):
 
         "answered", "tap" (only the card may answer it) or "gone" (nothing of this id waits now).
         """
+        ...
+
+    def run_phrase(self, text: str, utterance_id: str, still: Still | None = None) -> TurnOutcome | None:
+        """Start what a Say to run phrase names when *text* is that phrase said alone; None for any other
+        words. Blocking."""
         ...
 
 
@@ -190,6 +197,8 @@ class _Approval:
     # spoken answer counts only when it starts after that, never while Row-Bot is talking.
     sent: bool = False
     armed_ms: float | None = None
+    # The workflow a Say to run phrase started, when the card is in that run's chat and not this one.
+    about: str = ""
 
 
 class _BargeIn:
@@ -267,6 +276,8 @@ class DuplexSession:
         # Said at the next pause: an approval's summary, results that came back later.
         self._deferred: list[tuple[str, SpeechKind]] = []
         self._approval: _Approval | None = None
+        # Cards of phrase-started workflow runs that wait while another card is being asked about.
+        self._next_approvals: list[tuple[Mapping[str, Any], str]] = []
         self._marks: TurnMarks | None = None
         self._marks_segment = 0
         self._tasks: set[asyncio.Task] = set()
@@ -653,9 +664,18 @@ class DuplexSession:
         if pending is not None and answer is not None:
             await self._answer_approval(pending, answer, heard_at, over_voice, utterance_id)
             return
+        if not over_voice and spoken_end(text):
+            # "End voice" ends it as the button does: the page lets go of the microphone and the lease. Said over
+            # Row-Bot's voice it could be an echo, so it goes on as words; the person can say it again.
+            self._thinking = False
+            await self.link.send_event({"type": "end"})
+            return
         self._marks = marks
         self._marks_segment = 0
-        outcome = await asyncio.to_thread(self.host.take_turn, text, utterance_id, still)
+        # A Say to run phrase said alone starts its workflow or skill. Over Row-Bot's voice it could be an echo,
+        # and inside a sentence it is the person's words: both go on to the agent.
+        outcome = None if over_voice else await asyncio.to_thread(self.host.run_phrase, text, utterance_id, still)
+        outcome = outcome or await asyncio.to_thread(self.host.take_turn, text, utterance_id, still)
         marks.mark("agent_admitted", self.clock())
         if outcome.kind != "rejected":
             self._heard_since_silence = True
@@ -671,6 +691,12 @@ class DuplexSession:
                          else outcome.speakable)
             if speakable:
                 self._enqueue(speakable, "control")
+        elif outcome.kind == "phrase":
+            # The workflow runs in its own chat; Talk says only its fixed start line.
+            self._thinking = False
+            self._marks = None
+            if outcome.speakable:
+                self._enqueue(outcome.speakable, "control")
         await self._publish_state()
 
     # ── approvals by voice (VD4) ────────────────────────────────────────
@@ -703,8 +729,17 @@ class DuplexSession:
             self._thinking = False
             await self._publish_state()
 
-    async def _ask_approval(self, notice: Mapping[str, Any]) -> None:
-        approval = _Approval(str(notice["approval_id"]), bool(notice.get("voice")), str(notice.get("fallback") or ""))
+    async def _ask_approval(self, notice: Mapping[str, Any], about: str = "") -> None:
+        current = self._approval
+        if current is not None and current.approval_id == str(notice["approval_id"]):
+            return  # Asked about once.
+        if about and current is not None:
+            # Another card is being asked about: a phrase-started run's card waits its turn, never unsaid.
+            if all(str(waiting["approval_id"]) != str(notice["approval_id"]) for waiting, _ in self._next_approvals):
+                self._next_approvals.append((notice, about))
+            return
+        approval = _Approval(str(notice["approval_id"]), bool(notice.get("voice")), str(notice.get("fallback") or ""),
+                             about=about)
         _LOG.info("Row-Bot Voice has an approval card waiting: %s",
                   "a spoken yes or no may answer it" if approval.voice else "it needs a tap")
         self._approval = approval
@@ -712,14 +747,16 @@ class DuplexSession:
         # The client words the card's title exactly as its card does and sends it back; the summary waits for it
         # (a moment), then says the fallback.
         await self.link.send_event({"type": "approval", "approval_id": approval.approval_id,
-                                    "voice": approval.voice, "card": dict(notice.get("card") or {})})
+                                    "voice": approval.voice, "card": dict(notice.get("card") or {}),
+                                    **({"workflow": about} if about else {})})
         self._timer(TITLE_WAIT_SECONDS, self._title_approval, approval, "")
 
     async def _title_approval(self, approval: _Approval, title: str) -> None:
         if self._approval is not approval or approval.titled:
             return
         approval.titled = True
-        self._deferred.append((approval_summary(title or approval.fallback, approval.voice), "approval"))
+        self._deferred.append((approval_summary(title or approval.fallback, approval.voice, approval.about),
+                               "approval"))
         await self._publish_state()
 
     async def _clear_approval(self, only: _Approval | None = None) -> None:
@@ -728,6 +765,35 @@ class DuplexSession:
         self._approval = None
         self._deferred = [item for item in self._deferred if item[1] != "approval"]
         await self.link.send_event({"type": "approval", "approval_id": ""})
+        if self._next_approvals:
+            notice, about = self._next_approvals.pop(0)
+            await self._ask_approval(notice, about)
+
+    # ── a workflow a Say to run phrase started ──────────────────────────
+
+    def workflow_event(self, name: str, kind: str, payload: Any) -> None:
+        """Called from the run's thread for an event of a workflow run a phrase started in this session."""
+        loop = self._loop
+        if loop is None or self.closed:
+            return
+        try:
+            loop.call_soon_threadsafe(self._spawn, self._on_workflow_event(name, kind, payload))
+        except RuntimeError:
+            pass  # The loop closed with the session.
+
+    async def _on_workflow_event(self, name: str, kind: str, payload: Any) -> None:
+        """Only its cards reach Talk: one line says it waits for the person's OK, and a spoken yes or no may
+        answer it as one of this chat's cards. Its words are never spoken here."""
+        if self.closed:
+            return
+        if kind == "interrupt" and isinstance(payload, Mapping) and payload.get("approval_id"):
+            await self._ask_approval(payload, name)
+        elif kind in {"token", "tool_call", "done", "error", "finished"} and payload != "waiting_approval":
+            # The run went on or ended: its card no longer waits.
+            self._next_approvals = [item for item in self._next_approvals if item[1] != name]
+            if self._approval is not None and self._approval.about == name:
+                await self._clear_approval()
+        await self._publish_state()
 
     # ── spoken progress and later results (V3) ──────────────────────────
 
@@ -809,7 +875,7 @@ class DuplexSession:
             if kind == "token":
                 self._current_segment = segment_id
         # The run went on (or ended) after its card: the approval no longer waits on voice.
-        if self._approval is not None and (kind in {"token", "tool_call", "done", "error"}
+        if self._approval is not None and not self._approval.about and (kind in {"token", "tool_call", "done", "error"}
                                            or (kind == "finished" and payload != "waiting_approval")):
             await self._clear_approval()
         if silenced:

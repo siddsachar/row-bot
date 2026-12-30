@@ -8,10 +8,11 @@ import {
 import { useOverlay } from '../../ui/overlays';
 
 /**
- * The four approval levels (A0), in the words people see everywhere: Ask
- * (the default), Auto (a reviewer approves what matches the request), Full
- * autonomy (nothing asks; chosen on purpose, one dialog the first time) and
- * Block. Never the stored values.
+ * The four approval levels (A0), in the words people see everywhere: Ask,
+ * Auto (a reviewer approves what matches the request), Hands-off (nothing
+ * asks; chosen on purpose, one dialog the first time) and Block. New chats
+ * start at the last level the person chose, Auto until they choose. Never the
+ * stored values.
  */
 export type ApprovalLevel = 'approve' | 'auto' | 'full' | 'block';
 
@@ -31,12 +32,29 @@ export const APPROVAL_LABELS: Record<ApprovalLevel, string> = {
 };
 
 /** One line under each level in the menus that choose it. */
-export const APPROVAL_DESCRIPTIONS: Record<ApprovalLevel, string> = {
+const APPROVAL_DESCRIPTIONS: Record<ApprovalLevel, string> = {
   approve: 'Asks before anything that makes changes',
   auto: 'A reviewer approves what you asked for; the rest asks',
-  full: 'Only payments ask; every action runs and is recorded',
+  full: 'Almost nothing asks; every action is recorded',
   block: 'Nothing that makes changes runs',
 };
+
+/**
+ * The same line where a code folder is open: Row-Bot's own edits there run
+ * without a card at every level but Block (`ordinary_edit_decision`).
+ */
+const CODE_FOLDER_DESCRIPTIONS: Record<ApprovalLevel, string> = {
+  ...APPROVAL_DESCRIPTIONS,
+  approve: 'Edits this code folder without asking; asks before other changes',
+  auto: 'Edits this code folder; a reviewer approves the rest or asks you',
+};
+
+export const approvalDescriptions = (codeFolder: boolean) =>
+  codeFolder ? CODE_FOLDER_DESCRIPTIONS : APPROVAL_DESCRIPTIONS;
+
+/** What happens when an app needs approval: the chat's level decides, never the app's access alone. */
+export const APP_APPROVALS =
+  'When something needs approval, the chat’s Approvals level decides. Ask: you approve each one. Auto: a reviewer approves what you asked for; the rest asks you. Hands-off: it runs; only payments ask. Block: it doesn’t run.';
 
 export const APPROVAL_ICONS: Record<ApprovalLevel, LucideIcon> = {
   approve: ShieldQuestion,
@@ -64,6 +82,21 @@ export function approvalTag(value: string | null | undefined): string {
   }[level];
 }
 
+const STRICTEST_FIRST: ApprovalLevel[] = ['block', 'approve', 'auto', 'full'];
+
+/** Whether the chat's agent works on a stricter level than *level*, whatever the chat's own (`agent_level`). */
+export function pastAgentsLevel(
+  level: ApprovalLevel,
+  agents: ApprovalLevel | null | undefined,
+): agents is ApprovalLevel {
+  return (
+    !!agents && STRICTEST_FIRST.indexOf(level) > STRICTEST_FIRST.indexOf(agents)
+  );
+}
+
+export const agentLevelNote = (agents: ApprovalLevel) =>
+  `This chat’s agent works on ${APPROVAL_LABELS[agents]} at most.`;
+
 export const SHARED_CONVERSATION_NOTE =
   'Other people share this conversation, so it runs on Auto at most.';
 
@@ -74,8 +107,8 @@ export function FullAutonomyNotice() {
       <p>What it skips:</p>
       <ul>
         <li>
-          Every approval card: commands, file changes, messages and emails, and
-          app actions
+          Every approval card: commands run, files change, messages and emails
+          are sent, and credits on your accounts are used without asking you
         </li>
         <li>
           Actions an app&rsquo;s access says to ask about, even high-impact ones
@@ -84,7 +117,7 @@ export function FullAutonomyNotice() {
           Screen and camera captures, and reading Row-Bot&rsquo;s own data when
           that setting is on
         </li>
-        <li>Pauses in workflows and goals that run while you&rsquo;re away</li>
+        <li>Pauses in workflows and Keep going runs while you&rsquo;re away</li>
       </ul>
       <p>What stays in place:</p>
       <ul>
@@ -92,7 +125,15 @@ export function FullAutonomyNotice() {
           Payments: only you can approve them, apart from an allowance you set
           yourself
         </li>
+        <li>
+          Downloads you ask for, and turning memory back on: Row-Bot always asks
+          you
+        </li>
         <li>Your workspace folder itself is never deleted or moved</li>
+        <li>
+          A step an app&rsquo;s own service asks you to confirm, like deleting a
+          Google Calendar event
+        </li>
         <li>
           Blocked commands, settings you&rsquo;ve switched off and apps you
           turned off in a chat
@@ -130,7 +171,7 @@ export function useConfirmFullAutonomy() {
       returnFocusTo,
       title: 'Turn on Hands-off?',
       description:
-        'With Hands-off on, every action but a payment runs without asking you. Only choose it for work you trust Row-Bot to do unattended.',
+        'With Hands-off on, actions run without asking you, apart from the few below. Only choose it for work you trust Row-Bot to do unattended.',
       content: <FullAutonomyNotice />,
       confirmLabel: 'Turn on',
       onConfirm,

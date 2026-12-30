@@ -45,16 +45,15 @@ def media(monkeypatch):
                 return responses.pop(0) if len(responses) > 1 else responses[0]
         raise AssertionError(f"unexpected {method} {url}")
 
-    monkeypatch.setattr(httpx, "post", lambda url, **kwargs: answer("POST", url, **kwargs))
-    monkeypatch.setattr(httpx, "get", lambda url, **kwargs: answer("GET", url, **kwargs))
-    monkeypatch.setattr(httpx, "request", lambda method, url, **kwargs: answer(method, url, **kwargs))
+    monkeypatch.setattr("row_bot.providers.media.media_request", answer)
+    monkeypatch.setattr(httpx, "get", lambda url, **kwargs: answer("GET", url, **kwargs))  # the models' own lists
     monkeypatch.setattr(api_keys, "get_key", lambda env: f"synthetic-{env.lower()}")
     monkeypatch.setattr(image_gen_tool.registry, "get_tool_config",
                         lambda tool, *args: state.image if tool == "image_gen" else state.video)
     monkeypatch.setattr(image_gen_tool, "_save_image_to_disk", lambda *args, **kwargs: None)
-    monkeypatch.setattr(image_gen_tool.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(image_gen_tool, "sleep_until_stop", lambda seconds: None)
     monkeypatch.setattr(video_gen_tool, "_save_video_to_disk", lambda data, *args: state.videos.append(data) or None)
-    monkeypatch.setattr(video_gen_tool.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(video_gen_tool, "sleep_until_stop", lambda seconds: None)
     return state
 
 
@@ -125,7 +124,6 @@ def test_providers_without_an_edit_api_say_so_instead_of_trying(media, monkeypat
     ("requesty", "https://router.requesty.ai/v1"),
 ])
 def test_openai_shaped_providers_use_the_openai_images_api_at_their_own_address(media, monkeypatch, provider, base_url):
-    import sys
 
     clients, requests = [], []
 
@@ -134,14 +132,14 @@ def test_openai_shaped_providers_use_the_openai_images_api_at_their_own_address(
         return SimpleNamespace(images=SimpleNamespace(
             generate=lambda **request: requests.append(request) or SimpleNamespace(data=[SimpleNamespace(b64_json=PNG)])))
 
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=sdk))
+    monkeypatch.setattr("openai.OpenAI", sdk)
     media.image = f"{provider}/openai/gpt-image-2"
 
     result = media.image_tool._generate_image("a lighthouse")
 
     assert result.startswith("Image generated successfully. Model: openai/gpt-image-2 | Size: auto")
-    assert clients == [{"api_key": f"synthetic-{'ai_gateway' if provider == 'vercel' else 'requesty'}_api_key",
-                        "base_url": base_url}]
+    assert [(client["api_key"], client["base_url"]) for client in clients] == [
+        (f"synthetic-{'ai_gateway' if provider == 'vercel' else 'requesty'}_api_key", base_url)]
     # No size unless one was asked for: these gateways serve models with their own sizes.
     assert requests == [{"model": "openai/gpt-image-2", "prompt": "a lighthouse", "n": 1}]
 

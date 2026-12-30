@@ -365,19 +365,61 @@
       "title": "SandboxKeepChange",
       "type": "object"
     },
+    "SettingAction": {
+      "additionalProperties": false,
+      "description": "An action Row-Bot would take (no 'before'): its card asks \"{after}?\" with this verb, and says these.",
+      "properties": {
+        "declined": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Declined",
+          "type": "string"
+        },
+        "doing": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Doing",
+          "type": "string"
+        },
+        "verb": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Verb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb",
+        "doing",
+        "declined"
+      ],
+      "title": "SettingAction",
+      "type": "object"
+    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
       "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "after": {
-          "maxLength": 240,
+          "maxLength": 1000100,
           "minLength": 1,
           "title": "After",
           "type": "string"
         },
         "before": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 1000100,
           "title": "Before",
           "type": "string"
         },
@@ -417,6 +459,11 @@
           "title": "Allow Changes",
           "type": "boolean"
         },
+        "community": {
+          "default": false,
+          "title": "Community",
+          "type": "boolean"
+        },
         "icon": {
           "maxLength": 128,
           "title": "Icon",
@@ -431,6 +478,24 @@
         "name": {
           "maxLength": 128,
           "title": "Name",
+          "type": "string"
+        },
+        "no_app_from": {
+          "default": "",
+          "maxLength": 128,
+          "title": "No App From",
+          "type": "string"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
+          "type": "string"
+        },
+        "publisher": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Publisher",
           "type": "string"
         },
         "tool": {
@@ -626,11 +691,11 @@
     },
     "actions": {
       "items": {
-        "maxLength": 16384,
+        "maxLength": 1000100,
         "minLength": 1,
         "type": "string"
       },
-      "maxItems": 200,
+      "maxItems": 5000,
       "title": "Actions",
       "type": "array"
     },
@@ -650,9 +715,33 @@
       "title": "App Only",
       "type": "boolean"
     },
+    "approve_verb": {
+      "default": "",
+      "enum": [
+        "",
+        "Download",
+        "Install"
+      ],
+      "title": "Approve Verb",
+      "type": "string"
+    },
     "changed": {
       "default": false,
       "title": "Changed",
+      "type": "boolean"
+    },
+    "changes": {
+      "items": {
+        "maxLength": 1100000,
+        "type": "string"
+      },
+      "maxItems": 5000,
+      "title": "Changes",
+      "type": "array"
+    },
+    "cut": {
+      "default": false,
+      "title": "Cut",
       "type": "boolean"
     },
     "expires_at": {
@@ -667,6 +756,11 @@
       ],
       "default": null,
       "title": "Expires At"
+    },
+    "file_changes": {
+      "default": false,
+      "title": "File Changes",
+      "type": "boolean"
     },
     "folder": {
       "default": "",
@@ -683,7 +777,7 @@
     },
     "memory_text": {
       "default": "",
-      "maxLength": 4096,
+      "maxLength": 1000100,
       "title": "Memory Text",
       "type": "string"
     },
@@ -722,7 +816,7 @@
     },
     "question": {
       "default": "",
-      "maxLength": 240,
+      "maxLength": 1000100,
       "title": "Question",
       "type": "string"
     },
@@ -736,7 +830,7 @@
     },
     "reason": {
       "default": "",
-      "maxLength": 16384,
+      "maxLength": 1000100,
       "title": "Reason",
       "type": "string"
     },

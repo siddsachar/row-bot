@@ -1,0 +1,72 @@
+{
+  "$defs": {
+    "KnowledgeUnaskedChange": {
+      "additionalProperties": false,
+      "properties": {
+        "change_id": {
+          "pattern": "^[a-f0-9]{32}$",
+          "title": "Change Id",
+          "type": "string"
+        },
+        "now": {
+          "maxLength": 2000,
+          "title": "Now",
+          "type": "string"
+        },
+        "said": {
+          "maxLength": 2000,
+          "title": "Said",
+          "type": "string"
+        }
+      },
+      "required": [
+        "change_id",
+        "said",
+        "now"
+      ],
+      "title": "KnowledgeUnaskedChange",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What a chat's last update of a memory changed though the person said nothing of it; no changes: nothing.",
+  "properties": {
+    "call_id": {
+      "maxLength": 256,
+      "title": "Call Id",
+      "type": "string"
+    },
+    "changes": {
+      "items": {
+        "$ref": "#/$defs/KnowledgeUnaskedChange"
+      },
+      "maxItems": 20,
+      "title": "Changes",
+      "type": "array"
+    },
+    "conversation_id": {
+      "maxLength": 256,
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "entity_id": {
+      "pattern": "^[A-Za-z0-9:_-]{0,128}$",
+      "title": "Entity Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "entity_id",
+    "conversation_id",
+    "call_id",
+    "changes"
+  ],
+  "title": "KnowledgeUnaskedChanges",
+  "type": "object"
+}

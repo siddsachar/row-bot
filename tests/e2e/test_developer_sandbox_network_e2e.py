@@ -228,5 +228,5 @@ def test_a_networked_sandbox_whose_gate_cant_start_runs_with_no_network(tmp_path
     assert gate != 0  # No gate container was left running from another image.
     assert outcome.returncode not in (0, None), outcome.stdout  # It ran, and couldn't connect.
     assert outcome.stdout.strip().splitlines()[0] == "[]"  # No proxy settings either.
-    assert outcome.stderr.startswith("The sandbox's network is off for now.")
+    assert outcome.stderr.startswith("The container's network is off for now.")
     assert "docker pull" in outcome.stderr

@@ -112,6 +112,7 @@ def test_a_learning_command_publishes_for_every_other_window(api, no_channels, l
     assert learning.read_settings().paused is True
 
 
+@pytest.mark.slow
 def test_a_comparisons_count_moves_the_screens_at_a_slow_pace(ready, live):
     # FL5: the count ("70 of 489 tasks") reaches open screens too, at most every PROGRESS_SECONDS.
     frozen = _comparer(ready)

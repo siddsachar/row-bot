@@ -45,6 +45,9 @@ const chromiumLaunch = {
     '--disable-background-networking',
     '--disable-component-update',
     '--js-flags=--expose-gc',
+    // Edge (ROW_BOT_BROWSER_CHANNEL=msedge) signs a fresh profile in to the
+    // computer's Microsoft account by itself; a test browser never does.
+    '--disable-features=msImplicitSignin',
   ],
 };
 const chromiumChannel = process.env.ROW_BOT_BROWSER_CHANNEL
@@ -180,6 +183,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [
     ['list'],
+    ['./tests/browser/started-reporter.ts'],
     ['json', { outputFile: path.join(evidence, 'playwright-results.json') }],
   ],
   use: {

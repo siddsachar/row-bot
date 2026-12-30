@@ -17,6 +17,7 @@ import type {
   ProviderEndpointFields,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
+import { readFirst } from '../../api/read-place';
 import {
   Button,
   CompactAction,
@@ -32,6 +33,7 @@ import {
 import { apiKeyLabel, humanizeToken } from '../../ui/format';
 import { ModalTask } from '../../ui/overlays';
 import { OWN_MODEL_SERVER_GUIDE } from '../shell/hosted-links';
+import { isPublicAddress } from './endpoint-address';
 import { localServer } from './local-servers';
 import { useInDocker } from '../local-runtime/useInDocker';
 
@@ -72,15 +74,40 @@ const blank = (): ProviderEndpointFields => ({
   supports_reasoning_replay: false,
   extra_body_json: '{}',
   allow_private_address: false,
+  api_format: 'openai',
+  anthropic_key_header: 'x-api-key',
+  model_names: [],
 });
+
+/** An endpoint's id, made from its name ("Home GPU" → home-gpu); the server accepts only these letters. */
+const endpointIdFrom = (name: string) =>
+  name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 60)
+    .replace(/[-_]+$/, '') || 'server';
+/** That id, or the next free one: home-gpu-2. */
+function uniqueId(id: string, taken: ReadonlySet<string>) {
+  let free = id;
+  for (let n = 2; taken.has(free); n++) free = `${id}-${n}`;
+  return free;
+}
 
 /** Ollama has no server type of its own: Row-Bot talks to its OpenAI-compatible
  * API at its `/v1` address, so the choice saves as OpenAI-compatible. */
 const OLLAMA = 'ollama';
-const sendable = (draft: ProviderEndpointFields): ProviderEndpointFields =>
-  draft.profile === OLLAMA
-    ? { ...draft, profile: 'generic_openai' }
-    : structuredClone(draft);
+const sendable = (draft: ProviderEndpointFields): ProviderEndpointFields => ({
+  ...structuredClone(draft),
+  profile: draft.profile === OLLAMA ? 'generic_openai' : draft.profile,
+  model_names: (draft.model_names ?? [])
+    .map((name) => name.trim())
+    .filter(Boolean),
+});
+const speaksAnthropic = (draft: ProviderEndpointFields) =>
+  draft.api_format === 'anthropic';
 /** OpenAI-compatible and Ollama first, then the others by name. */
 function serverTypes(page: ProviderConfigurationPage | null) {
   const types = (page?.profiles ?? [])
@@ -98,8 +125,10 @@ function serverTypes(page: ProviderConfigurationPage | null) {
 }
 function serverTypeName(
   page: ProviderConfigurationPage | null,
-  id: string | undefined,
+  fields: ProviderEndpointFields,
 ) {
+  const id = fields.profile;
+  if (speaksAnthropic(fields)) return 'Anthropic-compatible';
   return (
     page?.profiles.find((profile) => profile.id === id)?.name ??
     humanizeToken(id)
@@ -120,6 +149,7 @@ const ENDPOINT_PROBLEMS = new Set([
   'endpoint_slow',
   'endpoint_key_rejected',
   'endpoint_key_missing',
+  'endpoint_no_model_list',
   'endpoint_private_address',
   'endpoint_address_blocked',
 ]);
@@ -166,6 +196,8 @@ type State = {
   reviewed: Review | null;
   pending: Pending | null;
   active: boolean;
+  /** The person chose a new endpoint's Execution location: it no longer follows the address. */
+  placeChosen: boolean;
   /** The address the owner is asked about (H16), while asking. */
   ask: string;
   /** The endpoint whose key was refused or is missing, for "Enter API key". */
@@ -186,6 +218,7 @@ const initial = (): State => ({
   reviewed: null,
   pending: null,
   active: true,
+  placeChosen: false,
   ask: '',
   keyFor: '',
 });
@@ -221,6 +254,8 @@ export class ProviderConfigurationSession {
   finishRead(abort: AbortController) {
     this.reads.delete(abort);
   }
+  /** No key is typed here, and Row-Bot tells any sign-in of one person what became of a save. */
+  signedOut() {}
   hasRetained() {
     return !!(this.state.dirty || this.state.pending || this.state.busy);
   }
@@ -232,6 +267,22 @@ export class ProviderConfigurationSession {
   }
 }
 
+/** The servers are read and none is saved. */
+export function useNoServers(session?: ProviderConfigurationSession) {
+  return useSyncExternalStore(
+    session?.subscribe ?? noSubscription,
+    () => session?.getSnapshot().page?.items.length === 0,
+  );
+}
+const noSubscription = () => () => {};
+/** Brings the setting a link names to the middle of the form. */
+const intoView = (element: HTMLElement | null) => {
+  if (element)
+    requestAnimationFrame(() =>
+      element.scrollIntoView?.({ block: 'center', behavior: 'auto' }),
+    );
+};
+
 export type ProviderConfigurationProps = {
   compact?: boolean;
   /**
@@ -241,6 +292,12 @@ export type ProviderConfigurationProps = {
   addFromGallery?: boolean;
   /** Open "Add custom endpoint" once the list has loaded (Setup's link). */
   autoAdd?: boolean;
+  /** That form was saved or closed: the link is used up. */
+  onAutoAdded?: () => void;
+  /** Open this saved endpoint at Vision input (the message box's "Open endpoint"). */
+  openVisionInput?: string | null;
+  /** It opened, or there is no such endpoint any more: the link is used up. */
+  onVisionInputOpened?: () => void;
   /** The server type it opens with: a hosted first run's "Use my own model server" picks Ollama (U3). */
   addProfile?: string | null;
   /** A new or edited endpoint answered with its models (not when it couldn't be reached). */
@@ -295,9 +352,15 @@ export default function ProviderConfiguration(
   const { page, fields, pending, operation } = state;
   const locked = !!state.busy || !!pending || !state.active;
   const autoAdded = useRef(false);
+  const { autoAdd, onAutoAdded } = props;
   useEffect(() => {
-    if (!props.autoAdd || autoAdded.current || !page || locked || state.editing)
-      return;
+    if (!autoAdd || state.editing || !autoAdded.current) return;
+    onAutoAdded?.();
+  }, [autoAdd, onAutoAdded, state.editing]);
+  useEffect(() => {
+    // A form left open while another page was read is still the link's.
+    if (props.autoAdd && state.editing) autoAdded.current = true;
+    if (!props.autoAdd || autoAdded.current || !page || locked) return;
     autoAdded.current = true;
     const known = serverTypes(page).some(
       (type) => type.value === props.addProfile,
@@ -307,9 +370,7 @@ export default function ProviderConfiguration(
     const server = localServer(props.addProfile, inDocker);
     // Its id is the server's own name, made unique among the endpoints here.
     const taken = new Set(page.items.map((item) => item.fields.endpoint_id));
-    let endpointId = props.addProfile ?? '';
-    for (let n = 2; taken.has(endpointId); n++)
-      endpointId = `${props.addProfile}-${n}`;
+    const endpointId = uniqueId(props.addProfile ?? '', taken);
     const usual =
       server && !props.hostName
         ? {
@@ -324,6 +385,7 @@ export default function ProviderConfiguration(
         : blank(),
       revision: page.revision,
       existing: false,
+      placeChosen: false,
       editing: true,
       operation: 'provider.endpoint.create',
       reviewed: null,
@@ -338,6 +400,63 @@ export default function ProviderConfiguration(
     session,
     inDocker,
   ]);
+  const [atVision, setAtVision] = useState('');
+  const { openVisionInput, onVisionInputOpened, load: loadEndpoints } = props;
+  const visionAsked = useRef('');
+  useEffect(() => {
+    if (!openVisionInput) {
+      visionAsked.current = '';
+      return;
+    }
+    if (!page || locked || visionAsked.current === openVisionInput) return;
+    visionAsked.current = openVisionInput;
+    const named = (row: ProviderConfigurationPage['items'][number]) =>
+      row.fields.endpoint_id === openVisionInput;
+    const abort = session.read();
+    // The list shows only its first endpoints: another is asked for by its id.
+    // It is what the person pressed for, so neither read waits behind the page's.
+    void Promise.resolve(
+      page.items.some(named)
+        ? page
+        : loadEndpoints(openVisionInput, undefined, readFirst(abort.signal)),
+    )
+      .then((found) => {
+        const now = session.getSnapshot();
+        if (abort.signal.aborted || !now.active) return;
+        const item = found.items.find(named);
+        // Unsaved changes in the form stay as they are.
+        if (item && !(now.editing && now.dirty)) {
+          setAtVision(openVisionInput);
+          session.update({
+            fields: structuredClone(item.fields),
+            revision: found.revision,
+            existing: true,
+            editing: true,
+            operation: 'provider.endpoint.save',
+            reviewed: null,
+          });
+        } else if (!item)
+          session.update({ error: 'This endpoint was removed.' });
+        onVisionInputOpened?.();
+      })
+      .catch((cause) => {
+        if (!abort.signal.aborted)
+          session.update({ error: clientError(cause).message });
+      })
+      .finally(() => session.finishRead(abort));
+  }, [
+    openVisionInput,
+    onVisionInputOpened,
+    loadEndpoints,
+    page,
+    locked,
+    session,
+  ]);
+  const showVision =
+    !!atVision && state.existing && fields.endpoint_id === atVision;
+  useEffect(() => {
+    if (!state.editing) setAtVision('');
+  }, [state.editing]);
   const networkAction =
     operation === 'provider.endpoint.probe' ||
     operation === 'provider.endpoint.refresh';
@@ -360,7 +479,7 @@ export default function ProviderConfiguration(
       const result = await props.load(
         session.getSnapshot().query,
         cursor,
-        abort.signal,
+        openVisionInput ? readFirst(abort.signal) : abort.signal,
       );
       if (abort.signal.aborted || !session.getSnapshot().active) return;
       if (cursor && result.revision !== session.getSnapshot().page?.revision)
@@ -401,14 +520,38 @@ export default function ProviderConfiguration(
     name: K,
     value: ProviderEndpointFields[K],
   ) {
-    // An OK for a private address is for that address only (H16).
+    const next = { ...fields, [name]: value };
+    if (name === 'base_url') {
+      // An OK for a private address is for that address only (H16).
+      next.allow_private_address = false;
+      // A saved endpoint keeps its mark.
+      if (!state.existing && !state.placeChosen)
+        next.execution_location = isPublicAddress(next.base_url)
+          ? 'remote'
+          : 'local';
+    }
+    changed({
+      fields: next,
+      ...(name === 'execution_location' ? { placeChosen: true } : {}),
+    });
+  }
+  /** A new server's id follows its name until the person types one. */
+  function rename(name: string) {
+    const follows =
+      !state.existing &&
+      (!fields.endpoint_id ||
+        fields.endpoint_id === freeId(fields.display_name));
     changed({
       fields: {
         ...fields,
-        [name]: value,
-        ...(name === 'base_url' ? { allow_private_address: false } : {}),
+        display_name: name,
+        ...(follows ? { endpoint_id: name.trim() ? freeId(name) : '' } : {}),
       },
     });
+  }
+  function freeId(name: string) {
+    const taken = new Set(page?.items.map((item) => item.fields.endpoint_id));
+    return uniqueId(endpointIdFrom(name), taken);
   }
   const hostName = props.hostName ?? null;
   const addressOf = (captured: Fields) => {
@@ -553,6 +696,11 @@ export default function ProviderConfiguration(
       return;
     const generation = epoch.current;
     const revision = fresh ?? page.revision;
+    const wasReady = page.items.some(
+      (item) =>
+        item.fields.endpoint_id === captured.endpoint_id &&
+        ['agent_ready', 'chat_only'].includes(item.probe_state),
+    );
     const abort = session.read();
     session.update({ busy: 'review', error: '', notice: '', keyFor: '' });
     let reviewed: Review;
@@ -679,7 +827,21 @@ export default function ProviderConfiguration(
                   session.getSnapshot().page?.revision,
                 ),
               );
-            else void load();
+            else
+              // A changed setting drops the endpoint's check, and chats can't
+              // use its models without one: check one that was ready again.
+              void load().then(() => {
+                const saved = session.getSnapshot().page;
+                const item = saved?.items.find(
+                  (row) => row.fields.endpoint_id === captured.endpoint_id,
+                );
+                if (wasReady && item?.probe_state === 'unknown')
+                  void performDirect(
+                    'provider.endpoint.probe',
+                    fields,
+                    saved!.revision,
+                  );
+              });
           } catch (cause) {
             const failure = clientError(cause);
             // An endpoint that doesn't answer, refuses its key or may not be
@@ -828,6 +990,67 @@ export default function ProviderConfiguration(
       </Select>
     </Field>
   );
+  // What the gateway's own setup page calls it: OpenAI's API or Anthropic's.
+  const apiFormat = (
+    <Field label="API format">
+      <Select
+        value={fields.api_format ?? 'openai'}
+        disabled={locked || state.existing}
+        onChange={(event) =>
+          changed({
+            fields: {
+              ...fields,
+              api_format: event.target
+                .value as ProviderEndpointFields['api_format'],
+              // The server types are kinds of OpenAI-compatible server.
+              profile: 'generic_openai',
+            },
+          })
+        }
+      >
+        <option value="openai">OpenAI</option>
+        <option value="anthropic">Anthropic</option>
+      </Select>
+    </Field>
+  );
+  const keyHeader = speaksAnthropic(fields) && fields.auth_required && (
+    <Field label="Send the key as">
+      <Select
+        value={fields.anthropic_key_header ?? 'x-api-key'}
+        disabled={locked}
+        onChange={(event) =>
+          field(
+            'anthropic_key_header',
+            event.target
+              .value as ProviderEndpointFields['anthropic_key_header'],
+          )
+        }
+      >
+        <option value="x-api-key">x-api-key</option>
+        <option value="Authorization">Authorization: Bearer</option>
+      </Select>
+    </Field>
+  );
+  // The reasoning settings are for OpenAI-compatible servers.
+  const modes: ('vision_mode' | 'tool_mode' | 'reasoning_mode')[] =
+    speaksAnthropic(fields)
+      ? ['vision_mode', 'tool_mode']
+      : ['vision_mode', 'tool_mode', 'reasoning_mode'];
+  const modelNames = (
+    <Field
+      label="Model names"
+      hint="One per line. Only needed when the server doesn't list its models."
+    >
+      <textarea
+        className="input"
+        value={(fields.model_names ?? []).join('\n')}
+        disabled={locked}
+        onChange={(event) =>
+          field('model_names', event.target.value.split('\n'))
+        }
+      />
+    </Field>
+  );
   const ollamaHint = (
     <>
       {fields.profile === OLLAMA && !state.existing && (
@@ -857,7 +1080,12 @@ export default function ProviderConfiguration(
         className="stack settings-provider-endpoints"
         aria-label="Custom / Self-Hosted Endpoints"
         aria-busy={!!state.busy}
-        data-setting-anchor="custom-endpoints"
+        // With none saved there is nothing here: Add a provider takes its links.
+        data-setting-anchor={
+          props.addFromGallery && !page?.items.length && !state.error
+            ? undefined
+            : 'custom-endpoints'
+        }
       >
         {(!props.addFromGallery || !!page?.items.length) && (
           <h3 className="settings-provider-group-heading">Your servers</h3>
@@ -932,7 +1160,7 @@ export default function ProviderConfiguration(
               const meta = [
                 item.fields.base_url,
                 humanizeToken(item.fields.execution_location),
-                serverTypeName(page, item.fields.profile),
+                serverTypeName(page, item.fields),
                 item.model_count !== null
                   ? `${item.model_count} model${item.model_count === 1 ? '' : 's'}`
                   : '',
@@ -1031,6 +1259,7 @@ export default function ProviderConfiguration(
                 fields: blank(),
                 revision: page!.revision,
                 existing: false,
+                placeChosen: false,
                 editing: true,
                 operation: 'provider.endpoint.create',
                 reviewed: null,
@@ -1046,7 +1275,7 @@ export default function ProviderConfiguration(
             title={
               state.existing ? 'Edit custom endpoint' : 'Add custom endpoint'
             }
-            description="Review the endpoint details before saving local provider configuration."
+            description="A model server you run, or an address your company gives you."
             ariaLabel={
               state.existing ? 'Edit custom endpoint' : 'Add custom endpoint'
             }
@@ -1063,65 +1292,27 @@ export default function ProviderConfiguration(
             }}
           >
             <div className="stack settings-provider-dialog-content">
-              {!state.existing && (
-                <Field label="Endpoint id">
-                  <Input
-                    value={fields.endpoint_id}
-                    disabled={locked}
-                    onChange={(event) =>
-                      field('endpoint_id', event.target.value)
-                    }
-                  />
-                </Field>
-              )}
-              <Field label="Display name">
+              <Field label="Name">
                 <Input
                   value={fields.display_name}
+                  placeholder="Home GPU"
                   disabled={locked}
-                  onChange={(event) =>
-                    field('display_name', event.target.value)
-                  }
+                  onChange={(event) => rename(event.target.value)}
                 />
               </Field>
-              <Field label="Base URL" hint={movedNote}>
+              <Field label="Server address" hint={movedNote}>
                 <Input
                   value={fields.base_url}
+                  placeholder="http://192.168.1.20:8000/v1"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   disabled={locked}
                   onChange={(event) => field('base_url', event.target.value)}
                 />
               </Field>
               {allowedNote}
-              {!state.existing && (
-                <div className="field-row">
-                  {serverType}
-                  <Field label="Execution location">
-                    <Select
-                      value={fields.execution_location}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field(
-                          'execution_location',
-                          event.target
-                            .value as ProviderEndpointFields['execution_location'],
-                        )
-                      }
-                    >
-                      <option value="local">Local/private</option>
-                      <option value="remote">Remote/proxy</option>
-                    </Select>
-                  </Field>
-                </div>
-              )}
               {ollamaHint}
-              <label className="actions">
-                <Toggle
-                  label="Enable endpoint"
-                  checked={fields.enabled}
-                  disabled={locked}
-                  onChange={(event) => field('enabled', event.target.checked)}
-                />{' '}
-                Enable endpoint
-              </label>
               <label className="actions">
                 <Toggle
                   label="API key required"
@@ -1134,44 +1325,125 @@ export default function ProviderConfiguration(
                 API key required
               </label>
               {!state.existing && fields.auth_required && (
-                <p>
-                  After saving, add the API key before refreshing this
-                  endpoint's models.
+                <p className="settings-help">
+                  Row-Bot asks for the key after you save.
                 </p>
               )}
-              <details>
+              <details open={showVision || undefined}>
                 <summary>Advanced</summary>
                 <div className="stack">
-                  {(
-                    ['vision_mode', 'tool_mode', 'reasoning_mode'] as const
-                  ).map((key) => (
-                    <Field
-                      key={key}
-                      label={
-                        {
-                          vision_mode: 'Vision input',
-                          tool_mode: 'Tool calling',
-                          reasoning_mode: 'Reasoning mode',
-                        }[key]
+                  <label className="actions">
+                    <Toggle
+                      label="Enable endpoint"
+                      checked={fields.enabled}
+                      disabled={locked}
+                      onChange={(event) =>
+                        field('enabled', event.target.checked)
                       }
-                    >
-                      <Select
-                        value={fields[key]}
-                        disabled={locked}
-                        onChange={(event) =>
-                          field(
-                            key,
-                            event.target
-                              .value as ProviderEndpointFields[typeof key],
-                          )
-                        }
+                    />{' '}
+                    Enable endpoint
+                  </label>
+                  {keyHeader}
+                  {!state.existing && (
+                    <>
+                      {apiFormat}
+                      {!speaksAnthropic(fields) && serverType}
+                      <Field label="Where it runs">
+                        <Select
+                          value={fields.execution_location}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'execution_location',
+                              event.target
+                                .value as ProviderEndpointFields['execution_location'],
+                            )
+                          }
+                        >
+                          <option value="local">On your own network</option>
+                          <option value="remote">Over the internet</option>
+                        </Select>
+                      </Field>
+                      <Field label="Endpoint id">
+                        <Input
+                          value={fields.endpoint_id}
+                          disabled={locked}
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          onChange={(event) =>
+                            field('endpoint_id', event.target.value)
+                          }
+                        />
+                      </Field>
+                      <p className="settings-help">
+                        Made from the name: lowercase letters, numbers, - and _.
+                      </p>
+                    </>
+                  )}
+                  {modelNames}
+                  {modes.map((key) => {
+                    const vision = key === 'vision_mode';
+                    return (
+                      <div
+                        key={key}
+                        className="stack"
+                        ref={vision && showVision ? intoView : undefined}
                       >
-                        <option value="auto">Auto</option>
-                        <option value="on">On</option>
-                        <option value="off">Off</option>
-                      </Select>
-                    </Field>
-                  ))}
+                        <Field
+                          label={
+                            {
+                              vision_mode: 'Vision input',
+                              tool_mode: 'Tool calling',
+                              reasoning_mode: 'Reasoning mode',
+                            }[key]
+                          }
+                        >
+                          <Select
+                            value={fields[key]}
+                            disabled={locked}
+                            aria-describedby={
+                              vision
+                                ? 'endpoint-vision-help'
+                                : key === 'tool_mode'
+                                  ? 'endpoint-tools-help'
+                                  : undefined
+                            }
+                            data-initial-focus={
+                              vision && showVision ? '' : undefined
+                            }
+                            onChange={(event) =>
+                              field(
+                                key,
+                                event.target
+                                  .value as ProviderEndpointFields[typeof key],
+                              )
+                            }
+                          >
+                            <option value="auto">Auto</option>
+                            <option value="on">On</option>
+                            <option value="off">Off</option>
+                          </Select>
+                        </Field>
+                        {vision && (
+                          <p
+                            id="endpoint-vision-help"
+                            className="settings-help"
+                          >
+                            Auto follows what the server says about each model.
+                            If it says nothing, Row-Bot sends no pictures:
+                            choose On if your models see images.
+                          </p>
+                        )}
+                        {key === 'tool_mode' && (
+                          <p id="endpoint-tools-help" className="settings-help">
+                            Auto follows Row-Bot&apos;s check of the model. On
+                            uses tools even if the check saw none; Off keeps it
+                            to Chat only.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                   <Field label="Native context limit">
                     <Input
                       type="number"
@@ -1188,47 +1460,54 @@ export default function ProviderConfiguration(
                       }
                     />
                   </Field>
-                  <Field label="Thinking budget">
-                    <Input
-                      type="number"
-                      min={1}
-                      value={fields.thinking_budget ?? ''}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field(
-                          'thinking_budget',
-                          event.target.value
-                            ? Number(event.target.value)
-                            : null,
-                        )
-                      }
-                    />
-                  </Field>
-                  <label>
-                    <Toggle
-                      label="Endpoint returns reasoning content"
-                      checked={fields.supports_reasoning_content}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field(
-                          'supports_reasoning_content',
-                          event.target.checked,
-                        )
-                      }
-                    />{' '}
-                    Endpoint returns reasoning content
-                  </label>
-                  <label>
-                    <Toggle
-                      label="Send earlier reasoning back"
-                      checked={fields.supports_reasoning_replay}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field('supports_reasoning_replay', event.target.checked)
-                      }
-                    />{' '}
-                    Send earlier reasoning back
-                  </label>
+                  {!speaksAnthropic(fields) && (
+                    <>
+                      <Field label="Thinking budget">
+                        <Input
+                          type="number"
+                          min={1}
+                          value={fields.thinking_budget ?? ''}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'thinking_budget',
+                              event.target.value
+                                ? Number(event.target.value)
+                                : null,
+                            )
+                          }
+                        />
+                      </Field>
+                      <label>
+                        <Toggle
+                          label="Endpoint returns reasoning content"
+                          checked={fields.supports_reasoning_content}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'supports_reasoning_content',
+                              event.target.checked,
+                            )
+                          }
+                        />{' '}
+                        Endpoint returns reasoning content
+                      </label>
+                      <label>
+                        <Toggle
+                          label="Send earlier reasoning back"
+                          checked={fields.supports_reasoning_replay}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'supports_reasoning_replay',
+                              event.target.checked,
+                            )
+                          }
+                        />{' '}
+                        Send earlier reasoning back
+                      </label>
+                    </>
+                  )}
                   <Field label="Extra request JSON">
                     <textarea
                       className="input"
@@ -1411,7 +1690,7 @@ export default function ProviderConfiguration(
                       {item.fields.execution_location}
                     </span>
                     <span className="status-chip">
-                      {serverTypeName(page, item.fields.profile)}
+                      {serverTypeName(page, item.fields)}
                     </span>
                     <span className="status-chip">
                       {item.model_count == null
@@ -1459,6 +1738,7 @@ export default function ProviderConfiguration(
               fields: blank(),
               revision: page!.revision,
               existing: false,
+              placeChosen: false,
               editing: true,
               operation: 'provider.endpoint.create',
               reviewed: null,
@@ -1551,7 +1831,8 @@ export default function ProviderConfiguration(
               <>
                 {allowedNote}
                 <div className="field-row">
-                  {serverType}
+                  {apiFormat}
+                  {!speaksAnthropic(fields) && serverType}
                   <Field label="Execution location">
                     <Select
                       disabled={locked || state.existing}
@@ -1590,6 +1871,7 @@ export default function ProviderConfiguration(
                   />
                   Require an existing saved credential
                 </label>
+                {keyHeader}
                 <p>
                   Credential bytes are managed separately. This form never
                   replaces or deletes them.
@@ -1597,9 +1879,8 @@ export default function ProviderConfiguration(
                 <details>
                   <summary>Advanced capabilities and reasoning</summary>
                   <div className="stack">
-                    {(
-                      ['vision_mode', 'tool_mode', 'reasoning_mode'] as const
-                    ).map((key) => (
+                    {modelNames}
+                    {modes.map((key) => (
                       <Field
                         key={key}
                         label={
@@ -1627,56 +1908,60 @@ export default function ProviderConfiguration(
                         </Select>
                       </Field>
                     ))}
-                    {(['context_window', 'thinking_budget'] as const).map(
-                      (key) => (
-                        <Field
-                          key={key}
-                          label={
-                            key === 'context_window'
-                              ? 'Native context limit'
-                              : 'Thinking budget'
+                    {(speaksAnthropic(fields)
+                      ? (['context_window'] as const)
+                      : (['context_window', 'thinking_budget'] as const)
+                    ).map((key) => (
+                      <Field
+                        key={key}
+                        label={
+                          key === 'context_window'
+                            ? 'Native context limit'
+                            : 'Thinking budget'
+                        }
+                      >
+                        <Input
+                          type="number"
+                          min={1}
+                          max={10000000}
+                          disabled={locked}
+                          value={fields[key] ?? ''}
+                          onChange={(event) =>
+                            field(
+                              key,
+                              event.target.value === ''
+                                ? null
+                                : Number(event.target.value),
+                            )
                           }
-                        >
-                          <Input
-                            type="number"
-                            min={1}
-                            max={10000000}
+                        />
+                      </Field>
+                    ))}
+                    {!speaksAnthropic(fields) &&
+                      (
+                        [
+                          'supports_reasoning_content',
+                          'supports_reasoning_replay',
+                        ] as const
+                      ).map((key) => (
+                        <label className="actions" key={key}>
+                          <Toggle
+                            label={
+                              key === 'supports_reasoning_content'
+                                ? 'Endpoint returns reasoning content'
+                                : 'Send earlier reasoning back'
+                            }
+                            checked={fields[key]}
                             disabled={locked}
-                            value={fields[key] ?? ''}
                             onChange={(event) =>
-                              field(
-                                key,
-                                event.target.value === ''
-                                  ? null
-                                  : Number(event.target.value),
-                              )
+                              field(key, event.target.checked)
                             }
                           />
-                        </Field>
-                      ),
-                    )}
-                    {(
-                      [
-                        'supports_reasoning_content',
-                        'supports_reasoning_replay',
-                      ] as const
-                    ).map((key) => (
-                      <label className="actions" key={key}>
-                        <Toggle
-                          label={
-                            key === 'supports_reasoning_content'
-                              ? 'Endpoint returns reasoning content'
-                              : 'Send earlier reasoning back'
-                          }
-                          checked={fields[key]}
-                          disabled={locked}
-                          onChange={(event) => field(key, event.target.checked)}
-                        />
-                        {key === 'supports_reasoning_content'
-                          ? 'Endpoint returns reasoning content'
-                          : 'Send earlier reasoning back'}
-                      </label>
-                    ))}
+                          {key === 'supports_reasoning_content'
+                            ? 'Endpoint returns reasoning content'
+                            : 'Send earlier reasoning back'}
+                        </label>
+                      ))}
                     <Field label="Credential-free extra request JSON">
                       <textarea
                         className="input"

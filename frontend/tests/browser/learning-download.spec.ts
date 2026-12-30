@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { accessibility, assertNoOverflow, expect, test } from './evidence';
-import { fixtureHeaders } from './surface-helpers';
+import { fixtureHeaders, trainWithoutDownload } from './surface-helpers';
 
 // Learning (preview), L2b: the personal model's download (the training engine and the
 // starting model). The fixture fakes the hardware check and stands in for the download
@@ -79,14 +79,7 @@ function notice(page: Page, text: string | RegExp) {
 /** Learning is on by default (O195): training is the person's own step, and it asks to download. */
 async function trainingOn(page: Page) {
   await page.goto('/app-v2/settings/learning');
-  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
-  await page
-    .getByRole('dialog', {
-      name: 'Download the training engine and Qwen3.5 9B?',
-    })
-    .getByRole('button', { name: 'Not now', exact: true })
-    .click();
-  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
+  await trainWithoutDownload(page);
 }
 
 async function openModel(page: Page, label: string) {

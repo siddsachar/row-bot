@@ -32,7 +32,9 @@
               "skill_offers",
               "waits",
               "appearance",
-              "links"
+              "links",
+              "projects",
+              "chat_documents"
             ]
           },
           "title": "Topics",
@@ -96,7 +98,9 @@
           "skill_offers",
           "waits",
           "appearance",
-          "links"
+          "links",
+          "projects",
+          "chat_documents"
         ]
       },
       "title": "Topics",

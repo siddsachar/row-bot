@@ -6,11 +6,17 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
 // The phone's Chats tab (A2, D10 A): Chats | Files with search on top,
-// labelled chips with Pinned first, no checkboxes, a long-press for Pin,
+// named icon filters with Pinned first, no checkboxes, a long-press for Pin,
 // Rename and Delete, Select in ⋯, and Files listing what Row-Bot made.
 
 /** Once per backend: a pinned chat, and chats with a page, a deck, a code folder and media. */
@@ -71,10 +77,11 @@ for (const phone of PHONES)
       ).toBeVisible();
     });
 
-    test('Chats finds a chat by search in three taps, with labelled chips, Pinned first and no checkboxes', async ({
+    test('Chats finds a chat by search in three taps, with named icon filters, Pinned first and no checkboxes', async ({
       page,
     }, info) => {
-      const title = `Find me ${own(width, info)}`;
+      const key = own(width, info);
+      const title = `Find me ${key}`;
       await namedChat(page, title);
       const main = page.getByRole('navigation', { name: 'Main' });
       const search = page.getByRole('searchbox', {
@@ -98,13 +105,88 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-chats-${width}`);
 
       // Typing is not a tap.
-      await search.fill(title);
+      await search.fill(key);
       const hit = page
         .getByRole('list', { name: 'Conversation search results' })
         .getByRole('button', { name: new RegExp(`^${title}`) })
         .first();
+      // A hit reads as a list row: its text starts under its chat's title,
+      // not centred in the row like an empty state.
+      await expect(hit).toBeVisible();
+      const results = page.getByRole('list', {
+        name: 'Conversation search results',
+      });
+      const titleBox = await results
+        .locator('.search-result-title')
+        .first()
+        .boundingBox();
+      const copyBox = await hit.locator('.search-result-copy').boundingBox();
+      expect(copyBox!.x - titleBox!.x).toBeLessThan(16);
+      // The words it matched are marked inline, on the line they belong to.
+      const mark = hit.locator('mark');
+      await expect(mark).toHaveText(key);
+      const markBox = await mark.boundingBox();
+      expect(Math.abs(markBox!.y - copyBox!.y)).toBeLessThan(4);
+      expect(markBox!.x).toBeGreaterThan(copyBox!.x + 8);
+      await screenshot(page, info, `phone-chats-search-${width}`);
       expect(await tapPath(page, [hit])).toBe(1);
       await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+$/);
+    });
+
+    test('Chats and Files show more than they did, every control keeps a finger’s 44 px, and the text follows the person’s font size', async ({
+      page,
+    }, info) => {
+      const main = page.getByRole('navigation', { name: 'Main' });
+      await main.getByRole('link', { name: 'Chats' }).tap();
+      const first = library(page).locator('.phone-row').first();
+      await expect(first).toBeVisible();
+      expect(await smallControls(page)).toEqual([]);
+      // Chats | Files are the title, level with it on every other tab.
+      const show = page.getByRole('radiogroup', { name: 'Show', exact: true });
+      const chats = (await show
+        .getByRole('radio', { name: 'Chats' })
+        .boundingBox())!;
+      const search = (await page
+        .getByRole('button', { name: 'Search', exact: true })
+        .boundingBox())!;
+      expect(chats.y + chats.height / 2).toBeCloseTo(
+        search.y + search.height / 2,
+        0,
+      );
+      // Only the chosen filter says its name; the others are icons.
+      const filters = page.getByRole('radiogroup', {
+        name: 'Conversation type',
+      });
+      const width44 = async (name: string) =>
+        (await filters.getByRole('radio', { name }).boundingBox())!.width;
+      expect(await width44('Designs')).toBe(44);
+      await filters.getByRole('radio', { name: 'Designs' }).tap();
+      expect(await width44('Designs')).toBeGreaterThan(80);
+      expect(await width44('All')).toBe(44);
+      await filters.getByRole('radio', { name: 'All' }).tap();
+      await screenshot(page, info, `phone-look-chats-${width}`);
+
+      await show.getByRole('radio', { name: 'Files' }).tap();
+      const file = page
+        .getByRole('list', { name: 'Files' })
+        .locator('.phone-row')
+        .first();
+      await expect(file).toBeVisible();
+      expect((await file.boundingBox())!.height).toBe(56);
+      expect(await smallControls(page)).toEqual([]);
+      await show.getByRole('radio', { name: 'Chats' }).tap();
+
+      // A larger font size, as a browser's own setting gives: rem follows it.
+      const title = first.locator('.phone-row-title');
+      const size = () =>
+        title.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+      expect(await size()).toBe(15);
+      await page.addStyleTag({
+        content: ':root { font-size: 140% !important }',
+      });
+      expect(await size()).toBeCloseTo(24, 0);
+      await assertNoOverflow(page);
+      await screenshot(page, info, `phone-look-chats-large-text-${width}`);
     });
 
     test('a long-press pins a chat and renames another; the row still opens with a tap', async ({
@@ -165,13 +247,27 @@ for (const phone of PHONES)
       await choice.tap();
       await expect(choice).toHaveAttribute('aria-pressed', 'true');
       await expect(bar.getByText('1 selected')).toBeVisible();
-      for (const name of ['Unpin', 'Rename', 'Export', 'Delete…'])
-        await expect(
-          bar.getByRole('button', { name, exact: true }),
-        ).toBeVisible();
+      // Each inside the bar, also Delete at its end.
+      const holds = async (names: string[]) => {
+        const box = (await bar.boundingBox())!;
+        for (const name of names) {
+          const button = bar.getByRole('button', { name, exact: true });
+          await expect(button).toBeVisible();
+          const at = (await button.boundingBox())!;
+          expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        }
+      };
+      await holds(['Unpin', 'Rename', 'Export', 'Delete…']);
       await expect(page.getByRole('checkbox')).toHaveCount(0);
       await assertNoOverflow(page);
       await screenshot(page, info, `phone-chats-select-${width}`);
+      // Another type chosen: the chat stays ticked, and the bar says it isn't in view.
+      const types = page.getByRole('radiogroup', { name: 'Conversation type' });
+      await types.getByRole('radio', { name: 'Workflows' }).tap();
+      await expect(bar.getByText('1 hidden')).toBeVisible();
+      await holds(['Unpin', 'Rename', 'Export', 'Delete…']);
+      await types.getByRole('radio', { name: 'All' }).tap();
+      await expect(bar.getByText('1 hidden')).toHaveCount(0);
       await bar.getByRole('button', { name: 'Done' }).tap();
       await expect(bar).toHaveCount(0);
       await expect(row(page, 'Book club questions')).toBeVisible();

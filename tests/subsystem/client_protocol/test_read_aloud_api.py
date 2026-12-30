@@ -146,3 +146,19 @@ def test_a_long_sentence_is_cut_between_words_and_no_part_runs_long():
     assert all(len(part) <= PART_CHARS for part in parts)
     assert " ".join(parts[1:]) == words
     assert speech_parts("```\ncode only\n```") == []
+
+
+def test_a_closed_speech_engine_is_said_plainly_and_the_next_read_speaks(api, monkeypatch):
+    """Kokoro's process (``tts_worker``) closed under a read: the reply says so, and reading again works."""
+    from row_bot.voice.provider_base import VoiceProviderError
+
+    speak = api.kokoro.synthesize_wav_bytes
+
+    def closed(text: str, **_options) -> bytes:
+        monkeypatch.setattr(api.kokoro, "synthesize_wav_bytes", speak)
+        raise VoiceProviderError("speech_engine_closed")
+
+    monkeypatch.setattr(api.kokoro, "synthesize_wav_bytes", closed)
+    failed = _read(api, "reply", 0)
+    assert failed.status_code == 503 and failed.json()["code"] == "speech_engine_closed"
+    assert _read(api, "reply", 0).status_code == 200

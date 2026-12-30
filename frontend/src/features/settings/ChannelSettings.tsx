@@ -17,9 +17,11 @@ import {
   Field,
   Input,
   Menu,
+  Select,
   Toggle,
   type MenuAction,
 } from '../../ui/primitives';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { cutShort } from '../../api/errors';
 import { ModalTask } from '../../ui/overlays';
 import { QrCode } from '../../ui/QrCode';
@@ -32,7 +34,12 @@ import {
   SummaryChip,
 } from './anatomy';
 import { ConnectSheet, CopyValue, type ConnectStep } from './ConnectSheet';
-import { CHANNEL_GUIDES, START_NOTES, slackAppLink } from './connect-guides';
+import {
+  CHANNEL_GUIDES,
+  PAIRING_STEPS,
+  START_NOTES,
+  slackAppLink,
+} from './connect-guides';
 
 export type ChannelFieldStatus = {
   key: string;
@@ -46,6 +53,8 @@ export type ChannelFieldStatus = {
   /** What the service said a saved secret reaches ("@row_bot in Acme"), when it was saved (S1). */
   checked_as?: string | null;
   checked_link?: string | null;
+  /** What a checked secret offers this field to pick from (SMS1: the Twilio account's numbers). */
+  choices?: string[] | null;
   externally_managed: boolean;
   writable: boolean;
   /** A switch's current value (toggle fields only). */
@@ -194,7 +203,36 @@ export function createChannelSettingsSession() {
     endRead: (abort: AbortController) => aborters.delete(abort),
     refresh: () => update({ refresh: state.refresh + 1 }),
     hasRetained: () =>
-      Boolean(state.active && (state.reviewed || state.pending)),
+      Boolean(
+        state.active &&
+        (state.reviewed ||
+          state.pending ||
+          Object.values(state.drafts).some(Boolean)),
+      ),
+    signedOut: () => {
+      aborters.forEach((abort) => abort.abort());
+      aborters.clear();
+      // Only a field known to hold no secret keeps what was typed.
+      const open = new Set(
+        state.page?.items.flatMap((channel) =>
+          channel.fields
+            .filter((field) => field.field_type !== 'password')
+            .map((field) => `${channel.channel_id}:${field.key}`),
+        ),
+      );
+      update({
+        page: null,
+        drafts: Object.fromEntries(
+          Object.entries(state.drafts).filter(([key]) => open.has(key)),
+        ),
+        reviewed: null,
+        pending: null,
+        pairingCode: '',
+        busy: '',
+        message: state.pending ? MAY_BE_SAVED : '',
+        refresh: state.refresh + 1,
+      });
+    },
     dispose: () => {
       aborters.forEach((abort) => abort.abort());
       aborters.clear();
@@ -489,6 +527,21 @@ export default function ChannelSettings({
     };
   }, [load, session, state.refresh, state.active]);
 
+  // An account with one number to choose (SMS1's Twilio numbers): it is picked for the person, and the list
+  // still shows it to change (F7).
+  useEffect(() => {
+    for (const channel of state.page?.items ?? [])
+      for (const field of channel.fields) {
+        const key = `${channel.channel_id}:${field.key}`;
+        if (
+          field.choices?.length === 1 &&
+          field.configured !== true &&
+          state.drafts[key] === undefined
+        )
+          session.setDraft(key, field.choices[0]);
+      }
+  }, [state.page, state.drafts, session]);
+
   const requestReview = async (
     channel: ChannelStatus,
     operation: ChannelOperation,
@@ -579,30 +632,45 @@ export default function ChannelSettings({
     );
 
   /**
-   * Connect (audit #3): saves each value typed in, one reviewed change at a
-   * time on the channel's latest revision, then starts the channel if it
-   * isn't running. It stops at the first change that doesn't go through.
+   * Saves each value typed in (only those of `keys`, when given), one reviewed
+   * change at a time on the channel's latest revision: the channel as it is
+   * then, or null at the first change that doesn't go through.
    */
-  const connect = async (channel: ChannelStatus) => {
+  const saveDrafts = async (
+    channel: ChannelStatus,
+    keys?: string[],
+  ): Promise<ChannelStatus | null> => {
     let current = channel;
     for (const field of drafted(channel)) {
+      if (keys && !keys.includes(field.key)) continue;
       const saved = current.fields.find((item) => item.key === field.key);
-      if (!saved || !(await requestReview(current, 'configure', saved))) return;
+      if (!saved || !(await requestReview(current, 'configure', saved)))
+        return null;
       // The next change goes on the revision this one made.
       const abort = session.beginRead();
       try {
         const page = await load(session.getSnapshot().query, abort.signal);
-        if (abort.signal.aborted || !validPage(page)) return;
+        if (abort.signal.aborted || !validPage(page)) return null;
         session.update({ page });
         current =
           page.items.find((item) => item.channel_id === channel.channel_id) ??
           current;
       } catch {
-        return;
+        return null;
       } finally {
         session.endRead(abort);
       }
     }
+    return current;
+  };
+
+  /**
+   * Connect (audit #3): saves each value typed in, then starts the channel if
+   * it isn't running. It stops at the first change that doesn't go through.
+   */
+  const connect = async (channel: ChannelStatus) => {
+    const current = await saveDrafts(channel);
+    if (!current) return;
     if (
       current.running !== true &&
       current.availability.lifecycle === 'available'
@@ -690,7 +758,7 @@ export default function ChannelSettings({
       return false;
     } catch (cause) {
       const ended = cutShort(cause);
-      if (session.getSnapshot().active)
+      if (session.getSnapshot().pending === attempt)
         session.update({
           busy: '',
           ...(ended ? { pending: null } : {}),
@@ -759,27 +827,55 @@ export default function ChannelSettings({
       <div className="stack" key={field.key}>
         <Field
           label={field.label}
-          hint={(!refused && field.help_text) || undefined}
+          // How to type a value says nothing when it's picked from a list.
+          hint={
+            (!refused && !field.choices?.length && field.help_text) || undefined
+          }
         >
-          <Input
-            placeholder={
-              field.configured
-                ? 'Saved; paste another to replace it'
-                : undefined
-            }
-            type={
-              field.field_type === 'password'
-                ? 'password'
-                : field.field_type === 'number' || field.field_type === 'slider'
-                  ? 'number'
-                  : 'text'
-            }
-            autoComplete="off"
-            value={state.drafts[draftKey] ?? ''}
-            maxLength={16384}
-            disabled={locked || !field.writable}
-            onChange={(event) => session.setDraft(draftKey, event.target.value)}
-          />
+          {field.choices?.length ? (
+            // What the service offers (the Twilio account's numbers): picked, not typed.
+            <Select
+              value={state.drafts[draftKey] ?? ''}
+              disabled={locked || !field.writable}
+              onChange={(event) =>
+                session.setDraft(draftKey, event.target.value)
+              }
+            >
+              <option value="">
+                {field.configured
+                  ? 'Saved; choose another to replace it'
+                  : 'Choose one'}
+              </option>
+              {field.choices.map((choice) => (
+                <option key={choice} value={choice}>
+                  {choice}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              placeholder={
+                field.configured
+                  ? 'Saved; paste another to replace it'
+                  : undefined
+              }
+              type={
+                field.field_type === 'password'
+                  ? 'password'
+                  : field.field_type === 'number' ||
+                      field.field_type === 'slider'
+                    ? 'number'
+                    : 'text'
+              }
+              autoComplete="off"
+              value={state.drafts[draftKey] ?? ''}
+              maxLength={16384}
+              disabled={locked || !field.writable}
+              onChange={(event) =>
+                session.setDraft(draftKey, event.target.value)
+              }
+            />
+          )}
         </Field>
         {note && <FieldStatus note={note} />}
         {field.externally_managed && <p>Managed by the server operator.</p>}
@@ -787,11 +883,31 @@ export default function ChannelSettings({
     );
   };
 
+  /** Get a pairing code: only once the channel runs, since a code goes to its bot (F5). */
+  const pairButton = (channel: ChannelStatus) => (
+    <div className="stack">
+      <div className="actions">
+        <Button
+          disabled={locked || channel.running !== true}
+          onClick={() => void requestReview(channel, 'pair')}
+        >
+          Get pairing code for {channel.display_name}
+        </Button>
+      </div>
+      {channel.running !== true && (
+        <p className="settings-help">Connect {channel.display_name} first.</p>
+      )}
+    </div>
+  );
+
   /** Fields no guide step fills (a channel without a guide has none). */
   const extraFields = (channel: ChannelStatus) => {
     const guide = CHANNEL_GUIDES[channel.channel_id];
     if (!guide) return [];
     const guided = new Set(guide.map((step) => step.field));
+    // Folded under the pairing step when it shows; otherwise here, so it's never out of reach.
+    if (channel.availability.pairing === 'available')
+      guided.add(PAIRING_STEPS[channel.channel_id]?.known.field);
     return channel.fields.filter(
       (field) => !guided.has(field.key) && field.field_type !== 'toggle',
     );
@@ -851,12 +967,45 @@ export default function ChannelSettings({
           ),
         };
       }
+      // Values to pick from wait on others being saved: a button saves those first (SMS1).
+      const finder = step.choicesFrom;
+      const findable =
+        finder !== undefined &&
+        !field?.choices?.length &&
+        finder.fields.some((key) =>
+          Boolean(state.drafts[`${channel.channel_id}:${key}`]),
+        );
       return {
         id: `guide-${index}`,
         text: step.text,
         link: step.link,
         done: field ? field.configured === true : undefined,
-        children: field ? fieldEditor(channel, field) : undefined,
+        children: field ? (
+          <div className="stack">
+            {findable && (
+              <div className="actions">
+                <Button
+                  variant="primary"
+                  disabled={locked}
+                  onClick={() => void saveDrafts(channel, finder.fields)}
+                >
+                  {finder.label}
+                </Button>
+              </div>
+            )}
+            {fieldEditor(channel, field)}
+            {step.pairInstead &&
+              channel.availability.pairing === 'available' && (
+                <details className="settings-plugin-details">
+                  <summary>{step.pairInstead.summary}</summary>
+                  <div className="stack">
+                    <p className="settings-help">{step.pairInstead.text}</p>
+                    {pairButton(channel)}
+                  </div>
+                </details>
+              )}
+          </div>
+        ) : undefined,
       };
     });
     if (!guide && channel.fields.length)
@@ -881,6 +1030,14 @@ export default function ChannelSettings({
         state.notes[`${channel.channel_id}:${field.key}`]?.tone === 'danger',
     );
     const running = channel.running === true || linking;
+    // A number still to choose (SMS1): Find leads, and Connect waits beside it (F9).
+    const choosing = (guide ?? []).some(
+      (step) =>
+        step.choicesFrom !== undefined &&
+        step.field !== undefined &&
+        fields.get(step.field)?.configured !== true &&
+        !state.drafts[`${channel.channel_id}:${step.field}`],
+    );
     const more: MenuAction[] = [
       ...(running
         ? [
@@ -923,7 +1080,7 @@ export default function ChannelSettings({
           >
             {(!running || changes) && (
               <Button
-                variant="primary"
+                variant={choosing ? 'secondary' : 'primary'}
                 // A channel not set up yet can't start until its fields are
                 // saved, so what was entered is enough to connect it.
                 disabled={
@@ -977,18 +1134,51 @@ export default function ChannelSettings({
           </div>
         ),
       });
-    if (channel.availability.pairing === 'available')
+    const pairing = PAIRING_STEPS[channel.channel_id];
+    const known = pairing ? fields.get(pairing.known.field) : undefined;
+    // Folded under the step that says who the person is (SMS), it isn't a step of its own.
+    const pairedInStep = (guide ?? []).some((step) => step.pairInstead);
+    const paired = channel.paired_identities;
+    const knownKey = known ? `${channel.channel_id}:${known.key}` : '';
+    if (channel.availability.pairing === 'available' && !pairedInStep)
       steps.push({
         id: 'pair',
-        text: 'Or approve your account from the chat app: get a code and send it to the bot.',
+        text:
+          pairing?.text ??
+          'Or approve your account from the chat app: get a code and send it to the bot.',
+        // It worked once someone is paired (F6).
+        done: paired.length > 0,
         children: (
-          <div className="actions">
-            <Button
-              disabled={locked}
-              onClick={() => void requestReview(channel, 'pair')}
-            >
-              Get pairing code for {channel.display_name}
-            </Button>
+          <div className="stack">
+            {paired.length > 0 && (
+              <FieldStatus
+                note={{
+                  text: `Paired: ${paired.map((identity) => identity.display_name || 'your account').join(', ')}`,
+                  tone: 'success',
+                }}
+              />
+            )}
+            {pairButton(channel)}
+            {pairing && known && (
+              <details
+                className="settings-plugin-details"
+                open={known.configured === true || undefined}
+              >
+                <summary>{pairing.known.summary}</summary>
+                <div className="stack">
+                  {fieldEditor(channel, known)}
+                  {/* Saved right here, not by a button above the fold (F4). */}
+                  <div className="actions">
+                    <Button
+                      disabled={locked || !state.drafts[knownKey]}
+                      onClick={() => void saveDrafts(channel, [known.key])}
+                    >
+                      Save
+                    </Button>
+                  </div>
+                </div>
+              </details>
+            )}
           </div>
         ),
       });

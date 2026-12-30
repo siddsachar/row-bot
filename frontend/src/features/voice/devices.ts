@@ -116,22 +116,39 @@ export async function listDevices(
   };
 }
 
+// Why a microphone can't be opened, other than the person saying no: it's gone, busy, or can't meet the settings.
+const UNAVAILABLE = new Set([
+  'NotFoundError',
+  'NotReadableError',
+  'OverconstrainedError',
+  'AbortError',
+]);
+
 /**
  * Open the chosen microphone with the capture settings given, or the
- * default when it isn't connected; `fellBack` says the default stood in.
+ * default when it can't be opened; `fellBack` says the default stood in.
+ * The chosen one is asked for by its exact id: an `ideal` id is weighed
+ * against the other settings, so a browser could open another microphone
+ * while the chosen one was plugged in, and the bar said it wasn't (VF6).
  */
 export async function openMicrophone(
   constraints: MediaTrackConstraints,
   chosen: string,
   media: MediaDevices = navigator.mediaDevices,
 ): Promise<{ stream: MediaStream; fellBack: boolean }> {
-  const stream = await media.getUserMedia({
-    audio: chosen
-      ? { ...constraints, deviceId: { ideal: chosen } }
-      : constraints,
-  });
-  const used = stream.getAudioTracks()[0]?.getSettings?.().deviceId;
-  return { stream, fellBack: Boolean(chosen && used && used !== chosen) };
+  if (chosen) {
+    try {
+      const stream = await media.getUserMedia({
+        audio: { ...constraints, deviceId: { exact: chosen } },
+      });
+      return { stream, fellBack: false };
+    } catch (cause) {
+      if (!UNAVAILABLE.has((cause as { name?: string } | null)?.name ?? ''))
+        throw cause;
+    }
+  }
+  const stream = await media.getUserMedia({ audio: constraints });
+  return { stream, fellBack: Boolean(chosen) };
 }
 
 /** Whether a device with this id is connected now. */

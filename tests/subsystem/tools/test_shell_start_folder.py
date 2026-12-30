@@ -26,7 +26,7 @@ def computer(tmp_path, monkeypatch, reload_for_data_dir):
         tmp_path / "data", "row_bot.threads", "row_bot.developer.storage", "row_bot.tools.shell_tool")
     started: list[str] = []
 
-    def run_command(conversation_id, argv, *, command, folder, timeout, background):
+    def run_command(conversation_id, argv, *, command, folder, timeout, background, own_env=None):
         started.append(folder)
         return SimpleNamespace(finished=True, output="hi", exit_code=0, earlier_output_dropped=False,
                                cancelled=False, limit_message="")

@@ -31,6 +31,8 @@ const ClaudeSignInPanel = loadedPage(
 export const CLAUDE_PLAN_TITLE = 'Claude (your Claude plan)';
 export const CLAUDE_PLAN_SUMMARY =
   'Row-Bot runs Claude Code, Anthropic’s program, with your own Claude plan. Its limits apply.';
+/** Its newest versions are 318 to 351 MB, by system. The exact size is only known once the install has started. */
+const CLAUDE_CODE_SIZE = 'about 330 MB';
 export const USE_MY_CLAUDE_PLAN = 'Use my Claude plan';
 export const SIGNED_OUT_BY_CLAUDE =
   'Claude signed you out. Sign in again to keep using your plan.';
@@ -417,11 +419,16 @@ export default function ClaudePlanSetup({
     );
   } else if (plan.state === 'not_installed') {
     body = (
-      <div className="actions">
-        <Button variant="primary" onClick={() => void install(false)}>
-          <LogIn size={16} aria-hidden /> {USE_MY_CLAUDE_PLAN}
-        </Button>
-      </div>
+      <>
+        <div className="actions">
+          <Button variant="primary" onClick={() => void install(false)}>
+            <LogIn size={16} aria-hidden /> {USE_MY_CLAUDE_PLAN}
+          </Button>
+        </div>
+        <p className="settings-help">
+          Installs Claude Code from Anthropic first: {CLAUDE_CODE_SIZE}, once.
+        </p>
+      </>
     );
   } else if (plan.state === 'signed_out') {
     body = (
@@ -488,8 +495,8 @@ export default function ClaudePlanSetup({
       <p className="settings-help claude-plan-note">
         Row-Bot never sees your Claude sign-in. It starts Claude Code with its
         non-essential traffic off: no telemetry or error reports from these
-        runs. Once a day Row-Bot checks Anthropic for a newer Claude Code and
-        installs it while Claude isn’t answering.
+        runs. Every six hours Row-Bot checks Anthropic for a newer Claude Code
+        and installs it while Claude isn’t answering.
       </p>
     </div>
   );

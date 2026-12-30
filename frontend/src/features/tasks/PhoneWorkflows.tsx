@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus } from 'lucide-react';
+import {
+  CircleAlert,
+  CirclePause,
+  CirclePlay,
+  Layers,
+  Plus,
+  type LucideIcon,
+} from 'lucide-react';
 import type { TaskSummary, TaskSummaryPage } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useLiveUpdate } from '../../live';
@@ -31,14 +38,30 @@ type Chip = 'all' | 'running' | 'failed' | 'off';
 const CHIPS: {
   value: Chip;
   label: string;
+  icon: LucideIcon;
+  /** Its count stands beside its icon while it isn't the chosen one. */
+  counted?: boolean;
   has: (task: TaskSummary) => boolean;
 }[] = [
-  { value: 'all', label: 'All', has: () => true },
-  { value: 'running', label: 'Running', has: isRunning },
-  { value: 'failed', label: 'Failed', has: lastRunFailed },
+  { value: 'all', label: 'All', icon: Layers, has: () => true },
+  {
+    value: 'running',
+    label: 'Running',
+    icon: CirclePlay,
+    counted: true,
+    has: isRunning,
+  },
+  {
+    value: 'failed',
+    label: 'Failed',
+    icon: CircleAlert,
+    counted: true,
+    has: lastRunFailed,
+  },
   {
     value: 'off',
     label: 'Off',
+    icon: CirclePause,
     has: (task) => !task.enabled && !ranOnce(task),
   },
 ];
@@ -167,9 +190,19 @@ export default function PhoneWorkflows({
         label="Show workflows"
         value={chip}
         onChange={setChip}
-        options={CHIPS.map(({ value, label }) => ({
+        options={CHIPS.map(({ value, label, icon: Icon, counted }) => ({
           value,
           label: items ? `${label} ${counts[value]}` : label,
+          icon: (
+            <>
+              <Icon size={18} aria-hidden />
+              {counted && value !== chip && counts[value] > 0 && (
+                <span className="phone-chip-count" aria-hidden>
+                  {counts[value]}
+                </span>
+              )}
+            </>
+          ),
         }))}
       />
       {error ? (

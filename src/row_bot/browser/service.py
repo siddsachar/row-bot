@@ -250,6 +250,17 @@ def can_start() -> bool:
     return bool(_installed_channel()) or check_packaged_browser_runtime().ready or check_managed_browser_runtime().ready
 
 
+def _disabled_features(attempt: dict[str, Any]) -> list[str]:
+    """The browser features Row-Bot turns off, as one --disable-features flag: Chromium keeps only the last one.
+
+    Edge's msImplicitSignin signs a new profile in to the Microsoft account Windows or Edge already uses, by
+    itself. In Row-Bot's browser the person signs in to sites themselves. It stops only that automatic sign-in: an
+    account already in the profile stays signed in.
+    """
+    features = ["msImplicitSignin"] if attempt.get("channel") == "msedge" else []
+    return [f"--disable-features={','.join(features)}"] if features else []
+
+
 def _installed_channel() -> str | None:
     """The person's installed Chrome or Edge, read-only (never launches a probe)."""
 
@@ -626,6 +637,7 @@ class BrowserEngine:
                 "--no-pings",
                 "--no-first-run",
                 "--no-default-browser-check",
+                *_disabled_features(attempt),
             ],
             **attempt,
         }
@@ -2085,9 +2097,11 @@ class BrowserEngine:
     # ---- Recordings (F2) ------------------------------------------------------------
 
     def start_recording(self, path: Path, *, size_limit: int, on_end: Any, show_pointer: bool = False,
-                        thread_id: str = "default") -> PageRecorder:
+                        thread_id: str = "default", max_seconds: float = 0.0,
+                        idle_seconds: float = 0.0) -> PageRecorder:
         """Record this conversation's page until it's stopped, in parts of at most *size_limit* bytes; the
-        recording follows its active tab, and draws a pointer only with *show_pointer*."""
+        recording follows its active tab, and draws a pointer only with *show_pointer*. It stops by itself after
+        *max_seconds*, and once the page hasn't changed for *idle_seconds* (0: never)."""
 
         chat = self._chats.get(str(thread_id))
         if thread_id in self._recorders:
@@ -2098,6 +2112,7 @@ class BrowserEngine:
         width, height = css_width * PAGE_SCALE, css_height * PAGE_SCALE
         shrink = min(1.0, MAX_RECORD_SIDE / max(width, height))
         recorder = PageRecorder(path, size_limit=size_limit, show_pointer=show_pointer,
+                                max_seconds=max_seconds, idle_seconds=idle_seconds,
                                 size=(round(width * shrink), round(height * shrink)),
                                 pointer_size=RECORD_POINTER_CSS * PAGE_SCALE * shrink,
                                 touch=VIEWPORT_PRESETS.get(chat.active.viewport, VIEWPORT_PRESETS["desktop"])[2],

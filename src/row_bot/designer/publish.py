@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import logging
 import pathlib
@@ -12,14 +13,14 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from row_bot.designer.export import build_html_export
+from row_bot.designer.export import _selected_pages, build_html_export
 from row_bot.designer.preview import (
     INTERACTIVE_MODES,
     get_preview_chrome,
     render_multi_route_html,
 )
 from row_bot.designer.state import DesignerProject
-from row_bot.designer.storage import DESIGNER_DIR, save_project
+from row_bot.designer.storage import DESIGNER_DIR, _project_save_lock, load_project, save_project
 from row_bot.app_port import get_app_port
 from row_bot.tunnel import tunnel_manager
 
@@ -72,6 +73,11 @@ def delete_published_project(project_id: str) -> bool:
     return True
 
 
+def opens_publicly() -> bool:
+    """Whether a link published now would open outside this computer."""
+    return bool(tunnel_manager.get_url(get_app_port()) or tunnel_manager.is_available())
+
+
 def resolve_publish_base_url(ensure_public: bool = True, *, strict: bool = False) -> tuple[str, bool]:
     """Return the base URL for published links and whether it is public."""
     app_port = get_app_port()
@@ -98,6 +104,8 @@ def build_publish_bytes(project: DesignerProject, pages: str | None = None, *, i
     """
     mode = getattr(project, "mode", "deck")
     if mode in INTERACTIVE_MODES:
+        if pages and project.pages:
+            project = replace(project, pages=[page for _index, page in _selected_pages(project, pages)], active_page=0)
         html = render_multi_route_html(project)
         if isolated:
             from row_bot.designer.preview import isolate_preview_html
@@ -156,7 +164,9 @@ def _wrap_in_phone_bezel(html: str, chrome: dict, project: DesignerProject, *, i
         "html,body{margin:0;padding:0;background:#0B1220;color:#F8FAFC;"
         "font-family:Inter,system-ui,sans-serif;min-height:100vh;}"
         ".row-bot-stage{display:flex;align-items:center;justify-content:center;"
-        "min-height:100vh;padding:40px;}"
+        "min-height:100vh;padding:min(40px,2vw);box-sizing:border-box;}"
+        # Never wider than the window: what a centered box has too much on the left can't be scrolled to.
+        ".row-bot-stage>div{max-width:100%;box-sizing:border-box;}"
         ".row-bot-screen{width:" + str(cw) + "px;height:" + str(ch) + "px;"
         "max-width:100%;}"
         "iframe{border:0;width:100%;height:100%;display:block;background:#000;}"
@@ -172,6 +182,20 @@ def _wrap_in_phone_bezel(html: str, chrome: dict, project: DesignerProject, *, i
         "</div></div></div>"
         "</body></html>"
     )
+
+
+def _save_link(project: DesignerProject, url: str) -> None:
+    """Keep the link on the design as it is saved now: it may have been edited while the page went up."""
+    with _project_save_lock(project.id):
+        newest = load_project(project.id)
+        if newest is None:
+            delete_published_project(project.id)
+            raise ValueError("The design was removed while it was being published, so nothing was published.")
+        kept = project if newest.updated_at == project.updated_at else newest
+        kept.publish_url = url
+        kept.published_at = datetime.now(timezone.utc).isoformat()
+        save_project(kept, by="")
+        project.publish_url, project.published_at = kept.publish_url, kept.published_at
 
 
 def publish_project(
@@ -218,9 +242,7 @@ def publish_project(
 
     if validate:
         validate()
-    project.publish_url = url
-    project.published_at = datetime.now(timezone.utc).isoformat()
-    save_project(project)
+    _save_link(project, url)
     if checkpoint:
         checkpoint('publish_metadata_completed', 0, 1)
 

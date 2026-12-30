@@ -341,8 +341,8 @@ const REASONS: Record<string, string> = {
   worktree_exists: 'This conversation already has a worktree.',
   worktree_unavailable: 'This conversation has no worktree yet.',
   sandbox_busy_or_pending_import:
-    'Finish running commands and sandbox imports first.',
-  docker_sandbox_required: 'Only for the Docker sandbox.',
+    'Finish running commands and container imports first.',
+  docker_sandbox_required: 'Only for a container.',
 };
 
 function reasonText(code: string | null) {
@@ -357,9 +357,9 @@ const DONE_WORDS: Partial<Record<DeveloperRepositoryAction, string>> = {
   'developer.repository.pull_request': 'Pull request opened.',
   'developer.repository.worktree.create': 'Worktree created.',
   'developer.repository.worktree.preserve': 'Worktree kept.',
-  'developer.repository.sandbox.configure': 'Sandbox settings saved.',
-  'developer.repository.sandbox.rebuild': 'Sandbox rebuilt.',
-  'developer.repository.sandbox.cleanup': 'Sandbox cleaned up.',
+  'developer.repository.sandbox.configure': 'Saved.',
+  'developer.repository.sandbox.rebuild': 'Container rebuilt.',
+  'developer.repository.sandbox.cleanup': 'Container cleaned up.',
 };
 
 const POLICY_WORDS: Record<string, string> = {
@@ -694,8 +694,8 @@ export default function DeveloperRepositoryPanel(
   const disclosureWords: Record<string, string> = {
     'developer.repository.push': 'Push the current branch',
     'developer.repository.pull_request': 'Open a pull request',
-    'developer.repository.sandbox.rebuild': 'Rebuild the sandbox',
-    'developer.repository.sandbox.cleanup': 'Clean up the sandbox',
+    'developer.repository.sandbox.rebuild': 'Rebuild the container',
+    'developer.repository.sandbox.cleanup': 'Clean up the container',
   };
   // Results and confirmations show beside the control that asked (B300).
   const notices = (
@@ -1197,11 +1197,17 @@ export default function DeveloperRepositoryPanel(
             </Button>
           </div>
         </section>
-        <section className="dev-git-section" aria-label="Execution sandbox">
-          <h4>Sandbox</h4>
+        <section className="dev-git-section" aria-label="Where commands run">
+          <h4>Where commands run</h4>
           <p className="muted">
-            {snapshot.sandbox.pending_imports} pending{' '}
-            {snapshot.sandbox.pending_imports === 1 ? 'import' : 'imports'} ·{' '}
+            {(snapshot.sandbox.execution_mode === 'docker' ||
+              snapshot.sandbox.pending_imports > 0) && (
+              <>
+                {snapshot.sandbox.pending_imports} pending{' '}
+                {snapshot.sandbox.pending_imports === 1 ? 'import' : 'imports'}{' '}
+                ·{' '}
+              </>
+            )}
             {snapshot.sandbox.owned_processes} running{' '}
             {snapshot.sandbox.owned_processes === 1 ? 'process' : 'processes'}
           </p>
@@ -1216,34 +1222,44 @@ export default function DeveloperRepositoryPanel(
               }
             >
               <option value="local">{where.label}</option>
-              <option value="docker">Docker sandbox</option>
+              <option value="docker">In a container (Docker)</option>
             </Select>
           </Field>
-          <Field label="Sandbox network">
-            <Select
-              value={state.drafts.sandboxNetwork}
-              disabled={locked}
-              onChange={(event) =>
-                patchDrafts({
-                  sandboxNetwork: event.target
-                    .value as Drafts['sandboxNetwork'],
-                })
-              }
-            >
-              <option value="off">Off</option>
-              <option value="ask">Ask</option>
-              <option value="on">On</option>
-            </Select>
-          </Field>
-          <Field label="Sandbox image">
-            <Input
-              value={state.drafts.sandboxImage}
-              disabled={locked}
-              onChange={(event) =>
-                patchDrafts({ sandboxImage: event.target.value })
-              }
-            />
-          </Field>
+          {/* The container's own settings show once it is chosen (X9). */}
+          {state.drafts.executionMode === 'local' ? (
+            <p className="muted">
+              Commands run here and write straight to the folder. Choose In a
+              container to set its network and image.
+            </p>
+          ) : (
+            <>
+              <Field label="Container network">
+                <Select
+                  value={state.drafts.sandboxNetwork}
+                  disabled={locked}
+                  onChange={(event) =>
+                    patchDrafts({
+                      sandboxNetwork: event.target
+                        .value as Drafts['sandboxNetwork'],
+                    })
+                  }
+                >
+                  <option value="off">Off</option>
+                  <option value="ask">Ask</option>
+                  <option value="on">On</option>
+                </Select>
+              </Field>
+              <Field label="Container image">
+                <Input
+                  value={state.drafts.sandboxImage}
+                  disabled={locked}
+                  onChange={(event) =>
+                    patchDrafts({ sandboxImage: event.target.value })
+                  }
+                />
+              </Field>
+            </>
+          )}
           <div className="dev-git-row">
             <Button
               disabled={
@@ -1259,52 +1275,56 @@ export default function DeveloperRepositoryPanel(
                 })
               }
             >
-              Save sandbox settings
+              Save
             </Button>
           </div>
           {snapshot.sandbox.execution_mode === 'docker' && (
-            // Docker mode: the image (offered when it isn't here yet) and Prepare sandbox (F18).
+            // Container mode: the image (offered when it isn't here yet) and Prepare container (F18).
             <SandboxReadiness
               conversationId={snapshot.conversation_id}
               revisionKey={`${snapshot.resource_revision}:${snapshot.sandbox.image}`}
             />
           )}
-          <div
-            className="dev-danger"
-            role="group"
-            aria-label="Sandbox danger zone"
-          >
-            <p className="muted">
-              Rebuilding replaces the sandbox container and its shadow copy;
-              cleaning up removes them. Both ask for confirmation.
-            </p>
-            <div className="action-cluster">
-              <Button
-                variant="ghost"
-                disabled={
-                  locked || !available('developer.repository.sandbox.rebuild')
-                }
-                onClick={() =>
-                  void prepare('developer.repository.sandbox.rebuild')
-                }
-              >
-                Rebuild sandbox
-              </Button>
-              <Button
-                variant="ghost"
-                className="dev-danger-action"
-                disabled={
-                  locked || !available('developer.repository.sandbox.cleanup')
-                }
-                onClick={() =>
-                  void prepare('developer.repository.sandbox.cleanup')
-                }
-              >
-                Clean up sandbox
-              </Button>
+          {(snapshot.sandbox.execution_mode === 'docker' ||
+            available('developer.repository.sandbox.rebuild') ||
+            available('developer.repository.sandbox.cleanup')) && (
+            <div
+              className="dev-danger"
+              role="group"
+              aria-label="Container danger zone"
+            >
+              <p className="muted">
+                Rebuilding replaces the container and its shadow copy; cleaning
+                up removes them. Both ask for confirmation.
+              </p>
+              <div className="action-cluster">
+                <Button
+                  variant="ghost"
+                  disabled={
+                    locked || !available('developer.repository.sandbox.rebuild')
+                  }
+                  onClick={() =>
+                    void prepare('developer.repository.sandbox.rebuild')
+                  }
+                >
+                  Rebuild container
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="dev-danger-action"
+                  disabled={
+                    locked || !available('developer.repository.sandbox.cleanup')
+                  }
+                  onClick={() =>
+                    void prepare('developer.repository.sandbox.cleanup')
+                  }
+                >
+                  Clean up container
+                </Button>
+              </div>
             </div>
-            {place === 'sandbox' && notices}
-          </div>
+          )}
+          {place === 'sandbox' && notices}
         </section>
         {props.advanced}
       </Disclosure>

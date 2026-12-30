@@ -159,6 +159,38 @@ def test_an_idle_server_stops_after_30_minutes_and_a_busy_one_keeps_going(instal
         local.stop()
 
 
+@pytest.mark.slow
+def test_a_chats_wait_says_the_model_loads_then_reads_as_the_router_says(installed):
+    """P1-6c: the chat's line before the first word follows the router's own state."""
+    import threading
+
+    hold = installed["root"] / "hold-load"  # The load goes on once this file is gone, however long the looks take.
+    hold.touch()
+    local = server.LocalServer(installed["root"], command=python_command, monitor=False, environment={
+        "FAKE_LLAMA_RECORD": str(installed["record"]), "FAKE_LLAMA_CHILDREN": str(installed["children"]),
+        "FAKE_LLAMA_LOAD_HOLD": str(hold)})
+    model_id = installed["model"].id
+    assert local.phase(model_id) == ""  # not running: nothing to say
+    connection = local.connection()
+    try:
+        assert local.phase(model_id) == "loading"  # not in memory yet: the chat's wait starts with its load
+        first = threading.Thread(target=_chat, args=(connection, model_id))
+        first.start()
+        try:
+            seen = {local.phase(model_id) for _ in range(5)}
+            assert seen == {"loading"}
+        finally:
+            hold.unlink()
+            first.join(10)
+        assert local.phase(model_id) == ""  # loaded and idle
+        headers = {"Authorization": f"Bearer {connection.api_key}"}
+        httpx.post(f"http://127.0.0.1:{connection.port}/__busy", json={"busy": True}, headers=headers,
+                   trust_env=False)
+        assert local.phase(model_id) == "reading"
+    finally:
+        local.stop()
+
+
 def test_release_gpu_gives_the_card_back_unless_a_chat_is_being_answered(installed):
     local = _server(installed)
     connection = local.connection()
@@ -720,8 +752,8 @@ def test_a_downloaded_projector_lets_the_built_in_model_see_images_with_no_refre
 
 def test_a_model_fresh_from_its_download_is_loaded_before_its_check_so_the_check_is_kept(installed, monkeypatch):
     """A 27B's first load from disk (40 s) outlasted the check's 20 s for a chat: the check wasn't kept, and
-    the model couldn't chat until the person found Probe in Settings › Models (14 Dec). Here the check's
-    steps are given less time than the fake's load, as the 27B's were."""
+    the model couldn't chat until the person found Probe in Settings › Models (14 Dec). The server itself says
+    whether the model was in memory when the check began, so a busy computer changes nothing."""
     from row_bot import local_runtime
     import row_bot.models as row_bot_models
     from row_bot.application import client_local_runtime
@@ -732,13 +764,22 @@ def test_a_model_fresh_from_its_download_is_loaded_before_its_check_so_the_check
         "FAKE_LLAMA_LOAD_SECONDS": "1.5"})
     monkeypatch.setattr(server, "get", lambda root=None: local)
     monkeypatch.setattr(row_bot_models, "release_current_ollama_model", lambda *args, **kwargs: None)
-    step_limit = custom._endpoint_timeout
-    monkeypatch.setattr(custom, "_endpoint_timeout", lambda guard, maximum: step_limit(guard, min(maximum, 0.5)))
-    model = installed["model"]
+    model, when_checked = installed["model"], []
+    check_model = custom.probe_custom_endpoint
+
+    def check_it(*args, **kwargs):
+        connection = local.connection(start=False)
+        listed = httpx.get(f"{connection.base_url}/models", headers={"Authorization": f"Bearer {connection.api_key}"},
+                           trust_env=False, timeout=30).json()["data"]
+        when_checked.extend(item["status"]["value"] for item in listed if item["id"] == model.id)
+        return check_model(*args, **kwargs)
+
+    monkeypatch.setattr(custom, "probe_custom_endpoint", check_it)
     try:
         client_local_runtime._ready(model)
+        assert when_checked == ["loaded"]
         check = custom.custom_probe_for_model(local_runtime.PROVIDER_ID, model.id)
-        # The fake answers every request with "ready", never a tool call: its chat is what the load decides.
+        # The fake answers every request with "ready", never a tool call: its chat is what the check keeps.
         assert check.get("chat_ok") is True, check
     finally:
         local.stop()
@@ -776,7 +817,7 @@ def test_row_bots_own_model_with_no_kept_check_can_chat_and_home_names_it(tmp_pa
         "model_selection": {"provider_id": "custom_openai_my-llama",
                             "model_ref": "model:custom_openai_my-llama:qwen3.8-27b-q4"}, "runtime_mode": "agent"})
     assert (theirs["state"], theirs["reason"]) == (
-        "unavailable", "Row-Bot hasn't checked this server yet. Probe it in Settings › Models")
+        "checking", "Row-Bot checks this model when you first use it")
 
     # A check that was kept and failed still says so, by the model's name.
     custom._store_custom_endpoint_probe(local_runtime.ENDPOINT_ID, {

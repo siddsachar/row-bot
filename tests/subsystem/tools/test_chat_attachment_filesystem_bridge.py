@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import re
+import struct
 import sys
 from types import SimpleNamespace
 
@@ -25,6 +26,8 @@ def _set_workspace(tmp_path, monkeypatch):
 
     monkeypatch.setattr(media, "_INBOX_DIR", inbox)
     registry.set_tool_config("filesystem", "workspace_root", str(workspace))
+    # Auto, a new chat's level: a new file in the workspace is saved without asking (#1822).
+    monkeypatch.setattr("row_bot.tools.approval_gate.current_approval_mode", lambda: "auto")
     return workspace
 
 
@@ -228,24 +231,40 @@ def test_workspace_read_file_reads_xlsx_when_dependency_available(tmp_path, monk
     assert "b" in result
 
 
-def test_workspace_read_file_reads_xls_when_dependency_available(tmp_path, monkeypatch):
-    pytest.importorskip("xlrd")
-    pytest.importorskip("xlwt")
-    import pandas as pd
+def _old_excel_file(*rows) -> bytes:
+    """An .xls file as Excel 2.1 wrote it, the one kind simple enough to write by hand: a record for each cell."""
+    def record(kind: int, data: bytes) -> bytes:
+        return struct.pack("<HH", kind, len(data)) + data
 
+    cells = b""
+    for row, values in enumerate(rows):
+        for column, value in enumerate(values):
+            at = struct.pack("<HH3x", row, column)
+            if isinstance(value, str):
+                cells += record(4, at + bytes([len(value)]) + value.encode("cp1252"))
+            else:
+                cells += record(3, at + struct.pack("<d", value))
+    return record(9, struct.pack("<HH", 7, 16)) + record(66, struct.pack("<H", 1252)) + cells + record(10, b"")
+
+
+def test_an_old_excel_file_is_read_and_charted(tmp_path, monkeypatch):
     workspace = _set_workspace(tmp_path, monkeypatch)
     from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
     received = workspace / "Received Files"
     received.mkdir(parents=True)
     path = received / "legacy.xls"
-    with pd.ExcelWriter(path, engine="xlwt") as writer:
-        pd.DataFrame({"a": [1], "b": [2]}).to_excel(writer, index=False)
+    path.write_bytes(_old_excel_file(["Café", "Cups", "Price"], ["Nørrebro", 12, 3.5], ["Østerbro", 7, 4]))
 
     result = _make_pdf_aware_read_tool(str(workspace)).invoke({"file_path": "Received Files/legacy.xls"})
 
-    assert "legacy.xls" in result
-    assert "a" in result
-    assert "b" in result
+    assert "2 rows × 3 columns" in result
+    assert {"Café,Cups,Price", "Nørrebro,12,3.5", "Østerbro,7,4"} <= set(result.splitlines())
+
+    from row_bot.tools.chart_tool import _create_chart
+
+    chart = _create_chart("bar", "Received Files/legacy.xls", x_column="Café", y_column="Cups")
+
+    assert "Chart created" in chart and "(2 data points)" in chart, chart
 
 
 def test_transcript_reload_strips_hidden_attachment_context():
@@ -382,3 +401,96 @@ def test_an_attached_table_says_how_to_read_the_rest(monkeypatch):
         assert part.endswith(f"[Rows 1–{last} of 1,000. {1_000 - last} more aren't shown. Read them with "
                              f'workspace_read_file (file_path "{name}", offset {last + 1}) before saying the file '
                              "doesn't hold something.]")
+
+
+def test_a_word_file_is_cut_on_a_paragraph_and_the_offset_reads_on_from_the_next(tmp_path, monkeypatch):
+    """H1: a Word file was "unsupported" in chat though Documents takes it. It reads a paragraph a line, cut on
+    a whole one, and the tile is told the same cut the model is."""
+    import row_bot.file_context as file_context
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
+    from tests.fixtures.office_files import docx_bytes
+
+    workspace = _set_workspace(tmp_path, monkeypatch)
+    monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 8_000)
+    data = docx_bytes([f"Clause {number}: standard terms apply." for number in range(1, 400)]
+                      + ["Schedule F: the rate is 3.75%."], empty_between=True)
+    (workspace / "Received Files").mkdir(parents=True)
+    (workspace / "Received Files" / "terms.docx").write_bytes(data)
+    files = [{"name": "terms.docx", "data": data, "workspace_path": "Received Files/terms.docx"}]
+
+    context, _images, warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
+
+    head = context.splitlines()[0]
+    shown = int(head.split("paragraphs 1–")[1].split(" ")[0])
+    assert 50 < shown < 399 and len(context) <= 8_000
+    assert head == (f"[Attached Word document: terms.docx, 400 paragraphs; paragraphs 1–{shown} are shown here, "
+                    f"paragraphs {shown + 1}–400 are not]")
+    assert context.splitlines()[-1] == (
+        f"[Paragraphs {shown + 1}–400 of terms.docx aren't shown. Read them with workspace_read_file (file_path "
+        f'"terms.docx", offset {shown + 1}) before saying the file doesn\'t hold something.]')
+    assert f"Clause {shown}: " in context and f"Clause {shown + 1}: " not in context and "3.75%" not in context
+    assert warnings == [f"📎 terms.docx: 400 paragraphs, only the first {shown} shown"]
+    assert file_context.attachment_cuts(files, "qwen") == [
+        {"unit": "paragraph", "shown": shown, "total": 400, "partial": False}]
+
+    read_on = _make_pdf_aware_read_tool(str(workspace)).invoke(
+        {"file_path": "Received Files/terms.docx", "offset": shown + 1})
+    assert read_on.startswith(f"Clause {shown + 1}: "), "the offset lands on the first paragraph not shown"
+    last = _make_pdf_aware_read_tool(str(workspace)).invoke({"file_path": "Received Files/terms.docx", "offset": 400})
+    assert last.startswith("Schedule F: the rate is 3.75%.")
+
+
+def test_an_epub_is_read_by_its_sections_in_reading_order(tmp_path, monkeypatch):
+    import row_bot.file_context as file_context
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
+    from tests.fixtures.office_files import epub_bytes
+
+    workspace = _set_workspace(tmp_path, monkeypatch)
+    monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 9_000)
+    sections = [(f"Chapter {number}", "The keeper walks the shore.\n" * 25) for number in range(1, 30)]
+    sections.append(("Chapter 30", "The lamp's code is HARBOUR-9."))
+    data = epub_bytes(sections, blank_page=True)
+    (workspace / "Received Files").mkdir(parents=True)
+    (workspace / "Received Files" / "lighthouse.epub").write_bytes(data)
+    files = [{"name": "lighthouse.epub", "data": data, "workspace_path": "Received Files/lighthouse.epub"}]
+
+    context, _images, _warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
+
+    head = context.splitlines()[0]
+    shown = int(head.split("sections 1–")[1].split(" ")[0])
+    assert 2 < shown < 29
+    assert head == (f"[Attached EPUB: lighthouse.epub, 30 sections; sections 1–{shown} are shown here, "
+                    f"sections {shown + 1}–30 are not]")
+    assert "--- Section 1: Chapter 1 ---\nThe keeper walks the shore." in context
+    assert f"--- Section {shown + 1}: " not in context and "HARBOUR-9" not in context
+    assert "color: red" not in context and "Not in the reading order" not in context
+    offset = int(context.splitlines()[-1].split(", offset ")[1].split(")")[0])
+    read_on = _make_pdf_aware_read_tool(str(workspace)).invoke(
+        {"file_path": "Received Files/lighthouse.epub", "offset": offset})
+    assert read_on.startswith(f"--- Section {shown + 1}: Chapter {shown + 1} ---\n"), "lands on the next section"
+    assert file_context.attachment_cuts(files) == [
+        {"unit": "section", "shown": shown, "total": 30, "partial": False}]
+
+
+def test_a_small_word_file_is_shown_whole_with_its_table_and_an_old_one_says_what_to_do(monkeypatch):
+    import row_bot.file_context as file_context
+    from tests.fixtures.office_files import docx_bytes
+
+    monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 10_000)
+    memo = docx_bytes(["Quarterly memo", "Owner:\tPriya\nDue Friday"], table=[["Region", "Total"], ["North", "42"]])
+    files = [{"name": "memo.docx", "data": memo}, {"name": "old.doc", "data": b"\xd0\xcf\x11\xe0"},
+             {"name": "broken.docx", "data": b"not a zip"}, {"name": "page.htm", "data": b"<p>Hello</p>"}]
+
+    context, _images, warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
+
+    memo_part, old, broken, page = context.split("\n\n")
+    assert memo_part == ("[Attached Word document: memo.docx]\nIn this chat as memo.docx. For full file access, call "
+                         'workspace_read_file with file_path "memo.docx". It isn\'t in the workspace: to use it from '
+                         'code, first copy it there with workspace_copy_file from "memo.docx".\n'
+                         "Quarterly memo\nOwner: Priya Due Friday\nRegion | Total\nNorth | 42")
+    assert old.startswith("[Attached file: old.doc — Old Word files (.doc) can't be read. Open it in Word, save it "
+                          "as .docx")
+    assert broken.startswith("[Attached Word document: broken.docx — This isn't a readable Word file")
+    assert page.startswith("[Attached file: page.htm]") and page.endswith("<p>Hello</p>")
+    assert "unsupported" not in context and warnings == []
+    assert file_context.attachment_cuts(files) == [None, None, None, None]

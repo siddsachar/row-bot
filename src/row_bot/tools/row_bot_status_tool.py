@@ -1,7 +1,8 @@
 """Row-Bot's self tools: what it is now, its own guides, its settings and what needs attention.
 
-- ``row_bot_status`` reads live state one area at a time (no approval: it changes nothing).
-- ``row_bot_docs`` searches Row-Bot's own guides, shipped with this version and read offline (``row_bot.guides``).
+- ``row_bot_status`` reads live state one area at a time (no approval: it changes nothing), and its ``docs`` area
+  searches Row-Bot's own guides, shipped with this version and read offline (``row_bot.guides``). It was
+  ``row_bot_docs`` before tools audit WP3; that name still runs it.
 - ``row_bot_update_setting`` changes one of the settings in ``row_bot.self_settings``: checked first, approved
   by the chat's approval level, undoable.
 - ``row_bot_fix`` checks again or hands the person a problem's fix (``row_bot.self_health``).
@@ -31,17 +32,23 @@ _DATA_DIR = get_row_bot_data_dir()
 # INPUT SCHEMAS
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _setting_ids() -> tuple[str, ...]:
-    from row_bot.self_settings import IDS
+def _setting_search_words() -> tuple[str, ...]:
+    from row_bot.self_settings import search_words
 
-    return IDS
+    return search_words()
 
 
-class _SettingUpdateInput(BaseModel):
-    setting: Literal[_setting_ids()] = Field(  # type: ignore[valid-type]
-        description="As row_bot_status 'settings' lists it, with what it takes."
-    )
-    value: str = Field(description="In the form row_bot_status 'settings' gives.")
+def _setting_update_input() -> type[BaseModel]:
+    """row_bot_update_setting's input, built when the tools are bound: it names only the settings offered here."""
+    from row_bot.self_settings import offered_ids
+
+    class _SettingUpdateInput(BaseModel):
+        setting: Literal[offered_ids()] = Field(  # type: ignore[valid-type]
+            description="As row_bot_status 'settings' lists it, with what it takes."
+        )
+        value: str = Field(description="In the form row_bot_status 'settings' gives.")
+
+    return _SettingUpdateInput
 
 
 def _pinned_choice_status_lines(
@@ -106,14 +113,14 @@ def _tool_display_label(tool) -> str:
 
 def _query_overview() -> str:
     """A short summary: version, the model and whether it can use tools, approval level, problems, update."""
-    from row_bot.approval_policy import approval_label
+    from row_bot.approval_policy import approval_line
     from row_bot.version import __version__
 
     lines = [f"**Row-Bot v{__version__}**", _model_summary_line()]
     try:
-        from row_bot.agent import get_approval_mode
+        from row_bot.agent import _code_folder, get_approval_mode
 
-        lines.append(f"- Approval level for this chat: {approval_label(get_approval_mode())}")
+        lines.append(f"- {approval_line(get_approval_mode(), code_folder=bool(_code_folder()))}")
     except Exception as exc:
         lines.append(f"- Approval level: unavailable ({exc})")
     try:
@@ -158,7 +165,7 @@ def _query_model(*, compact_pinned: bool = False) -> str:
                             _active_model_override,
                             get_local_context_mode)
         from row_bot.providers.readiness import evaluate_runtime_readiness
-        from row_bot.providers.resolution import resolve_provider_config
+        from row_bot.providers.resolution import resolve_provider_config, server_it_runs_on
         from row_bot.providers.selection import provider_display_label
         default_model = get_current_model()
         override = _active_model_override.get("")
@@ -193,10 +200,19 @@ def _query_model(*, compact_pinned: bool = False) -> str:
         resolved = resolve_provider_config(model, allow_legacy_local=True)
         local = resolved.execution_location == "local" or resolved.risk_label == "local_private"
         provider_label = resolved.provider_display_name or provider_display_label(resolved.provider_id)
+        where, server = server_it_runs_on(resolved, address=False)
+        runs = {"local": "on this computer; what it is sent stays here",
+                "remote": f"through {server or 'a server you connected'}; what it is sent goes there",
+                "cloud": f"in the cloud; what it is sent goes to "
+                         f"{'Ollama' if resolved.provider_id == 'ollama' else provider_label}"
+                }.get(where, "Row-Bot doesn't know where")
         if resolved.provider_id == "ollama":
             type_label = "Local (Ollama)"
         elif str(resolved.provider_id).startswith("custom_openai_"):
-            type_label = "Local custom endpoint" if local else "Custom endpoint"
+            from row_bot.browser.addresses import url_host_kind
+
+            public = url_host_kind(getattr(resolved, "base_url", "")) == "public"
+            type_label = "Local custom endpoint" if local and not public else "Custom endpoint"
         else:
             type_label = f"Provider ({provider_label})"
         emoji = get_provider_emoji(model)
@@ -220,6 +236,7 @@ def _query_model(*, compact_pinned: bool = False) -> str:
             f"- Runtime model: {resolved.runtime_model}",
             f"- Provider: {provider_label}",
             f"- Type: {type_label}",
+            f"- Runs: {runs}",
             f"- Effective context: {ctx:,} tokens" if ctx else "- Effective context: unavailable",
             f"- Usable input: {context_policy.usable_input_tokens:,} tokens"
             if context_policy.usable_input_tokens else "- Usable input: unavailable",
@@ -279,7 +296,27 @@ def _query_memory() -> str:
         from row_bot.knowledge_graph import count_entities, count_relations
         entities = count_entities()
         relations = count_relations()
-        lines = ["**Knowledge Graph**", f"- Entities: {entities}", f"- Relations: {relations}"]
+        from row_bot.memory_switch import memory_on
+
+        lines = ["**Knowledge Graph**",
+                 "- Memory: " + ("on" if memory_on() else "off: nothing is recalled or saved; saved memories are kept")
+                 + " (Settings › Memory & documents; when the person asks: row_bot_update_setting 'tool_toggle' with "
+                   "'memory:on' or 'memory:off')",
+                 f"- Entities: {entities}", f"- Relations: {relations}"]
+        try:
+            from row_bot import wiki_vault
+
+            vault = wiki_vault.get_vault_stats()
+            if vault.get("enabled") and wiki_vault.folder_is_away():
+                lines.append(f"- Wiki vault: {wiki_vault.FOLDER_AWAY}")
+            elif vault.get("enabled"):
+                # Rebuilt from Settings › Memory & documents (D7: the agent has no rebuild tool).
+                lines.append(f"- Wiki vault: {vault['articles']} articles, {vault['conversations']} exported "
+                             f"conversations, at {vault['vault_path']} (rebuilt from Settings › Memory & documents)")
+            else:
+                lines.append("- Wiki vault: off (Settings › Memory & documents)")
+        except Exception:
+            pass
         try:
             from row_bot.dream_cycle import get_dream_status
             summary = get_dream_status().get("last_summary")
@@ -916,7 +953,6 @@ def _query_goals() -> str:
     try:
         from row_bot.goals import (
             GOAL_TERMINAL_STATUSES,
-            default_goal_max_turns,
             get_current_goal,
             list_goals,
             turn_words,
@@ -928,10 +964,9 @@ def _query_goals() -> str:
             if str(goal.get("status") or "") not in GOAL_TERMINAL_STATUSES
         ]
         lines = [
-            "**Goals**",
+            "**Keep going**",
             f"- Current goals: {len(current_goals)} active/attention from {len(sampled_goals)} sampled",
             f"- By status: {_counts_by(sampled_goals, 'status')}",
-            f"- Default turn limit: {default_goal_max_turns() or 'none'}",
         ]
         thread_id = _active_runtime_thread_id()
         if thread_id:
@@ -974,7 +1009,7 @@ def _query_goals() -> str:
             lines.append(f"- ... and {len(current_goals) - 8} more current goals")
         return "\n".join(lines)
     except Exception as exc:
-        return f"**Goals**\nError: {exc}"
+        return f"**Keep going**\nError: {exc}"
 
 
 def _query_logs() -> str:
@@ -1093,7 +1128,10 @@ def _query_vision() -> str:
             incompat_reason = str(compatibility.get("reason") or "capability metadata says this model is not compatible with vision")
         if vision_ok is False and _vision_probe_error_is_inconclusive(vision_error):
             vision_ok = None
-        if incompat_reason:
+        if compatibility.get("unstated_endpoint_id"):
+            readiness = ("not known: its server doesn't say whether the model sees images; if it does, turn on Vision "
+                         "input for its endpoint in Settings › Models")
+        elif incompat_reason:
             readiness = "vision disabled for endpoint" if "manual" in incompat_reason.lower() else "vision incompatible"
         elif vision_ok is True:
             readiness = "vision verified"
@@ -1261,7 +1299,7 @@ def _query_voice() -> str:
             parts = [f"{names(ready)} ready"] if ready else []
             if missing:
                 parts.append(f"{names(missing)} {'needs' if len(missing) == 1 else 'need'} a key "
-                             f"(the person adds it in [Providers]({LIVE_VOICE_PROVIDERS_LINK}))")
+                             f"(the person adds it in [Models]({LIVE_VOICE_PROVIDERS_LINK}))")
             lines.append(f"- Live voice: {'; '.join(parts)}")
             lines.append(f"- Realtime brain strategy: {VOICE_BRAIN_STRATEGY}")
             lines.append(f"- Realtime direct normal-tool access: {REALTIME_DIRECT_TOOL_POLICY}")
@@ -1380,7 +1418,7 @@ def _query_features() -> str:
     for page in pages:
         if page.group not in {"", "reference"}:  # The guides' home page; generated reference tables.
             groups.setdefault(page.group, []).append(page)
-    lines = ["**Row-Bot features** (by area, from its guides for this version; row_bot_docs reads any of them)"]
+    lines = ["**Row-Bot features** (by area, from its guides for this version; row_bot_status 'docs' reads any of them)"]
     for group, items in groups.items():
         index = next((page for page in items if page.route.rstrip("/") == f"{guides.GUIDES_ROOT}/{group}"), None)
         head = index.title if index else group.replace("-", " ").title()
@@ -1458,9 +1496,11 @@ _QUERY_HANDLERS = {
 class _StatusQueryInput(BaseModel):
     # Offered straight from the handlers, so the schema and what answers cannot drift apart.
     # What each category reports is in row_bot_status_guide.
-    category: Literal[tuple(_QUERY_HANDLERS)] = Field(  # type: ignore[valid-type]
-        description="'overview' summarises every area."
+    category: Literal[("docs", *_QUERY_HANDLERS)] = Field(  # type: ignore[valid-type]
+        description="'docs': guides; 'overview': every area."
     )
+    query: str = Field(default="", description="docs: in the person's words.")
+    page: str = Field(default="", description="docs: a guide link from a result, read whole.")
 
 
 def _query_storage() -> str:
@@ -1565,9 +1605,11 @@ def _query_usage() -> str:
     return "\n".join(lines)
 
 
-def _row_bot_status(category: str) -> str:
-    """Query Row-Bot's current status and configuration."""
+def _row_bot_status(category: str, query: str = "", page: str = "") -> str:
+    """Query Row-Bot's current status and configuration, or its guides ('docs')."""
     category = category.strip().lower()
+    if category == "docs":
+        return _row_bot_docs(query, page)
     handler = _QUERY_HANDLERS.get(category)
     if handler is None:
         available = ", ".join(sorted(_QUERY_HANDLERS.keys()))
@@ -1588,11 +1630,6 @@ def _update_setting(setting: str, value: str) -> str:
     from row_bot.self_settings import change
 
     return change(setting, value)
-
-
-class _DocsInput(BaseModel):
-    query: str = Field(default="", description="In the person's words.")
-    page: str = Field(default="", description="A guide link from a result (/docs/...#section), read whole.")
 
 
 _SECTION_CHARS = 1_500
@@ -1616,15 +1653,15 @@ def _row_bot_docs(query: str = "", page: str = "") -> str:
     except guides.GuidesUnavailable as exc:
         return str(exc)
     if not sections:
-        return (f"No guide covers '{query}'. For live state use row_bot_status; otherwise say the guides don't "
-                "cover it rather than guessing.")
+        return (f"No guide covers '{query}'. For live state use another row_bot_status category; otherwise say the "
+                "guides don't cover it rather than guessing.")
     parts = []
     for section in sections:
         text = section.text if len(section.text) <= _SECTION_CHARS else (
             section.text[:_SECTION_CHARS].rstrip() + f" … (read it whole with page='{section.link}')")
         parts.append(f"### {section.title}\nCite: [{section.title}]({section.link})\n\n{text}")
     parts.append("Answer from these in the guide's words: numbered steps for a how-to, each setting linked to its row "
-                 "as the guide or row_bot_status 'settings' gives it (e.g. [Dream Cycle](/settings/preferences#dream-cycle)), "
+                 "as the guide or row_bot_status 'settings' gives it (e.g. [Dream Cycle](/settings/knowledge#dream-cycle)), "
                  "and the guide cited with its link.")
     return "\n\n".join(parts)
 
@@ -1681,7 +1718,7 @@ def _create_skill(
             f"Skill creation proposal created: {proposal['id']}\n"
             f"Status: {proposal.get('status')}\n"
             f"Validation: {json.dumps(validation, ensure_ascii=False)}\n"
-            "Preview this proposal, then call row_bot_apply_proposal with the proposal id after user approval."
+            "Preview this proposal, then call row_bot_proposal (apply) with the proposal id after user approval."
         )
     except Exception as exc:
         return f"Failed to create skill proposal: {exc}"
@@ -1707,18 +1744,22 @@ class _SendFeedbackInput(BaseModel):
     include_logs: bool = Field(default=False, description="Include a small redacted recent warning/error log excerpt.")
 
 
-class _ProposalApplyInput(BaseModel):
-    proposal_id: str = Field(description="The controlled-evolution proposal id to apply.")
+class _ProposalInput(BaseModel):
+    action: Literal["apply", "reject", "verify"] = Field(
+        description="apply: after the person approved it. reject: they don't want it. verify: an applied one "
+                    "checked or confirmed.")
+    proposal_id: str = Field(description="The proposal's id.")
+    reason: str = Field(default="", description="reject: why, so it isn't proposed again.")
+    note: str = Field(default="", description="verify: what confirmed it.")
 
 
-class _ProposalRejectInput(BaseModel):
-    proposal_id: str = Field(description="The controlled-evolution proposal id to reject.")
-    reason: str = Field(default="", description="Why this proposal should not be repeated.")
-
-
-class _ProposalVerifyInput(BaseModel):
-    proposal_id: str = Field(description="The proposal id to mark verified after validation or user confirmation.")
-    note: str = Field(default="", description="Short verification note.")
+def _proposal(action: str, proposal_id: str, reason: str = "", note: str = "") -> str:
+    """row_bot_apply_proposal, row_bot_reject_proposal and row_bot_verify_proposal before tools audit WP3."""
+    if action == "reject":
+        return _reject_controlled_proposal(proposal_id, reason)
+    if action == "verify":
+        return _verify_controlled_proposal(proposal_id, note)
+    return _apply_controlled_proposal(proposal_id)
 
 
 class _CuratorDryRunInput(BaseModel):
@@ -1742,7 +1783,7 @@ def _patch_skill(name: str, updated_instructions: str, reason: str) -> str:
             f"Status: {proposal.get('status')}\n"
             f"Changed lines: {preview.get('changed_lines', 0)}\n"
             f"Validation: {json.dumps(validation, ensure_ascii=False)}\n"
-            "Preview the diff, then call row_bot_apply_proposal with the proposal id after user approval."
+            "Preview the diff, then call row_bot_proposal (apply) with the proposal id after user approval."
         )
     except Exception as exc:
         return f"Failed to create skill patch proposal: {exc}"
@@ -1883,19 +1924,12 @@ class RowBotStatusTool(BaseTool):
                 func=_row_bot_status,
                 name="row_bot_status",
                 description=(
-                    "Row-Bot's live state by area: version, model, providers, tools, skills, settings it can "
-                    "change ('settings'), what needs attention ('health')…"
+                    # Each guide result says to cite it and link each setting, as the self-knowledge block does.
+                    "How to do something in Row-Bot, what a feature or setting does, or where it is: 'docs' with "
+                    "the person's words. Live state by area: version, model, providers, tools, skills, settings "
+                    "it can change ('settings'), what needs attention ('health')…"
                 ),
                 args_schema=_StatusQueryInput,
-            ),
-            StructuredTool.from_function(
-                func=_row_bot_docs,
-                name="row_bot_docs",
-                description=(
-                    "Search Row-Bot's own guides, offline: how to do something in Row-Bot, what a feature or "
-                    "setting does, or where it is. Cite the guide and link each setting."
-                ),
-                args_schema=_DocsInput,
             ),
             StructuredTool.from_function(
                 func=_update_setting,
@@ -1904,7 +1938,9 @@ class RowBotStatusTool(BaseTool):
                     "Change a setting row_bot_status 'settings' lists, or connect_provider: a card for the person to "
                     "connect a model provider; the chat's approval level decides who approves."
                 ),
-                args_schema=_SettingUpdateInput,
+                args_schema=_setting_update_input(),
+                # Found by its settings' names too (tool_search only): no schema bytes.
+                metadata={"search_tags": _setting_search_words()},
             ),
             StructuredTool.from_function(
                 func=_row_bot_fix,
@@ -1952,31 +1988,13 @@ class RowBotStatusTool(BaseTool):
                 args_schema=_SendFeedbackInput,
             ))
             tools.append(StructuredTool.from_function(
-                func=_apply_controlled_proposal,
-                name="row_bot_apply_proposal",
+                func=_proposal,
+                name="row_bot_proposal",
                 description=(
-                    "Apply a controlled self-evolution proposal. Mutating proposal types "
-                    "are approval-gated, audited as ActionRun records, and skill patches "
-                    "include rollback refs."
+                    "Act on a self-evolution proposal: apply it (changes ask first, are audited, and a skill "
+                    "patch can be rolled back), reject it with the reason, or mark an applied one verified."
                 ),
-                args_schema=_ProposalApplyInput,
-            ))
-            tools.append(StructuredTool.from_function(
-                func=_reject_controlled_proposal,
-                name="row_bot_reject_proposal",
-                description=(
-                    "Reject a controlled self-evolution proposal and record feedback so "
-                    "similar future proposals can account for the rejection."
-                ),
-                args_schema=_ProposalRejectInput,
-            ))
-            tools.append(StructuredTool.from_function(
-                func=_verify_controlled_proposal,
-                name="row_bot_verify_proposal",
-                description=(
-                    "Mark an applied proposal verified after explicit validation or user confirmation."
-                ),
-                args_schema=_ProposalVerifyInput,
+                args_schema=_ProposalInput,
             ))
             tools.append(StructuredTool.from_function(
                 func=_curator_dry_run,

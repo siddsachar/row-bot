@@ -1,0 +1,14 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "always_include": {
+      "title": "Always Include",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "always_include"
+  ],
+  "title": "ProjectDocumentUpdateRequest",
+  "type": "object"
+}

@@ -23,10 +23,10 @@ Open a row to read the lesson's words.
 | Status | What it means |
 | --- | --- |
 | **In use** | Row-Bot recalls it when it's relevant. A reply that used it says "Used a lesson". |
-| **Off** | It was in use and you turned it off or undid it. |
+| **Off** | It was in use and you turned it off or undid it. When what it was learned from is gone, the line under it says that it stays off. |
 | **Memory removed** | Its memory was deleted somewhere else, such as Home › Knowledge, so Row-Bot doesn't use it. If you undo that removal, it shows **In use** again. |
 | **Not tested** | Row-Bot saved it for itself during a chat, and nothing has tested it. |
-| **Testing** | It's being tested. |
+| **Testing** | It's being tested or waits to be tested. A lesson that did better on too few chats to tell waits here for more work like it. |
 | **Tested: helps** | Its test found it helps. |
 | **Tested: no help** | Its test found no clear gain. |
 
@@ -35,6 +35,7 @@ Open a row to read the lesson's words.
 From a row's **⋯** menu:
 
 - **Turn off** takes a lesson in use out of use at once, like **Undo** in Changes.
+- **Turn on again** puts a lesson you turned off back into use, with the test it passed. Row-Bot never does this by itself. It isn't offered once a chat the lesson was learned from was deleted or left out of Learning, or you deleted learning data.
 - **Test it** tests a lesson Row-Bot saved for itself, the way every change is tested. A row marked **Not tested** also has a **Test it** button.
 - **Delete** removes the lesson. A lesson in use is taken out of use first. A lesson Row-Bot saved for itself is a memory, and Delete deletes that memory too.
 

@@ -22,8 +22,8 @@ pytestmark = pytest.mark.subsystem
 
 @pytest.fixture
 def project(tmp_path, monkeypatch, service) -> Path:
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     folder = tmp_path / "row-bot"
     folder.mkdir()
     yield folder

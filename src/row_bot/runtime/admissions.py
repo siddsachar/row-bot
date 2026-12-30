@@ -30,6 +30,10 @@ SENDS = ("conversation.submit", "conversation.steer", "conversation.resume")
 _OWN_RECOVERY = ("integrations.plan", "workspace.undo.", "mcp.auth.", "mcp.runtime.",
                  "mcp.configuration.secret_migration", "plugin.lifecycle.", "skill.hub.maintenance")
 _UNFINISHED = "(status NOT IN ('completed','rejected') OR status IS NULL)"
+# In a command's saved result: it has nothing to write until the person has answered (a sign-in in their browser), so
+# until ``hold_target`` the next change on its target doesn't wait for it.
+WAITS_FOR_PERSON = "_waits_for_person"
+_HOLDS = ("COALESCE(json_extract(CASE WHEN json_valid(result_json) THEN result_json END,'$." + WAITS_FOR_PERSON + "'),0)=0")
 _CLOSED = -1.0  # owner_birth of a command that start-up found with nothing running it.
 
 
@@ -165,6 +169,14 @@ def _running(row: sqlite3.Row) -> bool:
     return holder.is_alive() if isinstance(holder, threading.Thread) else holder is not None and not holder.over
 
 
+def being_run(owner_id: str, command_id: str) -> bool:
+    """Whether something still works on an unfinished command: its own request or plan, in a live process."""
+    with reading() as conn:
+        row = conn.execute(f"SELECT owner_id,key,owner_pid,owner_birth FROM client_commands WHERE owner_id=? AND command_id=? "
+                           f"AND {_UNFINISHED}", (owner_id, command_id)).fetchone()
+    return row is not None and _running(row)
+
+
 def _recovers_itself(row: sqlite3.Row) -> bool:
     # The plugin catalogue is only read again: nothing recovers that.
     return str(row["type"]).startswith(_OWN_RECOVERY) and row["type"] != "plugin.lifecycle.refresh"
@@ -190,6 +202,12 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
                                 (owner_id, key)).fetchone()
         if existing:
             if not hmac.compare_digest(str(existing["verifier"]), verifier):
+                if _goes_again(existing, command, target):
+                    conn.execute("UPDATE client_commands SET verifier=?,status='admitting',result_json=?,owner_pid=?,"
+                                 "owner_birth=? WHERE owner_id=? AND key=?",
+                                 (verifier, json.dumps(initial_result or {}), *_this_process(), owner_id, key))
+                    _claimed_here(owner_id, key, command["command_id"])
+                    return None
                 raise AdmissionError("idempotency_mismatch")
             if existing["status"] == "completed":
                 return json.loads(existing["result_json"])
@@ -198,8 +216,8 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
                 raise AdmissionError(failure["code"], failure.get("current_revision"))
             raise AdmissionError("operation_uncertain")
         if exclusive_target and any(_keeps_target(row) for row in conn.execute(
-            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED}",
-            (target,)) if not same_type or row["type"] == command["type"]):
+            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED} "
+            f"AND {_HOLDS}", (target,)) if not same_type or row["type"] == command["type"]):
             raise AdmissionError("operation_pending")
         try:
             if initial_result is not None and type(initial_result) is not dict:
@@ -216,13 +234,26 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
                           *_this_process(), cut_short if exclusive_target else ""))
         except sqlite3.IntegrityError as exc:
             raise AdmissionError("idempotency_mismatch") from exc
-        work = _WORK.get()
-        if work is None or work.over:
-            _RUNNING[owner_id, key] = threading.current_thread()
-        else:
-            _RUNNING[owner_id, key] = work
-            work.claimed.add(command["command_id"])
+        _claimed_here(owner_id, key, command["command_id"])
     return None
+
+
+def _claimed_here(owner_id: str, key: str, command_id: str) -> None:
+    work = _WORK.get()
+    if work is None or work.over:
+        _RUNNING[owner_id, key] = threading.current_thread()
+    else:
+        _RUNNING[owner_id, key] = work
+        work.claimed.add(command_id)
+
+
+def _goes_again(existing: sqlite3.Row, command: dict, target: str) -> bool:
+    """Whether this is a message refused only because the chat or its design had moved on, sent once more at the
+    version it has now. Only what refused it can say so (``reject_command``): one that was let in, or whose end nobody
+    saw, never goes again, so under one id a message is in the chat once at most."""
+    return (existing["status"] == "rejected" and command["type"] == existing["type"] in SENDS
+            and existing["target"] == target and existing["command_id"] == command["command_id"]
+            and json.loads(existing["result_json"]).get("_wrote_nothing") is True)
 
 
 def work(method: Callable, *args: Any, **kwargs: Any) -> Any:
@@ -311,8 +342,28 @@ def target_held(target: str, *, excluding: tuple[str, str] | None = None) -> boo
         if "owner_pid" not in _columns(conn):  # Not opened by this version yet: nothing says what runs.
             return conn.execute(f"SELECT 1 FROM client_commands WHERE target=? AND {_UNFINISHED}", (target,)).fetchone() is not None
         return any(_keeps_target(row) for row in conn.execute(
-            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED}", (target,))
+            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED} "
+            f"AND {_HOLDS}", (target,))
             if (row["owner_id"], row["key"]) != excluding)
+
+
+def hold_target(owner_id: str, key: str) -> bool:
+    """A command that waited for the person has their answer and is about to write: from now on it keeps its target as
+    any other does. False while another command still keeps it."""
+    with transaction() as conn:
+        mine = conn.execute(f"SELECT target,result_json FROM client_commands WHERE owner_id=? AND key=? AND {_UNFINISHED}",
+                            (owner_id, key)).fetchone()
+        if mine is None:
+            raise AdmissionError("operation_uncertain")
+        if any(_keeps_target(row) for row in conn.execute(
+                f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED} "
+                f"AND {_HOLDS}", (mine["target"],)) if (row["owner_id"], row["key"]) != (owner_id, key)):
+            return False
+        result = json.loads(mine["result_json"])
+        result.pop(WAITS_FOR_PERSON, None)
+        conn.execute("UPDATE client_commands SET result_json=? WHERE owner_id=? AND key=?",
+                     (json.dumps(result, separators=(",", ":")), owner_id, key))
+    return True
 
 
 def _columns(conn: sqlite3.Connection) -> set[str]:
@@ -327,10 +378,13 @@ def complete_command(owner_id: str, key: str, result: dict) -> dict:
     return result
 
 
-def reject_command(owner_id: str, key: str, code: str, current_revision: str | None = None) -> None:
+def reject_command(owner_id: str, key: str, code: str, current_revision: str | None = None, *,
+                   wrote_nothing: bool = False) -> None:
+    """``wrote_nothing``: refused before anything was saved or could run, so a message may go again under this id."""
     with transaction() as conn:
         conn.execute("UPDATE client_commands SET status='rejected',result_json=? WHERE owner_id=? AND key=? AND status='admitting'",
-                     (json.dumps({"code": code, "current_revision": current_revision}), owner_id, key))
+                     (json.dumps({"code": code, "current_revision": current_revision,
+                                  **({"_wrote_nothing": True} if wrote_nothing else {})}), owner_id, key))
     _RUNNING.pop((owner_id, key), None)
 
 
@@ -408,17 +462,24 @@ def unfinished(command_id: str) -> bool:
                             "(status NOT IN ('completed','rejected') OR status IS NULL) LIMIT 1", (command_id,)).fetchone() is not None
 
 
+# A checked app's receipt keeps every tool it was found to have (capability_catalog_controls._SNAPSHOT_BYTES).
+_RECEIPT_BYTES = {"mcp.runtime.control": 896 * 1024}
+
+
 def read_command_receipt(owner_id: str, command_id: str) -> dict | None:
     """Read one bounded saved receipt without schema, key or command writes."""
     with _read_command_connection() as conn:
         if conn is None:
             return None
-        row = conn.execute("SELECT status,substr(result_json,1,262145) FROM client_commands "
-                           "WHERE owner_id=? AND command_id=?", (owner_id, command_id)).fetchone()
+        kind = conn.execute("SELECT type FROM client_commands WHERE owner_id=? AND command_id=?",
+                            (owner_id, command_id)).fetchone()
+        limit = _RECEIPT_BYTES.get(kind[0], 262144) if kind is not None else 262144
+        row = conn.execute("SELECT status,substr(result_json,1,?) FROM client_commands "
+                           "WHERE owner_id=? AND command_id=?", (limit + 1, owner_id, command_id)).fetchone()
         if row is None:
             return None
         try:
-            if not isinstance(row[1], str) or len(row[1].encode('utf-8')) > 262144:
+            if not isinstance(row[1], str) or len(row[1].encode('utf-8')) > limit:
                 raise ValueError
             result = json.loads(row[1])
             if not isinstance(result, dict):
@@ -459,6 +520,31 @@ def read_unfinished_commands(*, prefixes: tuple[str, ...], limit: int = 256) -> 
         if any(not isinstance(value, str) or len(value) > 1024 for row in rows for value in tuple(row)[:5]):
             raise AdmissionError("command_metadata_unavailable")
         return {"items": [dict(row) for row in rows[:limit]], "overflow": len(rows) > limit}
+
+
+def read_unfinished_results() -> list[str]:
+    """What every unfinished command, of any kind, has saved so far: a setup waiting for the person, say."""
+    with _read_command_connection() as conn:
+        rows = [] if conn is None else conn.execute(
+            "SELECT result_json FROM client_commands WHERE status NOT IN ('completed','rejected') OR status IS NULL").fetchall()
+    return [str(row["result_json"]) for row in rows if row["result_json"]]
+
+
+def read_completed_commands(command_type: str) -> list[dict]:
+    """Every completed command of one type with its saved result and its ``order`` among all commands, oldest first."""
+    with _read_command_connection() as conn:
+        rows = [] if conn is None else conn.execute(
+            "SELECT rowid,owner_id,key,result_json FROM client_commands WHERE type=? AND status='completed' ORDER BY rowid",
+            (command_type,)).fetchall()
+    found = []
+    for row in rows:
+        try:
+            result = json.loads(row["result_json"])
+        except (TypeError, ValueError):
+            raise AdmissionError("command_metadata_unavailable") from None
+        if type(result) is dict:
+            found.append({"owner_id": row["owner_id"], "key": row["key"], "order": row["rowid"], "result": result})
+    return found
 
 
 def command_progress(owner_id: str, key: str, result: dict) -> None:

@@ -66,6 +66,8 @@ tags: []
   when the person chose it). Effects and ambience go on a scene.
   A montage cuts on the music's beat with on_beat. A change to the sound
   alone mixes it again; the picture isn't drawn again.
+- "Silent", "no sound", or no voice and no music: set silent true on the
+  storyboard, so the video is made and checked as silent.
 - Captions only when the person asks for them (a short has them): a
   narrated video needs none. They follow what's said, word by word.
 - After make, read the checks: they list what to fix by scene and time, and
@@ -74,7 +76,9 @@ tags: []
   words over the action: a zoom that shows it higher, or shorter words; a
   dull or long stretch: trim or speed it up; a line that doesn't match its
   picture: rewrite it) and make it again; it's ready to share only when the
-  checks pass.
+  checks pass. The checks are about the finished video: tell the person
+  their own file has a fault only when a line says the file itself has it,
+  or you looked at that file. A slow push in or a zoom crops its edges.
 - Once the checks pass, the video is finished: present it with present in
   the reply that delivers it. Frames, contact sheets, review sheets and raw
   recordings you'll cut into the video are working material for you, not
@@ -124,7 +128,8 @@ tags: []
   say so, and call edit_video with action status and its edit_id to wait.
 - The first edit may ask to download ffmpeg; if the person says no or the
   chat is on Block, say what happened and stop.
-- action frames saves stills (count, or times) as one contact sheet; to look
-  at many pictures or a video's frames, use analyze_image with files and
-  contact_sheet. action save copies a finished edit into the workspace
-  (replacing a file there asks first).
+- To see what happens in a video, when, and what's said, use watch_video.
+  action frames saves stills (count, or times) as one contact sheet; to look
+  at many pictures at once, use analyze_image with files and contact_sheet.
+  action save copies a finished edit into the workspace (this may
+  ask first; replacing a file there does).

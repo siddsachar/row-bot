@@ -21,7 +21,7 @@ MONDAY_NOON = at("2026-11-16 12:00")
 @pytest.fixture
 def google(monkeypatch):
     """A saved Google sign-in, with Google's own check answering as told and counted."""
-    saved = {"text": "sign-in-1"}
+    saved = {"text": '{"token": "sign-in-1"}'}
     answers = {"verdict": "valid", "calls": 0}
     monkeypatch.setattr(sources, "_tool_ready", lambda _name: True)
     monkeypatch.setattr(
@@ -31,7 +31,7 @@ def google(monkeypatch):
     )
     monkeypatch.setattr(account_tokens, "_CHECKS", {})
 
-    def check_google():
+    def check_google(slot="google"):
         answers["calls"] += 1
         account_tokens.record_check("google", answers["verdict"])
         return answers["verdict"], ""
@@ -58,7 +58,7 @@ def test_a_google_sign_in_google_refuses_pauses_mail_and_calendar_until_signed_i
     assert answers["calls"] == calls
 
     saved["text"], answers["verdict"] = (
-        "sign-in-2",
+        '{"token": "sign-in-2"}',
         "valid",
     )  # The person signs in again.
     assert mail.available() and calendar.available()

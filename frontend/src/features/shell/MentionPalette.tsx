@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { noticesWait } from '../../ui/notice-clearance';
 import type { SlashPaletteHandle } from './SlashPalette';
 
 export type MentionItem = {
@@ -53,9 +54,11 @@ const MentionPalette = forwardRef<
       token: { start: number; end: number },
       replacement?: string,
     ): void;
+    /** What follows the "@" while the list can open, or null. */
+    onQuery?(query: string | null): void;
   }
 >(function MentionPalette(
-  { text, cursor, items, disabled, inputRef, onConsume },
+  { text, cursor, items, disabled, inputRef, onConsume, onQuery },
   ref,
 ) {
   const listboxId = useId();
@@ -91,6 +94,8 @@ const MentionPalette = forwardRef<
     token && identity !== dismissed && !disabled && !blurred,
   );
   useEffect(() => setSelected(0), [identity]);
+  const asked = open ? (token?.query ?? null) : null;
+  useEffect(() => onQuery?.(asked), [asked, onQuery]);
   // Once the token is gone, typing it again is a new request.
   useEffect(() => {
     if (!identity) setDismissed('');
@@ -134,6 +139,8 @@ const MentionPalette = forwardRef<
       ?.querySelector<HTMLElement>('[aria-selected="true"]')
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [open, selected]);
+  // On a phone the list fills the room above the composer, where notices show.
+  useEffect(() => (open ? noticesWait(listRef.current) : undefined), [open]);
   const choose = (item: MentionItem) => {
     if (!token) return;
     if (item.replacement) onConsume(token, item.replacement);

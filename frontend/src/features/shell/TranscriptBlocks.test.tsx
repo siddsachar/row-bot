@@ -159,8 +159,15 @@ it('shows an attached picture from its thumbnail and reads the whole file only w
     },
   ];
 
-  render(<TranscriptBlocks blocks={blocks} />);
+  const { container } = render(<TranscriptBlocks blocks={blocks} />);
 
+  // It keeps its waiting place until the picture has loaded.
+  await vi.waitFor(() =>
+    expect(container.querySelector('img[hidden]')).not.toBeNull(),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Loading photo.jpg…');
+  expect(screen.queryByRole('img', { name: 'photo.jpg' })).toBeNull();
+  fireEvent.load(container.querySelector('img[hidden]')!);
   expect(await screen.findByRole('img', { name: 'photo.jpg' })).toHaveAttribute(
     'src',
     'blob:thumbnail',
@@ -186,4 +193,70 @@ it('shows an attached picture from its thumbnail and reads the whole file only w
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('offers Keep in Knowledge on a sent document, never on a recording (H2)', () => {
+  mediaAddress.mockResolvedValue('/media/call');
+  const file = (name: string, mime_type: string) => ({
+    id: `attachment:${name}`,
+    type: 'attachment' as const,
+    attachment_ref: `conversation-a:${name}`,
+    name,
+    mime_type,
+    size_bytes: 2048,
+    revision: '1',
+  });
+  render(
+    <TranscriptBlocks
+      blocks={[
+        file(
+          'notes.docx',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ),
+        file('call.wav', 'audio/wav'),
+      ]}
+    />,
+  );
+  expect(
+    screen
+      .getAllByRole('button', { name: /in Knowledge/ })
+      .map((button) => button.getAttribute('aria-label')),
+  ).toEqual(['Keep notes.docx in Knowledge']);
+});
+
+it('keeps the words that streamed in as they are when their message is saved', () => {
+  const words = 'Let me look.\n\n- the notes\n- the plan';
+  const view = render(
+    <TranscriptBlocks blocks={[{ type: 'text', text: words }]} />,
+  );
+  const line = screen.getByText('Let me look.');
+  const item = screen.getByText('the plan');
+
+  view.rerender(
+    <TranscriptBlocks
+      blocks={[{ type: 'markdown', id: 'saved-block', text: words }]}
+    />,
+  );
+
+  // The same elements: they don't fade in again, and a selection stays.
+  expect(screen.getByText('Let me look.')).toBe(line);
+  expect(screen.getByText('the plan')).toBe(item);
+});
+
+it('goes by the saved ticks once a list ticked while it streamed is saved', () => {
+  const words = '- [ ] Book the room';
+  const view = render(
+    <TranscriptBlocks blocks={[{ type: 'text', text: words }]} />,
+  );
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Book the room' }));
+  expect(screen.getByRole('checkbox')).toBeChecked();
+
+  view.rerender(
+    <TranscriptBlocks
+      blocks={[{ type: 'markdown', id: 'saved-block', text: words }]}
+    />,
+  );
+
+  // That tick was on this screen only; left on, it would hide every later one.
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
 });

@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -7,7 +8,9 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRoot } from 'react-dom/client';
+import type { ReactElement } from 'react';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
@@ -28,12 +31,13 @@ afterEach(() => {
 function renderLibrary(
   controller: ClientController,
   initialSelectedId?: string,
+  draw: (element: ReactElement) => unknown = render,
 ) {
   const platform = createFakePlatform({
     save: { status: 'ok', value: { kind: 'file' } },
   });
   const save = vi.spyOn(platform, 'save');
-  render(
+  draw(
     <MemoryRouter>
       <RuntimeContext.Provider value={{ controller, platform }}>
         <OverlayProvider>
@@ -138,6 +142,10 @@ it('shows loading rows in the list shape while the library is read, then its row
   const transport = new FixtureTransport({ conversationCount: 3 });
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
+  // Nothing is known yet: the app opened on this page, and the sidebar's own read failed.
+  vi.spyOn(transport, 'listConversations').mockRejectedValueOnce({
+    code: 'unavailable',
+  });
   await controller.start();
   let release!: () => void;
   const read = controller.readConversationLibrary.bind(controller);
@@ -167,6 +175,178 @@ it('shows loading rows in the list shape while the library is read, then its row
   expect(
     screen.queryByRole('status', { name: 'Loading all conversations' }),
   ).toBeNull();
+});
+
+it('opened straight on Chats, draws the first page as it comes: an unread sidebar is no whole list', async () => {
+  const transport = new FixtureTransport({ conversationCount: 426 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  const list = transport.listConversations.bind(transport);
+  const waiting: (() => void)[] = [];
+  let sidebar!: () => void;
+  vi.spyOn(transport, 'listConversations').mockImplementation(
+    async (cursor, signal, group, limit, project) => {
+      await new Promise<void>((resolve) => {
+        if (limit === 200) waiting.push(resolve);
+        else sidebar = resolve;
+      });
+      return list(cursor, signal, group, limit, project);
+    },
+  );
+  const started = controller.start();
+  await waitFor(() => expect(sidebar).toBeDefined());
+  expect(controller.getSnapshot().status).toBe('ready');
+  expect(controller.listedLibrary()).toEqual({ rows: [], whole: false });
+  renderLibrary(controller);
+  expect(
+    screen.getByRole('status', { name: 'Loading all conversations' }),
+  ).toBeVisible();
+
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  await act(async () => waiting.shift()!());
+  // The first page shows while the others are still read, with no count yet.
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole('checkbox', { name: /^Select / }).length,
+    ).toBeGreaterThan(90),
+  );
+  expect(screen.queryByText(/newest first/)).toBeNull();
+  for (let page = 1; page < 3; page++) {
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await act(async () => waiting.shift()!());
+  }
+  expect(
+    await screen.findByText('426 conversations · newest first'),
+  ).toBeVisible();
+  await act(async () => sidebar());
+  await act(() => started);
+});
+
+it('shows the chats it already knows at once, without a count, and the whole library as it comes', async () => {
+  const transport = new FixtureTransport({ conversationCount: 426 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  const list = transport.listConversations.bind(transport);
+  const waiting: (() => void)[] = [];
+  vi.spyOn(transport, 'listConversations').mockImplementation(
+    async (cursor, signal, group, limit, project) => {
+      if (limit === 200)
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      return list(cursor, signal, group, limit, project);
+    },
+  );
+  renderLibrary(controller);
+
+  const row = controller.getSnapshot().conversations[0];
+  expect(
+    screen.getByRole('checkbox', { name: `Select ${row.title}` }),
+  ).toBeVisible();
+  expect(screen.queryByText(/newest first/)).toBeNull();
+  expect(screen.queryByText(/Refresh the library/)).toBeNull();
+
+  for (let page = 0; page < 3; page++) {
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await act(async () => waiting.shift()!());
+  }
+  expect(
+    await screen.findByText('426 conversations · newest first'),
+  ).toBeVisible();
+});
+
+it('comes back to the list it had at once; a chat deleted meanwhile goes when the answer is in', async () => {
+  const transport = new FixtureTransport({ conversationCount: 300 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  renderLibrary(controller);
+  await screen.findByText('300 conversations · newest first');
+  const gone = (await controller.readConversationLibrary()).at(-1)!;
+  cleanup();
+
+  const read = controller.readConversationLibrary.bind(controller);
+  let answer!: () => void;
+  vi.spyOn(controller, 'readConversationLibrary').mockImplementation(
+    async (signal) => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return (await read(signal)).filter((row) => row.id !== gone.id);
+    },
+  );
+  renderLibrary(controller);
+  expect(screen.getByText('300 conversations · newest first')).toBeVisible();
+  await act(async () => answer());
+  expect(
+    await screen.findByText('299 conversations · newest first'),
+  ).toBeVisible();
+});
+
+it('keeps no mark of work, no deleted chat, and nothing at all once the sign-in ends', async () => {
+  const transport = new FixtureTransport({ conversationCount: 120 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  const list = transport.listConversations.bind(transport);
+  vi.spyOn(transport, 'listConversations').mockImplementation(
+    async (...asked) => {
+      const page = await list(...asked);
+      return {
+        ...page,
+        items: page.items.map((row) => ({
+          ...row,
+          activity_state: 'attention' as const,
+        })),
+      };
+    },
+  );
+  const last = (await controller.readConversationLibrary()).at(-1)!;
+  const kept = () =>
+    controller.listedLibrary().rows.find((row) => row.id === last.id);
+  expect(controller.listedLibrary().whole).toBe(true);
+  expect(kept()).toMatchObject({ activity_state: null });
+
+  controller.forgetConversation(last.id);
+  expect(kept()).toBeUndefined();
+  expect(controller.listedLibrary().rows).toHaveLength(119);
+
+  vi.spyOn(transport, 'listConversations').mockRejectedValue({
+    code: 'authentication_required',
+  });
+  await controller.loadMoreConversations(true).catch(() => undefined);
+  expect(controller.listedLibrary().rows).toEqual([]);
+});
+
+it('draws the rows a screen shows first, then the rest of the page', async () => {
+  const transport = new FixtureTransport({ conversationCount: 120 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  await controller.readConversationLibrary();
+  const drawn: number[] = [];
+  const watcher = new MutationObserver(() =>
+    drawn.push(document.querySelectorAll('.library-row-link').length),
+  );
+  watcher.observe(document.body, { childList: true, subtree: true });
+  // As in a browser: React draws in its own time, not all at once for a test.
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const acting = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  const page = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(page);
+  try {
+    renderLibrary(controller, undefined, (element) => root.render(element));
+    await vi.waitFor(() => expect(drawn.at(-1)).toBe(100));
+    expect(drawn.find(Boolean)).toBe(40);
+    await vi.waitFor(() =>
+      expect(page).toHaveTextContent('120 conversations · newest first'),
+    );
+  } finally {
+    watcher.disconnect();
+    root.unmount();
+    page.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = acting;
+  }
 });
 
 it('reads a large library in the server’s largest pages, not fifty at a time', async () => {
@@ -344,7 +524,7 @@ it('searches titles and messages from the one field and groups hits by conversat
         title: 'Sample conversation 2',
         message_id: 'message-2',
         row_id: 'user:message-2',
-        excerpt: 'Second needle',
+        excerpt: 'Second NEEDLE, and a Needle again',
         checkpoint_revision: '1',
       },
     ],
@@ -366,14 +546,21 @@ it('searches titles and messages from the one field and groups hits by conversat
     'needle',
     undefined,
     undefined,
+    '',
     expect.any(AbortSignal),
   );
   expect(within(results).getAllByText('Sample conversation 2')).toHaveLength(1);
   expect(
     within(results).getByRole('button', {
-      name: 'Sample conversation 2 Second needle',
+      name: 'Sample conversation 2 Second NEEDLE, and a Needle again',
     }),
   ).toBeVisible();
+  // Every place a hit matched is marked, in the text's own case.
+  expect(
+    Array.from(results.querySelectorAll('mark')).map(
+      (mark) => mark.textContent,
+    ),
+  ).toEqual(['needle', 'NEEDLE', 'Needle']);
   expect(screen.queryByRole('checkbox', { name: /^Select / })).toBeNull();
   await user.clear(field);
   expect(
@@ -381,6 +568,161 @@ it('searches titles and messages from the one field and groups hits by conversat
       name: 'Select Sample conversation 2',
     }),
   ).toBeVisible();
+});
+
+it('keeps to one project: lists its chats, names the project of the others, and searches only in it (5.6 P6)', async () => {
+  const user = userEvent.setup();
+  const transport = new FixtureTransport({ conversationCount: 3 });
+  const project = (id: string, name: string) => ({
+    id,
+    name,
+    icon: 'pen',
+    colour: 'green' as const,
+    description: '',
+    instructions: '',
+    defaults: {},
+    revision: '1',
+    created_at: '2026-12-01T09:00:00',
+    updated_at: '2026-12-01T09:00:00',
+    archived: false,
+    chat_count: 0,
+    last_used_at: '2026-12-01T09:00:00',
+  });
+  transport.projectsData.push(
+    project('p-garden', 'Garden'),
+    project('p-writing', 'Writing'),
+  );
+  const [first, second, third] = transport.conversations;
+  first.project_id = 'p-garden';
+  second.project_id = 'p-writing';
+  const search = vi.fn().mockResolvedValue({
+    items: [],
+    has_more: false,
+    next_cursor: null,
+    revision: 'library-1',
+    scanned_messages: 0,
+  });
+  Object.assign(transport, { search });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  render(
+    <MemoryRouter initialEntries={['/library?project=p-garden']}>
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        <OverlayProvider>
+          <ConversationLibrary />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+  const rows = () =>
+    screen
+      .getAllByRole('checkbox', { name: /^Select (?!all)/ })
+      .map((box) => box.getAttribute('aria-label'));
+  await screen.findByRole('checkbox', { name: `Select ${first.title}` });
+  expect(rows()).toEqual([`Select ${first.title}`]);
+  // The filter is a menu button that names the chosen project.
+  const choose = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: /^Project: / }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  expect(screen.getByRole('button', { name: 'Project: Garden' })).toBeVisible();
+  // In Garden's own list its chats need no label saying so.
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${first.title}`) }),
+  ).not.toHaveAccessibleName(/in Garden/);
+
+  await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+  // The current choice is marked, and every project is offered.
+  expect(screen.getByRole('menuitem', { name: 'Garden' })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  await user.click(screen.getByRole('menuitem', { name: 'All projects' }));
+  expect(
+    screen.getByRole('button', { name: 'Project: All projects' }),
+  ).toBeVisible();
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${second.title}`) }),
+  ).toHaveAccessibleName(new RegExp(`^${second.title}, in Writing`));
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${third.title}`) }),
+  ).not.toHaveAccessibleName(/, in /);
+
+  await choose('No project');
+  await waitFor(() => expect(rows()).toEqual([`Select ${third.title}`]));
+
+  await choose('Writing');
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search Writing' }),
+    'needle',
+  );
+  await waitFor(() =>
+    expect(search).toHaveBeenCalledWith(
+      'needle',
+      undefined,
+      undefined,
+      'p-writing',
+      expect.any(AbortSignal),
+    ),
+  );
+  // Another project searches again for the same words.
+  await choose('Garden');
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      'needle',
+      undefined,
+      undefined,
+      'p-garden',
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
+it('says how many of the ticked chats the filter hides, and what is done covers them all (U67)', async () => {
+  await setup(5);
+  tick('Sample conversation 2');
+  tick('Sample conversation 3');
+  expect(within(bar()!).getByText('2 selected')).toBeVisible();
+  const type = (name: string) =>
+    fireEvent.click(
+      within(
+        screen.getByRole('radiogroup', { name: 'Conversation type' }),
+      ).getByRole('radio', { name }),
+    );
+  type('Designs');
+  expect(
+    within(bar()!).getByText('2 selected · 2 hidden by the filter'),
+  ).toBeVisible();
+  deleteSelected();
+  expect(
+    within(await screen.findByRole('alertdialog')).getByText(
+      /^Selected: (?=.*conversation 2)(?=.*conversation 3)/,
+    ),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  type('All');
+  expect(within(bar()!).getByText('2 selected')).toBeVisible();
+});
+
+it('says there are no chats yet, and blames the filter only when one is chosen', async () => {
+  const controller = new ClientController(
+    new FixtureTransport({ conversationCount: 0 }),
+    () => 1,
+  );
+  clients.push(controller);
+  await controller.start();
+  renderLibrary(controller);
+  expect(await screen.findByText('No chats yet.')).toBeVisible();
+  fireEvent.click(
+    within(
+      screen.getByRole('radiogroup', { name: 'Conversation type' }),
+    ).getByRole('radio', { name: 'Code' }),
+  );
+  expect(screen.getByText('Nothing in this filter.')).toBeVisible();
 });
 
 it('opens an exact older deletion target on its library page for review', async () => {
@@ -393,7 +735,7 @@ it('opens an exact older deletion target on its library page for review', async 
   deleteSelected();
   expect(
     within(screen.getByRole('alertdialog')).getByText(
-      /Bound designs and workspaces remain/,
+      /Designs and code folders/,
     ),
   ).toBeVisible();
   expect(transport.counters.commands).toBe(0);
@@ -421,9 +763,7 @@ it('reads beyond the sidebar page and selects every conversation in a type filte
   expect(transport.counters.commands).toBe(0);
   deleteSelected();
   const review = screen.getByRole('alertdialog');
-  expect(
-    within(review).getByText(/Bound designs and workspaces remain/),
-  ).toBeVisible();
+  expect(within(review).getByText(/Designs and code folders/)).toBeVisible();
   expect(transport.counters.commands).toBe(0);
   fireEvent.click(
     within(review).getByRole('button', { name: 'Delete 2 conversations' }),
@@ -553,7 +893,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
     ...(await original(...args)),
     retained_developer_work: true,
     deletion_warnings: [
-      'A Developer sandbox with unimported changes was kept.',
+      'A Developer container with unimported changes was kept.',
     ],
   }));
   selectAllInFilter();
@@ -565,7 +905,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
   );
   expect(
     await screen.findByText(
-      /A Developer sandbox with unimported changes was kept/,
+      /A Developer container with unimported changes was kept/,
     ),
   ).toBeVisible();
   expect(screen.getByText('Retained work and cleanup warnings:')).toBeVisible();
@@ -678,6 +1018,9 @@ describe('deleteOneConversation (sidebar single delete)', () => {
       getSnapshot: () =>
         ({ handshake: { client_session_id: 'session-a' } }) as never,
       command: vi.fn(command) as never,
+      receipt: vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }) as never,
     };
   }
 
@@ -726,9 +1069,11 @@ describe('deleteOneConversation (sidebar single delete)', () => {
     const controller = owner(async () => {
       throw { code: 'operation_uncertain' };
     });
-    await expect(deleteOneConversation(controller, row)).resolves.toMatchObject(
-      { status: 'uncertain' },
-    );
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const outcome = deleteOneConversation(controller, row);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(outcome).resolves.toMatchObject({ status: 'uncertain' });
     expect(controller.command).toHaveBeenCalledTimes(1);
     expect(
       JSON.parse(
@@ -802,7 +1147,7 @@ describe('on a phone (D10)', () => {
     element.dispatchEvent(press);
   }
 
-  it('lists chats with labelled chips and no checkboxes; a long-press offers Pin, Rename and Delete, and Pin runs the reviewed command', async () => {
+  it('lists chats with labelled chips and no checkboxes; a long-press offers Pin, Rename, Move to project and Delete, and Pin runs the reviewed command', async () => {
     const { controller } = await phoneSetup();
     const { execute } = reviewedActions(controller);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
@@ -814,14 +1159,23 @@ describe('on a phone (D10)', () => {
       screen.queryByRole('button', { name: 'Refresh library' }),
     ).toBeNull();
 
-    longPress(item('Sample conversation 2'));
+    const second = item('Sample conversation 2');
+    longPress(second);
     const menu = await screen.findByRole('menu', {}, { timeout: 2000 });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((entry) => entry.textContent),
-    ).toEqual(['Pin', 'Rename', 'Delete…']);
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Pin' }));
+    ).toEqual(['Pin', 'Rename', 'Move to project…', 'Delete…']);
+    const pin = within(menu).getByRole('menuitem', { name: 'Pin' });
+    // The finger lifts over Pin: that chooses nothing. A tap then does.
+    fireEvent.touchEnd(second);
+    fireEvent.pointerUp(pin);
+    fireEvent.click(pin);
+    expect(menu).toBeVisible();
+    expect(execute).not.toHaveBeenCalled();
+    fireEvent.pointerDown(pin);
+    fireEvent.click(pin);
     await waitFor(() =>
       expect(execute).toHaveBeenCalledWith(
         'conversation-2',
@@ -884,7 +1238,98 @@ describe('on a phone (D10)', () => {
       within(toolbar).queryByRole('button', { name: 'Rename' }),
     ).toBeNull();
 
+    // Another type chosen: both stay ticked, and the bar says they aren't in view (U67).
+    fireEvent.click(
+      within(
+        screen.getByRole('radiogroup', { name: 'Conversation type' }),
+      ).getByRole('radio', { name: 'Designs' }),
+    );
+    expect(toolbar).toHaveTextContent('2 selected, 2 hidden');
+
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Done' }));
     expect(onSelectingChange).toHaveBeenCalledWith(false);
+  });
+
+  it('filters by project from a button beside the search, archived ones marked, and one tap shows every chat (P11)', async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const transport = new FixtureTransport({ conversationCount: 4 });
+    const project = (id: string, name: string, archived = false) => ({
+      id,
+      name,
+      icon: 'pen',
+      colour: 'green' as const,
+      description: '',
+      instructions: '',
+      defaults: {},
+      revision: '1',
+      created_at: '2026-12-01T09:00:00',
+      updated_at: '2026-12-01T09:00:00',
+      archived,
+      chat_count: 1,
+      last_used_at: '2026-12-01T09:00:00',
+    });
+    transport.projectsData.push(
+      project('p-garden', 'Garden'),
+      project('p-old', 'Old notes', true),
+    );
+    // Not conversation-3: an earlier test leaves it waiting out its Undo.
+    const [first, second, , third] = transport.conversations;
+    first.project_id = 'p-garden';
+    second.project_id = 'p-old';
+    const controller = new ClientController(transport, () => 1);
+    clients.push(controller);
+    await controller.start();
+    render(
+      <MemoryRouter initialEntries={['/library']}>
+        <RuntimeContext.Provider
+          value={{ controller, platform: createFakePlatform() }}
+        >
+          <OverlayProvider>
+            <ConversationLibrary />
+          </OverlayProvider>
+        </RuntimeContext.Provider>
+      </MemoryRouter>,
+    );
+    const titles = [first.title, second.title, third.title];
+    const chats = () =>
+      screen
+        .getAllByRole('link', {
+          name: (name) => titles.some((title) => name.startsWith(title)),
+        })
+        .map((link) =>
+          titles.find((title) => link.textContent?.startsWith(title)),
+        );
+    await waitFor(() => expect(chats()).toHaveLength(3));
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Project: All projects' }),
+    );
+    expect(
+      screen.getAllByRole('menuitem').map((entry) => entry.textContent),
+    ).toEqual(['All projects', 'No project', 'Garden', 'Old notes (archived)']);
+    await user.click(screen.getByRole('menuitem', { name: 'Garden' }));
+    await waitFor(() => expect(chats()).toEqual([first.title]));
+    expect(screen.getByText('In Garden')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Project: Garden' }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Old notes (archived)' }),
+    );
+    await waitFor(() => expect(chats()).toEqual([second.title]));
+    await user.click(
+      screen.getByRole('button', { name: 'Project: Old notes' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'No project' }));
+    await waitFor(() => expect(chats()).toEqual([third.title]));
+
+    await user.click(screen.getByRole('button', { name: 'Show every chat' }));
+    await waitFor(() => expect(chats()).toHaveLength(3));
+    expect(
+      screen.getByRole('button', { name: 'Project: All projects' }),
+    ).toBeVisible();
   });
 });

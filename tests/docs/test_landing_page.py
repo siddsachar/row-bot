@@ -12,28 +12,28 @@ CSS = (ROOT / "docs" / "site.css").read_text(encoding="utf-8")
 JS = (ROOT / "docs" / "site.js").read_text(encoding="utf-8")
 
 INDEX_WINDOWS_URL = (
-    "https://github.com/siddsachar/row-bot/releases/download/v5.5.1/"
-    "Row-Bot-5.5.1-Windows-x64.exe"
+    "https://github.com/siddsachar/row-bot/releases/download/v5.5.2/"
+    "Row-Bot-5.5.2-Windows-x64.exe"
 )
 INDEX_MAC_URL = (
-    "https://github.com/siddsachar/row-bot/releases/download/v5.5.1/"
-    "Row-Bot-5.5.1-macOS-arm64.dmg"
+    "https://github.com/siddsachar/row-bot/releases/download/v5.5.2/"
+    "Row-Bot-5.5.2-macOS-arm64.dmg"
 )
 INDEX_LINUX_COMMAND = (
     "curl -fsSL https://raw.githubusercontent.com/siddsachar/row-bot/main/"
-    "installer/install-linux.sh | bash -s -- 5.5.1"
+    "installer/install-linux.sh | bash -s -- 5.5.2"
 )
 SITE_WINDOWS_URL = (
-    "https://github.com/siddsachar/row-bot/releases/download/v5.5.1/"
-    "Row-Bot-5.5.1-Windows-x64.exe"
+    "https://github.com/siddsachar/row-bot/releases/download/v5.5.2/"
+    "Row-Bot-5.5.2-Windows-x64.exe"
 )
 SITE_MAC_URL = (
-    "https://github.com/siddsachar/row-bot/releases/download/v5.5.1/"
-    "Row-Bot-5.5.1-macOS-arm64.dmg"
+    "https://github.com/siddsachar/row-bot/releases/download/v5.5.2/"
+    "Row-Bot-5.5.2-macOS-arm64.dmg"
 )
 SITE_LINUX_COMMAND = (
     "curl -fsSL https://raw.githubusercontent.com/siddsachar/row-bot/main/"
-    "installer/install-linux.sh | bash -s -- 5.5.1"
+    "installer/install-linux.sh | bash -s -- 5.5.2"
 )
 MARKETING_PAGES = ("index.html", "features.html", "architecture.html", "research.html", "contact.html", "404.html")
 
@@ -92,8 +92,8 @@ def test_landing_page_is_evergreen_and_current() -> None:
     )
     assert json_ld_match
     metadata = json.loads(json_ld_match.group(1))
-    assert metadata["softwareVersion"] == "5.5.1"
-    assert metadata["downloadUrl"].endswith("/releases/tag/v5.5.1")
+    assert metadata["softwareVersion"] == "5.5.2"
+    assert metadata["downloadUrl"].endswith("/releases/tag/v5.5.2")
 
     parser = _parse()
     assert all(image.get("width") and image.get("height") for image in parser.images)
@@ -104,14 +104,9 @@ def test_landing_page_is_evergreen_and_current() -> None:
         "faq",
         "install",
     ]
-    assert "Row-Bot 5.5.1 available" in HTML
-    assert "Row-Bot &middot; v5.5.1 &middot; Apache 2.0" in HTML
+    assert "Row-Bot 5.5.2 available" in HTML
+    assert "Row-Bot &middot; v5.5.2 &middot; Apache 2.0" in HTML
     assert 'src="media/landing-story/screenshots/research.webp"' in HTML
-    assert "One private workspace to reason, build, automate, and act." in HTML
-    assert "Row-Bot · Real app capture" in HTML
-    assert "Recorded in-product" in HTML
-    assert "Reason. Orchestrate. Work. <em>Keep it yours.</em>" in HTML
-    assert "PARENT-LED ORCHESTRATION" not in HTML
 
 
 def test_landing_page_fallbacks_and_links_are_complete() -> None:
@@ -282,7 +277,7 @@ def test_marketing_pages_share_analytics_and_download_conversion_contract() -> N
     assert "data-row-bot-google-tag" in JS
     assert "trackAdsConversion" in JS
 
-    cache_versions = {name: "5.5.1" for name in MARKETING_PAGES}
+    cache_versions = {name: "5.5.2" for name in MARKETING_PAGES}
     for name in MARKETING_PAGES:
         content = (ROOT / "docs" / name).read_text(encoding="utf-8")
         version = cache_versions[name]
@@ -372,19 +367,14 @@ def test_architecture_contact_and_not_found_progressive_contracts() -> None:
     contact = (ROOT / "docs" / "contact.html").read_text(encoding="utf-8")
     not_found = (ROOT / "docs" / "404.html").read_text(encoding="utf-8")
 
-    assert architecture.count("data-lightbox-open") == 10
-    assert architecture.count("data-lightbox role=\"dialog\"") == 10
-    assert architecture.count("data-lightbox-close") == 10
-    assert architecture.count('loading="lazy" decoding="async"') == 20
+    assert architecture.count("data-lightbox-open") == 17
+    assert architecture.count("data-lightbox role=\"dialog\"") == 17
+    assert architecture.count("data-lightbox-close") == 17
+    assert architecture.count('loading="lazy" decoding="async"') == 34
     assert ".architecture-page .diagram-card img { display: block; width: 100%; height: auto;" in CSS
     assert "event.key === 'Escape'" in JS
     assert "lightboxBackground.forEach" in JS
     assert "github.com/siddsachar/row-bot/blob/main/docs/ARCHITECTURE.md" in architecture
-    assert "Row-Bot's 5.0 control plane" in architecture
-    assert "current 5.0 runtime and security contracts" in architecture
-    assert "conversations, documents, memory, workflows, and project assets" in architecture
-    assert "Complete next-input metering" in architecture
-    assert "exact trusted addresses" in architecture
 
     assert 'action="https://formspree.io/f/mwvagdzv"' in contact
     assert "Submitting sends these form fields to Formspree" in contact

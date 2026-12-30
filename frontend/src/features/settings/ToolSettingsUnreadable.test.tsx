@@ -76,6 +76,9 @@ it('says tools are off while the file is unreadable and resets only after a conf
   );
   const dialog = await screen.findByRole('dialog');
   expect(dialog).toHaveTextContent('your blocked commands are cleared');
+  expect(dialog).toHaveTextContent(
+    'Memory will be on with them, and nothing you said until then is read for memories.',
+  );
   expect(io.review).not.toHaveBeenCalled();
 
   fireEvent.click(
@@ -139,4 +142,35 @@ it('says the workspace folder goes back to the default, and where to choose it, 
     }),
   );
   expect(screen.getByText('/settings/system#workspace-folder')).toBeVisible();
+});
+
+it('after "Settings changed", the next press starts from the settings as they are now (U81)', async () => {
+  const now = { revision: 'saved-now' } as SettingsSnapshot;
+  const io = Object.assign(mutation(), {
+    refreshSnapshot: vi.fn(async () => now),
+  });
+  io.review.mockRejectedValueOnce({ code: 'settings_changed', status: 409 });
+  render(<Notice unreadable mutation={io} />);
+  const press = async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Start from defaults' }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Start from defaults',
+      }),
+    );
+    await act(async () => undefined);
+  };
+  await press();
+  expect(
+    screen.getByText(/^Settings changed after you opened them/),
+  ).toBeVisible();
+  await press();
+  expect(io.review.mock.calls.map(([sent]) => sent.settings_revision)).toEqual([
+    'saved-a',
+    'saved-now',
+  ]);
+  expect(io.onSnapshot).toHaveBeenCalledWith(now);
+  expect(io.execute).toHaveBeenCalledTimes(1);
 });

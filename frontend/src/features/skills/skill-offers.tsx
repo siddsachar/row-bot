@@ -17,6 +17,7 @@ import { useRuntime } from '../../runtime';
 import { useNotify } from '../../ui/overlays';
 import { Button, IconButton } from '../../ui/primitives';
 import SkillDraftSheet from './SkillDraftSheet';
+import { besideChat } from '../../api/read-place';
 import './skills.css';
 
 export type SkillOffer = SkillOfferPage['items'][number];
@@ -65,7 +66,8 @@ export function useChatSkillOffers(
     }
     const abort = new AbortController();
     reading.current = abort;
-    controller.skillOffers(conversationId, abort.signal).then(
+    const signal = besideChat(conversationId, abort.signal);
+    controller.skillOffers(conversationId, signal).then(
       (value) => {
         if (value?.conversation_id !== conversationId) return;
         // The same offers keep the same page: a new one, read as every turn

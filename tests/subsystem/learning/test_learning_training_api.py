@@ -233,6 +233,9 @@ class _Ready:
     def due(self) -> bool:
         return False
 
+    def wait_for_count(self, timeout: float) -> bool:  # it counts nothing on a thread
+        return True
+
     def recipe(self):
         from row_bot.learning.training import recipes
 

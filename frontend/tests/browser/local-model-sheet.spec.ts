@@ -59,7 +59,7 @@ test('a model Row-Bot runs offers the windows that fit, with their memory, and s
   page,
 }, testInfo) => {
   await page.goto('/app-v2/settings/models');
-  const local = page.locator('[data-setting-anchor="local-models"]');
+  const local = page.locator('[data-setting-anchor~="local-models"]');
   // Downloaded before 5.4.1: its row offers its image reader (V1).
   const reader = local.getByRole('button', {
     name: 'Let Qwen3.5 9B see images: download its image reader (918 MB)',

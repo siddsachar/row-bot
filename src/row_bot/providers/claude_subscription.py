@@ -563,7 +563,7 @@ def _model_info(
                or (1_000_000 if model_id.endswith("[1m]") else 0)
                or _catalog_or_heuristic(CLAUDE_SUBSCRIPTION_PROVIDER_ID, model_id))
     if efforts is None:
-        reasoning = reasoning_metadata_for_catalog(CLAUDE_SUBSCRIPTION_PROVIDER_ID, model_id, {})
+        reasoning = reasoning_metadata_for_catalog(CLAUDE_SUBSCRIPTION_PROVIDER_ID, model_id.removesuffix("[1m]"), {})
     elif efforts:
         reasoning = ReasoningCapabilities(
             supported_efforts=efforts, thinking_mode="adaptive" if adaptive else "none",

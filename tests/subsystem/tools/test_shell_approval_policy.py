@@ -175,6 +175,8 @@ def test_shell_full_autonomy_and_an_approving_reviewer_run_without_asking(tmp_pa
                                                                           reload_for_data_dir):
     approval_gate, shell_tool = _fresh_shell_modules(tmp_path, reload_for_data_dir)
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: mode)
+    # A computer with Python, whatever this one has: without it, Row-Bot asks to install it first.
+    monkeypatch.setattr("row_bot.python_runtime.on_path", lambda _path: "python")
     reviewed = _reviewer(monkeypatch, "approve")
 
     def fail_interrupt(_payload):
@@ -220,11 +222,13 @@ def test_a_blocked_command_stays_blocked_under_full_autonomy(tmp_path, monkeypat
     monkeypatch.setattr(shell_tool._session_manager, "get_session",
                         lambda *_a: pytest.fail("a blocked command never runs"))
     for command in ("rm -rf /", "mkfs /dev/sda1"):
-        assert shell_tool.ShellTool().execute(command).startswith("🚫 BLOCKED")
+        # Every refusal has the one shape, whichever check refused it (the root's delete is the delete reader's).
+        refused = shell_tool.ShellTool().execute(command)
+        assert refused.startswith("BLOCKED: "), refused
     tool = shell_tool.ShellTool()
     monkeypatch.setattr(tool, "get_config", lambda key, default=None: "deploy-prod" if key == "blocked_commands"
                         else default)
-    assert tool.execute("deploy-prod --now").startswith("🚫 BLOCKED")
+    assert tool.execute("deploy-prod --now").startswith("BLOCKED: This command matches a blocked pattern")
 
 
 @pytest.mark.parametrize(

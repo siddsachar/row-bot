@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   ClientPanelSuggestion,
   ClientStatus,
@@ -6,11 +12,9 @@ import type {
   WorkspaceProjectNote,
 } from '../../api/types';
 import { useRuntime } from '../../runtime';
-import { useShellSettled } from '../../shell-settled';
-import ContextGoal from './ContextGoal';
 import { ContextLive } from './ContextLive';
 import ContextOutputs from './ContextOutputs';
-import type { OutputView } from '../../api/types';
+import type { DeletedChatFile, OutputView } from '../../api/types';
 import ProjectNotes from './ProjectNotes';
 import { requestWorkspaceFile } from '../panels/workspace-file-requests';
 import {
@@ -43,13 +47,10 @@ type ResourceSummary = {
 type Props = {
   conversationId: string;
   conversationRevision: string;
-  /** Changes when a turn of this conversation starts or ends (goal refresh). */
+  /** Changes when a turn of this conversation starts or ends. */
   turnActivity?: string;
   /** The latest of the conversation's agent events; the workspace summary is read again on it (B302). */
   agentActivity?: string;
-  /** A turn of this conversation is running now. */
-  turnRunning?: boolean;
-  onStopTurn?: () => void;
   resources: ResourceView[];
   suggestions: ClientPanelSuggestion[];
   ready: boolean;
@@ -66,12 +67,20 @@ type Props = {
   /** The conversation's outputs list (W3): what it made, newest first, and its working files' count. */
   outputs?: OutputView[];
   workingCount?: number;
+  /** The files the person added to the conversation, newest first. */
+  attachedFiles?: OutputView[];
+  /** Files deleted from it that can still be brought back. */
+  deletedFiles?: DeletedChatFile[];
   /** Changes when the conversation may have made something: its outputs are read again. */
   outputsRefresh?: string;
   completedDesignId?: string;
   writerQueued?: boolean;
   onCancelWait?: () => void;
-  onUseOutputInCode?: (output: { reference: string; mime: string }) => void;
+  onUseOutputInCode?: (output: {
+    reference: string;
+    mime: string;
+    laterParts?: readonly string[];
+  }) => void;
   onAddResource: () => void;
   onOpenResource: (resource: ResourceView) => void;
   onUnbindResource: (resource: ResourceView) => void;
@@ -80,10 +89,14 @@ type Props = {
   onDeleteConversation: () => void;
   /** Learning (preview): "Don't learn from this chat", as in the sidebar item's menu (FL11). */
   learningMenu?: MenuAction | null;
+  /** "Forget what Row-Bot learned from this chat" and "Bring back…" (5.6 F2); none in an incognito chat. */
+  forgetMenu?: readonly MenuAction[];
   onOpenSuggestion: (suggestion: ClientPanelSuggestion) => void;
   onDismissSuggestion: (suggestion: ClientPanelSuggestion) => void;
   /** A phone's context line, first in the details (B2). */
   contextLine?: ReactNode;
+  /** Told whether the details hold nothing but their ⋯ and Add resource (5.6 K1). */
+  onEmptyChange?: (empty: boolean) => void;
 };
 
 function resourceKind(resource: ResourceView) {
@@ -95,8 +108,6 @@ export default function ConversationContextRail({
   conversationRevision,
   turnActivity = '',
   agentActivity = '',
-  turnRunning = false,
-  onStopTurn,
   resources,
   suggestions,
   ready,
@@ -108,6 +119,8 @@ export default function ConversationContextRail({
   childConversation = false,
   outputs = [],
   workingCount = 0,
+  attachedFiles = [],
+  deletedFiles = [],
   outputsRefresh = '',
   completedDesignId,
   writerQueued = false,
@@ -120,15 +133,13 @@ export default function ConversationContextRail({
   onManageBrowser,
   onDeleteConversation,
   learningMenu = null,
+  forgetMenu = [],
   onOpenSuggestion,
   onDismissSuggestion,
   contextLine,
+  onEmptyChange,
 }: Props) {
   const { controller } = useRuntime();
-  // Goals are read after the open settles so they never compete with it (B29).
-  const settled = useShellSettled();
-  const [composeGoal, setComposeGoal] = useState(false);
-  useEffect(() => setComposeGoal(false), [conversationId]);
   const [summaries, setSummaries] = useState<Record<string, ResourceSummary>>(
     {},
   );
@@ -278,11 +289,35 @@ export default function ConversationContextRail({
         ? 'writer'
         : resources.length || loading
           ? 'resources'
-          : suggestions.length || outputs.length || workingCount
+          : suggestions.length ||
+              outputs.length ||
+              workingCount ||
+              deletedFiles.length
             ? 'outputs'
-            : 'goal';
+            : attachedFiles.length
+              ? 'attached'
+              : 'live';
   const firstMark = (section: typeof first) =>
     first === section ? 'true' : undefined;
+  // What waits or runs for this chat shows in the live host's sections, each
+  // of which renders nothing when it has nothing to say.
+  const liveHost = useRef<HTMLDivElement>(null);
+  const [liveEmpty, setLiveEmpty] = useState(true);
+  useLayoutEffect(() => {
+    const host = liveHost.current;
+    if (!host) return;
+    const read = () => setLiveEmpty(host.childElementCount === 0);
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(host, { childList: true });
+    return () => observer.disconnect();
+  }, []);
+  // The person's own files don't open the details by themselves: they are in
+  // the messages they were sent with. Opened, the details list them.
+  const nothingElse = agentsEmpty && !contextLine && liveEmpty;
+  const empty =
+    !ready || ((first === 'live' || first === 'attached') && nothingElse);
+  useEffect(() => onEmptyChange?.(empty), [empty, onEmptyChange]);
   return (
     <aside
       className="conversation-context-rail"
@@ -308,6 +343,7 @@ export default function ConversationContextRail({
                 onSelect: onManageBrowser,
               },
               ...(learningMenu ? [learningMenu] : []),
+              ...forgetMenu,
               {
                 label: 'Delete conversation',
                 icon: <Trash2 size={16} />,
@@ -352,9 +388,10 @@ export default function ConversationContextRail({
             role="status"
             data-first={firstMark('writer')}
           >
-            Checkout busy · Waiting for the other coding run
+            Waiting for the code folder: another chat or helper is working in
+            it.
             <Button variant="ghost" onClick={onCancelWait}>
-              Cancel wait
+              Stop
             </Button>
           </p>
         )}
@@ -403,7 +440,10 @@ export default function ConversationContextRail({
                       variant="ghost"
                       actions={[
                         {
-                          label: 'Unbind resource',
+                          label:
+                            resource.binding.kind === 'artifact'
+                              ? 'Stop using this design in this chat'
+                              : 'Stop using this folder in this chat',
                           icon: <Unlink size={16} />,
                           onSelect: () => onUnbindResource(resource),
                         },
@@ -439,7 +479,10 @@ export default function ConversationContextRail({
           </ul>
         </section>
 
-        {(!!suggestions.length || !!outputs.length || !!workingCount) && (
+        {(!!suggestions.length ||
+          !!outputs.length ||
+          !!workingCount ||
+          !!deletedFiles.length) && (
           <section
             className="context-rail-section"
             aria-labelledby="context-outputs"
@@ -453,12 +496,13 @@ export default function ConversationContextRail({
                 </span>
               )}
             </h3>
-            {(!!outputs.length || !!workingCount) && (
+            {(!!outputs.length || !!workingCount || !!deletedFiles.length) && (
               <ContextOutputs
                 conversationId={conversationId}
                 conversationRevision={conversationRevision}
                 outputs={outputs}
                 workingCount={workingCount}
+                deleted={deletedFiles}
                 refresh={outputsRefresh}
                 resources={resources}
                 onUseOutputInCode={onUseOutputInCode}
@@ -490,29 +534,50 @@ export default function ConversationContextRail({
           </section>
         )}
 
-        <div className="context-goal-host" data-first={firstMark('goal')}>
-          <ContextGoal
-            conversationId={conversationId}
-            activity={turnActivity}
-            running={turnRunning}
-            onStopTurn={onStopTurn}
-            ready={ready && settled}
-            compose={composeGoal}
-            onCompose={() => setComposeGoal(true)}
-            onComposeDone={() => setComposeGoal(false)}
-            io={{
-              load: (conversation, signal) =>
-                controller.goals(conversation, '', undefined, signal),
-              review: controller.reviewGoal,
-              execute: controller.executeGoal,
-            }}
-          />
-        </div>
+        {!!attachedFiles.length && (
+          <section
+            className="context-rail-section"
+            aria-labelledby="context-attached"
+            data-first={firstMark('attached')}
+          >
+            <h3 id="context-attached">
+              Files you added
+              {attachedFiles.length > 1 && (
+                <span className="context-count" aria-hidden>
+                  {attachedFiles.length}
+                </span>
+              )}
+            </h3>
+            <ContextOutputs
+              conversationId={conversationId}
+              conversationRevision={conversationRevision}
+              label="Files you added"
+              outputs={attachedFiles}
+              workingCount={0}
+              refresh={outputsRefresh}
+              resources={resources}
+              onUseOutputInCode={onUseOutputInCode}
+            />
+          </section>
+        )}
+
+        {ready && first === 'live' && nothingElse && (
+          <p className="muted context-rail-status context-rail-nothing">
+            Nothing here yet. Files, designs, code folders and agents of this
+            chat show here.
+          </p>
+        )}
 
         {/* What it waits for, what runs for it, its workflow and linked
-            conversations; after the goal, which always shows, so none of these
-            takes the first section's heading row. */}
-        <ContextLive conversationId={conversationId} />
+            conversations. With nothing else to show it takes the first
+            section's heading row. */}
+        <div
+          ref={liveHost}
+          className="context-live-host"
+          data-first={firstMark('live')}
+        >
+          <ContextLive conversationId={conversationId} />
+        </div>
 
         {/* Kept mounted while empty so delegated work can reveal it; live
             work (or a child's own agent) moves it to the top by order,

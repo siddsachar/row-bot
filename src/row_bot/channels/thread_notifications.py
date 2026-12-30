@@ -244,6 +244,7 @@ def _deliver_record(record: Mapping[str, Any]) -> bool:
     if not key:
         return False
     try:
+        from row_bot.application.client_self import channel_words
         from row_bot.channels import registry as channel_registry
         from row_bot.tasks import (
             claim_channel_thread_notification,
@@ -267,7 +268,7 @@ def _deliver_record(record: Mapping[str, Any]) -> bool:
         if not channel.is_running():
             mark_channel_thread_notification_failed(key, "Channel is not running", attempt=attempt)
             return False
-        channel.send_message(target, text)
+        channel.send_message(target, channel_words(text))
         return mark_channel_thread_notification_delivered(key, attempt=attempt)
     except Exception as exc:
         # Once dispatch can have started, neither a transport exception nor a

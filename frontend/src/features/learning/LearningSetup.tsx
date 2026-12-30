@@ -14,7 +14,7 @@ import { MonthlyLimitPicker } from './MonthlyLimit';
 import {
   ENGINE_SOURCES,
   ENGINE_TELEMETRY,
-  limitMeaning,
+  limitHint,
   quietHoursWords,
   sizeWords,
 } from './words';
@@ -41,12 +41,15 @@ export function LearningSetupSheet({
   open,
   onOpenChange,
   io,
+  comparing = false,
   onTurnedOn,
   onLeave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   io: LearningIO;
+  /** Experimental learning is on: a fifth of the limit is kept for comparing methods. */
+  comparing?: boolean;
   /** Learning is on. */
   onTurnedOn: (receipt: LearningReceipt) => void;
   /** A link inside the sheet was followed: close it without turning on. */
@@ -88,7 +91,6 @@ export function LearningSetupSheet({
     }
   }
 
-  const model = snapshot?.spending.model_name;
   return (
     <ModalTask
       open={open}
@@ -110,7 +112,8 @@ export function LearningSetupSheet({
               <p>
                 A private record of how it handled your requests: what it saw,
                 which tools it used and what happened. It stays on this
-                computer, and you can delete it at any time.
+                computer, and you can delete it at any time. A chat’s record can
+                hold memories the chat used, until you delete the chat.
               </p>
             </section>
             <section className="learning-section">
@@ -143,7 +146,7 @@ export function LearningSetupSheet({
                       setSource('workflows_and_goals', event.target.checked)
                     }
                   />
-                  <span>Workflows and goals</span>
+                  <span>Workflows and Keep going</span>
                 </label>
                 <label className="check-field learning-check">
                   <input
@@ -199,11 +202,6 @@ export function LearningSetupSheet({
               aria-labelledby={`${limitId}-spend`}
             >
               <h3 id={`${limitId}-spend`}>Spending</h3>
-              <p>
-                Learning uses{' '}
-                {model ? `${model} (your default model)` : 'your default model'}{' '}
-                to find and test improvements.
-              </p>
               <div className="learning-field">
                 <label className="learning-label" htmlFor={limitId}>
                   Monthly limit
@@ -215,7 +213,11 @@ export function LearningSetupSheet({
                 />
               </div>
               <p className="learning-muted">
-                {limitMeaning(choices.monthly_token_limit)}
+                {limitHint(
+                  snapshot.spending,
+                  choices.monthly_token_limit,
+                  comparing,
+                )}
               </p>
             </section>
             <section

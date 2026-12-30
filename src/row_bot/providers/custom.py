@@ -4,9 +4,12 @@ import logging
 import json
 import re
 import hashlib
+import sqlite3
+import threading
 import time
 import asyncio
 import uuid
+from dataclasses import dataclass, field, replace
 from contextlib import contextmanager
 from collections.abc import Callable
 from typing import Any
@@ -172,7 +175,7 @@ def custom_endpoint_profile(profile_id: str | None) -> dict[str, Any]:
     profile = str(profile_id or DEFAULT_CUSTOM_ENDPOINT_PROFILE).strip().lower()
     result = dict(CUSTOM_ENDPOINT_REASONING_DEFAULTS)
     result.update(CUSTOM_ENDPOINT_PROFILES.get(profile) or CUSTOM_ENDPOINT_PROFILES[DEFAULT_CUSTOM_ENDPOINT_PROFILE])
-    if profile in {"llama_cpp", "lmstudio", "vllm", "sglang", "litellm"}:
+    if profile in {"llama_cpp", "lmstudio", "vllm", "sglang", "litellm", "rapid_mlx"}:
         result["supports_reasoning_content"] = True
     return result
 
@@ -204,6 +207,9 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     profile = str(endpoint.get("profile") or endpoint.get("compatibility_profile") or DEFAULT_CUSTOM_ENDPOINT_PROFILE).strip().lower()
     profile_defaults = custom_endpoint_profile(profile)
     transport = str(endpoint.get("transport") or profile_defaults.get("transport") or TransportMode.OPENAI_CHAT.value)
+    speaks_messages = transport == TransportMode.ANTHROPIC_MESSAGES.value
+    if speaks_messages:
+        base_url = base_url.removesuffix("/v1")  # Anthropic's SDK adds it; a gateway may give either.
     execution_location = str(endpoint.get("execution_location") or endpoint.get("privacy") or "remote")
     risk_label = str(endpoint.get("risk_label") or ("local_private" if execution_location == "local" else "custom_endpoint"))
     unknown_context_fallback = max(
@@ -266,6 +272,13 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     manual = endpoint.get("manual_capabilities")
     if isinstance(manual, dict):
         normalized["manual_capabilities"] = dict(manual)
+    if speaks_messages:
+        # Its own field: an endpoint saved before it existed says "Authorization" and sends x-api-key.
+        normalized["key_as_bearer"] = endpoint.get("key_as_bearer") is True
+        normalized["api_key_header"] = "Authorization" if normalized["key_as_bearer"] else "x-api-key"
+    model_names = endpoint.get("model_names")
+    if isinstance(model_names, list) and model_names:
+        normalized["model_names"] = [str(name) for name in model_names]
     headers = endpoint.get("headers")
     if isinstance(headers, dict):
         normalized["headers"] = {str(k): str(v) for k, v in headers.items()}
@@ -298,8 +311,8 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
 # port with a key it is given at each start, so requests and probes ask its owner for the address and key
 # each time (the owner starts it then).
 MANAGED_SERVERS = {"learning": "row_bot.learning.training.llama_server", "local": "row_bot.local_runtime.server"}
-# A managed server runs several models (a version, the starting model, older versions), so each model keeps
-# its own probe evidence (``model_probes``) beside the endpoint's last probe; the newest few are kept.
+# A server runs several models, so each keeps its own probe evidence (``model_probes``) beside the endpoint's
+# last probe (checking one doesn't forget the others); the newest few are kept.
 MODEL_PROBES_KEPT = 16
 
 
@@ -318,6 +331,40 @@ def managed_connection(endpoint: dict[str, Any] | None, *, start: bool = True) -
 
 def list_custom_endpoints() -> list[dict]:
     return [normalize_custom_endpoint(item) for item in load_provider_config().get("custom_endpoints", []) if isinstance(item, dict)]
+
+
+MODELS_IN_USE_PROBED = 3
+
+
+def models_in_use(endpoint_or_provider_id: str) -> list[str]:
+    """The endpoint's models Row-Bot uses: the main model, then the chats' own, newest first. Probe checks
+    these rather than whichever the server happens to list first (T64)."""
+    import sys
+
+    endpoint = get_custom_endpoint(endpoint_or_provider_id)
+    if not endpoint:
+        return []
+    from row_bot.providers.selection import parse_model_ref
+
+    refs: list[str] = []
+    models = sys.modules.get("row_bot.models")  # Loaded in the app; never imported here.
+    if models is not None:
+        refs.append(str(models.get_current_model() or ""))
+    threads = sys.modules.get("row_bot.threads")
+    if threads is not None:
+        try:
+            with sqlite3.connect(threads.DB_PATH) as connection:
+                refs += [str(row[0]) for row in connection.execute(
+                    "SELECT model_override FROM thread_meta WHERE COALESCE(model_override, '') LIKE ? "
+                    "ORDER BY updated_at DESC LIMIT 50", (f"model:{endpoint['provider_id']}:%",))]
+        except sqlite3.Error:
+            logger.debug("Chats' models couldn't be read for a probe", exc_info=True)
+    found: list[str] = []
+    for ref in refs:
+        parsed = parse_model_ref(ref)
+        if parsed and parsed[0] == endpoint["provider_id"] and parsed[1] not in found:
+            found.append(parsed[1])
+    return found[:MODELS_IN_USE_PROBED]
 
 
 def get_custom_endpoint(endpoint_or_provider_id: str) -> dict[str, Any] | None:
@@ -379,7 +426,7 @@ def save_custom_endpoint(endpoint: dict, *, expected_revision: str | None = None
             replacement["credential_scope"] = old["credential_scope"]
         else:
             replacement.pop("credential_scope", None)
-        for optional in ("thinking_budget", endpoint_addresses.ALLOWED_ORIGIN):
+        for optional in ("thinking_budget", "model_names", endpoint_addresses.ALLOWED_ORIGIN):
             if optional in endpoint and optional not in normalized:
                 replacement.pop(optional, None)
         if old and endpoint_configuration_revision(old) != endpoint_configuration_revision(replacement):
@@ -397,8 +444,9 @@ def save_custom_endpoint(endpoint: dict, *, expected_revision: str | None = None
                 if record_commit is not None:
                     record_commit(staged)
             replace_provider_api_key(str(normalized["provider_id"]), secret or None, validate=validate, prepare_config=prepare)
-            return
-        save_provider_config(cfg, expected_revision=revision)
+        else:
+            save_provider_config(cfg, expected_revision=revision)
+    _models_changed()
 
 
 def endpoint_configuration_revision(endpoint: dict) -> str:
@@ -425,6 +473,21 @@ class EndpointAuthorityError(ProviderConfigError):
 
 class EndpointKeyMissing(ValueError):
     """The endpoint needs an API key and none is saved."""
+
+
+class EndpointModelListMissing(ValueError):
+    """The server has no list of models, and none are named in the endpoint."""
+
+
+def speaks_anthropic_messages(endpoint: dict[str, Any] | None) -> bool:
+    """Whether a custom endpoint's API format is Anthropic Messages rather than OpenAI's."""
+    return bool(endpoint) and endpoint.get("transport") == TransportMode.ANTHROPIC_MESSAGES.value
+
+
+def _api_root(endpoint: dict[str, Any]) -> str:
+    """The address an endpoint's own paths (``/models``, ``/messages``) follow."""
+    base_url = str(endpoint["base_url"]).rstrip("/")
+    return f"{base_url}/v1" if speaks_anthropic_messages(endpoint) else base_url
 
 
 def key_rejected(error: BaseException) -> bool:
@@ -555,6 +618,7 @@ def delete_custom_endpoint_configuration(endpoint_id: str, *, expected_revision:
         validate()
         record_commit(cfg)
         save_provider_config(cfg, expected_revision=expected_revision)
+    _models_changed()
 
 
 def _extra_body_contains_credentials(value: Any) -> bool:
@@ -594,6 +658,17 @@ def custom_endpoint_models(endpoint_or_provider_id: str) -> list[dict[str, Any]]
     return [dict(item) for item in models if isinstance(item, dict)] if isinstance(models, list) else []
 
 
+def with_tool_choice(endpoint: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]:
+    """What a check found, with the person's own Tool calling choice for this server (On or Off, not Auto) in
+    place of what the check saw. A model that answered no chat stays unavailable."""
+    found = dict(probe)
+    choice = (endpoint.get("manual_capabilities") or {}).get("tool_calling")
+    if type(choice) is bool and found.get("chat_ok") is True:
+        found["tool_calling"] = found["tool_round_trip"] = choice
+        _classify_probe_result(found)
+    return found
+
+
 def custom_probe_for_model(
     endpoint_or_provider_id: dict[str, Any] | str,
     model_id: str,
@@ -609,7 +684,7 @@ def custom_probe_for_model(
     requested_model = str(model_id or "").strip()
     own = (endpoint.get("model_probes") or {}).get(requested_model) if requested_model else None
     if isinstance(own, dict) and own:
-        return dict(own)
+        return with_tool_choice(endpoint, own)
     probe = endpoint.get("last_probe")
     if not isinstance(probe, dict) or not probe:
         return {}
@@ -617,7 +692,7 @@ def custom_probe_for_model(
         return {}
     probed_model = str(probe.get("model_id") or probe.get("vision_model") or "").strip()
     if probed_model:
-        return dict(probe) if probed_model == requested_model else {}
+        return with_tool_choice(endpoint, probe) if probed_model == requested_model else {}
 
     # Older probes did not record their model. Preserve them only when the
     # endpoint catalog cannot identify more than one possible target.
@@ -630,7 +705,7 @@ def custom_probe_for_model(
         return {}
     if model_ids and requested_model not in model_ids:
         return {}
-    return dict(probe)
+    return with_tool_choice(endpoint, probe)
 
 
 def custom_model_cache_entries() -> dict[str, dict[str, Any]]:
@@ -660,11 +735,8 @@ def refresh_custom_endpoint_models(endpoint_or_provider_id: str, *, validate: Ca
     validate()
     headers = _custom_endpoint_headers(endpoint)
     guard = _endpoint_probe_authority(endpoint, headers, validate)
-    url = f"{str(endpoint['base_url']).rstrip('/')}/models"
     guard()
-    response = _probe_request("GET", url, headers=headers, timeout=_endpoint_timeout(guard, 15), validate=guard, strict=strict)
-    response.raise_for_status()
-    payload = response.json()
+    payload = _listed_models(endpoint, headers, guard, strict)
     guard()
     native_metadata = _fetch_custom_endpoint_native_model_metadata(
         endpoint,
@@ -707,6 +779,30 @@ def refresh_custom_endpoint_models(endpoint_or_provider_id: str, *, validate: Ca
     except Exception:
         logger.debug("Failed to reset current model after refreshing %s", endpoint["provider_id"], exc_info=True)
     return CustomEndpointModelRefreshResult(infos, default_reset=default_reset)
+
+
+def _listed_models(endpoint: dict[str, Any], headers: dict[str, str], guard: Callable[[], None],
+                   strict: bool) -> dict[str, Any]:
+    """The server's list of models, and those the person named: a gateway may have no list, or leave some out."""
+    import httpx
+
+    named = [{"id": name} for name in endpoint.get("model_names") or []]
+    try:
+        response = _probe_request("GET", f"{_api_root(endpoint)}/models", headers=headers,
+                                  timeout=_endpoint_timeout(guard, 15), validate=guard, strict=strict)
+        response.raise_for_status()
+        payload = response.json()
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in {404, 405, 501}:
+            raise
+        if not named:
+            raise EndpointModelListMissing("The server has no list of models.") from exc
+        payload = {}
+    if not named:
+        return payload
+    listed = _catalog_model_items(payload)
+    known = {str(item.get("id") or "") for item in listed if isinstance(item, dict)}
+    return {"data": [*listed, *(item for item in named if item["id"] not in known)]}
 
 
 class LmStudioReloadError(ValueError):
@@ -772,12 +868,160 @@ def reload_lmstudio_model(endpoint_or_provider_id: str, model_id: str, context: 
     return window or int(context)
 
 
+def _models_changed() -> None:
+    """Every open page reads which models there are again (an endpoint or its models changed)."""
+    from row_bot.application.live_updates import publish
+
+    publish("models")
+
+
+@dataclass(eq=False)
+class _RunningCheck:
+    """A check of an endpoint's model that is running now."""
+
+    provider_id: str
+    model_id: str
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+_running_checks: list[_RunningCheck] = []
+_running_checks_lock = threading.Lock()
+# A check that ran out of time says nothing of the model (it may still be loading), so a first message asks again.
+FIRST_CHECK_TRIES = 3
+
+
+def _begin_check(provider_id: str, model_id: str) -> _RunningCheck:
+    check = _RunningCheck(provider_id, model_id)
+    with _running_checks_lock:
+        _running_checks.append(check)
+    return check
+
+
+def _end_check(check: _RunningCheck) -> None:
+    """The check is over, whatever came of it: open pages read the model again, and so does Needs you."""
+    with _running_checks_lock:
+        _running_checks.remove(check)
+    check.done.set()
+    from row_bot.application.client_diagnosis import recheck_default_model
+
+    recheck_default_model()
+
+
+def _running_check(provider_id: str, model_id: str) -> _RunningCheck | None:
+    with _running_checks_lock:
+        return next((check for check in _running_checks
+                     if (check.provider_id, check.model_id) == (provider_id, model_id)), None)
+
+
+def is_being_checked(provider_id: str, model_id: str) -> bool:
+    return _running_check(provider_id, model_id) is not None
+
+
+def awaits_check(provider_id: str, model_id: str) -> bool:
+    """A server's model that Row-Bot has not checked yet: the first message to it waits for its check.
+
+    Never one whose check failed, nor a model of a server Row-Bot runs itself: what those can do is known (R9)."""
+    if not model_id or not is_custom_openai_provider(provider_id):
+        return False
+    endpoint = get_custom_endpoint(provider_id)
+    if not endpoint or not endpoint.get("enabled", True) or endpoint.get("managed") in MANAGED_SERVERS:
+        return False
+    return not custom_probe_for_model(endpoint, model_id)
+
+
+def can_check(provider_id: str, model_id: str) -> bool:
+    """A model the person can have checked by itself: one that a server they added lists and Row-Bot doesn't run."""
+    if not model_id or not is_custom_openai_provider(provider_id):
+        return False
+    endpoint = get_custom_endpoint(provider_id)
+    return bool(endpoint and endpoint.get("enabled", True) and endpoint.get("managed") not in MANAGED_SERVERS
+                and any(isinstance(item, dict) and model_id == str(item.get("model_id") or item.get("id") or "")
+                        for item in endpoint.get("models", [])))
+
+
+def start_check(model_ref: str) -> bool:
+    """Check one model now, in the background: the person pressed Check on it. False when it can't be checked.
+    Never more than the one asked for, as a server may load gigabytes for each."""
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(str(model_ref or ""))
+    if not parsed or not can_check(*parsed):
+        return False
+    _join_check(*parsed, tries=FIRST_CHECK_TRIES, again=True)
+    return True
+
+
+def check_once_chosen(model_ref: str) -> None:
+    """Check a model the person just made the main one, unless it has been checked."""
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(str(model_ref or ""))
+    if parsed and awaits_check(*parsed):
+        _join_check(*parsed, tries=FIRST_CHECK_TRIES)
+
+
+def _join_check(provider_id: str, model_id: str, *, tries: int = 1, again: bool = False) -> _RunningCheck:
+    """The check of this model that is running, or one started now (one for two first messages at once).
+    ``again``: also when it was checked before. ``tries``: how often one that ran out of time is asked."""
+    with _running_checks_lock:
+        for running in _running_checks:
+            if (running.provider_id, running.model_id) == (provider_id, model_id):
+                return running
+        check = _RunningCheck(provider_id, model_id)
+        _running_checks.append(check)
+
+    def run() -> None:
+        try:
+            for attempt in range(tries):
+                # A check that ended just before this one was listed has answered already.
+                if awaits_check(provider_id, model_id) or (again and not attempt):
+                    _probe_custom_endpoint(provider_id, model_id, keep_timed_out=False)
+        except Exception:  # noqa: BLE001 - what the model can do stays unknown; the turn says so
+            logger.warning("The check of a model before its first use didn't finish", exc_info=True)
+        finally:
+            _end_check(check)
+
+    threading.Thread(target=run, name="row-bot-first-use-check", daemon=True).start()
+    return check
+
+
+def check_before_first_use(model_ref: str, stop_event: threading.Event | None = None) -> bool:
+    """Wait for the check of a model not checked yet, starting it when none runs. True when there was one to
+    wait for. The person sent a message to this model, so asking its server is what they want; ``stop_event``
+    (their Stop) ends the wait, and the check goes on by itself."""
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(str(model_ref or ""))
+    if not parsed or not awaits_check(*parsed):
+        return False
+    for _attempt in range(FIRST_CHECK_TRIES):
+        check = _join_check(*parsed)
+        while not check.done.wait(0.2):
+            if stop_event is not None and stop_event.is_set():
+                return True
+        if not awaits_check(*parsed):
+            break
+    return True
+
+
 def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = None, *,
                           validate: Callable[[], None] = lambda: None,
                           record_commit: Callable[[dict], None] | None = None, strict: bool = False,
                           keep_timed_out: bool = True) -> dict[str, Any]:
     """Check an endpoint's model and save what it can do. ``keep_timed_out=False``: a check that failed only
     because a step ran out of time (a busy card) is not saved, as it says nothing of the model (R9)."""
+    check = _begin_check(custom_provider_id(endpoint_id_from_provider_id(endpoint_or_provider_id)), str(model_id or ""))
+    try:
+        return _probe_custom_endpoint(endpoint_or_provider_id, model_id, validate=validate,
+                                      record_commit=record_commit, strict=strict, keep_timed_out=keep_timed_out)
+    finally:
+        _end_check(check)
+
+
+def _probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = None, *,
+                           validate: Callable[[], None] = lambda: None,
+                           record_commit: Callable[[dict], None] | None = None, strict: bool = False,
+                           keep_timed_out: bool = True) -> dict[str, Any]:
     import httpx
 
     endpoint = get_custom_endpoint(endpoint_or_provider_id)
@@ -826,8 +1070,8 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     except (EndpointAuthorityError, endpoint_addresses.EndpointAddressRefused):
         raise
     except Exception as exc:
-        if strict and key_rejected(exc):
-            raise  # A reviewed probe says the key is wrong, not "unavailable".
+        if strict and (key_rejected(exc) or isinstance(exc, EndpointModelListMissing)):
+            raise  # A reviewed probe says what is wrong, not "unavailable".
         infos = []
         failed("models", exc)
 
@@ -859,7 +1103,11 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     if matched and matched.context_window:
         result["context_window"] = int(matched.context_window)
 
-    chat_url = f"{str(endpoint['base_url']).rstrip('/')}/chat/completions"
+    chat_url, request, answer, stream = f"{_api_root(endpoint)}/chat/completions", dict, dict, iter
+    if speaks_anthropic_messages(endpoint):
+        from row_bot.providers.messages_probe import chat_answer, chat_stream, messages_request
+
+        chat_url, request, answer, stream = f"{_api_root(endpoint)}/messages", messages_request, chat_answer, chat_stream
     body = {
         "model": target_model,
         "messages": [{"role": "user", "content": "ping"}],
@@ -868,7 +1116,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     }
     try:
         guard()
-        response = _probe_request("POST", chat_url, headers=headers, json_body=body, timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict)
+        response = _probe_request("POST", chat_url, headers=headers, json_body=request(body), timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict)
         response.raise_for_status()
         result["chat_ok"] = True
     except EndpointAuthorityError:
@@ -890,9 +1138,9 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     tool_call_payload: dict[str, Any] | None = None
     try:
         guard()
-        response = _probe_request("POST", chat_url, headers=headers, json_body=tool_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
+        response = _probe_request("POST", chat_url, headers=headers, json_body=request(tool_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
         response.raise_for_status()
-        payload = response.json()
+        payload = answer(response.json())
         tool_call_payload = _extract_structured_tool_call(payload, "row_bot_probe_echo")
         result["tool_calling"] = tool_call_payload is not None
         if tool_call_payload is None:
@@ -925,7 +1173,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
         }
         try:
             guard()
-            response = _probe_request("POST", chat_url, headers=headers, json_body=round_trip_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
+            response = _probe_request("POST", chat_url, headers=headers, json_body=request(round_trip_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
             response.raise_for_status()
             result["tool_round_trip"] = True
         except EndpointAuthorityError:
@@ -939,9 +1187,9 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     try:
         saw_stream_event = False
         guard()
-        with _probe_stream(chat_url, headers=headers, json_body=stream_body, timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict) as response:
+        with _probe_stream(chat_url, headers=headers, json_body=request(stream_body), timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict) as response:
             response.raise_for_status()
-            for line in _checked_probe_lines(response.iter_lines(), guard):
+            for line in stream(_checked_probe_lines(response.iter_lines(), guard)):
                 text = line.decode("utf-8", errors="replace") if isinstance(line, bytes) else str(line or "")
                 if _stream_line_has_usable_delta(text):
                     saw_stream_event = True
@@ -960,9 +1208,9 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     stream_tool_body["max_tokens"] = TOOL_PROBE_MAX_TOKENS
     try:
         guard()
-        with _probe_stream(chat_url, headers=headers, json_body=stream_tool_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict) as response:
+        with _probe_stream(chat_url, headers=headers, json_body=request(stream_tool_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict) as response:
             response.raise_for_status()
-            tool_call_payload = _extract_streamed_structured_tool_call(_checked_probe_lines(response.iter_lines(), guard), "row_bot_probe_echo")
+            tool_call_payload = _extract_streamed_structured_tool_call(stream(_checked_probe_lines(response.iter_lines(), guard)), "row_bot_probe_echo")
         result["streaming_tool_calling"] = tool_call_payload is not None
         if tool_call_payload is None:
             result["streaming_tool_error"] = "no streamed structured tool call returned"
@@ -977,13 +1225,13 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     should_probe_vision, vision_skip_reason = _vision_probe_decision(endpoint, matched, target_model)
     if should_probe_vision:
         result["vision_probed"] = True
-        result["vision_content_format"] = "openai_image_url"
+        result["vision_content_format"] = "anthropic_image" if speaks_anthropic_messages(endpoint) else "openai_image_url"
         vision_body = _vision_probe_body(target_model)
         try:
             guard()
-            response = _probe_request("POST", chat_url, headers=headers, json_body=vision_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
+            response = _probe_request("POST", chat_url, headers=headers, json_body=request(vision_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
             response.raise_for_status()
-            text = _extract_probe_text(response.json()).strip().lower()
+            text = _extract_probe_text(answer(response.json())).strip().lower()
             result["vision_probe_response"] = text[:200]
             if _vision_probe_text_indicates_success(text):
                 result["vision_ok"] = True
@@ -1407,6 +1655,8 @@ def _stream_line_has_usable_delta(line: str) -> bool:
 
 def _custom_endpoint_headers(endpoint: dict[str, Any]) -> dict[str, str]:
     headers = dict(endpoint.get("headers") or {})
+    if speaks_anthropic_messages(endpoint):
+        headers.setdefault("anthropic-version", "2023-06-01")
     if endpoint.get("managed"):
         live = managed_connection(endpoint)
         if live is None:
@@ -1463,7 +1713,8 @@ def remove_managed_endpoint(endpoint_id: str) -> bool:
             return False
         cfg["custom_endpoints"] = kept
         save_provider_config(cfg, expected_revision=revision)
-        return True
+    _models_changed()
+    return True
 
 
 def _store_custom_endpoint_models(endpoint_or_provider_id: str, infos: list[ModelInfo], *,
@@ -1489,9 +1740,13 @@ def _publish_custom_endpoint_models(endpoint_id: str, infos: list[ModelInfo], va
             "display_name": info.display_name,
             "context_window": info.context_window,
         })
+        if info.image_input_stated:
+            entry["image_input_stated"] = True
         stored_models.append(entry)
+    changed = False
     for item in endpoints:
         if normalize_custom_endpoint(item).get("id") == endpoint_id:
+            changed = item.get("models") != stored_models
             item["models"] = stored_models
             break
     cfg["custom_endpoints"] = endpoints
@@ -1499,6 +1754,8 @@ def _publish_custom_endpoint_models(endpoint_id: str, infos: list[ModelInfo], va
     if record_commit is not None:
         record_commit(cfg)
     save_provider_config(cfg, expected_revision=revision)
+    if changed:
+        _models_changed()
 
 
 @provider_config_transaction()
@@ -1512,12 +1769,18 @@ def _store_custom_endpoint_probe(endpoint_or_provider_id: str, probe: dict[str, 
     endpoints = [item for item in cfg.get("custom_endpoints", []) if isinstance(item, dict)]
     for item in endpoints:
         if normalize_custom_endpoint(item).get("id") == endpoint_id:
+            before = item.get("last_probe") if isinstance(item.get("last_probe"), dict) else {}
             item["last_probe"] = dict(probe)
             model = str(probe.get("model_id") or "")
-            if model and item.get("managed") in MANAGED_SERVERS:
-                probes = {key: value for key, value in dict(item.get("model_probes") or {}).items() if key != model}
+            if model:
+                kept = dict(item.get("model_probes") or {})
+                if before.get("model_id"):  # A check from before each model kept its own.
+                    kept.setdefault(str(before["model_id"]), dict(before))
+                probes = {key: value for key, value in kept.items() if key != model}
                 probes[model] = dict(probe)
                 item["model_probes"] = dict(list(probes.items())[-MODEL_PROBES_KEPT:])
+            elif item.get("managed") not in MANAGED_SERVERS:
+                item.pop("model_probes", None)  # The server didn't answer at all: none of its models counts as checked.
             break
     cfg["custom_endpoints"] = endpoints
     validate()
@@ -1550,6 +1813,7 @@ def model_infos_from_openai_compatible_catalog(
             continue
         metadata = dict(item)
         metadata.update(native_metadata_by_model.get(model_id) or {})
+        stated = bool(normalized.get("managed")) or _states_image_input(metadata)
         _apply_native_capability_fields(metadata)
         if _managed_model_sees_images(normalized, model_id):
             metadata["vision"] = True
@@ -1567,7 +1831,7 @@ def model_infos_from_openai_compatible_catalog(
         ) or _managed_model_context(normalized, model_id) or _metadata_context_window(metadata)
         if context_window:
             metadata["context_window"] = context_window
-        results.append(model_info_from_metadata(
+        info = model_info_from_metadata(
             str(normalized["provider_id"]),
             model_id,
             metadata,
@@ -1576,7 +1840,8 @@ def model_infos_from_openai_compatible_catalog(
             transport=transport,
             risk_label=str(normalized.get("risk_label") or "custom_endpoint"),
             source="custom_openai_catalog",
-        ))
+        )
+        results.append(replace(info, image_input_stated=stated))
     return results
 
 
@@ -1706,6 +1971,36 @@ def _apply_native_capability_fields(metadata: dict[str, Any]) -> None:
             _merge_input_modalities(metadata, {"image", "text"})
         if normalized.intersection({"reasoning", "thinking"}):
             metadata["reasoning"] = True
+
+
+_IMAGE_INPUT_FIELDS = ("supports_vision", "vision", "image_input", "supports_image_input", "multimodal",
+                       "has_image_understanding")
+
+
+def _states_image_input(metadata: dict[str, Any]) -> bool:
+    """Whether a server's answer about a model says if it reads images, yes or no. Many model lists give only ids
+    (Ollama's does), and a null says nothing."""
+    containers = _capability_containers(metadata)
+    for container in containers:
+        capabilities = container.get("capabilities")
+        if isinstance(capabilities, dict):
+            containers.append(capabilities)
+        elif isinstance(capabilities, list) and capabilities:
+            return True
+    for container in containers:
+        if any(isinstance(container.get(key), bool) or str(container.get(key) or "").strip().lower() in {"true", "false"}
+               for key in _IMAGE_INPUT_FIELDS):
+            return True
+        for key in ("input_modalities", "input", "modalities"):
+            modalities = container.get(key)
+            if isinstance(modalities, dict) and {"vision", "image"}.intersection(modalities):
+                return True
+            if not isinstance(modalities, dict) and "text" in _normalize_modalities(modalities):
+                return True
+        # LM Studio names a model that reads images "vlm" and one that doesn't "llm".
+        if str(container.get("type") or "").strip().lower() in {"llm", "vlm", "mlx-vlm"}:
+            return True
+    return False
 
 
 def _capability_containers(metadata: dict[str, Any]) -> list[dict[str, Any]]:

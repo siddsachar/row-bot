@@ -46,6 +46,15 @@ async function expectHome(page: Page) {
   await expect(page).toHaveURL(/\/app-v2\/?$/);
 }
 
+/** Picking a model ends setup in the first chat, with its one suggestion (P2-2). */
+async function expectFirstChat(page: Page) {
+  await expect(page.locator('.chat-empty-first-message')).toHaveText(
+    'What can you do for me?',
+    { timeout: 15_000 },
+  );
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+$/);
+}
+
 test.afterEach(async ({ page }) => {
   await fixture(page, '/__p10_fixture/first-run/restore');
 });
@@ -121,7 +130,10 @@ test('no runtime yet: Setup opens, Ollama appears by itself, the pick becomes th
   const choices = page.getByRole('group', {
     name: 'How should Row-Bot think?',
   });
-  await expect(choices).toContainText("Ollama isn't installed yet");
+  // Row-Bot runs models itself (E1): a missing Ollama is not named on the card.
+  await expect(
+    choices.getByRole('button', { name: /On this computer/ }),
+  ).not.toContainText('Ollama');
   await choices.getByRole('button', { name: /On this computer/ }).click();
   // Ollama is one of the equal rows; its Set up shows its steps.
   await page.getByRole('button', { name: 'Set up Ollama' }).click();
@@ -159,8 +171,8 @@ test('no runtime yet: Setup opens, Ollama appears by itself, the pick becomes th
   await expect(choices).toContainText('Ollama is running · 2 models');
   await screenshot(page, testInfo, 'detected');
   await models.getByRole('button', { name: /fixture-local:27b/ }).click();
-  await expectHome(page);
-  await screenshot(page, testInfo, 'home');
+  await expectFirstChat(page);
+  await screenshot(page, testInfo, 'first-chat');
 
   // The pick is the default: Setup no longer opens, and a new chat uses it.
   await page.goto('/app-v2/');
@@ -276,7 +288,7 @@ test('API key: recommended first, a key link, checked before it is saved', async
   });
   await screenshot(page, testInfo, 'key-models');
   await models.getByRole('button').first().click();
-  await expectHome(page);
+  await expectFirstChat(page);
 });
 
 test('custom endpoint and Set up later: nothing traps the person', async ({

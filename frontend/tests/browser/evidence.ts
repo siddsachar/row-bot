@@ -8,15 +8,41 @@ import {
 } from '@playwright/test';
 import fs from 'node:fs/promises';
 
+// Times are milliseconds since the test began, so a page error can be placed
+// among the requests and the steps a spec names (its screenshots): failed
+// tests keep no Playwright trace, whose headers would carry the fixture's
+// credentials.
 type BrowserEvidence = {
   networkMode: 'external-abort-routing' | 'native-with-verified-csp';
-  console: { type: string; text: string }[];
+  console: { at: number; type: string; text: string }[];
   pageErrors: string[];
-  pageErrorDetails: { name: string; stack: string }[];
-  network: { event: string; path: string; status?: number; method?: string }[];
+  pageErrorDetails: {
+    at: number;
+    name: string;
+    stack: string;
+    /** The last request answered or failed before it. */
+    after: string | null;
+  }[];
+  network: {
+    at: number;
+    event: string;
+    path: string;
+    status?: number;
+    method?: string;
+    /** Why a failed request failed, in the browser's words. */
+    error?: string;
+  }[];
+  /** The steps a spec names, by their screenshots. */
+  marks: { at: number; name: string }[];
   webSockets: { event: 'open' | 'close' | 'error'; path: string }[];
   blockedExternal: string[];
 };
+
+/** Each running test's start and named steps, for its evidence. */
+const timelines = new Map<
+  string,
+  { started: number; marks: BrowserEvidence['marks'] }
+>();
 
 function publicPath(url: string): string {
   try {
@@ -167,6 +193,7 @@ export const test = base.extend<{
   evidence: BrowserEvidence;
   nativeNetwork: boolean;
   localSinks: string[];
+  consoleJudged: boolean;
 }>({
   // WebKit reports routed, same-origin requests cancelled by an intentional
   // document navigation as access-control page exceptions. Exercise its
@@ -180,9 +207,20 @@ export const test = base.extend<{
   // route (an address that doesn't load on another device, F27): they are
   // fulfilled locally, never fetched, so they aren't external requests.
   localSinks: [[], { option: true }],
+  // Off for a test that keeps one of the app's files from loading: every
+  // engine logs that in its own words. What the page shows is judged instead.
+  consoleJudged: [true, { option: true }],
   evidence: [
     async (
-      { context, page, baseURL, browserName, nativeNetwork, localSinks },
+      {
+        context,
+        page,
+        baseURL,
+        browserName,
+        nativeNetwork,
+        localSinks,
+        consoleJudged,
+      },
       use,
       testInfo,
     ) => {
@@ -194,9 +232,13 @@ export const test = base.extend<{
         pageErrors: [],
         pageErrorDetails: [],
         network: [],
+        marks: [],
         webSockets: [],
         blockedExternal: [],
       };
+      const started = Date.now();
+      const at = () => Date.now() - started;
+      timelines.set(testInfo.testId, { started, marks: evidence.marks });
       const origin = new URL(baseURL!).origin;
       if (browserName === 'webkit') {
         await tapClicksLikeAnIPhone(context);
@@ -214,8 +256,21 @@ export const test = base.extend<{
           },
         );
       const heard = new Set<string>();
+      // Firefox: the assets each document of a page asked for, a new set at
+      // each navigation of its main frame, and the worker messages to weigh
+      // against them once the test is over.
+      const documents = new Map<Page, Set<string>[]>();
+      const leaving: { observed: Page; url: string; text: string }[] = [];
       const observe = (observed: Page) => {
+        const asked: Set<string>[] = [new Set()];
+        documents.set(observed, asked);
         observed.on('request', (request) => {
+          if (
+            request.isNavigationRequest() &&
+            request.frame() === observed.mainFrame()
+          )
+            asked.push(new Set());
+          else asked.at(-1)!.add(request.url());
           const url = new URL(request.url());
           if (
             ['http:', 'https:'].includes(url.protocol) &&
@@ -245,6 +300,26 @@ export const test = base.extend<{
             event.text().includes('InvalidStateError: Navigated away from page')
           )
             return;
+          // Firefox logs this when a worker's answer lands just as a navigation
+          // tears its page down, a race in Firefox and not a failed answer (an
+          // answer at 280 ms against a leave at 300 ms logged it in 4 of 6, at
+          // 200, 320 or 400 ms never), so it is let through only for an asset a
+          // document asked for before its page went elsewhere.
+          const torn =
+            browserName === 'firefox'
+              ? /^\[JavaScript Error: "Failed to load ‘([^’]+)’\. A ServiceWorker intercepted the request and encountered an unexpected error\." \{file: "([^"]+)\/app-v2\/service-worker\.js" line: \d+\}\]$/.exec(
+                  event.text(),
+                )
+              : null;
+          if (
+            torn &&
+            torn[2] === origin &&
+            new URL(torn[1]).origin === origin &&
+            new URL(torn[1]).pathname.startsWith('/app-v2/assets/')
+          ) {
+            leaving.push({ observed, url: torn[1], text: event.text() });
+            return;
+          }
           // WebKit logs a microphone link closed while it was still opening.
           if (
             browserName === 'webkit' &&
@@ -253,6 +328,15 @@ export const test = base.extend<{
             )
           )
             return;
+          // Firefox says the same of it in its own words (a click stopped
+          // Row-Bot Voice as its link opened).
+          const unopened =
+            browserName === 'firefox'
+              ? /^\[JavaScript Error: "Firefox can’t establish a connection to the server at (ws:\/\/[^/"]+)\/api\/v1\/voice\/stream\."/.exec(
+                  event.text(),
+                )
+              : null;
+          if (unopened && unopened[1] === origin.replace(/^http/, 'ws')) return;
           // WebKit logs a picture still loading when its page is left, without a
           // reason; a failed request says why after a colon.
           if (
@@ -278,6 +362,7 @@ export const test = base.extend<{
           )
             return;
           evidence.console.push({
+            at: at(),
             type: event.type(),
             text: safeText(event.text()),
           });
@@ -293,13 +378,19 @@ export const test = base.extend<{
           )
             return;
           evidence.pageErrors.push(safeText(error.message));
+          const last = evidence.network.at(-1);
           evidence.pageErrorDetails.push({
+            at: at(),
             name: error.name,
             stack: safeText(error.stack ?? ''),
+            after: last
+              ? safeText(`${last.method} ${last.path} (${last.at} ms)`)
+              : null,
           });
         });
         observed.on('response', (response) =>
           evidence.network.push({
+            at: at(),
             event: 'response',
             path: publicPath(response.url()),
             status: response.status(),
@@ -308,9 +399,11 @@ export const test = base.extend<{
         );
         observed.on('requestfailed', (request) =>
           evidence.network.push({
+            at: at(),
             event: 'failed',
             path: publicPath(request.url()),
             method: request.method(),
+            error: safeText(request.failure()?.errorText ?? ''),
           }),
         );
         observed.on('websocket', (socket) => {
@@ -324,9 +417,33 @@ export const test = base.extend<{
           );
         });
       };
+      // Send and its neighbours ignore a press in the first moment after they
+      // change places (fresh-press.ts). A test is quicker than a person: its
+      // clicks and taps wait that moment out. Raw mouse and touch don't.
+      const patient = (observed: Page) =>
+        observed.addLocatorHandler(
+          observed.locator('.composer-actions[data-fresh]'),
+          async () => undefined,
+        );
       observe(page);
-      context.on('page', observe);
+      await patient(page);
+      context.on('page', (opened) => {
+        observe(opened);
+        // One that closes at once needs no patience.
+        patient(opened).catch(() => undefined);
+      });
       await use(evidence);
+      timelines.delete(testInfo.testId);
+      // Playwright passes such a message on before its navigation's request.
+      for (const { observed, url, text } of leaving) {
+        const asked = documents.get(observed)!;
+        if (!asked.slice(0, -1).some((document) => document.has(url)))
+          evidence.console.push({
+            at: at(),
+            type: 'error',
+            text: safeText(text),
+          });
+      }
       await writeEvidence(testInfo, 'browser-observations', evidence);
       expect(
         evidence.pageErrors,
@@ -340,7 +457,7 @@ export const test = base.extend<{
         ),
         'The client uses authenticated SSE; its only WebSockets are the voice sockets (Row-Bot Voice, Live voice)',
       ).toEqual([]);
-      assertConsoleEvidence(evidence, testInfo);
+      if (consoleJudged) assertConsoleEvidence(evidence, testInfo);
       expect(
         evidence.blockedExternal,
         'New client must use local assets only',
@@ -378,6 +495,8 @@ export async function screenshot(
   testInfo: TestInfo,
   name: string,
 ): Promise<void> {
+  const timeline = timelines.get(testInfo.testId);
+  timeline?.marks.push({ at: Date.now() - timeline.started, name });
   const file = testInfo.outputPath(`${name}.png`);
   await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
   await testInfo.attach(name, { path: file, contentType: 'image/png' });
@@ -472,6 +591,23 @@ export async function accessibility(
   name: string,
   options: { opaquePreview?: boolean } = {},
 ): Promise<void> {
+  // A system appearance follows the colour scheme a test just emulated only
+  // once the page hears the change: until then no colour has started to
+  // change, so there is nothing to wait for below and the scan catches the
+  // colours on their way (a dark row with light-theme text). Bounded.
+  await page
+    .waitForFunction(
+      () => {
+        const root = document.documentElement.dataset;
+        const scheme = matchMedia('(prefers-color-scheme: dark)').matches
+          ? 'dark'
+          : 'light';
+        return root.appearance !== 'system' || root.theme === scheme;
+      },
+      undefined,
+      { timeout: 2000 },
+    )
+    .catch(() => undefined);
   // Scan what stays on screen: a card still fading in (Overview's staggered
   // entrance) measures as low contrast. Endless animations (spinners) are
   // left running, and the wait is bounded.

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { chatShown, watchChatShown } from '../../api/read-place';
 import { useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import { rememberBuddyMedia, revokeLater } from './BuddyAvatar';
@@ -65,17 +66,32 @@ export function useBuddyStill(conversation: string | null): string {
     if (!conversation || !packId) return;
     const abort = new AbortController();
     let url = '';
-    void loadMedia(conversation, packId, 'preview', revision, abort.signal)
-      .then((blob) => {
-        if (abort.signal.aborted) return;
-        url = URL.createObjectURL(blob);
-        setStill({ key, url });
-      })
-      .catch(() => undefined);
+    let asked = false;
+    // Only this chat's messages show the still: behind another page it waits.
+    const ask = () => {
+      if (asked || !chatShown(conversation)) return;
+      asked = true;
+      void loadMedia(conversation, packId, 'preview', revision, abort.signal)
+        .then((blob) => {
+          if (abort.signal.aborted) return;
+          url = URL.createObjectURL(blob);
+          setStill({ key, url });
+        })
+        .catch(() => undefined);
+    };
+    const stop = watchChatShown(ask);
+    ask();
     return () => {
+      stop();
       abort.abort();
-      // The still may show it until the next one commits.
-      if (url) revokeLater(url);
+      // The still may show it until the next one commits. None may come (a
+      // chat left before its Buddy was known): it's forgotten as it goes.
+      if (url)
+        revokeLater(url, () =>
+          setStill((shown) =>
+            shown.url === url ? { key: '', url: '' } : shown,
+          ),
+        );
     };
   }, [conversation, key, loadMedia, packId, revision]);
   return still.key === key && !unloading ? still.url : '';

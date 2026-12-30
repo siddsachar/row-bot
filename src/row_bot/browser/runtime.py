@@ -67,6 +67,49 @@ def installed_playwright_contract() -> PlaywrightContract:
     )
 
 
+# What ``playwright install chromium`` downloads, by the Chromium revision it belongs to: Chrome for Testing, the
+# headless shell and FFmpeg (and winldd on Windows), as its server gives their sizes. A Playwright with another
+# revision has no entry until its files are measured, so an old number is never said of a new browser.
+_DOWNLOAD_BYTES = {
+    "1234": {
+        "windows": 201_068_834 + 120_106_945 + 1_411_741 + 128_684,
+        "darwin-arm64": 187_406_357 + 99_275_008 + 1_097_141,
+        "darwin-x64": 196_858_455 + 103_580_477 + 1_353_430,
+        "linux-arm64": 204_732_694 + 116_380_215 + 1_717_234,
+        "linux-x64": 193_282_658 + 120_231_126 + 2_376_500,
+    },
+}
+_ABOUT_DOWNLOAD_BYTES = 300_000_000
+DOWNLOAD_HOST = "cdn.playwright.dev"
+# Unpacked it takes about this much (554 MB on an Apple-silicon Mac, Chromium 151).
+DISK_WORDS = "about 550 MB"
+
+
+@dataclass(frozen=True)
+class BrowserDownload:
+    size_bytes: int
+    # Not measured for this browser or this system: say "about".
+    about: bool
+
+    @property
+    def words(self) -> str:
+        from row_bot.disk_space import size_words
+
+        return f"{'about ' if self.about else ''}{size_words(self.size_bytes)}"
+
+
+def browser_download() -> BrowserDownload:
+    """How big the download of Row-Bot's own browser is here: the one place every offer of it reads."""
+    try:
+        sizes = _DOWNLOAD_BYTES.get(installed_playwright_contract().chromium_revision, {})
+    except (metadata.PackageNotFoundError, ImportError, OSError, ValueError, StopIteration):
+        sizes = {}
+    system = _platform_id()  # Windows on Arm gets the same files as every other Windows.
+    key = system if system == "windows" else f"{system}-{'arm64' if _arch_id() in {'arm64', 'aarch64'} else 'x64'}"
+    size = sizes.get(key)
+    return BrowserDownload(size or _ABOUT_DOWNLOAD_BYTES, about=size is None)
+
+
 def runtime_root() -> Path:
     from row_bot.mcp_client.requirements import runtimes_dir
 
@@ -310,8 +353,21 @@ def install_managed_browser_runtime(
 
     selected_root = root or runtime_root()
     selected_contract = contract or installed_playwright_contract()
-    candidate_root = selected_root / "candidates" / f"{selected_contract.chromium_revision}-{uuid4().hex}"
-    browsers_dir = candidate_root / "browsers"
+    # Short folders (``c/<8 hex>``): Windows starts the browser from inside it, and refuses a program path over
+    # 259 characters (WinError 206). Its own folders below add up to 81. A runtime installed by 5.5, in
+    # ``candidates/<revision>-<32 hex>/browsers``, is read from its manifest where it is.
+    candidate_root = selected_root / "c" / uuid4().hex[:8]
+    browsers_dir = candidate_root
+    from row_bot.windows_start_paths import refusal
+
+    # The longest program it starts: the headless shell, for what runs without a window.
+    shell = (browsers_dir / f"chromium_headless_shell-{selected_contract.chromium_revision}"
+             / "chrome-headless-shell-win64" / "chrome-headless-shell.exe")
+    # Of the libraries beside it (and beside the full browser, in a shorter folder) this has the longest name.
+    reason = refusal("the browser it uses", program=shell.absolute(),
+                     library=shell.with_name("vk_swiftshader.dll").absolute())
+    if reason is not None:
+        return BrowserRuntimeInstallResult(False, reason)
     browsers_dir.mkdir(parents=True, exist_ok=False)
     environment = os.environ.copy()
     environment["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_dir)

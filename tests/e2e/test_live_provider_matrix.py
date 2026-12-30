@@ -354,7 +354,6 @@ def test_live_configured_provider_matrix(
         # calling a real mailbox. The prompt below calls row_bot_status only.
         monkeypatch.setattr(gmail_tool, "has_credentials_file", lambda: True)
         monkeypatch.setattr(gmail_tool, "is_authenticated", lambda: True)
-        monkeypatch.setattr(gmail_tool, "_build_api_resource", lambda: object())
         monkeypatch.setattr(
             gmail_tool,
             "_get_selected_operations",

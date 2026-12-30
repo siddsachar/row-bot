@@ -2,13 +2,861 @@
 
 ---
 
+## v5.6.0 - Projects
+
+Row-Bot 5.6 adds projects: related chats share instructions, the settings new chats start with and memory, and one
+chat can run a whole project. It also brings Keep going, Google Drive, Docs, Sheets and Tasks, Row-Bot watching
+videos, many more apps, Row-Bot on a phone quicker and with a calmer look, and computer use on a newer Cua Driver. If
+you update from 5.5.2, read **Before You Upgrade** at the end.
+
+### Projects
+
+- **Projects in the sidebar** - group related chats in **Projects**. Make one with **New project**, then start chats
+  in it from its page, or move chats in with **Move to project…** in a chat's menu, by dragging, or several at once
+  from the Library. On a phone, projects are chips above the chats.
+- **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
+  model, agent, approval level and code folder. Chats already in it keep their own settings.
+- **Documents for a project** - add documents from Knowledge or upload new ones on the project's page. Its chats
+  search only those, and **Always include** sends a short one in full with every message. **Upload** offers **Add and
+  read**, so a new document is ready for its chats in one press.
+- **Memory that stays with the project** - what Row-Bot learns from a project's chats and documents is recalled
+  there, never in another project's chats. What it knows about you stays general memory, and chats outside projects recall
+  everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
+  chat. To keep a chat out of memory, make it incognito, in a project or not.
+- **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts the
+  other chats, with a board on the project's page showing each chat's state and time, which ones were stopped or
+  didn't finish, and the tokens of a chat that keeps going.
+- **Find and organise** - search a project's chats and messages from its page, filter the Library by project, give
+  a workflow a project so its runs land there, and use `/project` in a chat app to show or change a conversation's
+  project. Archive a project to set it aside; delete it with **Undo**, keeping its chats unless you choose otherwise.
+- **Going back to 5.5.2 keeps everything** - if Row-Bot goes back to 5.5.2, every chat, memory, document and
+  workflow is still there, but 5.5.2 doesn't show projects and recalls every memory in every chat, as 5.5 always
+  did. Back on 5.6, each chat is in its project again and project memories stay with their project.
+
+### Memory And Knowledge
+
+- **See what Row-Bot remembers, as it happens** - when Row-Bot saves a memory in a chat, the chat shows
+  **Remembered** with its name, **Edit** and **Undo**. A reply lists the memories it used; **Hold for review** stops
+  one being recalled until you check it. Until then the model only hears that something is held when it searches your
+  memories, never the memory's name or words. You still see it in Knowledge, and can ask for it to be changed or deleted
+  by its name.
+- **See what an update changed by itself** - when Row-Bot updates a memory and changes or leaves out something you
+  said nothing about, the chat and the memory show it: "Changed: Lives in Leeds, now Lives in London" with **Put it
+  back**, or "Left out: …" with **Keep it too**, each with **Undo**.
+- **Dates that say when they are** - a birthday or renewal in For you says "in 3 days", counted to the day itself, also
+  after **Not now**. **Open memory** opens that memory, not the whole list. A morning brief written in plain sentences
+  shows its words.
+- **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
+  the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
+  saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
+  wrote in your wiki vault stay.
+- **Less is left of a deleted memory** - its words now go from Dream Cycle's history, the memory database, the
+  Activity log, answered approvals, reminders and Learning's lessons too, also for memories you deleted before 5.6. A
+  chat that used the memory no longer hands it to the model again, though its messages stay as they are until you
+  delete the chat. After a Forget, the words go once its 30-day Undo copy goes, or when you
+  choose **Delete the copy now**, which takes it out of your wiki vault too and says first what stays there. The log no
+  longer names memories, and the backups Row-Bot makes of your memory before a clean-up review or the first Dream
+  Cycle go after 30 days. Your own backups and the newest three copies set aside by a restore stay on purpose, and can
+  still hold it.
+- **Where a memory came from** - a memory names the chat, document or import that taught it, and the last five
+  times Row-Bot used it.
+- **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
+  or list), **Documents**, **Review** and **Activity**. Clean-up suggestions are in Review. Activity says in plain words what
+  Dream Cycle did and what changed, with the exact record under **Details**.
+- **Knowledge on a phone** - it is a row on Home, and shows your memories as a list or a graph. A memory opens in a
+  sheet with its links, where it came from and its actions. Documents, Review, Activity and Scope work there too.
+- **Export your memories** - Knowledge's menu has **Export memories**, on the computer and the phone: a .zip with one
+  Markdown file per memory, the same memories as data for another app, and a list of anything left out. With a
+  **Scope** chosen, it holds only that scope's memories. It is saved where you choose and sent nowhere.
+- **Your preferences reach your plans** - when you ask Row-Bot to plan, find, book, order or buy something, or how to
+  get somewhere, it now recalls the standing preferences you saved, such as "I only travel by train", even when they
+  share no words with the request.
+- **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
+  pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
+- **Memory off means off** - with memory switched off in Settings › Memory & documents, Row-Bot saves no
+  memories by itself and recalls none, and documents you add are only made searchable. What is saved stays, and what
+  you say meanwhile isn't read for memories later. Asked in a chat to turn memory on again, Row-Bot always asks you
+  first, also on Hands-off; restoring a backup and **Start from defaults** say so when they turn it on.
+- **No false warning under the Markdown copy** - Settings › Memory & documents no longer asks you to choose the folder
+  again each time you open it. On this computer it says whether edits of yours wait to be synced, and the number of
+  articles counts those Row-Bot wrote, without its own lists or notes of yours in the same folder.
+- **A moved vault folder is never made again empty** - with the folder missing, saving a memory made a new empty one
+  under the old name, and the warning went away. Row-Bot now writes nothing there, keeps the warning, and writes
+  what waited once the folder is back or you choose where it is now.
+- **Settings save while Row-Bot works** - a switch pressed after a document had been read or a memory saved in the
+  background was refused with "Settings changed after you opened them". Only a setting someone changed says that now.
+- **A document's page after you correct it** - **Edit summary** is one text box, and the page shows the new text at
+  once. **Read saved documents** goes away once they are read, and the count leaves out removed and skipped ones.
+- **What you write in the Markdown copy stays** - after **Sync vault edits**, the next export could replace text you
+  had written in an article. Your text now stays. An article with an edit Row-Bot can't save is left exactly as you
+  wrote it, not synced, and the sync says why.
+- **A lost quote no longer renames a memory** - in the Markdown copy, a `subject` line without its closing quote gave the
+  memory a wrong name at the next sync. Row-Bot now leaves an article whose top lines it can't read as it is, and says
+  so under the sync result.
+- **Exports that never replace your files** - exporting a conversation to your Markdown copy never replaces another
+  file of the same name, and saving a finished video into the workspace asks first on **Ask**.
+- **Rebuild the wiki vault in Settings** - asked to rebuild your wiki vault, Row-Bot now points you to **Rebuild vault
+  files** in Settings › Memory & documents, which keeps files you wrote or edited, instead of rebuilding it during a
+  chat, where it couldn't be stopped. Asked how many articles you have, it still answers. A wiki vault search puts the
+  article with that name first.
+- **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
+  Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
+  While the search model is busy, a new memory waits to be added to search and is still found by its words.
+
+### Documents
+
+- **Answers from a whole document** - ask Row-Bot to list every deadline in a contract, and it reads all of it for your
+  question, one section after another, and shows which one it's on. **Stop** keeps what it has found, so the same
+  question carries on from there. If the model isn't on this computer, Row-Bot asks first, once for each chat, document
+  and model. Ask what a document covers, and it answers from the summary and sections it already has.
+- **Find the exact words, and check them** - document search also finds exact words, such as a name, a clause or an
+  invoice number. Answers link to where they come from, such as **Lease.pdf, p. 3**, and the link opens the document's
+  page at those words. A small model sometimes leaves the link out.
+- **A page for each document** - in Knowledge › Documents, a document's name opens its page: which model read it and
+  where, its **Summary** with **Edit summary**, its sections and **Facts found**, and **Ask about this**, **Retry**
+  and **Remove**.
+- **Point a chat at documents** - choose documents for a chat with **+ › Add resource… › Document** (on a phone, **+ ›
+  Ask about a document**), with `@` and part of a name, or with **Ask about this** on a document's page. They show as
+  chips above the message box, and the chat searches only those, up to 20.
+- **Keep a chat's file in Knowledge** - a file in a chat or in Library › Media has **Keep in Knowledge**. Choose
+  **Read all** or **Only make it searchable**, after Row-Bot says which model reads it, where, and who gets its text.
+- **Word and EPUB files** - attach a Word document (.docx) or an EPUB book to a chat and Row-Bot reads it, and adding
+  them to Documents now works. A long file's tile says how much Row-Bot sees at first, such as "Sees 1–15 of 310
+  pages".
+- **Documents take half the space** - Row-Bot no longer keeps a second copy of each document it has finished reading.
+  Copies left by earlier versions show in Settings › Storage › **Document copies**: **Set aside** keeps them 30 days
+  with **Put back**, then deletes them. The second name Row-Bot gave each document's file while finishing it goes too.
+- **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes every copy it made
+  of the file 30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
+  this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
+  list of your documents that Row-Bot set aside goes the same way, and so does an earlier search index, unless it has
+  the last text of a document you didn't remove. That one stays until you delete it in Settings › Storage, and until
+  then it can also have text of documents you did remove. Rebuilding the document index brings back the documents it
+  can; once they are all back, the old index goes after 30 days too. To keep a file, copy it somewhere else within
+  those 30 days; to delete copies sooner, use Settings › Storage.
+- **A restart no longer leaves a document hanging** - reading that Row-Bot's closing interrupted says so at once, with
+  **Start reading** to go on, and documents added after a start no longer wait a minute and a half. A waiting upload
+  says what it waits for.
+- **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new
+  documents are finished all the same.
+- **No second copies left behind** - with the wiki vault on, documents that were only made searchable kept their
+  working copy. It now goes like the others.
+- **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
+  documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
+  index before 5.6, rebuild it once more: documents you removed since then leave search.
+
+### Approvals
+
+- **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
+  approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+- **Change the approval level while Row-Bot works** - it counts from Row-Bot's next action. Work Row-Bot does by itself,
+  like a workflow or a helper agent, only gets stricter. A stricter level from `/approval` in a chat app counts from the
+  next action too. Activity shows each change. Settings that must wait until Row-Bot is done now say so when you tap
+  them, on the phone and on the computer.
+- **An agent's own approval level now counts in chats too** - an agent set to Ask asks, also in a chat on Auto or
+  Hands-off. The chat shows the level Row-Bot really works on. Your own choice for the chat counts again once you choose
+  another agent.
+- **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
+  such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
+  Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
+- **You approve only what you can read** - in a chat, on your phone's Home and in Buddy's window, **Approve** is there
+  while the card shows the whole request: what will run, in which folder, and why the reviewer asked you. When some of
+  it doesn't fit, **Review** stands in its place and opens all of it, with **Approve** at the end; Ctrl+Enter opens
+  Review too. **Deny** is always there. While Row-Bot uses your computer, Buddy's bar grows to show the whole request
+  with **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a
+  third of the screen is approved in Row-Bot.
+- **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
+  itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
+  requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
+- **Buddy's bar leaves the keyboard alone** - on Windows, Buddy's bar and marks no longer take the keyboard from the
+  app you or Row-Bot are using when they open.
+- **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
+  everyone it goes to, in To, Cc and Bcc, and the whole message. When there are more people than it can read, it says
+  so. Before, it named only who was in To and stopped after 160 characters. A very long message says that it was cut,
+  and how long it is. A command for a terminal and the names of files to upload show whole too, and Row-Bot types exactly
+  what you approved: a text too long to type at once is refused, never cut. What Row-Bot couldn't read or had to cut
+  can't be approved from a chat app, and neither can a click in a window whose controls it can't read.
+- **Chat apps show the whole request too** - in Telegram, Slack, Discord, WhatsApp and SMS, a long request comes in
+  several messages, with **Approve** only under the last one. One that is too long (more than 3 SMS, or 8 messages
+  elsewhere) or didn't all get through has only **Deny**, and says what to do.
+- **Each answer goes to its own request** - in Telegram, Slack and Discord, the buttons on an earlier request no longer
+  answer a newer one. Where a plain "yes" could mean another request, Row-Bot asks for a short code, like YES 47. A
+  plain "no" denies whatever waits in that chat.
+- **Row-Bot's own actions ask as themselves** - when Row-Bot asks to run the Dream Cycle now, open the log folder or
+  restart a chat app, the card asks it plainly ("Restart Telegram?") with a button named for it, such as **Run** or
+  **Restart**. When it asks to make a chat stricter, the card shows the level now and after, such as Auto → Ask.
+- **Payments from an app's view always ask** - when an app's view in a chat calls a tool that moves money, Row-Bot
+  asks you at Ask, Auto and Hands-off, an app's Full access included, and Block refuses it. Only you can answer, in
+  Row-Bot itself, not from a chat app.
+- **Changing a file in the workspace asks at Ask** - at Ask, Row-Bot asks before it saves, replaces, edits, adds to or
+  copies over a file in the workspace, and Block refuses it. On Auto, new files are saved and the reviewer looks at
+  changes to files that are there; Hands-off runs them. A code folder is different: Ask and Auto still let Row-Bot
+  edit files there without asking.
+- **See what changes in a file before you approve** - the card for saving, replacing, editing or adding to a file has
+  **Review**, which shows the change: the lines that go and the lines that come, also on the phone and for a sandbox's
+  card. A long change shows its first lines, and **Approve** comes once **Show all of it** has opened the rest. A
+  picture, a PDF, a copied file or a very large file gives its size instead. If the file changed before you answered,
+  Row-Bot asks again with the new change. The text is kept only while the card waits. A chat app gets the change with
+  the request, as it gets a command, or has only **Deny** when it can't show all of it.
+- **Moving never replaces a file** - when a file is already at the new place, Row-Bot moves nothing and says so.
+  The card for creating a Custom Tool names the settings file it saves in the tool's folder, and says when it replaces
+  one.
+- **Read-only commands outside the workspace ask** - at Ask, a command that only reads, such as listing a folder, runs
+  at once inside the workspace and asks when it reaches outside it, such as the folder above or your home folder. On
+  Auto the reviewer decides, Hands-off runs it and Block refuses it.
+- **A folder is deleted on one card** - asked to delete a folder in the workspace, Row-Bot asks once, naming it and
+  counting what is in it, such as "Delete folder drafts and the 12 items in it?", and deletes it with everything in
+  it. On Hands-off it goes without a card, as a file does. A folder with things in it outside the workspace isn't
+  deleted whole.
+- **Row-Bot never deletes your workspace, code folders or home folder** - a command or file tool that would delete,
+  empty or move away the workspace, a code folder, your home folder or a folder that holds one of them is refused
+  before any card, at every approval level, Hands-off included. That goes for every chat, a code folder's own too,
+  where `git clean -fdx` still works as ordinary work and asks by your approval level.
+- **Row-Bot asks before a helper works in a folder you haven't added** - the card names the whole folder, and your yes
+  adds it to your code folders. It also asks before a helper or a new chat gets its own Git copy of your repository, and
+  says where the copy goes; both are one card. Block refuses them. A helper is never given your home folder, a whole
+  drive, a system folder or Row-Bot's own data.
+- **Undoing a change asks** - when Row-Bot undoes one of its changes in a code folder, the card shows each file first,
+  and says when it is a change you saved yourself. **Undo** in the Developer panel works as before.
+- **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
+  its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
+  then. A no to one request inside the sandbox is asked again on the next run.
+- **Each answer has its own line in Activity** - when one step asked you two things, Settings › System › Activity kept
+  one line for both, and could say **Not answered** after you had said no. Now each question keeps its own answer.
+- **A refused change says so in the chat** - when Block kept Row-Bot from changing a file in a code folder, the chat still
+  showed a green tick and "Wrote a file". What was refused now says so without opening it, and why, such as "Didn't
+  write a file · this chat is on Block" or "Didn't delete a file · you said no". That goes for files, commands, Git and
+  apps alike.
+
+### Chats, Tools And Answers
+
+- **Chats share a code folder without standing still** - a chat takes its code folder when it first uses it, not when
+  its turn starts, so chats that don't touch the code work side by side. One that has to wait says **Waiting for the
+  code folder**, with **Stop**, and a project's board shows it too.
+- **Keep going until it's done** - press **∞** beside Send, or type `/keepgoing` and what to do, and Row-Bot keeps
+  working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
+  **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
+  check, such as **Check with `npm test`**, and asks before it runs it. This replaces goal mode: see **Before You Upgrade**.
+- **Local models say why you're waiting** - before a model on this computer gives its first word, the chat says
+  **Loading the model…** or **Reading your message…** instead of Waiting for the model….
+- **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
+  chat's current name. In chat apps, emails and exports, the name stands there instead.
+- **YouTube links read as their transcript** - with the YouTube app on, a YouTube link you share is read as the
+  video's transcript, not the page around it.
+- **See a drawn reply's JSON** - a reply that draws an interface has **Show the JSON** next to Copy, and **Show the
+  drawing** brings the drawing back. Ask for the JSON or code behind something Row-Bot drew, and it shows it as code
+  instead of drawing it again.
+- **Markdown files read like a reply** - a Markdown file opened in Row-Bot's viewer is shown formatted, with **Show as
+  text** for its source.
+- **Containers, not sandboxes, for code folders** - a code folder's Docker mode is now called a container everywhere:
+  its settings are under **Where commands run**, with **Container network**, **Container image**, **Prepare
+  container** and **Rebuild container**. "Sandbox" now means only Row-Bot's own Sandbox.
+- **Sandbox outboxes say what they are** - in a sandbox, a workflow's messages go to the **Telegram outbox** or
+  **Email outbox**, and each line on a run says **Saved here, not sent**. Sandbox workflows saved before move over by
+  themselves. A new Sandbox you don't name gets its own name: Sandbox, Sandbox 2, and so on.
+- **Back up from a chat** - ask Row-Bot to back up, and once you approve it with **Back up**, it makes the same backup
+  as Settings › Data, in your workspace's Backups folder on this computer and nowhere else.
+- **Delete a chat's file** - a file's **⋯** menu, in a chat's details and in Library › Media, has **Delete…**. It says
+  what goes and how much space it frees, and **Undo** works for 10 minutes. A file still in use says what uses it.
+  Row-Bot can delete one too when you ask, as the chat's approval level allows, with the same Undo.
+- **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
+  else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
+  In a code folder inside a bigger repository, a patch now lands in that folder.
+- **More tools ask as the file tools do** - charts, pictures Row-Bot looks at, and folders read or repositories cloned
+  for a custom tool now follow the chat's approval level when they use files outside the workspace or save new ones.
+- **Watches say how often in words** - a watch's card, Home and its approval say "every day" or "every 2 hours"
+  instead of "every 1440 min". On a phone, **Make this a workflow** shows what the workflow will do, with **Create
+  workflow** and **Cancel**.
+- **Workflows open when you press** - **New workflow** no longer jumps as the Workflows page loads, so an early press
+  lands, and when the editor can't open it says so. A watch you made into a workflow is really put away, also if you
+  reload right after saving.
+- **Settings change the chat you're in** - Settings opened from an older chat could change the newest chat's settings,
+  such as Buddy or approvals. They now act for the chat you have open.
+- **Row-Bot stops repeating itself** - the guard against a reply calling the same tool with the same request again and
+  again never took effect. Now the fourth identical call in a row is refused and the fifth ends the reply.
+- **Search finds what you typed** - in the command palette, a word no longer matches its letters scattered across
+  unrelated settings, misspellings still find their page, and a workflow or agent found by its description shows the
+  matching words marked.
+- **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
+  you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
+  and what you type from the press on is all in the box, also right after you open a chat from the list.
+- **The approval level stays in sight** - in a narrow chat, such as beside an open design, the shield stays next to **+**.
+- **A lost connection no longer holds up a new chat** - when the connection dropped just as you sent a message from Home or
+  pressed **New chat**, no new chat would start until you reloaded the page. Now your message stays on Home and goes by
+  itself once Row-Bot can be reached again, unless you change it, and **Try again** works too. After ten minutes nothing
+  goes by itself any more: your message stays in the box for you to send. A message in a chat, a new design or code folder,
+  a fork, a skill, a project and a workflow recover too, and nothing is made or sent twice.
+  When the page closes or reloads right after you press Send, the message no longer also waits in the box once it arrived.
+  If its chat was made but the message never got there, your next new chat opens that one, so no empty
+  "New conversation" is left behind.
+- **A press that found no connection says what happened** - a chat that couldn't be deleted says so and is back in the
+  list, a name that couldn't be saved says why, and **Disconnected** beside **Approve**, **Deny** or **Stop** goes once
+  Row-Bot can be reached again.
+- **A lost connection no longer blocks a design's panel** - after a change, an export or sharing whose answer was lost,
+  the panel refused every other one until you reloaded the page. Now Row-Bot finds out by itself how it went, and the
+  next one goes through. A colour or style that never arrived is kept, and **Apply it again** sends it.
+  The panel now says all this in plain words, in one message, without a change number.
+- **A lost connection no longer throws away what you were writing** - when the connection dropped for a moment, or you had
+  to sign in again, unsaved text in a file, a design, a workflow, Knowledge, Skills, Settings and other editors was gone.
+  It now stays until you save or discard it. If you press save while Row-Bot can't be reached, a file or design editor
+  says that nothing was saved and keeps your text. If the file or design changed meanwhile, you are asked first, as before.
+  A typed key or password goes as soon as this device is signed out. After you sign in again, a change Row-Bot couldn't
+  confirm is never made a second time by itself: the page says it may already be saved.
+- **What you put in a field stays there** - on rare occasions, text pasted, dictated or typed at the very moment the page
+  redrew itself, such as just after a chat opened, disappeared. It now stays, in every text field.
+- **A draft stays in its own chat** - after a reload, opening **New chat** could move the unsent text of the chat you
+  had open into the new one. That text now stays where you wrote it.
+- **A steadier chat** - an answer is no longer drawn again from scratch as it finishes, so a video doesn't load twice
+  and the chat doesn't jump. A chat that is opening no longer jumps down and back, a reply's first words no longer
+  blink, and the docked Buddy shows a turn's progress as it happens.
+- **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
+  **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
+- **A waiting message stays until you send it** - if Row-Bot stopped just as it was about to send a message you had
+  waiting, or couldn't save it to the chat, the message locked or disappeared after a restart. It now stays above the
+  message box until you send, edit or discard it. Thanks to @Dripping5384. (#2132)
+- **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
+  pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
+  names.
+- **No chat called "</think>"** - some models put such a tag before the title they give a chat, and it became the
+  chat's name. Row-Bot now takes the title after it, or keeps the first words of your message.
+- **Mockups you can click through** - in the chat of a landing page, app mockup or storyboard, ask Row-Bot to add
+  screens and link them. Exported as HTML, the links work, and a small **Screens** menu leads to screens no link
+  reaches. A shared app mockup now fits a phone's window instead of being cut off at the left.
+- **Design pages fill their frame** - slides and pages Row-Bot wrote no longer show scroll bars at their edges or sit
+  8 px off in exports; a page that sets its own margin looks as before. An export whose pictures are all the design's
+  own no longer warns that some couldn't be included offline.
+- **Quick clicks no longer run into "too many requests"** - trying a video again and again, or changing screens fast,
+  could have Row-Bot refuse one of the window's own reads. The window now waits its turn. What you type in Claude's
+  sign-in also shows at once, and no longer holds up the rest of the window.
+- **No false alarm as you leave a page in Safari** - when you left a page that was still opening, "This page couldn't
+  load" could show until the next page came. It now shows only when the page really can't load, about 2 seconds later.
+- **The Library says what a filter hides** - chats you ticked stay ticked when you choose another project or type, and
+  Pin, Move, Export and Delete still act on them. The bar now says how many you can't see, such as "2 selected · 2
+  hidden by the filter". On a phone, **Delete** no longer hangs over the edge of that bar when one chat is ticked.
+- **Pin a chat and keep writing** - after you pinned, unpinned or moved the chat you had open, its next message was
+  refused with "This changed somewhere else" until a reload. It now sends, also when another window changed the chat
+  first.
+- **Change a design by hand and keep writing** - right after you changed a design yourself, your next message could be
+  refused with "This changed somewhere else", and Talk could refuse to start. A message now waits for your change to
+  save and goes with it. One you wrote while Row-Bot was changing the design is no longer left paused either. If the
+  design is gone, or the chat's approval level was changed elsewhere, the chat says your message wasn't sent and why.
+- **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
+  somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
+  folder as it is. Before, it stayed refused until you discarded it.
+- **New design and New code folder close when they're done** - the window no longer stays on top of the chat it opened,
+  and the next one starts fresh.
+
+### Video And Pictures
+
+- **Row-Bot watches videos** - ask about a moment or stretch of a video, in a chat, your workspace, a recording or an
+  edit, and a model that sees images watches it as frames with their times, and hears what's said with the speech
+  model on this computer. The speech model downloads only after you agree.
+- **The finished-video check watches motion** - when Row-Bot makes or edits a video, its check also looks at a few
+  short stretches with your vision model for stutter, freezes and words on screen too briefly to read. A jump is
+  measured from the frames and named at its exact time, and the check says whether your own clip has it too.
+- **No sound is a choice** - ask for a silent video, or turn on **No sound** beside the music in the Video panel. The
+  video is made without any sound, its check takes that as wished, and its lines and music are kept for when you turn
+  it off.
+- **Titles and captions no longer cover each other** - in a tall, square or 4:5 video, a scene's title could sit under
+  its caption, so neither could be read. The title now moves up to make room, and the check of a finished video says
+  so if the two ever meet.
+- **The live preview has your video's shape** - as you edit a tall or square video, you see it in that shape, with its
+  title and caption where the video will have them. Beside a chat, a video edit that is 40% done now says 40%, not
+  0.4%.
+- **The Video panel holds still** - when a video arrived, or as you typed the first letter in a scene or a storyboard,
+  what was below could move, and a press on **Make** could land beside it, mostly in Safari. The preview is now there
+  from the start, and the panel stays in place. Turn your phone or resize the window while you type, and your place
+  and cursor stay.
+- **Unsaved changes to a video are kept** - closing the Video panel or reloading the page dropped them without a word.
+  They now stay in the window until you save or discard them, and **Save** stays in sight however far you scroll. If
+  Row-Bot makes a newer version meanwhile, you choose which to keep.
+- **A video's card in the chat keeps up** - made or changed in the Video panel, a video's card in the chat still said
+  **Storyboard** until you reloaded the page. It now follows the panel and plays the video once it's made. Pressing
+  **Save** or **Discard** in the panel from the keyboard leaves you at the scene you were changing.
+- **The Video panel says why where you pressed** - when **Make video** couldn't start, such as without ffmpeg, the reason
+  stood at the very foot of the panel, out of sight. It now shows beside the button you pressed, for every button in
+  the panel, until the next press.
+- **The preview shows your pictures** - before a video was made, a scene from a picture or a workspace clip played as a
+  black screen for 3 seconds. It now shows that picture, or the clip's first, for as long as the scene lasts.
+- **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
+  every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
+  of a video too. A video the provider has already started may still be finished, and charged, there.
+- **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer,
+  Row-Bot asked for the same picture or video again, up to twice with OpenAI and Requesty and up to four times with
+  Gemini Omni, though it may already have been made. It now asks again only when the provider says it's too busy to
+  begin.
+- **Google's newest picture models are offered** - Nano Banana 3 and 2.1 were listed for chats and not for pictures.
+  Imagen, which Google has shut down, is no longer offered.
+- **Pictures in the size you ask** - ask for a picture at any width and height, such as 1920x1080, and Row-Bot asks
+  the provider for that size, or the nearest it can make.
+- **Recordings end with their reply** - a recording Row-Bot starts now stops when its reply ends, however it ends, and
+  its video is saved. A browser recording also stops after an hour, or after 10 minutes with no change on the page.
+  When a recording can't be saved to its chat, its video is kept, and the card says where.
+
+### Apps
+
+- **More apps to connect** - the Apps directory lists 265 apps, up from 107, and apps that moved are listed at their
+  current addresses. Apps also searches a newer MCP Registry: about 98,800 servers, up from about 40,100.
+- **Install links from an app's website** - an **Add to Row-Bot** link on a web page opens Settings › Apps with **Add
+  from link or file** filled in. Nothing is looked up or added until you continue and review the app.
+- **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
+  connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
+  two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
+  Ask for your Revolut balance, and it says that the bank offers no app Row-Bot can connect. A community server's card
+  always says who made it, and one named after a well-known bank, broker, wallet or payment company says that the
+  company didn't, in Settings › Apps too.
+  When an app doesn't say it can do what you asked, Row-Bot tells you so and points to its browser.
+  Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
+- **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
+  the invoice" finds the apps that do it, and "upload the report to box" means Box however you type it. Ask for
+  something in an app you haven't connected and its card comes first, before its website or a command. While an app
+  is still connecting or waits for your sign-in, the chat says so and shows its card.
+- **Know when an app is no longer kept up** - archived, deprecated, moved and early access servers say so in search
+  and on their pages, are never suggested, and are added only with **Install anyway**. If you have one, **Switch**
+  sets up what replaces it, with your agreement, and removes the old one only once the new one works. The old servers
+  once made by the MCP project, such as GitHub, Slack and Google Drive, are marked this way too, and show as
+  **Community**, not Official. Name one by its exact package in a chat, and Row-Bot says so and offers the current app
+  first.
+- **Apps that spend your credits ask first** - an app tool that uses your account's credits, such as ElevenLabs
+  speech, asks the first time in each chat, and **Connect** says what each choice allows.
+- **See what a sign-in allowed** - an app's page lists what its sign-in was given under **Allowed when you signed
+  in**, and what is missing, with **Sign in again to allow more**.
+- **Clearer app sign-ins** - when a service stops taking an app's sign-in or key, the chat says so at once and shows
+  the app's card, instead of waiting two minutes for an empty error. A refused sign-in says why, **Sign in again**
+  starts from your earlier choice, and connecting right after signing in waits until it's done.
+- **Changing one app leaves the others connected** - connecting another app, or allowing one more, no longer ends an
+  online app's connection at its next request.
+- **All of an app's tools** - Row-Bot reads every page of an app's tools, not only the first, so an app such as
+  ElevenLabs offers all of them. After you update, such an app says "Its tools changed since you set it up" once:
+  press **Fix** and look over the added tools to keep using it.
+- **Reading GitLab's merge requests doesn't ask** - Row-Bot no longer takes "merge request" in a tool's name for a
+  merge, so listing and reading merge requests works with **Look things up** and doesn't ask each time. A tool that
+  merges still asks every time. If you set up GitLab before, choose its access again once.
+- **One unfinished save no longer blocks every app** - when Row-Bot closed, or a save failed, while it was saving the
+  apps' shared settings, every app could keep saying **Finishing your last change…**, with **Turn on** missing, also
+  after **Retry** and a restart. Row-Bot now goes by the settings that are saved, clears the old save by itself and
+  repeats nothing, also when you arrive from 5.5.2 with it. Thanks to @Dripping5384. (#2137)
+- **Apps see Row-Bot's name** - Row-Bot names itself "Row-Bot" to the online apps it connects to, with no version or
+  ID, so a service that refuses unnamed programs, such as Algolia, now connects.
+- **Large apps install and start** - DBHub and Firebase now install, big apps install in about half the time, and
+  setup shows progress with **Stop** while an app installs or checks its files before it starts.
+- **Setup asks for what an app needs** - DBHub asks for your database's address before it starts, and keeps it in the
+  system keychain because it can hold a password. Google Analytics asks for its credentials file.
+- **Removing an app frees its space** - **Remove** deletes the package downloaded for the app, and folders no app uses
+  any more are cleared a day later. What npm and uv kept goes with the last app that used it, **Settings › Storage**
+  has a line for **Apps**, and **Remove** also works while an app's setup waits for you.
+- **An app's card always has a way on** - a card that can't load its app says so with **Open in Apps** and **Try
+  again**, and an app still starting says **Connecting…**. The apps screens say what each approval level does to a
+  change.
+- **Only the vendor's own server gets its badge** - an app's name and Official badge follow its address: a connection
+  to another server, or one whose address you changed, keeps its tools, access and sign-in, but shows as unlisted.
+- **App connections use your proxy** - behind an office proxy, app sign-ins and remote app connections go through the
+  system or environment proxy. When you give a key to an app over plain http:// beyond your own network, the form
+  warns that it travels unencrypted.
+- **No false "needs attention" for apps** - Home no longer marks an app whose last change later worked, or every app
+  after one app's sign-in. On Apps, **Search online catalogs** is now **Refresh catalogs**.
+- **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
+  could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
+  and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
+  sign-in still in use, or one you chose to keep, stays.
+
+### Models And Providers
+
+- **New Claude models on the day they come out** - Row-Bot checks for a newer Claude Code every six hours, so new
+  models appear in your Claude plan's list on launch day. The XHigh thinking level is now called **Extra high**.
+- **ChatGPT's official sign-in** - ChatGPT has two ways in on one card: **ChatGPT (Codex)**, as before, and **ChatGPT
+  (official)** through OpenAI's own **Continue with ChatGPT**.
+- **OrcaRouter and MartLLM** - **Add a provider** › API key offers OrcaRouter, a router that passes your requests to
+  the company serving the model you pick, and MartLLM, which runs them on sellers' provider accounts, each with a
+  **Get a key** link. Thanks to @al-global-tech for MartLLM.
+- **Grok stays signed in** - Grok no longer shows as signed out once its hour-long access passes, or after a usage
+  limit.
+- **Claude's sign-in finishes on Windows** - signing in to Claude through Claude Code no longer keeps showing as in
+  progress after it has worked.
+- **What Ollama has installed can be chosen at once** - models Ollama has on this computer are in every model picker
+  as soon as Row-Bot finds them, without pressing **Refresh**.
+- **Slow local servers are still found** - an Ollama or other server on this computer that takes a moment to list its
+  models is no longer left out of **On this computer**. A Rapid-MLX server's thinking shows apart from its answer.
+- **Importing keeps your own API keys** - an import from Hermes or OpenClaw no longer replaces a key you already have.
+  To use the imported one, turn on **Replace what you already have**: **Restore my old key** puts yours back. Ticking
+  a session, log or cron row copies it into the import's report.
+- **Chat at once with a server you just added** - a first message to a model Row-Bot has not checked yet waits for the
+  check instead of being refused, and the server shows everywhere without a reload. **Tool calling: On** or **Off** now
+  counts over what the check saw.
+- **Use any model on your own server** - when a server lists several models, the catalog in Settings › Models says which
+  ones are **Not checked yet**. You can star one or make it your main model, and **Check** checks just that one.
+- **A clearer first run** - choosing a model at first run opens your first chat with one suggestion, "What can you do
+  for me?", and Setup Center says "Every area is optional." The **On this computer** card names Ollama only when it is
+  installed or running.
+- **A sandbox says when a sign-in has ended** - a sandbox that borrows your ChatGPT or Grok sign-in after it ended
+  says it needs signing in again, with **Sign in again**, instead of asking the provider again and again.
+- **Links to a setting always arrive** - with no API key saved yet, the links to where one goes now lead to **Add a
+  provider** in Settings › Models, instead of the top of the page. A few other links to Settings had the same fault.
+- **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
+  request straight away, as with the other providers.
+- **A chat puts its helpers' work together** - in a chat with a code folder, Row-Bot can change files there again when it
+  goes on after its helpers have finished. Before, it could only say what they had done.
+- **Stop ends the helper a chat waits for** - when Row-Bot waited for a helper, Stop left the helper working. Now both
+  end at once. And Row-Bot no longer waits a minute for a helper that can't start before the reply ends, because both
+  write in the same folder.
+- **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
+  that wait too, which could last a minute.
+- **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.
+  Before, a workflow could wait on a dead connection until someone stopped it.
+- **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
+  and each one may be paid for. It now waits up to 10 minutes for the answer.
+- **A model that thinks too long gets another go** - when a model used its whole reply limit on thinking, the same
+  request was sent again, or the reply just ended. Row-Bot now tells the model to think briefly and carry on, once.
+  If that runs out too, the chat says so and what you can change. This also keeps long `row-bot run` tasks going.
+- **Company gateways that speak Anthropic's API** - a custom endpoint in Settings › Models has an **API format**,
+  OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**. A new
+  endpoint's **Where it runs** follows its address until you choose it.
+- **A provider's saved key goes only to that provider** - Row-Bot sends it to the provider's own address, whatever
+  other address is set on your computer. OpenAI chats now work through a proxy set in `OPENAI_PROXY`; before, they
+  failed.
+- **Search with an OpenAI model contacts only OpenAI** - it no longer downloads a word list from another server before
+  the first search, so it also works where that server is blocked.
+- **The model button shows where a model runs** - this computer, a server of yours, or a provider's cloud, in a chat
+  and in Settings › Models. A server on another computer has its own icon, and the model list no longer calls it
+  local.
+- **Free means your own server** - Row-Bot calls a model free only when its server is on this computer or your own
+  network. An incognito chat's backup model follows the same rule, so such a chat never moves to a public address or
+  to one of Ollama's cloud models.
+- **No stray `</think>` in answers** - a model running on your computer could leave the end mark of its thinking in an
+  answer, on screen and in the saved chat. It no longer shows or is saved, and code that writes about these marks
+  keeps them.
+- **Row-Bot says when it can't tell if a model sees pictures** - with a server you added yourself that doesn't say it,
+  Row-Bot no longer claims the model can't see images. **Open endpoint** takes you to **Vision input** to turn it on.
+
+### Accounts And Chat Apps
+
+- **Google Drive, Docs, Sheets and Tasks** - choose Gmail, Calendar, Drive, Docs, Sheets and Tasks before **Sign in
+  with Google**. Row-Bot reaches them through Google's own servers, and a product you left out says so, with **Turn
+  on**.
+- **Several Google accounts** - Google now has **Add another account**, as X did. Row-Bot can read from all of them at
+  once, while a change uses one account, named on its approval card.
+- **Sign in to Google from another device** - on a phone, another computer or a hosted Row-Bot, sign in and paste back
+  the address Google's page ends on. You no longer need a public HTTPS address.
+- **Sign in with GitHub** - enter the short code Row-Bot shows at github.com/login/device, on any device. There's no
+  token to make or paste.
+- **Composio for Gmail and Outlook** - **Use Composio** offers Composio, a separate service, as a way to connect
+  without a Google Cloud or Microsoft app set-up. Nothing changes until you read its notice and turn it on.
+- **Accounts all say the same words** - Google, Outlook, GitHub and X show **Signed in**, **Not signed in** or
+  **Sign-in expired**, with **Sign in again**.
+- **Questions with buttons in Slack and Discord** - when Row-Bot asks you something there, the question comes with a
+  button for each answer, as in Telegram, and typing your own answer still works. Bold text in Slack no longer turns
+  into italics.
+- **Telegram pairs like the other chat apps** - after the bot token, press **Get pairing code for Telegram** and send
+  the code to your bot. You no longer look up your Telegram user ID.
+- **Twilio picks your number** - **Find my Twilio numbers** lists the numbers your account can text from, and you
+  choose one instead of typing it.
+- **Every picture goes with the reply** - when a turn makes several pictures or clips, a chat app gets them all with
+  the reply, up to 10 of each, and says how many more were made. Before, only the last one went. In SMS, the text
+  before and after a tool no longer runs together.
+- **Pictures in plugin chat apps reach the right chat** - when two pictures were made at the same moment, a chat app
+  added by a plugin could send one person's picture to another chat. Each picture now goes only to its own chat, and
+  one that can't be saved no longer holds back the others.
+- **A chat app's card says how it really ended** - in Telegram, Slack and Discord, an approval card changes to
+  approved or denied only once Row-Bot has taken your answer, and the reply under it agrees, in WhatsApp and SMS too:
+  "Already answered in Row-Bot: approved.", "⌛ No answer in time, so it wasn't run." or "↩️ Withdrawn, so it wasn't
+  run."
+- **Restart a chat app from a chat** - ask Row-Bot to restart Telegram, for example, and once the chat's approval
+  level allows it, it restarts it with its settings and pairing kept.
+
+### Computer Use
+
+- **A newer Cua Driver** - computer use runs on Cua Driver 0.64.4, and clicks and steps are quicker. If you used
+  computer use before, Settings asks you to install it once more.
+- **Aim by control, a few steps at once** - Row-Bot can pick a button or field by its number in the window's list,
+  find one further down a long page, fill in a field's text directly, and do a few clear steps in one go. Each step is
+  still checked, and a password field is never filled in.
+- **Menus, lists and pickers that work** - on Windows, an app's flyouts and colour pickers stay open, items in open
+  menus and Office dropdowns can be chosen by name, and a scroll goes to the list it aims at.
+- **Save, open and upload in one step** - Row-Bot can save a file under a full path, open a file or close a window
+  through the app's own windows, choose a menu command by name, and upload files to a web page after naming them to
+  you.
+- **Works in the dialog an app waits for** - when an app waits for one of its own dialogs, such as a folder picker,
+  Row-Bot works in that dialog instead of clicking the window behind it. Confirming a folder picker asks first, naming
+  the app and the folder.
+- **Stops when it's stuck** - when a window Row-Bot can't use stays in front, it names the window and asks you to
+  answer or close it. An app that stops responding is left alone until your next message.
+- **Row-Bot lets go of your computer between jobs** - when Row-Bot moves from your apps to other work, "Row-Bot is
+  using your computer" goes away after a few seconds and your mouse no longer pauses it.
+- **Row-Bot sees the page it's working on** - a model that can read pictures now gets a picture of the browser page or
+  app after each action. It was meant to since 5.3, but the picture never reached the model. On Windows, Row-Bot looks
+  at an app's own window, not a tooltip in front of it.
+- **Row-Bot knows when its typing went nowhere** - on Windows, when a list of files has the keyboard instead of a text
+  box, Row-Bot now notices, and checks or opens the box before it goes on. Before, it could think it had typed a new
+  file name and press Enter, which opened the file.
+
+### Voice
+
+- **Say to run** - give a workflow or a skill up to three short phrases under **Say to run**. Said on its own in Talk,
+  a phrase starts the workflow or uses the skill.
+- **Your ElevenLabs voice for files and videos** - with ElevenLabs chosen in Settings › Voice, voice files and a
+  video's narration use your ElevenLabs voice. Row-Bot first says how many characters go, in which voice and for what.
+- **Your chosen microphone is the one listening** - Talk, Live voice, the wake word and Dictate open the microphone
+  you chose whenever it can be opened, and a speaker or microphone you change while one is opening stays changed.
+- **Live voice** - it says **Connecting…** until the call is up, reads out an answer from helpers that finish after
+  your turn, and its Realtime voice can be changed from a chat, with **Undo**.
+- **Talk starts smoothly** - the first Talk of a session no longer stalls the rest of Row-Bot, and **Show details**
+  splits a reply's time between hearing you, thinking and speaking. A broken voice note or sound file can't stall
+  Row-Bot.
+
+### Learning
+
+- **No change used on a test too small to tell** - Learning no longer marks a change Ready, or uses it by itself, when
+  its test came from too few chats: it shows **Too small a test to tell**, and is tested again as you do more work
+  like it.
+- **Turn a lesson on again** - a lesson or way of working you turned off can go back into use with the test it passed,
+  with **Turn on again**. When the chats it was learned from are gone, it says so and stays off.
+- **Hugging Face stays signed in** - when Hugging Face is busy or failing, Learning keeps your sign-in, and the
+  training run can be tried again.
+- **Learning's monthly limit counts every cloud model** - including the ones Ollama runs in its own cloud. With **No
+  model calls**, or once the limit is reached, Learning sends nothing to a cloud model. In 5.5.2, Ollama's cloud
+  models were treated as local, so the limit didn't stop them. Calls made to one earlier this month now count, so the
+  month's figure can be higher after updating.
+- **Certificates for the training engine** - the Learning training engine's lock carries a current certifi. Thanks to
+  @anu-agent.
+
+### Shopping And Payments
+
+- **Buy fills the basket, you pay** - with Payments off, **Buy** on a product card has Row-Bot put the product in the
+  shop's basket in its own browser and stop at the checkout. **Open checkout** shows that page, where you finish and
+  pay yourself.
+- **Prices in another currency say so** - with a budget such as "under £150", a product priced in another currency
+  says it wasn't compared with your budget.
+- **"Show me pictures" shows the products** - after Row-Bot finds products, asking to see pictures draws the product
+  cards again with their photos.
+- **A drawing is never a payment approval** - a button such as Approve, Pay, Send or Buy that a reply draws with an
+  amount has a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card." The
+  amount counts however it is drawn, also in a chart or table or with its currency beside it.
+- **Pause payments from a chat** - with the Payments preview on, ask Row-Bot to stop all payments and it pauses them,
+  as **Pause payments** in Settings › Payments does. Only you can resume them, there.
+
+### On Your Phone
+
+- **Chats and Home open at once** - Chats shows the chats Row-Bot already knows right away and then brings the list up to
+  date, and Home no longer loads again each time you come back. They stay quick when you tap from chat to chat.
+- **Chats open faster** - Row-Bot asks for a chat the moment you tap it, and coming from a long chat costs less time than
+  before. Back brings you to the same place in Chats, also far down the list.
+- **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
+  background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge, Apps and Skills
+  are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as
+  before. In **Apps**, the other filters are inside the search box once you type, and **Advanced** is in the header's **⋯**. Who made
+  an app, whether it is out of date and what it may do still show without a tap. In a chat, the message field is one
+  row until you type, and a new chat's suggestions are names: a tap puts the whole message in the field to read first.
+- **Your phone's text size** - on an Android phone, Row-Bot now follows the text size set on the phone, larger and
+  smaller, in browsers that offer it. At the normal size nothing changes. With large text, names take a second line,
+  times go under names and search hints are short, so nothing is cut or printed over something else. Lines grow with
+  the text, so they don't run into the next in chat titles, steps, question cards or the help under settings. With
+  small text, everything stays as easy to hit.
+- **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
+  sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
+  second tap on **Send** doesn't turn **Keep going** on.
+- **Buddy knows when a reply has failed** - when a provider went away or a sign-in ran out in the middle of a reply,
+  the chat said so, but Buddy could go on saying "Thinking" for up to two minutes. Now it stops at once.
+- **Buddy's picture doesn't blink out** - back in a chat, after another you left at once, Buddy's small picture beside
+  the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
+- **Chats hold still while your projects load** - on a phone, the projects above the chats could come a moment after
+  them and push them down, so a tap or a long press landed on something else. Their place is now kept from the start.
+- **A long press counts on a busy phone too** - when the phone was slow just as you pressed and held a message or a chat,
+  its menu could stay closed. It now opens as you lift your finger.
+- **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
+  had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
+- **No message without its file unnoticed** - when a file couldn't be attached, its tile says why in full, and Send
+  asks before your message goes without it.
+- **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
+  chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
+  that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
+- **Unsent text survives** - what you've written and not sent, on Home or in a chat, is there again after a reload or
+  after your phone closed the app. As before, Row-Bot saves a chat's unsent text and shows it on your other devices.
+  Home's box stays in that browser. Signing a device out clears what was only there, and the page after it says so.
+- **An incognito chat's unsent text stays with you** - it now stays in the window you wrote it in, also after a reload,
+  and goes when you send it, close the window or delete the chat. In versions 5.3 to 5.5.2 this text was saved on
+  Row-Bot's computer and shown on your other signed-in devices. From 5.6 it isn't. Text saved that way isn't lost: the
+  first window that opens the chat takes it, and then Row-Bot deletes its copy. What nobody opens within 30 days of the
+  update is deleted. The same goes for the text of a chat you turn incognito. Backups made earlier still have their
+  copies.
+- **No false warning after a restart** - a chat no longer says another client changed your text when nobody did. When
+  you did change it somewhere else, Row-Bot asks in plain words which text to keep.
+- **A small Waiting strip** - with more than one wait in a chat, each is one line with its state, and a tap opens its
+  card. The ones with a time come first, soonest on top. With more than two, one line says how many, with **Show**.
+- **Nothing covers the buttons at the foot of the screen** - on a phone, notices, Buddy's strip and the offer to
+  install no longer lie over buttons such as Home's Ask box, and they stay clear of the keyboard and readable with
+  large text. A notice waits while an approval or a question is on the screen, and **Close** stays in reach in
+  Learning's **Starting model** sheet.
+- **Buddy's suggestions open on a phone** - **Review draft** opens the draft, and **Open For you** takes you to a list
+  on Home, there while something waits. A suggestion is ticked off only once its draft has opened. In 5.5.2 the draft
+  didn't open and the suggestion disappeared.
+- **Small things put right** - a picture you open can be zoomed: press it, or **Zoom in**. A model that can't use tools
+  offers **Switch to Chat only** where it says so. A custom endpoint asks for a name and the server's address, with the
+  rest under **Advanced**. In Settings › Skills, a new skill opens once it is saved, **Say to run** is on the skill's
+  page and saves with Enter, and the filters are there before you search. A video or picture no model could look at no
+  longer shows as watched.
+
+### On The Computer
+
+- **Restoring a backup gives back that backup** - a restore could mix what you did after the backup into the restored
+  chats, workflows and memories, and damage some of them. Now what you get is the backup as it was made, and the copy
+  set aside beside it has everything up to the restore. If the computer stops in the middle, the next start finishes
+  the restore; if a file is in use, Row-Bot says the restore failed and your profile stays as it was. The same goes
+  for moving Row-Bot to another computer.
+- **Damage from an earlier restore is found** - if you restored a backup before this version, Row-Bot checks your chats,
+  workflows, memories and other data once, in a quiet moment. If some of it is damaged, Monitor says so and Settings ›
+  Storage says what to do. Row-Bot repairs nothing by itself.
+- **When Row-Bot can't start, it says why** - if its data is being compacted, or a restore can't finish because another
+  program holds a file, a message says so and Row-Bot closes. Before, it said **Loading** and then opened a page that
+  didn't answer.
+- **Ask Row-Bot from your code editor** - Claude Code, Cursor, Codex and Zed can ask Row-Bot, search its memory and
+  list your chats. Connect one in Settings › Devices & remote access › **Editors**.
+- **Copy diagnostics for a bug report** - Settings › System › Logs has **Copy diagnostics**. It shows the whole text
+  first, with keys, emails and your home folder hidden, and sends it nowhere.
+- **The connection holds** - on Windows, a tab closed or reloaded at the wrong moment no longer stops Row-Bot taking
+  connections. Home says **Reconnecting…** with **Try now** when Row-Bot stops answering, and if part of the window
+  fails to load at start, Row-Bot reloads once by itself and then says so with **Try again**, in Safari and on an
+  iPhone too.
+- **Deep data folders on Windows** - with Row-Bot's data folder deep in other folders, plugins, apps, containers,
+  Row-Bot's browser and Run on this computer now start, and a chat's own copy of a code folder can be made from deeper
+  folders than before. Where a path is still too long, Row-Bot says which folder to move before anything is
+  downloaded.
+- **Installing over an open Row-Bot** - the Windows installer now closes Row-Bot and opens the version it installed.
+  Before, the earlier version stayed open, or opened again, until you quit it once more. If Row-Bot can't be closed,
+  the installer says so and changes nothing. Windows' Apps list shows the right version after a background update too.
+  On Linux, `install.sh` says when an earlier Row-Bot is still running.
+- **A project's own browser tests** - commands Row-Bot runs no longer point Playwright at Row-Bot's own browsers, so
+  your project's tests find the ones installed for them. A folder you chose yourself is kept.
+- **Fewer interruptions from Row-Bot's own checks** - a reply that only describes a file your program writes no longer
+  gets a second turn saying the file isn't there. A model that twice doesn't say what it's doing isn't asked a third
+  time.
+- **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
+  the **End-of-day wrap** has a time picker for the end of your day.
+- **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
+  `row-bot --quit` with no Row-Bot running does nothing, and copies Row-Bot keeps of your files are no longer
+  overwritten by another made in the same second.
+- **An earlier Row-Bot still open after an install** - on a Mac, **Move to Applications** now closes the open Row-Bot
+  before it replaces it. Before, the earlier one went on with the new version's files, and its chats and settings
+  failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
+  new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
+- **Settings › Storage says more** - its sizes are up to date when you open the page again, and **Free up** on Backups
+  says that copies of your memory go by themselves after 30 days. On a phone, Learning has its name and a way back.
+- **Background programs in more places** - on an old Linux kernel, and in some containers, starting a server failed
+  at once with exit code 126 and no reason. It now starts, after the same approval as before, and Row-Bot says that it
+  isn't isolated there: a program that detaches itself can keep running after you stop it.
+- **An invitation on its own** - `row-bot access invite` prints only the invitation.
+- **A stopped `row-bot run` writes its files at once** - stopped with SIGTERM, a run first waited for the model's
+  answer, for minutes if it never came. It now ends the request or command, and writes its files after 5 seconds at
+  most; a second signal skips that wait. Ctrl+C, and Ctrl+Break on Windows, do the same and exit with code `4`. Before,
+  they left no files.
+- **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
+  some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set
+  by hand is still left as it was.
+- **`row-bot run` keeps its recordings, and a Stop is final** - a recording still running when a `row-bot run` task
+  ends is saved before the command exits; it waits up to 15 seconds, and Ctrl+C skips the wait. After a Stop or the
+  run's time limit, Row-Bot no longer asks the model again or sends an answer that came after it.
+- **`row-bot run` can look at pictures on your own endpoint** - add `--sees-images` when the model at `--base-url`
+  takes images. Before, the agent was always told that it can't see any. The pictures go only to that endpoint.
+- **`row-bot run` commits when Git has no name** - a Hands-off run whose task asks for a commit left its work
+  uncommitted on a computer where Git has no name and email. It now makes that commit as "Row-Bot" with a placeholder
+  address, and says so in its answer and in `summary.json`. A name Git already has is always used, and Git's settings
+  don't change. Chats and workflows never do this.
+
+### Privacy
+
+- **Model downloads no longer report usage.** From 4.7.1 to 5.5.2, some downloads, and Learning, told Hugging Face your
+  PyTorch version and which AI coding agent had started Row-Bot, if any. ModelScope got an ID that stayed the same on
+  your computer. None of this included your chats, files or memories.
+- **Another computer reading your documents is named** - Row-Bot now tells you when a model on another computer will
+  read your document. Versions 5.1 to 5.5.2 waited for you to start, but could wrongly say everything stayed on this
+  device.
+- **Row-Bot says where your words go** - memory clean-up, memory import, Keep going, Learning and Settings › Models
+  say "on this computer" only for a model that runs there. For your own server or a provider, clean-up and import name
+  it and say your words are sent there.
+- **Row-Bot's browser stays out of your Microsoft account** - where Edge is the browser on your computer, Row-Bot's
+  own browser no longer signs itself in to the Microsoft account Windows or Edge uses.
+- **Cua sends no usage data** - computer use always runs the Cua Driver with its own usage reporting and update check
+  off.
+- **A deleted chat's words leave the disk space too** - Row-Bot now overwrites what a deleted chat leaves in its chat
+  database, about half a minute after you delete it, or the next time it's idle when there is a lot. The first idle time
+  after the update does it for chats you deleted before 5.6. If that database is larger than 256 MB, small pieces
+  of deleted chats can stay in it. Backups and other copies you made still hold deleted chats.
+- **Google's data stays out of Learning** - once Google results come into a chat, nothing more from that chat goes to
+  Learning, and what Learning kept from such chats before 5.6 is deleted.
+
+### Before You Upgrade
+
+- **Goal mode is now Keep going** - the goal card, its turn and time limits and **Most rounds for a goal** in Settings
+  › Models are gone. An unfinished goal carries on with no limit. With a paid model, watch the cost in the Keep going
+  row, and press **Stop** when you have what you need.
+- **Ask now asks before Row-Bot changes a file** - at Ask, saving, replacing, editing or copying over a file in the
+  workspace shows a card, and Block refuses it. In a code folder, Ask still lets Row-Bot edit files without asking. On
+  Auto, the reviewer decides on changes to files that are there.
+- **Deleting folders** - Row-Bot never deletes the workspace, your home folder or a folder that holds them, at any
+  approval level. A folder in the workspace is deleted with what is in it, on one card that names it and counts the
+  items, and on Hands-off without a card.
+- **Account words changed** - Connected is now **Signed in**, Not connected **Not signed in**, Needs reconnecting
+  **Sign-in expired**, and Reconnect **Sign in again**.
+- **Google goes through Google's own servers** - Gmail and Calendar keep working without signing in again, unless
+  Google refuses an older client: then Row-Bot says what is missing, a client from **Quick setup** and a new sign-in.
+  Each product's server must be on in your Google Cloud project: if one isn't, its row says so, with **Turn on**.
+- **Disconnecting Google deletes more** - it deletes the Google results Row-Bot kept, and Google-only memories unless
+  you untick that box.
+- **Some things cost more on paid models** - a model that sees images gets a picture after each browser or computer
+  step; watching a video sends it frames; the finished-video check makes one more vision call; ElevenLabs narration
+  spends your ElevenLabs characters. Each runs on the model or service you chose.
+- **Computer use needs Cua Driver once more** - if you used computer use, install Cua Driver 0.64.4 from Settings, a
+  download.
+- **Imagen is gone** - Google shut it down. If you chose an Imagen model for pictures, choose another.
+- **Gateways set on your computer** - Row-Bot no longer follows `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` or similar
+  settings with a provider's saved key. To chat through a company gateway, add it in Settings › Models as a custom
+  endpoint. The cloud search model and pictures with an OpenAI key go straight to OpenAI.
+- **Who pays for OpenAI** - Row-Bot no longer sends `OPENAI_ORG_ID` or `OPENAI_PROJECT_ID`. If you set them to choose
+  who pays, an older key that works in several organizations now bills your default one. To bill another, create a key
+  in the project that should pay, and save it in Settings › Models.
+- **Some Learning changes wait again** - a change marked Ready on a test too small to tell goes back to waiting until
+  it is tested again.
+- **Copies Row-Bot deletes** - the second copies of documents, 30 days after you set them aside in Settings › Storage;
+  copies of documents you removed, 30 days after you update; packages of apps you remove, and unused ones a day later;
+  earlier app sign-ins in your system keychain; the backups Row-Bot made of your memory before a clean-up review or
+  the first Dream Cycle, 30 days after they were made, or 30 days after you update for an older Dream Cycle copy; a
+  damaged list of documents and an earlier search index it set aside, 30 days after you update, unless that index has
+  the last text of a document you didn't remove; and what Learning kept from chats with Google results.
+- **Words that moved** - XHigh is **Extra high**; a code folder's sandbox is its container; ChatGPT's existing sign-in
+  is **ChatGPT (Codex)**; **Search online catalogs** on Apps is **Refresh catalogs**; Settings › Memory and Settings ›
+  Documents are **Memory & documents**; the search model is in Settings › Models; wiki rebuild is in Settings › Memory
+  & documents.
+- **Defaults that changed** - an imported key no longer replaces yours unless you choose; payments from an app's view
+  ask on Hands-off; at Ask, a read-only command that reaches outside the workspace asks, and on Auto the reviewer
+  decides; app tools that spend credits ask once per chat; a browser recording Row-Bot starts stops after an hour, or
+  after 10 minutes with no change; Row-Bot checks for a newer Claude Code every six hours.
+- **Going back to 5.5.2** - sandbox workflows that moved to the new outboxes don't deliver in 5.5.2, and **Add to
+  Row-Bot** links on web pages do nothing there.
+- **Row-Bot's browser on Edge no longer signs in to your Microsoft account by itself.** Sign in once in Row-Bot's
+  browser if a site needs it.
+- **Telegram's user ID is optional.** An existing set-up keeps working.
+
+### For Hosts
+
+- **No breaking changes or new host settings.** Existing setups, data volumes, ports and environment variables for
+  hosting work as before. The recommended size is unchanged.
+- **Provider addresses set as environment variables:** Row-Bot no longer follows `OPENAI_BASE_URL`,
+  `ANTHROPIC_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` or similar. If you or an owner set one on the container,
+  the owner adds the gateway in Settings › Models as a custom endpoint instead.
+- **Signing in to Google on a hosted Row-Bot:** the owner pastes the address of the last page back into Row-Bot, so a
+  Google client no longer has to list the server's address.
+- **ChatGPT on a known host:** the sign-in stays the one with a code. OpenAI's official sign-in is offered only on the
+  owner's own computer or server.
+
+---
+
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections
 
 Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, Buddy shows where it will click before
 it clicks, and its pill has Stop. On Windows, computer use now really types and draws. On a Mac, its two permissions
 are one guided step. Google, Outlook, Slack, Discord and Telegram are quicker to connect, and Documents are easier to
 find. 5.5.2 arrives through background updates. On a Mac, if the Updates page keeps loading after the restart, reload
-it.
+it. A browser tab left open over the update may say "This window is out of date. Reload it to continue.": reload it
+once.
 
 ### Buddy Shows Where Row-Bot Works
 
@@ -51,8 +899,9 @@ it.
 ### Computer Use
 
 - **Typing and drawing that really happen on Windows** - drags are real mouse drags now, so drawing in apps like Paint
-  works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it. It
-  says so when the words aren't there, instead of saying it's done. (#1490)
+  works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it,
+  giving a busy app such as a web page's editor time to take all the keys. It says so when the words aren't there,
+  instead of saying it's done. (#1490)
 - **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
   the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
   another window takes the keyboard, and Row-Bot says how much of the text arrived and where the rest went. (#1511)
@@ -64,10 +913,15 @@ it.
 - **File windows of Edge and Chrome (Windows)** - when a page's upload button opens Windows' own Open window, Row-Bot
   now sees it, types the file's path there and goes back to the page when it closes. Before, it looked for the window
   in the wrong place and went on pressing the page behind it.
-- **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, and
-  Buddy's pill and marks show there too. If macOS doesn't switch, Row-Bot says why and what to do. When the app also
-  has a window on the desktop you're on, Row-Bot uses that one and says which. A Stop button always shows on the
-  desktop Row-Bot works on; if it can't, Row-Bot does nothing there. (#1511, #1525)
+- **Apps in full screen on a Mac** - Row-Bot switches to an app that is in full screen or on another desktop, also
+  when the app has minimized windows on your desktop, and Buddy's pill and marks show there too. If macOS doesn't
+  switch, Row-Bot says why and what to do. When the app also has a window on the desktop you're on, Row-Bot uses that
+  one and says which. A Stop button always shows on the desktop Row-Bot works on; if it can't, Row-Bot does nothing
+  there. (#1511, #1525)
+- **Esc stops Row-Bot on a Mac you control remotely** - Esc pressed through a remote desktop such as Screen Sharing
+  now stops computer use, as Esc on the Mac's own keyboard does. Before, it only paused it.
+- **Asks first where it can't read the buttons** - Row-Bot now asks before a click or Enter in a window whose
+  buttons it can't read, such as a remote-desktop window, since that click could send, pay or delete something.
 - **macOS permissions, easier to follow** - Restart to finish, pressed in Settings, brings you back to Computer use
   there, so you see it is done. When a command that scripts another Mac app doesn't return, its step says that macOS
   may be asking for permission on the Mac's screen. (#1525)
@@ -203,6 +1057,10 @@ it.
 
 ### Fixes
 
+- **Computer use on a Claude API key caches the chat again** - each step with a picture of the window sent the whole
+  chat at full price; it is cached again, so each step costs less and starts sooner. (#1647)
+- **Apps you switched off stay off** - a chat that another chat starts now keeps the apps you switched off in the first
+  one, as helper agents already did.
 - **No more freezes** - on Windows, writing its own memory use to the log once a minute could stop the whole app for
   seconds, at worst nearly a minute. (#1601)
 - **Answers appear as they're written** - with models run on this computer by Row-Bot, LM Studio, vLLM and other
@@ -211,8 +1069,8 @@ it.
 - **Long chats on a ChatGPT plan** - each reply kept a list of what every earlier item used, which nothing reads. A long
   chat saved it again at every step; without it, one fell from 56 MB to 12 MB and saves and opens several times
   faster. Older chats shrink the next time you use them. (#1601)
-- **A video that arrives moves nothing** - in the Video panel the player keeps the video's own shape from the start. Before,
-  the cards under it jumped as it loaded, and a click could miss. (#1608)
+- **A video that arrives moves nothing** - in the Video panel the player and its buttons keep their place from the
+  start. Before, the cards under it jumped as it loaded, and a click could miss. (#1608, #1612)
 - **Videos and sound start at once** - a video plays while it loads, and moving in it reads only the part you go to.
   Before, all of it was read first: 4 to 5 seconds for one of 96 MB. (#1603)
 - **Pictures and long file lists** - small previews are made once and kept with the file, and deleted with it. A chat with
@@ -221,6 +1079,21 @@ it.
   grows. Older messages come in about half the time, and Home opens with fewer requests. (#1604)
 - **A chat opens at its end** - one whose latest messages are very long could open some messages above its newest one.
   (#1604)
+- **Long chats open sooner** - the newest messages show first and the earlier ones fill in above them, with what you're
+  reading kept in place. (#1606)
+- **Chats with many pictures scroll up smoothly** - a chat shows each picture by a lighter copy, and keeps a picture's
+  or video's place while it loads, so what you're reading no longer jumps. Opening a picture or its Download button
+  gives the original. In a browser, right-clicking one in the chat to save or copy it gives the lighter copy. A photo
+  you attached keeps its place too as it appears. (#1605, #1607, #1610)
+- **A chat you come back to is where you left it** - opening the chat you were reading from its name in the side list,
+  on Home or in Search now brings you back to the same message, as the browser's Back already did, without counting
+  its messages as new. Another chat still opens at its newest message. (#1610)
+- **Memory search and Activity recover** - if the computer was too busy to start one of Row-Bot's helpers, memory search
+  on this computer could wait forever and Activity stopped recording until a restart. Now the next use starts it again.
+  (#1609)
+- **Probe checks the model you use** - on a server of your own with several models, Probe in Settings › Models checked
+  only the first one it listed, so the model you chose kept saying the server hadn't been checked. Now it checks the
+  models you use. (#1611)
 - **/skills opens the Skills list** - typed in a chat, it flashed the list and closed it again. (#1600)
 - **Enter while a file uploads** - the message no longer goes without the file. Row-Bot says it's still uploading and
   keeps what you typed. (#1600)
@@ -363,6 +1236,8 @@ it.
 - **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520, #1559)
 - **Outputs right away** - a picture or file Row-Bot just made shows in the chat's Outputs at once. It could take over
   ten seconds. (#1520)
+- **The model list is quicker without internet** - after a start, Row-Bot asked models.dev again for every provider,
+  and Ollama's models could take over two minutes to show. It now asks once for each refresh.
 - **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
   is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
   twice. (#1520)

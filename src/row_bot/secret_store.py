@@ -24,6 +24,7 @@ import pathlib
 import re
 import secrets
 import stat
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -713,6 +714,21 @@ def _delete_windows_user_secret(service: str, account: str) -> bool:
     return True
 
 
+def _win32_error_code(exc: BaseException) -> int | None:
+    """The Windows error code behind a keyring failure (keyring may wrap pywin32's error), or None."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        code = getattr(current, "winerror", None)
+        if isinstance(code, int) and code:
+            return code
+        if type(current).__module__ == "pywintypes" and current.args and isinstance(current.args[0], int):
+            return current.args[0]  # pywintypes.error(winerror, funcname, strerror)
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def _is_unavailable_error(exc: BaseException) -> bool:
     """Return True for expected missing/disabled keyring backend failures."""
     name = exc.__class__.__name__.lower()
@@ -777,6 +793,47 @@ def is_available() -> bool:
         return False
 
 
+def opens_without_asking() -> bool:
+    """Whether secrets can be read and deleted now without the system asking the person to unlock anything. A keychain
+    that is locked, missing, or of a kind that can't say without asking counts as no."""
+    if _docs_capture_active():
+        return False
+    if _backend_override is not None:
+        return True
+    if _test_mode_active():
+        return False
+    if sys.platform == "win32":
+        return True  # The Credential Manager opens with the person's Windows sign-in.
+    try:
+        import keyring  # type: ignore
+        chosen = keyring.get_keyring()
+        kinds = {type(backend).__module__.rpartition(".")[2] for backend in getattr(chosen, "backends", None) or [chosen]}
+        if kinds == {"fail"}:  # A server without a keychain: its encrypted records.
+            return persistent_server_store_configured()
+        if kinds == {"macOS"}:
+            return _mac_keychain_open()
+        return bool(kinds) and kinds <= {"SecretService", "libsecret"} and _secret_service_open()
+    except Exception:
+        return False
+
+
+def _mac_keychain_open() -> bool:
+    import ctypes
+    security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+    ask = security.SecKeychainGetStatus  # Of the default keychain; it never shows a prompt.
+    ask.argtypes, ask.restype = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)], ctypes.c_int32
+    status = ctypes.c_uint32()
+    return ask(None, ctypes.byref(status)) == 0 and bool(status.value & 1)  # kSecUnlockStateStatus
+
+
+def _secret_service_open() -> bool:
+    import contextlib
+
+    import secretstorage  # type: ignore
+    with contextlib.closing(secretstorage.dbus_init()) as connection:
+        return not secretstorage.Collection(connection).is_locked()  # The default one; never made or unlocked here.
+
+
 def get_secret(name: str, *, namespace: str = "api_keys", service: str | None = None) -> str | None:
     """Return a stored secret, or None if it is unset/unavailable."""
     if _docs_capture_active() and not _marketing_capture_secret_reads_authorized():
@@ -821,6 +878,11 @@ def set_secret(name: str, value: str, *, namespace: str = "api_keys", service: s
             notify_change(namespace)
             return "encrypted_file"
         if _write_windows_user_secret(resolved_service, account, str(value)):
+            # Seen once with a Credential Manager far from full: say why, so the next time shows the cause. Never the
+            # secret, its name or the service; the namespace says only what kind of sign-in it was.
+            code = _win32_error_code(exc)
+            logger.warning("Windows' Credential Manager refused a %s secret (%s%s); it was saved encrypted in the data "
+                           "folder instead", namespace, type(exc).__name__, f", Windows error {code}" if code else "")
             notify_change(namespace)
             return "encrypted_file"
         _raise_secret_error("write", name, exc)

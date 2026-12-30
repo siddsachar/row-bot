@@ -408,6 +408,10 @@
   font-weight: var(--weight-semibold);
   letter-spacing: -0.02em;
 }
+/* It takes the focus when a step opens; there is nothing to press on it. */
+.first-run-header h1:focus {
+  outline: none;
+}
 .first-run-header p {
   margin: 6px 0 0;
   color: var(--text-secondary);
@@ -680,7 +684,7 @@
   background: var(--accent-subtle);
   color: var(--text-secondary);
   font-size: var(--text-14);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .first-run-view-only > svg {
   flex: none;
@@ -697,7 +701,7 @@
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .host-trial-note > svg {
   flex: none;
@@ -1012,6 +1016,23 @@
 }
 .local-model [role='alert'] {
   color: var(--status-danger-text);
+}
+/* A folder too deep for Windows: a setting to change, in the warning tone (as a key for an http:// address). */
+.local-model .local-model-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-control);
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+  font-size: var(--text-13);
+}
+.local-model .local-model-warning svg {
+  flex: none;
+  margin-top: 2px;
 }
 .local-model .actions {
   display: flex;

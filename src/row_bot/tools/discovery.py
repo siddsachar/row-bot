@@ -87,6 +87,12 @@ def effective_tool_schema(tool: Any) -> dict[str, Any]:
     return copy.deepcopy(schema)
 
 
+def _search_tags(tool: Any) -> tuple[str, ...]:
+    metadata = getattr(tool, "metadata", None)
+    tags = metadata.get("search_tags") if isinstance(metadata, Mapping) else None
+    return tuple(normalize_catalog_text(str(tag)) for tag in tags) if isinstance(tags, (list, tuple)) else ()
+
+
 @dataclass(frozen=True, slots=True)
 class ExternalToolRecord:
     """Frozen metadata plus the final wrapped LangChain target."""
@@ -99,6 +105,9 @@ class ExternalToolRecord:
     target: Any
     # The name the person sees for the tool's group ("🧮 Calculator"); search finds the tool by it too.
     label: str = ""
+    # Words a tool asks to be found by besides its own (its metadata's "search_tags"): row_bot_update_setting's
+    # offered settings. Opt-in, so no other tool's ranking moves.
+    search_tags: tuple[str, ...] = ()
 
     @classmethod
     def from_tool(
@@ -121,6 +130,7 @@ class ExternalToolRecord:
             input_schema=effective_tool_schema(tool),
             target=tool,
             label=normalize_catalog_text(label)[:80],
+            search_tags=_search_tags(tool),
         )
 
     def search_document(self) -> CapabilityDocument:
@@ -129,7 +139,13 @@ class ExternalToolRecord:
         # The group ("calculator") and its label are searchable too, but only for words the tool doesn't already
         # have, so the tool's own words keep their weight and today's best match stays first.
         own = set(normalize_tokens(" ".join((self.name, self.source, self.description, *parameter_names))))
-        group = [word for word in dict.fromkeys(normalize_tokens(f"{self.parent} {self.label}")) if word not in own]
+        # A built-in tool's old names find it too ("list conversations" finds search_conversations, tools audit WP3).
+        from row_bot.tools.tool_names import RENAMED
+
+        former = " ".join(old for old, new in RENAMED.items() if new == self.name) if self.source == "core" else ""
+        asked = " ".join(self.search_tags)
+        group = [word for word in dict.fromkeys(normalize_tokens(f"{self.parent} {self.label} {former} {asked}"))
+                 if word not in own]
         return CapabilityDocument(
             canonical_id=self.name,
             name=self.name,
@@ -289,6 +305,15 @@ def _json_result(value: Mapping[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
 
+def _names_old_name(query: str, old: str) -> bool:
+    """Whether *query* names the tool *old*: each of its words, a long one even inside another ("youtube
+    transcripts" names youtube_transcript), a short one as a word of its own."""
+    text = query.lower()
+    words = set(re.findall(r"[a-z0-9]+", text))
+    joined = re.sub(r"[^a-z0-9]", "", text)
+    return all(part in joined if len(part) >= 4 else part in words for part in old.lower().split("_") if part)
+
+
 def _call_next(found: Sequence[ExternalToolRecord], *, again: bool) -> str:
     """How to call what a search found: Row-Bot's own tools run by name, an app's through tool_invoke."""
     first = found[0]
@@ -427,15 +452,24 @@ def build_tool_discovery_tools(
     in_turn: Callable[[ExternalToolRecord], bool] | None = None,
     invokable: Sequence[ExternalToolRecord] = (),
     in_a_turn: bool = True,
+    moved: Mapping[str, ExternalToolRecord] | None = None,
+    families: Callable[[list[str], str], list[dict[str, Any]]] | None = None,
 ) -> tuple[StructuredTool, StructuredTool]:
     """Build native bridges over one immutable authorized external snapshot.
 
     The catalog is the whole authorized snapshot, so it stays the same from turn to turn. *in_turn*
     says, when search runs, whether a record is part of this turn (an @mention or a media request
     can leave tools out of one turn); search leaves the others out, and the target refuses a call.
-    *invokable*: bound tools tool_invoke also runs (not in the catalog), as one moved from on demand.
+    *invokable*: this turn's bound tools, which tool_invoke also runs (not in the catalog): a model often calls a
+    tool it has through tool_invoke, out of habit or after finding it, and each runs through its own gates.
     *in_a_turn*: searches belong to a chat's turns (the repeat guard, a repeated search's short reply); False
     for a search answered offline, as Learning's serving shape renders one, the same whatever came before.
+    *moved*: an old tool name -> the bound tool it became (not in the catalog): a search naming the old name
+    finds that tool first ("youtube transcripts" finds read_url, which reads a YouTube link, tools audit WP3d).
+    *families*: what the connected apps behind some tools can do, briefly (``scope.tool_families``). A search
+    that finds nothing says it of them all, and one that names an app with no tool for what it asks says it of
+    that app (its name alone would find any of its tools), each once a turn: a model sees what there is
+    instead of guessing tool names.
     """
 
     frozen_records = tuple(records)
@@ -450,7 +484,7 @@ def build_tool_discovery_tools(
 
     # This turn's searches, by query: a model that searches again for what it found is told to call it (a
     # qwen3.8:27b run searched "row_bot_docs" 118 times, saying each time it would call it).
-    searched: dict[str, Any] = {"turn": None, "queries": set()}
+    searched: dict[str, Any] = {"turn": None, "queries": set(), "families": set()}
 
     def _search(query: str, limit: int = 3) -> str:
         query_text = str(query or "").strip()
@@ -469,11 +503,15 @@ def build_tool_discovery_tools(
             searchable = tuple(document for document in documents if in_turn(records_by_id[document.canonical_id]))
         found = [records_by_id[document.canonical_id]
                  for document in search_capabilities(searchable, query_text, limit=limit)]
+        became = list({record.name: record for old, record in (moved or {}).items()
+                       if _names_old_name(query_text, old)}.values())
+        found = [*became, *(record for record in found if record.name not in {item.name for item in became})][
+            :max(int(limit or 3), len(became))]
         again = False
         if in_a_turn:  # An offline search (in_a_turn False) keeps no state.
             turn = current_execution_budget_id()
             if searched["turn"] != turn:
-                searched.update(turn=turn, queries=set())
+                searched.update(turn=turn, queries=set(), families=set())
             key = " ".join(query_text.lower().split())
             again = key in searched["queries"]
             searched["queries"].add(key)
@@ -488,14 +526,60 @@ def build_tool_discovery_tools(
         ]}
         if found:
             reply["next"] = _call_next(found, again=again)
+        if families is not None:
+            reply.update(_what_apps_have("" if not found else query_text))
         return _json_result(reply)
 
+    def _what_apps_have(query_text: str) -> dict[str, Any]:
+        names = [record.name for record in (*external_records, *invokable)
+                 if record.source != "core" and (in_turn is None or in_turn(record))]
+        try:
+            apps = families(names, query_text) if names and families is not None else []
+        except Exception:  # What there is only helps; the search itself answered.
+            logger.debug("A tool search couldn't list the connected apps' tools", exc_info=True)
+            return {}
+        if not apps:
+            return {}
+        told = searched["families"]
+        new = [app for app in apps if app["app"] not in told]
+        # What an app wasn't allowed to do yet isn't what it can't do: its card, or its page, allows more. The turn
+        # context says which apps and what (APPS THAT CAN'T DO EVERYTHING YET), so this only says where to go.
+        limited = [app["app"] for app in apps if app.get("limited")]
+        card = bool(limited) and any(record.name == "suggest_apps" for record in invokable)
+        cut = [app["app"] for app in new if app.get("cut")]
+        note = " ".join(filter(None, [
+            "connected_apps lists what these apps have here, by the first word of the tools' names." if new
+            else "An earlier search listed what these apps have here.",
+            f"The list for {', '.join(cut)} is cut short: search once more in other words before you say it has no "
+            "tool for this." if cut else "",
+            "" if not limited else f"For what {', '.join(limited)} can't do yet, " + (
+                "call suggest_apps (changes: true) so the user gets a card to allow it, instead of saying it can't be done."
+                if card else "the user can allow more in Settings › Apps."),
+            ("Otherwise, if" if cut or limited else "If") + " neither the results nor this list fits, tell the user this "
+            "connection doesn't seem to have a tool for it. Never guess a tool name."]))
+        if not new:
+            return {"note": note}
+        if in_a_turn:
+            told.update(app["app"] for app in new)
+        missing = [*(f"{app['app']} documents tools for {', '.join(app['missing'])}. None of its tools here is named "
+                     "for that, so this connection may not have them." for app in new if app["missing"]),
+                   *(f"The user's sign-in to {app['app']} didn't allow: {', '.join(app['not_allowed'])}. For those, they "
+                     f"can sign in again in Settings › Apps › {app['app']} and allow them."
+                     for app in new if app["not_allowed"] and not (card and app.get("limited")))]
+        return {"connected_apps": [{"app": app["app"], "tools": app["tools"]} for app in new],
+                **({"missing": missing} if missing else {}),
+                "note": note}
+
     def _prepare(name: str, arguments: dict[str, Any]) -> tuple[ExternalToolRecord | None, dict[str, Any] | None, str | None]:
-        record = by_name.get(str(name or ""))
+        record = by_name.get(str(name or "").strip())
         if record is None:
+            from row_bot.tools.tool_names import unknown_tool_reply
+
+            asked = str(name or "").strip() or "(none)"
+            offered = {known: found.input_schema for known, found in by_name.items()}
             return None, None, _json_result({
                 "ok": False,
-                "error": {"code": "unknown_tool", "message": "target is no longer available in this invocation"},
+                "error": {"code": "unknown_tool", "message": unknown_tool_reply(asked, offered)},
             })
         validated, fields = _validation_arguments(record, arguments if isinstance(arguments, dict) else {})
         if validated is None:

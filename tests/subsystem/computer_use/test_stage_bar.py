@@ -33,6 +33,9 @@ class Helper:
     def busy(self, flag):
         self.told.append(("busy", flag))
 
+    def leave_copies(self, leave):
+        self.told.append(("leave_copies", leave))
+
     def avoid(self, point):
         self.told.append(("avoid", point))
 
@@ -180,3 +183,21 @@ def test_whether_a_stop_shows_on_the_desktop_in_view_is_what_the_helper_says():
     assert bar.reach is None
     helper.reach = True
     assert bar.reach is True
+
+
+def test_both_processes_that_draw_over_the_apps_leave_a_copy_of_the_screen_and_come_back():
+    """The Stop bar still does when the app window can't be asked (the browser or server mode)."""
+
+    helper, asked = Helper(), []
+
+    def ask(leave):
+        asked.append(leave)
+        raise OSError("no launcher")
+
+    bar = StageBar(on_stop=lambda _by: None, on_input=lambda _kind: None, helper=helper, bus=PresenceBus(),
+                   ask_window=ask, soon=lambda work: work())
+
+    bar.leave_copies(True)
+    bar.leave_copies(False)
+
+    assert helper.told == [("leave_copies", True), ("leave_copies", False)] and asked == [True, False]

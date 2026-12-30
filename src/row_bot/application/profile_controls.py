@@ -30,6 +30,10 @@ def freeze_profile(configurable: dict[str, Any], *, frozen: bool = False) -> Non
     configurable["agent_profile_id"] = str(snapshot.get("id") or reference)
     configurable["agent_profile_snapshot"] = snapshot
     configurable["agent_profile_frozen"] = True
+    if "approval_mode" in configurable:
+        # What is read from the config (its helpers' level, a continued turn's) is the level the turn runs at.
+        from row_bot.turn_approval import capped_by_agent
+        configurable["approval_mode"] = capped_by_agent(configurable["approval_mode"], snapshot)
     # A profile lists no tools (F31): a turn has every tool a chat has. An explicit runtime list
     # from elsewhere is kept as given; [] stays deny-all rather than becoming unrestricted.
     if "tool_allowlist" in configurable and configurable["tool_allowlist"] is not None:

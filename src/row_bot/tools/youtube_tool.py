@@ -153,7 +153,7 @@ class YouTubeTool(BaseTool):
                     "Search YouTube for videos matching a query. Returns a list of "
                     "videos with title, URL, channel, duration, views, and publish time. "
                     "Use this when the user wants to find YouTube videos on a topic. "
-                    "To get the content of a specific video, use youtube_transcript."
+                    "To get the content of a specific video, read its link with read_url."
                 ),
                 args_schema=_YouTubeSearchInput,
             ),
@@ -164,7 +164,7 @@ class YouTubeTool(BaseTool):
                     "Fetch the transcript (captions/subtitles) of a YouTube video. "
                     "Input a YouTube URL or video ID. Returns the full transcript text. "
                     "Use this when a user shares a YouTube link or asks to summarize "
-                    "a specific video. Pair with youtube_search to find then read videos."
+                    "a specific video. Find videos with web_search (source youtube)."
                 ),
                 args_schema=_YouTubeTranscriptInput,
             ),

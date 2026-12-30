@@ -65,7 +65,7 @@ def test_an_import_runs_from_files_and_text_to_apply_and_undo(stack) -> None:
         sources = client.get(f"{API}/sources", headers=headers).json()
         assert {"chatgpt", "claude", "other"} <= {item["id"] for item in sources["sources"]}
         assert "category | date | fact" in sources["prompt"]
-        assert sources["model"] == {"name": "fixture-model", "provider": "Local", "on_this_computer": True}
+        assert sources["model"] == {"name": "fixture-model", "provider": "Local", "execution_location": "local"}
         assert (sources["conversation_limit"], sources["character_limit"]) == (200, 400_000)
 
         batch = _post(client, headers, "/batches").json()["batch_id"]

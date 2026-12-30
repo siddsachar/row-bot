@@ -617,7 +617,8 @@ def document_store(tmp_path, monkeypatch):
             (jobs[1].id,),
         )
         conn.execute(
-            "INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+            "content_sha256,size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
             (
                 "orphan",
                 "/private/other/orphan.txt",
@@ -649,6 +650,16 @@ def test_documents_saved_states_paths_and_orphans(document_store):
     assert by_id["orphan"].name == "orphan.txt"
     assert views.list_saved_documents(status="unknown").total == 2
     assert views.list_saved_documents(query="REPORT-2").items[0].id == jobs[2].id
+
+
+def test_each_document_names_the_upload_it_came_in_so_its_row_can_retry_it(document_store):
+    service, jobs = document_store
+    by_id = {item.id: item for item in views.list_saved_documents(limit=100).items}
+    batches = {service.get_job(job.id).batch_id for job in jobs}
+    assert len(batches) == 1 and None not in batches
+    assert {by_id[job.id].batch_id for job in jobs} == batches
+    # A saved record with no job, and a legacy name, came in no upload.
+    assert by_id["orphan"].batch_id is None
 
 
 def test_documents_list_the_newest_first_across_pages(document_store):
@@ -761,7 +772,8 @@ def test_document_record_reconciliation_changes_revision(document_store):
     page = views.list_saved_documents(limit=1)
     with sqlite3.connect(service.db_path) as conn:
         conn.execute(
-            "INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+            "content_sha256,size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
             (
                 jobs[0].id,
                 jobs[0].original_name,
@@ -783,7 +795,8 @@ def test_document_full_library_search_and_paging(document_store):
     service, jobs = document_store
     with sqlite3.connect(service.db_path) as conn:
         conn.executemany(
-            "INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+            "content_sha256,size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
             [
                 (
                     f"record-{i:04}",
@@ -884,8 +897,9 @@ def test_generated_entity_columns_are_not_evaluated(tmp_path, monkeypatch):
 
 
 def test_query_deadline_returns_unavailable_without_partial_rows(saved, monkeypatch):
-    readings = iter((0.0, 3.0))
-    monkeypatch.setattr(views.time, "monotonic", lambda: next(readings, 3.0))
+    late = views._QUERY_SECONDS + 1
+    readings = iter((0.0, late))
+    monkeypatch.setattr(views.time, "monotonic", lambda: next(readings, late))
     result = views.list_saved_entities()
     assert (
         result.availability == "unavailable"

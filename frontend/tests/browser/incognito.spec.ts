@@ -161,7 +161,10 @@ async function newIncognitoChat(page: Page, title: string) {
   await rename(page, title);
 }
 
-/** The composer's hint stays on one line: as tall empty as with one typed letter. */
+/**
+ * The composer's hint stays on one line: as tall empty as with one typed
+ * letter. A phone's empty field is one row with its buttons, a finger high.
+ */
 async function placeholderOnOneLine(page: Page) {
   const field = composer(page);
   const height = () =>
@@ -169,7 +172,9 @@ async function placeholderOnOneLine(page: Page) {
   await field.fill('x');
   const oneLine = await height();
   await field.fill('');
-  await expect.poll(height).toBe(oneLine);
+  await expect
+    .poll(height)
+    .toBe(page.viewportSize()!.width < 768 ? 44 : oneLine);
 }
 
 async function send(page: Page, text: string, reply: string) {
@@ -320,7 +325,12 @@ test('turning incognito on for an existing chat says what stays and links to Kno
     .filter({ hasText: 'Memories already saved from this chat stay.' })
     .getByRole('button', { name: 'Review in Knowledge' })
     .click();
-  await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge/);
+  await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
+  await expect(
+    page
+      .getByRole('radiogroup', { name: 'Knowledge view' })
+      .getByRole('radio', { name: 'Memories' }),
+  ).toBeChecked();
 });
 
 test('in an incognito chat Row-Bot asks before it saves to memory, with the exact text', async ({

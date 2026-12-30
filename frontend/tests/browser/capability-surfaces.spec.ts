@@ -14,7 +14,6 @@ import {
   newConversation,
   openConversation,
   clickNewChat,
-  headerAction,
   openCommands,
   revealContextControl,
 } from './unified-helpers';
@@ -122,10 +121,7 @@ async function createResource(
       .getByRole('button', { name: 'Create Deck', exact: true })
       .click();
   }
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   return (
     await conversationState(
       page,
@@ -138,7 +134,7 @@ test.beforeEach(async ({ context }) => {
   await blockFixtureServiceWorkers(context);
 });
 
-test('Goals live in the conversation and Agent Profiles in Settings, both reviewed and reload-safe', async ({
+test('Keep going lives in the conversation and Agent Profiles in Settings, both reload-safe', async ({
   page,
 }, info) => {
   test.setTimeout(180_000);
@@ -148,46 +144,28 @@ test('Goals live in the conversation and Agent Profiles in Settings, both review
     page.getByRole('status').filter({ hasText: /^Draft saved$/ }),
   ).toBeVisible();
 
-  // A goal belongs to this thread: it is set and shown in Conversation
-  // details. The header toggle hides it, so reveal the card only when hidden.
-  const context = page.getByRole('complementary', {
-    name: 'Conversation details',
+  // Keep going (5.6 K1) starts from the composer: ∞ makes the next message
+  // the aim, with no form, turn limit or time limit.
+  const infinity = page.getByRole('button', {
+    name: "Keep going until it's done",
   });
-  const revealContext = async () => {
-    await expect(composer(page)).toBeVisible();
-    if (!(await context.isVisible()))
-      await headerAction(page, 'Conversation details');
-    await expect(context).toBeVisible();
-  };
-  await revealContext();
-  // Without a goal no Goal row shows, only a small Set a goal (B223).
-  await expect(context.getByText('No goal', { exact: true })).toHaveCount(0);
-  await context
-    .getByRole('button', { name: 'Set a goal', exact: true })
-    .click();
-  const form = context.getByRole('form', { name: 'Set a goal' });
-  await form
-    .getByRole('textbox', {
-      name: 'What should this conversation achieve?',
-      exact: true,
-    })
-    .fill('Verify the isolated Phase 4 capability surfaces');
-  await form.getByLabel('Turn limit', { exact: true }).fill('12');
-  await form.getByRole('button', { name: 'Start goal', exact: true }).click();
-  const goal = context.locator('.context-goal');
+  await infinity.click();
+  await expect(infinity).toHaveAttribute('aria-pressed', 'true');
+  await composer(page).fill('Verify the isolated Phase 4 capability surfaces');
+  // Send, as on any screen: a phone's Enter adds a line.
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const row = page.getByRole('region', { name: 'Keep going', exact: true });
+  // It works at once and goes on turn after turn: the fixture's verifier
+  // asks for one more step, then calls it done (decision 16).
+  await expect(row.getByText('Done', { exact: true })).toBeVisible();
   await expect(
-    goal.getByText('Verify the isolated Phase 4 capability surfaces'),
-  ).toBeVisible();
-  // Starting works at once and continues turn after turn: the fixture's
-  // verifier asks for one more step, then calls it done (decision 16).
-  await expect(goal.getByText('Done', { exact: true })).toBeVisible();
-  await expect(goal.getByText('Turn 2 of 12', { exact: true })).toBeVisible();
-  await expect(
-    goal.getByText('Fixture goal: both steps are done.', { exact: true }),
+    row.getByText('Fixture goal: both steps are done.', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('note').filter({ hasText: 'Goal · turn 2 of 12' }),
+    page.getByRole('note').filter({ hasText: 'Keep going · turn 2' }),
   ).toHaveCount(1);
+  await expect(infinity).toHaveAttribute('aria-pressed', 'false');
+  await assertNoOverflow(page);
   await visualCheck(page, info, 'goal-started');
 
   const avatar = page.locator('.navigation .buddy-avatar').first();
@@ -210,10 +188,14 @@ test('Goals live in the conversation and Agent Profiles in Settings, both review
       .toBe(true);
   }
   await page.reload();
-  await revealContext();
-  await expect(
-    context.locator('.context-goal').getByText('Turn 2 of 12', { exact: true }),
-  ).toBeVisible();
+  await expect(composer(page)).toBeVisible();
+  await expect(row.getByText('Done', { exact: true })).toBeVisible();
+  // Closed, the Done row stays closed.
+  await row.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  await expect(composer(page)).toBeVisible();
+  await expect(row).toHaveCount(0);
   // The old Settings address opens the thread instead of a Settings page.
   await page.goto(`/app-v2/settings/goals?conversation=${conversation}`);
   await expect(page).toHaveURL(`/app-v2/conversations/${conversation}`);
@@ -229,7 +211,7 @@ test('Goals live in the conversation and Agent Profiles in Settings, both review
   await page.keyboard.press('Enter');
   const owner = page
     .getByRole('dialog', { name: 'Agents', exact: true })
-    .getByRole('region', { name: 'Goals and agents', exact: true });
+    .getByRole('region', { name: 'Agent profiles', exact: true });
   const profiles = owner.getByRole('region', {
     name: 'Agents',
     exact: true,
@@ -276,62 +258,46 @@ test('Goals live in the conversation and Agent Profiles in Settings, both review
   await writeEvidence(info, 'goal-profile-result.json', {
     conversation,
     goal: 'completed',
-    max_turns: 12,
     profile_slug: slug,
     profile_created: true,
     provider_calls: 0,
   });
 });
 
-test('a goal with a check is reviewed first and done only once its check passes (B3)', async ({
+test('Keep going with a check is confirmed first and done only once its check passes (B3)', async ({
   page,
 }, info) => {
   test.setTimeout(120_000);
   await newConversation(page);
-  const context = page.getByRole('complementary', {
-    name: 'Conversation details',
-  });
   await expect(composer(page)).toBeVisible();
-  if (!(await context.isVisible()))
-    await headerAction(page, 'Conversation details');
-  await context
-    .getByRole('button', { name: 'Set a goal', exact: true })
-    .click();
-  const form = context.getByRole('form', { name: 'Set a goal' });
-  await form
-    .getByRole('textbox', {
-      name: 'What should this conversation achieve?',
-      exact: true,
-    })
-    .fill('Build the docs site');
-  await form.getByText('Done means and check', { exact: true }).click();
-  await form
-    .getByRole('textbox', { name: 'Done means…', exact: true })
-    .fill('The docs build and every link works');
-  await form
-    .getByRole('textbox', { name: 'Check with', exact: true })
-    .fill('npm run build');
-  await expect(form.getByText(/Runs in Row-Bot's workspace/)).toBeVisible();
-  await form.getByRole('button', { name: 'Start goal', exact: true }).click();
-  // The review says where it runs; Confirm and start approves that command.
-  const review = form.getByRole('group', { name: 'Before it starts' });
-  await expect(review).toContainText(
+  // Once the chat's commands are in, /keepgoing starts it, like /goal.
+  await composer(page).fill('/keepg');
+  await expect(
+    page.getByRole('option', { name: '/keepgoing Keep going' }),
+  ).toBeVisible();
+  await composer(page).fill(
+    '/keepgoing Build the docs site check: npm run build',
+  );
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  // The confirm says where it runs; Keep going approves that command.
+  const confirm = page.getByRole('dialog', {
+    name: 'Keep going with a check?',
+  });
+  await expect(confirm).toContainText(
     "it runs npm run build in Row-Bot's workspace",
   );
   await assertNoOverflow(page);
   await screenshot(page, info, 'goal-check-review');
-  await form
-    .getByRole('button', { name: 'Confirm and start', exact: true })
+  await confirm
+    .getByRole('button', { name: 'Keep going', exact: true })
     .click();
-  const goal = context.locator('.context-goal');
-  await expect(
-    goal.getByText('Done means: The docs build and every link works'),
-  ).toBeVisible();
+  const row = page.getByRole('region', { name: 'Keep going', exact: true });
   // The fixture's verifier calls it done after two turns; the check then
-  // runs (scripted to pass) and only then is the goal Done.
-  await expect(goal.getByText('Done', { exact: true })).toBeVisible();
-  await expect(goal.getByText(/^Verified by npm run build · /)).toBeVisible();
-  await goal
+  // runs (scripted to pass) and only then is it Done.
+  await expect(row.getByText('Done', { exact: true })).toBeVisible();
+  await row.getByRole('button', { name: /^Done/ }).click();
+  await expect(row.getByText(/^Verified by npm run build · /)).toBeVisible();
+  await row
     .getByRole('button', { name: "Show the check's output", exact: true })
     .click();
   await expect(
@@ -643,20 +609,18 @@ test('Developer repository, worktree, and sandbox changes use the bound workspac
     .getByRole('combobox', { name: 'Execution mode', exact: true })
     .selectOption('docker');
   await repository
-    .getByRole('combobox', { name: 'Sandbox network', exact: true })
+    .getByRole('combobox', { name: 'Container network', exact: true })
     .selectOption('off');
   await repository
-    .getByLabel('Sandbox image', { exact: true })
+    .getByLabel('Container image', { exact: true })
     .fill('row-bot-fixture:local');
-  await repository
-    .getByRole('button', { name: 'Save sandbox settings', exact: true })
-    .click();
+  await repository.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(
     repository.getByRole('combobox', { name: 'Execution mode' }),
   ).toHaveValue('docker', gitStep);
   await expect(
     repository.getByRole('button', {
-      name: 'Rebuild sandbox',
+      name: 'Rebuild container',
       exact: true,
     }),
   ).toBeEnabled(gitStep);
@@ -731,10 +695,7 @@ test('Design lifecycle opens presentation, export, and sharing inside the unifie
   await dialog
     .getByRole('button', { name: 'Create Deck', exact: true })
     .click();
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 
   const preview = page.getByRole('region', {
     name: 'Design preview',
@@ -1025,27 +986,42 @@ test('profile library manages profiles and starts a selected chat', async ({
   await screenshot(page, info, 'slice4-profile-library');
   await assertNoOverflow(page);
 
-  await dialog.getByRole('button', { name: 'View General Assistant' }).click();
-  await expect(
-    dialog.getByRole('region', { name: 'Profile details' }),
-  ).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close details' }).click();
-  // Focus returns to View, which shows its label; Escape dismisses the label
+  const view = dialog.getByRole('button', { name: 'View General Assistant' });
+  const details = dialog.getByRole('region', { name: 'Profile details' });
+  const closeDetails = dialog.getByRole('button', { name: 'Close details' });
+  const label = page.getByRole('tooltip');
+  const reopenLibrary = async () => {
+    await expect(dialog).toHaveCount(0);
+    if (page.viewportSize()!.width < 1024) {
+      const toggle = page.getByRole('button', { name: 'Toggle navigation' });
+      await expect(toggle).toBeFocused();
+      await toggle.click();
+    } else await expect(entry).toBeFocused();
+    await entry.click();
+  };
+  // Closed with the mouse, focus returns to View without its label, so one
+  // Escape closes the dialog.
+  await view.click();
+  await expect(details).toBeVisible();
+  await closeDetails.click();
+  await expect(view).toBeFocused();
+  // Off the button that is now under the pointer: resting on it shows its label.
+  await page.mouse.move(0, 0);
+  await expect(label).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await reopenLibrary();
+  // Closed with the keyboard, View shows its label; Escape dismisses the label
   // first, then the dialog.
-  await expect(
-    dialog.getByRole('button', { name: 'View General Assistant' }),
-  ).toBeFocused();
-  await expect(page.getByRole('tooltip')).toHaveText('View General Assistant');
+  await view.press('Enter');
+  await expect(details).toBeVisible();
+  await closeDetails.press('Enter');
+  await expect(view).toBeFocused();
+  await expect(label).toHaveText('View General Assistant');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await expect(label).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  if (page.viewportSize()!.width < 1024) {
-    const toggle = page.getByRole('button', { name: 'Toggle navigation' });
-    await expect(toggle).toBeFocused();
-    await toggle.click();
-  } else await expect(entry).toBeFocused();
-  await entry.click();
+  await reopenLibrary();
   await dialog
     .getByRole('button', { name: 'Duplicate General Assistant' })
     .click();

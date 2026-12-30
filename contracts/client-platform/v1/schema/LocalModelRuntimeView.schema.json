@@ -91,6 +91,20 @@
           "default": null,
           "title": "Download Bytes"
         },
+        "fits_characters": {
+          "anyOf": [
+            {
+              "maximum": 32767,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fits Characters"
+        },
         "free_bytes": {
           "anyOf": [
             {

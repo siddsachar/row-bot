@@ -8,7 +8,6 @@ import type {
 import { chartLayout, figureTable } from './chart-embed';
 import {
   groupModels,
-  isLocalProvider,
   matchesModel,
   modelRefName,
   splitModelLabel,
@@ -34,6 +33,7 @@ import {
   buildTranscript,
   finishedLiveSteps,
   liveMedia,
+  liveTurn,
   settleFinishedSteps,
 } from './transcript-model';
 import { cardKey, liveCards } from './TranscriptCards';
@@ -75,6 +75,19 @@ describe('tool activity', () => {
   it('speaks human verbs for running, finished and failed steps', () => {
     expect(stepVerb('web_search', 'pending')).toBe('Searching the web');
     expect(stepVerb('duckduckgo_search', 'succeeded')).toBe('Searched the web');
+    expect(stepVerb('watch_video', 'pending')).toBe('Watching a video');
+    expect(stepVerb('watch_video', 'succeeded')).toBe('Watched a video');
+    expect(stepVerb('row_bot_docs', 'succeeded')).toBe('Read the guides');
+    expect(stepVerb('row_bot_reject_proposal', 'succeeded')).toBe(
+      'Turned down a proposed change',
+    );
+    expect(stepVerb('row_bot_verify_proposal', 'pending')).toBe(
+      'Confirming a change worked',
+    );
+    expect(stepVerb('developer_preview_patch', 'succeeded')).toBe(
+      'Checked a patch',
+    );
+    expect(stepVerb('wikipedia', 'pending')).toBe('Searching Wikipedia');
     // Failed or denied steps never read as done.
     expect(stepVerb('read_file', 'failed')).toBe("Couldn't read a file");
     expect(stepVerb('workspace_file_delete', 'cancelled')).toBe(
@@ -153,7 +166,7 @@ describe('tool activity', () => {
       'Open a pull request?',
     );
     expect(approvalQuestion('developer_import_sandbox_changes')).toBe(
-      'Apply the sandbox changes?',
+      'Apply the container changes?',
     );
     // F10: never "Allow Row bot apply proposal?".
     expect(approvalQuestion('row_bot_apply_proposal')).toBe(
@@ -198,6 +211,13 @@ describe('tool activity', () => {
     expect(
       approvalQuestion('mcp_x', { ...app, name: 'Counter', tool: 'Counter' }),
     ).toBe('Allow Counter to use “Counter”?');
+    // A verb by itself doesn't say what: the action is named, as a sentence.
+    expect(
+      approvalQuestion('mcp_redis_set', {
+        name: 'Redis',
+        tool: 'Set',
+      }),
+    ).toBe('Allow Redis to use “Set”?');
     expect(approvalQuestion('tracker_delete')).toBe('Delete tracker entries?');
     expect(approvalQuestion('task_delete')).toBe('Delete a workflow?');
     expect(approvalAction('workspace_file_delete')).toBe('Delete a file');
@@ -396,6 +416,43 @@ describe('transcript model', () => {
     ).toEqual([{ reference: 'b', mime: 'image/png' }]);
   });
 
+  it('says that a step was refused as soon as the live turn says so (U69)', () => {
+    const event = (state: string, more: object) =>
+      ({
+        cursor: '2',
+        event: {
+          type: 'tool.activity',
+          event_id: state,
+          payload: {
+            state,
+            tool_call_id: 'call-developer_write_file',
+            tool_name: 'developer_write_file',
+            ...more,
+          },
+        },
+      }) as unknown as EventRecord;
+    const done = event('tool_done', {
+      status: 'blocked',
+      refused: 'block',
+      safe_summary:
+        "Nothing was changed: this chat is on Block, so it can't change files.",
+    });
+    const said = "Didn't write a file · this chat is on Block";
+    // Its saved row still waits…
+    const saved = settleFinishedSteps(
+      [
+        user('u1'),
+        assistant('a1', '', [trace('developer_write_file', 'pending')]),
+      ],
+      finishedLiveSteps([done]),
+    );
+    expect(activityLabel(summarizeActivity(saved[1].traces!))).toBe(said);
+    // …or there is none yet.
+    expect(activityLabel(summarizeActivity(liveTurn([], [done]).all))).toBe(
+      said,
+    );
+  });
+
   it('settles a question answered in the live turn in its own row, before the reply (N4)', () => {
     const answered = {
       kind: 'question_answered',
@@ -506,6 +563,7 @@ describe('model choices', () => {
     model_ref: ref,
     label,
     available,
+    execution_location: provider === 'ollama' ? 'local' : 'cloud',
   });
 
   it('groups by provider with connected providers first', () => {
@@ -520,7 +578,7 @@ describe('model choices', () => {
       ['Anthropic API', true],
       ['OpenRouter', false],
     ]);
-    expect(groups[0].local).toBe(true);
+    expect(groups.map((group) => group.local)).toEqual([true, false, false]);
     expect(groups[0].models).toHaveLength(2);
   });
 
@@ -535,8 +593,6 @@ describe('model choices', () => {
     const qwen = model('ollama', 'ollama/qwen', 'qwen3.8:27b - Ollama Local');
     expect(matchesModel(qwen, 'qwen local')).toBe(true);
     expect(matchesModel(qwen, 'qwen cloud')).toBe(false);
-    expect(isLocalProvider('lmstudio')).toBe(true);
-    expect(isLocalProvider('ollama_cloud')).toBe(false);
   });
 });
 

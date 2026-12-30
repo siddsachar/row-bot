@@ -315,16 +315,10 @@ class ChatXAIOAuthResponses(BaseChatModel):
     def _refresh_access_token_if_possible(self) -> bool:
         if self._probe_snapshot is not None:
             return False
-        from dataclasses import replace
-        from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
-        captured = read_provider_oauth_bundle_snapshot('xai_oauth')
-        credentials = xai_auth.xai_oauth_runtime_credentials(refresh_if_needed=False, _snapshot=captured)
+        credentials = xai_auth.xai_oauth_runtime_credentials(refresh_if_needed=False)
         if not credentials.refresh_token:
             return False
-        refreshed = xai_auth.refresh_xai_oauth_token(credentials.refresh_token)
-        refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or credentials.refresh_token,
-            id_token=refreshed.id_token or credentials.id_token, account_id=refreshed.account_id or credentials.account_id, user_id=refreshed.user_id or credentials.user_id)
-        xai_auth.save_xai_oauth_tokens(refreshed, expected_revision=captured[2])
+        xai_auth.refresh_saved_xai_oauth(credentials.refresh_token)
         return True
 
     def _raise_for_status(self, response: Any) -> None:
@@ -412,9 +406,9 @@ def _normalized_error(status_code: int, detail: str) -> str:
     if status_code == 403:
         return f"xAI OAuth access denied or subscription not eligible. The separate xAI API key provider remains available in Settings › Models{suffix}"
     if status_code == 429:
-        return f"xAI OAuth rate or usage limit reached{suffix}"
+        return f"Grok's usage limit is reached for now; it resets on its own, and Row-Bot's sign-in is fine{suffix}"
     if "credit" in lowered or ("usage" in lowered and "exhaust" in lowered):
-        return f"xAI OAuth usage credits or monthly allowance exhausted{suffix}"
+        return xai_auth.XAI_OAUTH_USED_UP
     if status_code >= 500:
         return f"Transient xAI service error while using xAI OAuth{suffix}"
     return f"xAI OAuth Responses request failed with HTTP {status_code}{suffix}"

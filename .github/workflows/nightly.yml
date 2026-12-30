@@ -1,12 +1,16 @@
 name: Nightly
+run-name: >-
+  ${{ (inputs.without_linux || inputs.without_windows || inputs.without_macos || inputs.without_browser
+  || inputs.without_package) && 'Nightly, in part' || 'Nightly' }}
 
 # What pull requests don't run: the whole deterministic suite (slow tests
-# included) on Linux with coverage, on Windows and on macOS; the browser nightly
-# set at desktop and phone width; a Linux package build and install smoke. (The
-# docs reference pages are checked when the docs are published, once per
-# release: docs.yml.) Weekly: installer-verify on Windows and macOS, and the
-# browser smoke set on Firefox and WebKit. release.yml calls this workflow for a
-# commit that has no green nightly run yet.
+# included) on Linux with coverage, on Windows and on macOS; the client's unit
+# tests with the clock a week and two months ahead; the browser nightly set at
+# desktop and phone width; a Linux package build and install smoke. (The docs
+# reference pages are checked when the docs are published, once per release:
+# docs.yml.) Weekly: installer-verify on Windows and macOS, and the browser
+# smoke set on Firefox and WebKit. release.yml calls this workflow for a commit
+# that has no green nightly run yet.
 
 on:
   schedule:
@@ -16,6 +20,29 @@ on:
     inputs:
       weekly:
         description: Also run the weekly jobs (installers on Windows and macOS, Firefox and WebKit)
+        type: boolean
+        default: false
+      # A run by hand does everything, unless it leaves a part out. The parts are named by what they leave out so
+      # that a run that sets nothing (the daily one, a release's) can't lose one. A release never takes a run in
+      # part for the whole (scripts/release_gate.py).
+      without_linux:
+        description: Leave out the full suite on Linux
+        type: boolean
+        default: false
+      without_windows:
+        description: Leave out the full suite on Windows
+        type: boolean
+        default: false
+      without_macos:
+        description: Leave out the full suite on macOS
+        type: boolean
+        default: false
+      without_browser:
+        description: Leave out the browser nightly set
+        type: boolean
+        default: false
+      without_package:
+        description: Leave out the Linux package
         type: boolean
         default: false
   workflow_call:
@@ -30,11 +57,15 @@ concurrency:
 env:
   # Every Row-Bot these jobs start keeps install stats off: nothing reaches the real stats service.
   ROW_BOT_INSTALL_COUNT: "0"
+  # A fetch from GitHub sometimes goes silent for 7 to 21 minutes. After a silent minute git gives up, and
+  # actions/checkout tries again (three times in all).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  python-full:
+  python-linux:
     name: Full suite (${{ matrix.os }} ${{ matrix.shard }})
-    if: github.event.schedule != '23 5 * * 0'
+    if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_linux }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # In one job each, Linux took up to 88 minutes and macOS 82; Windows takes about 50. Linux's first
@@ -51,19 +82,7 @@ jobs:
             python: "3.12"
             tier: python-full
             shard: "2/2"
-          - os: windows-latest
-            python: "3.13"
-            tier: deterministic
-            shard: "1/1"
-          - os: macos-latest
-            python: "3.12"
-            tier: deterministic
-            shard: "1/2"
-          - os: macos-latest
-            python: "3.12"
-            tier: deterministic
-            shard: "2/2"
-    steps:
+    steps: &full-suite
       - uses: actions/checkout@v7
 
       - name: Build local client assets
@@ -82,12 +101,27 @@ jobs:
       - name: Install Linux runtime libraries
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
           # ffmpeg: the slow video tests make real videos (encode, mix, loudness) only where it is installed.
-          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libxcb-cursor0 ffmpeg
+          bash scripts/ci_apt_install.sh libgl1 libegl1 libglib2.0-0 libxcb-cursor0 ffmpeg
 
       - name: Install Python packages
         run: uv sync --locked --all-extras --group test
+
+      - name: Install the ffmpeg Row-Bot downloads (Windows and macOS)
+        # The slow video tests skip themselves without one, and these runners have none. This is Row-Bot's own
+        # pinned build, checked against the SHA-256 fingerprints in src/row_bot/ffmpeg_runtime.py.
+        if: runner.os != 'Linux'
+        shell: bash
+        env:
+          ROW_BOT_DATA_DIR: ${{ runner.temp }}/ci-ffmpeg
+        run: |
+          folder=""
+          for try in 1 2 3; do
+            folder="$(uv run python -c 'from row_bot import ffmpeg_runtime; print(ffmpeg_runtime.install().folder)')" && break
+            sleep 10
+          done
+          "$folder/ffmpeg" -hide_banner -version
+          echo "$folder" >> "$GITHUB_PATH"
 
       - name: Run the ${{ matrix.tier }} tier (one shard)
         env:
@@ -103,9 +137,63 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  client-ahead:
+    name: Client tests a week and two months ahead
+    # A test whose fixed date runs out turns every branch red that day. Here it fails before. In a job of its own: in
+    # the full suite's, it would keep the Python tests from running.
+    if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_linux }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build local client assets
+        uses: ./.github/actions/build-client
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Client unit tests with the clock 60 days ahead, then 7
+        run: python scripts/run_test_matrix.py client-ahead --continue-on-failure
+
+  python-windows:
+    name: Full suite (${{ matrix.os }} ${{ matrix.shard }})
+    if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_windows }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: "3.13"
+            tier: deterministic
+            shard: "1/1"
+    steps: *full-suite
+
+  python-macos:
+    name: Full suite (${{ matrix.os }} ${{ matrix.shard }})
+    if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_macos }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            python: "3.12"
+            tier: deterministic
+            shard: "1/2"
+          - os: macos-latest
+            python: "3.12"
+            tier: deterministic
+            shard: "2/2"
+    steps: *full-suite
+
   browser:
     name: Browser nightly set (Chromium desktop and phone)
-    if: github.event.schedule != '23 5 * * 0'
+    if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_browser }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -125,9 +213,7 @@ jobs:
           python-version: ${{ steps.python.outputs.python-path }}
 
       - name: Install Linux runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+        run: bash scripts/ci_apt_install.sh libgl1 libegl1 libglib2.0-0 libxcb-cursor0
 
       - name: Install Python packages
         run: uv sync --locked --all-extras --group test
@@ -143,16 +229,19 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium and its system libraries
-        working-directory: frontend
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/p2-browser-cache
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+        run: |
+          bash scripts/ci_apt_install.sh --browser chromium
+          cd frontend
+          node node_modules/@playwright/test/cli.js install --with-deps chromium
 
       - name: Browser nightly set
         run: uv run python scripts/run_test_matrix.py browser-nightly --continue-on-failure
 
       - name: Upload browser evidence
-        if: failure()
+        # Also when the job is cancelled at its time limit: that run's per-spec log is the only record.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: browser-nightly-evidence
@@ -162,7 +251,7 @@ jobs:
 
   linux-package:
     name: Linux package
-    if: github.event.schedule != '23 5 * * 0'
+    if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_package }}
     uses: ./.github/workflows/installer-verify.yml
     with:
       windows: false
@@ -207,14 +296,12 @@ jobs:
           python-version: ${{ steps.python.outputs.python-path }}
 
       - name: Install Linux runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+        run: bash scripts/ci_apt_install.sh libgl1 libegl1 libglib2.0-0 libxcb-cursor0
 
       - name: Start a virtual sound device
         # Firefox starts no audio without one, so its voice specs waited on "connecting".
         run: |
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          bash scripts/ci_apt_install.sh pulseaudio pulseaudio-utils
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=virtual
           pactl set-default-sink virtual
@@ -224,10 +311,12 @@ jobs:
         run: uv sync --locked --all-extras --group test
 
       - name: Install ${{ matrix.engine }} and its system libraries
-        working-directory: frontend
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/p2-browser-cache
-        run: node node_modules/@playwright/test/cli.js install --with-deps ${{ matrix.engine }}
+        run: |
+          bash scripts/ci_apt_install.sh --browser ${{ matrix.engine }}
+          cd frontend
+          node node_modules/@playwright/test/cli.js install --with-deps ${{ matrix.engine }}
 
       - name: Browser smoke set (one shard)
         # Under the job's limit, so a shard that runs long fails here and its evidence is uploaded.
@@ -236,11 +325,20 @@ jobs:
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
         run: uv run python scripts/run_test_matrix.py browser-${{ matrix.engine }}
 
+      - name: Name the evidence by its shard
+        # "1/3" is not allowed in an artifact name; the job's index counted from 0 misled.
+        id: evidence
+        if: failure() || cancelled()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: echo "shard=${SHARD/\//-of-}" >> "$GITHUB_OUTPUT"
+
       - name: Upload browser evidence
-        if: failure()
+        # Also when the job is cancelled at its time limit: that run's per-spec log is the only record.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: browser-${{ matrix.engine }}-${{ strategy.job-index }}-evidence
+          name: browser-${{ matrix.engine }}-evidence-shard-${{ steps.evidence.outputs.shard }}
           path: .local/evidence/unified-client-platform/phase-3-visual-alignment/qa
           if-no-files-found: ignore
           retention-days: 7

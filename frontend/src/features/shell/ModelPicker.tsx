@@ -1,12 +1,6 @@
 import { useRef, useState, type RefObject } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import {
-  AlertTriangle,
-  ChevronDown,
-  Cloud,
-  HardDrive,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { AlertTriangle, ChevronDown, SlidersHorizontal } from 'lucide-react';
 import type {
   ConversationModelStatus,
   ModelChoice,
@@ -29,11 +23,7 @@ import ModelList, {
   type ListedModel,
   type VisibilityAction,
 } from './ModelList';
-import {
-  isLocalProvider,
-  modelRefName,
-  splitModelLabel,
-} from './model-choices';
+import { modelPlaceIcon, modelRefName, splitModelLabel } from './model-choices';
 
 function selectionKey(value: ReasoningSelectionValue) {
   return JSON.stringify(value);
@@ -51,9 +41,12 @@ export default function ModelPicker({
   status,
   runtimeMode,
   disabled,
+  waits = '',
+  onWait,
   open,
   onOpenChange,
   onChoose,
+  onChatOnly,
   reasoning,
   thinkingLabel,
   onThinking,
@@ -73,9 +66,14 @@ export default function ModelPicker({
   status?: ConversationModelStatus | null;
   runtimeMode?: string;
   disabled: boolean;
+  /** Why the model can't change right now; pressing the control says it (*onWait*) instead of opening the list. */
+  waits?: string;
+  onWait?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChoose: (model: ModelChoice) => void;
+  /** Switch the chat to Chat only, the fix for a model that can't use tools. */
+  onChatOnly?: () => void;
   reasoning: ReasoningView | null;
   thinkingLabel: string;
   onThinking: (selection: ReasoningSelectionValue) => void;
@@ -135,8 +133,7 @@ export default function ModelPicker({
     : selected
       ? splitModelLabel(selected.label).name
       : modelRefName(current) || 'Choose a model';
-  const local =
-    status?.local ?? (selected ? isLocalProvider(selected.provider_id) : false);
+  const where = status?.execution_location ?? selected?.execution_location;
   const chatOnly = runtimeMode === 'chat_only';
   const choices = reasoning?.choices ?? [];
   const short = (label: string) =>
@@ -149,16 +146,26 @@ export default function ModelPicker({
   const reason = unavailable
     ? `Unavailable — ${status?.reason || "it isn't ready right now"}`
     : '';
+  // Its server's check hasn't run or is running: messages go, and wait for it.
+  const checking = status?.state === 'checking' ? status.reason : '';
   const hint = missing
     ? 'No model chosen yet'
-    : `Model: ${name}${chatOnly ? ' · Chat only' : ''}${reason ? ` · ${reason}` : ''}${reasoning?.available ? ` · Thinking: ${thinkingLabel}` : ''}`;
-  const Glyph = local ? HardDrive : Cloud;
+    : `Model: ${name}${chatOnly ? ' · Chat only' : ''}${reason ? ` · ${reason}` : checking ? ` · ${checking}` : ''}${reasoning?.available ? ` · Thinking: ${thinkingLabel}` : ''}`;
+  const Glyph = modelPlaceIcon(where);
+  const runs =
+    where === 'cloud'
+      ? 'Cloud model'
+      : where === 'remote'
+        ? `Runs through ${status?.server_name || 'your server'}`
+        : place.kind === 'this_computer'
+          ? 'Runs on this computer'
+          : `Runs on ${place.name}`;
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       {anchor ? (
         <Popover.Anchor virtualRef={anchor as RefObject<HTMLElement>} />
       ) : (
-        <Hint label={hint}>
+        <Hint label={waits ? `${hint} · ${waits}` : hint}>
           <Popover.Trigger asChild>
             <Button
               variant="ghost"
@@ -167,6 +174,12 @@ export default function ModelPicker({
               aria-description={hint}
               aria-haspopup="dialog"
               disabled={disabled}
+              aria-disabled={waits ? true : undefined}
+              onClick={(event) => {
+                if (!waits) return;
+                event.preventDefault();
+                onWait?.();
+              }}
               data-state-model={
                 missing ? 'missing' : unavailable ? 'unavailable' : 'ready'
               }
@@ -181,18 +194,14 @@ export default function ModelPicker({
                   aria-label="Unavailable"
                 />
               ) : (
-                <Glyph
-                  className="composer-model-glyph"
-                  size={13}
-                  role="img"
-                  aria-label={
-                    !local
-                      ? 'Cloud model'
-                      : place.kind === 'this_computer'
-                        ? 'Runs on this computer'
-                        : `Runs on ${place.name}`
-                  }
-                />
+                Glyph && (
+                  <Glyph
+                    className="composer-model-glyph"
+                    size={13}
+                    role="img"
+                    aria-label={runs}
+                  />
+                )
               )}
               <span className="composer-model-name">{name}</span>
               {chatOnly && !missing && (
@@ -248,6 +257,17 @@ export default function ModelPicker({
                     }}
                   >
                     Reconnect
+                  </Button>
+                )}
+                {onChatOnly && selected?.chat_only && !chatOnly && (
+                  <Button
+                    className="small"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onChatOnly();
+                    }}
+                  >
+                    Switch to Chat only
                   </Button>
                 )}
                 <Button
@@ -404,7 +424,10 @@ export default function ModelPicker({
                 {onModelSettings &&
                   current &&
                   !selected?.personal &&
-                  hasLocalModelSettings(current, local) && (
+                  hasLocalModelSettings(
+                    current,
+                    status?.local ?? selected?.billing === 'local',
+                  ) && (
                     <IconButton
                       size="sm"
                       label={`Settings for ${name}`}

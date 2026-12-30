@@ -222,10 +222,10 @@ def test_an_export_still_getting_ready_is_not_started_again_by_a_second_kit(stud
     project = _made_project(studio, "Desk")
     ready, make, asked = threading.Event(), video_projects._make, []
 
-    def slowly(*args):
+    def slowly(*args, **options):
         asked.append(args[-1])
         assert ready.wait(10)
-        make(*args)
+        make(*args, **options)
 
     monkeypatch.setattr(video_projects, "_make", slowly)
     video_publish.make(project, ["reels"])

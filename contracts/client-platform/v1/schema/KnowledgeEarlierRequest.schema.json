@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "add",
+        "undo",
+        "hide",
+        "show"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "sentence_ids": {
+      "items": {
+        "pattern": "^[a-f0-9]{32}$",
+        "type": "string"
+      },
+      "maxItems": 100,
+      "title": "Sentence Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "action"
+  ],
+  "title": "KnowledgeEarlierRequest",
+  "type": "object"
+}

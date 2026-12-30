@@ -9,14 +9,17 @@ import {
   MoreHorizontal,
   Palette,
   Play,
+  Trash2,
 } from 'lucide-react';
 import type {
+  DeletedChatFile,
   OutputVersionView,
   OutputView,
   ResourceView,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
+import { useNearScreen } from '../../ui/near-screen';
 import { useOverlay } from '../../ui/overlays';
 import {
   Button,
@@ -26,11 +29,14 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import { ATTACHMENT_LIMITS } from './attachment-limits';
+import { DeletedFileRow } from './DeletedFile';
+import { useDeleteFile } from './deleted-files';
 import { openMediaViewer } from './MediaPreview';
 import {
   OUTPUT_ICONS,
   ROLE_WORDS,
   outputTitles,
+  partsWords,
   useOutputs,
   versionWords,
   voiceLineOf,
@@ -38,19 +44,23 @@ import {
 
 /** Newest first; the rest fold under "Show all" (two rows of three). */
 const FOLDED = 6;
+const NONE: DeletedChatFile[] = [];
 
 /**
  * A small server thumbnail: a picture's, or a video's frame half a second in
  * (I20) under a play mark. Anything else, or without one, its kind's icon.
+ * It is read once its tile can be seen: a chat's details stay mounted while
+ * they are closed.
  */
 export function OutputThumb({ output }: { output: OutputView }) {
   const { controller } = useRuntime();
   const [src, setSrc] = useState('');
   const video = output.kind === 'video';
   const drawn = video || output.kind === 'image';
+  const [holder, near] = useNearScreen<HTMLSpanElement>(drawn);
   useEffect(() => {
     setSrc('');
-    if (!drawn) return;
+    if (!drawn || !near) return;
     const abort = new AbortController();
     let url = '';
     controller.attachmentThumbnail(output.ref, abort.signal).then(
@@ -65,7 +75,7 @@ export function OutputThumb({ output }: { output: OutputView }) {
       abort.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [controller, drawn, output.ref]);
+  }, [controller, drawn, near, output.ref]);
   const play = video && (
     <span className="context-output-play">
       <Play size={14} fill="currentColor" />
@@ -85,7 +95,11 @@ export function OutputThumb({ output }: { output: OutputView }) {
   // A film's voice line by a microphone, its music by a note.
   const Icon = voiceLineOf(output) ? Mic : OUTPUT_ICONS[output.kind];
   return (
-    <span className="context-output-thumb context-output-glyph" aria-hidden>
+    <span
+      ref={holder}
+      className="context-output-thumb context-output-glyph"
+      aria-hidden
+    >
       {play || <Icon size={20} />}
     </span>
   );
@@ -118,7 +132,12 @@ function Tiles({
       {outputs.map((output) => {
         const title = titleOf(output);
         const version = versionWords(output);
-        const hint = [output.file_name, version, ROLE_WORDS[output.role]]
+        const hint = [
+          output.file_name,
+          version,
+          partsWords(output),
+          ROLE_WORDS[output.role],
+        ]
           .filter(Boolean)
           .join(' · ');
         return (
@@ -138,7 +157,9 @@ function Tiles({
                     reference: output.ref,
                     mime: output.mime_type,
                     name: versionName(title, output, output),
+                    fileName: output.file_name,
                     size: output.size,
+                    laterParts: output.later_parts,
                   })
                 }
               >
@@ -191,21 +212,32 @@ export default function ContextOutputs({
   conversationRevision,
   outputs,
   workingCount,
+  deleted = NONE,
   refresh,
   resources,
   onUseOutputInCode,
+  label = 'Outputs',
 }: {
   conversationId: string;
   conversationRevision: string;
   outputs: OutputView[];
   workingCount: number;
+  /** Files deleted from this chat that can still be brought back. */
+  deleted?: DeletedChatFile[];
   /** Changes when the conversation may have made something new. */
   refresh: string;
   resources: ResourceView[];
-  onUseOutputInCode?: (output: { reference: string; mime: string }) => void;
+  onUseOutputInCode?: (output: {
+    reference: string;
+    mime: string;
+    laterParts?: readonly string[];
+  }) => void;
+  /** What the tiles are, for a screen reader. */
+  label?: string;
 }) {
   const { controller, artifactDesignSessions } = useRuntime();
   const overlay = useOverlay();
+  const deleteFile = useDeleteFile();
   const [expanded, setExpanded] = useState(false);
   const [showWorking, setShowWorking] = useState(false);
   const [busy, setBusy] = useState('');
@@ -237,15 +269,24 @@ export default function ContextOutputs({
     setError('');
     setSaved('');
     try {
-      const receipt = await controller.intent(
-        conversationId,
-        'media.save',
-        { media_ref: output.ref },
-        conversationRevision,
+      const files = [output.ref, ...(output.later_parts ?? [])];
+      let first = '';
+      for (const media_ref of files) {
+        const receipt = await controller.intent(
+          conversationId,
+          'media.save',
+          { media_ref },
+          conversationRevision,
+        );
+        if (receipt.status !== 'completed' || !receipt.saved_name)
+          throw new Error('media_save_uncertain');
+        first ||= receipt.saved_name;
+      }
+      setSaved(
+        files.length > 1
+          ? `Saved to your workspace: ${files.length} parts, from ${first}`
+          : `Saved to your workspace as ${first}`,
       );
-      if (receipt.status !== 'completed' || !receipt.saved_name)
-        throw new Error('media_save_uncertain');
-      setSaved(receipt.saved_name);
     } catch (cause) {
       setError(clientError(cause).message);
     } finally {
@@ -310,6 +351,9 @@ export default function ContextOutputs({
                 onUseOutputInCode({
                   reference: output.ref,
                   mime: output.mime_type,
+                  ...(output.later_parts?.length
+                    ? { laterParts: output.later_parts }
+                    : {}),
                 }),
             },
           ]
@@ -318,6 +362,9 @@ export default function ContextOutputs({
         ? designs.map((design) => ({
             label:
               designs.length === 1 ? 'Add to design' : `Add to ${design.title}`,
+            ...(output.later_parts?.length
+              ? { description: `Part 1 of ${output.later_parts.length + 1}` }
+              : {}),
             icon: <Palette size={16} />,
             disabled: Boolean(busy),
             onSelect: () => void addToDesign(output, design),
@@ -335,10 +382,19 @@ export default function ContextOutputs({
                 reference: version.ref,
                 mime: version.mime_type,
                 name: versionName(title, output, version),
+                fileName: version.file_name,
                 size: version.size,
               }),
           }))
         : []),
+      {
+        label: 'Delete…',
+        icon: <Trash2 size={16} />,
+        danger: true,
+        separatorBefore: true,
+        onSelect: (opener) =>
+          void deleteFile(output, title, { returnFocusTo: opener }),
+      },
     ];
   }
 
@@ -346,7 +402,7 @@ export default function ContextOutputs({
   return (
     <>
       {outputs.length > 0 && (
-        <Tiles label="Outputs" outputs={shown} busy={busy} actions={actions} />
+        <Tiles label={label} outputs={shown} busy={busy} actions={actions} />
       )}
       {outputs.length > FOLDED && (
         <Button
@@ -389,9 +445,16 @@ export default function ContextOutputs({
           {working.error}
         </p>
       )}
+      {deleted.length > 0 && (
+        <ul className="context-output-deletions" aria-label="Deleted files">
+          {deleted.map((file) => (
+            <DeletedFileRow key={file.hold_id} file={file} />
+          ))}
+        </ul>
+      )}
       {saved && (
         <p className="context-output-note" role="status">
-          Saved to your workspace as {saved}
+          {saved}
         </p>
       )}
       {error && (

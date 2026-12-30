@@ -41,14 +41,24 @@
   max-width: 280px;
 }
 .video-player {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
-.video-player video {
-  display: block;
+.video-player-stage {
+  grid-area: 1 / 1;
+  position: relative;
+  display: grid;
+  /* Named, or Safari narrows a tall video's place to what its height allows. */
   width: 100%;
+  aspect-ratio: 16 / 9;
   max-height: 52vh;
+}
+.video-player-stage > video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   border-radius: var(--radius-card);
   background: #000;
 }
@@ -58,33 +68,64 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  aspect-ratio: 16 / 9;
   border: 1px dashed var(--border-subtle);
   border-radius: var(--radius-card);
   color: var(--text-muted);
   font-size: var(--type-size-metadata);
   background: var(--surface-sunken);
 }
+.video-player-retry {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
 .video-player-empty progress {
   width: min(240px, 70%);
 }
+/* Over the player: its picture in the player's place, its bar in the tools'. */
 .video-preview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  grid-area: 1 / 1 / 3 / 2;
+  grid-template-rows: subgrid;
 }
-.video-preview-stage {
+.video-preview-place {
   position: relative;
-  container-type: inline-size;
+}
+/* The video's own shape, as large as the player's place has room for. */
+.video-preview-stage {
+  --words-in: 4.5cqh;
+  --words-up: 4.5cqh;
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin-inline: auto;
+  container-type: size;
   overflow: hidden;
-  aspect-ratio: 16 / 9;
   border-radius: var(--radius-card);
   background: #000;
 }
-.video-preview-stage video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+/* Clear of what the apps lay over a tall or square video, as the made one's words are. */
+.video-preview-stage[data-shape='9:16'] {
+  --words-in: 7.5cqw;
+  --words-up: 21cqh;
+}
+.video-preview-stage[data-shape='1:1'] {
+  --words-in: 5.5cqw;
+  --words-up: 5.5cqh;
+}
+.video-preview-stage[data-shape='4:5'] {
+  --words-in: 6.5cqw;
+  --words-up: 9.2cqh;
+}
+.video-preview-stage video,
+.video-preview-stage img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  object-fit: cover;
+  transform-origin: 0 0;
   transition: transform 300ms ease;
 }
 .video-preview-still {
@@ -97,34 +138,53 @@
   font-size: var(--type-size-metadata);
   text-align: center;
 }
+/* A title card, as the scene's own frame has it. */
+.video-preview-still[data-footage='card'] {
+  background: var(--accent-solid);
+}
+/* Its words: the caption at the foot, a card in the lower third, or higher when the caption needs the room. */
+.video-preview-words {
+  position: absolute;
+  inset: 0 0 var(--words-up);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+.video-preview-words::before {
+  flex: 0 1 calc(68cqh - 1.5em);
+  content: '';
+}
 .video-preview-card,
 .video-preview-caption {
-  position: absolute;
-  left: 50%;
+  flex: none;
   max-width: 86%;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-control);
   color: #fff;
   text-align: center;
-  transform: translateX(-50%);
 }
 .video-preview-card {
-  top: 50%;
-  font-size: clamp(16px, 4cqw, 28px);
+  position: absolute;
+  top: 50cqh;
+  font-size: max(12px, 4.5cqw);
   font-weight: var(--weight-semibold);
-  background: rgba(17, 24, 39, 0.84);
-  transform: translate(-50%, -50%);
+  transform: translateY(-50%);
 }
 /* Over a picture the card sits in the lower third on the left, as the made video has it. */
 .video-preview-card[data-over='picture'] {
-  top: 68%;
-  left: 4.5%;
+  position: static;
+  align-self: flex-start;
+  max-width: 80%;
+  margin-left: var(--words-in);
+  font-size: max(12px, 4.5cqmin);
   text-align: left;
-  transform: translateY(-50%);
+  background: rgba(17, 24, 39, 0.84);
+  transform: none;
 }
 .video-preview-caption {
-  bottom: 6%;
-  font-size: var(--type-size-body);
+  margin-top: auto;
+  font-size: max(12px, min(4.5cqh, 7.5cqw));
   background: rgba(0, 0, 0, 0.7);
 }
 .video-preview-bar {
@@ -133,8 +193,11 @@
   gap: var(--space-2);
   color: var(--text-muted);
   font-size: var(--type-size-metadata);
+  /* Two lines on a narrow phone are no taller than its button. */
+  line-height: 1.1;
 }
 .video-player-tools {
+  grid-area: 2 / 1;
   display: flex;
   justify-content: flex-end;
   gap: var(--space-1);
@@ -144,6 +207,21 @@
   margin: 0;
   color: var(--status-danger-text);
   font-size: var(--type-size-metadata);
+  overflow-wrap: anywhere;
+}
+/* Beside what was pressed: under it, on a line of its own. */
+.video-panel-header > .video-panel-error,
+.video-storyboard-bar > .video-panel-error {
+  flex-basis: 100%;
+}
+.video-player-empty .video-panel-error {
+  padding-inline: var(--space-3);
+  text-align: center;
+}
+.video-music-place,
+.video-publish-place {
+  display: grid;
+  gap: var(--space-2);
 }
 .video-scenes-head {
   display: flex;
@@ -190,13 +268,17 @@
   border-color: var(--status-success-border);
 }
 /* A card's frame: a still of its footage, loaded as it comes near; its type and length over it. */
-.video-scene-frame {
-  position: relative;
-  display: block;
+.video-scene-frame-place {
   flex: none;
   align-self: flex-start;
   width: 144px;
   aspect-ratio: 16 / 9;
+}
+.video-scene-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   padding: 0;
   border: 0;
@@ -419,6 +501,9 @@ button.video-scene-frame {
   min-width: 0;
   max-width: 24rem;
 }
+.video-look .video-captions {
+  margin-left: var(--space-2);
+}
 .video-cast {
   display: flex;
   flex-wrap: wrap;
@@ -549,10 +634,21 @@ button.video-scene-frame {
   border-radius: var(--radius-card);
   background: var(--surface);
 }
+.video-conflict-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.video-panel-save .button {
+  flex: none;
+}
 .video-panel-save span {
   flex: 1;
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
+}
+.video-panel-save .video-panel-error {
+  color: var(--status-danger-text);
 }
 .video-review {
   display: flex;
@@ -919,7 +1015,7 @@ button.video-scene-frame {
   .video-scene {
     gap: var(--space-2);
   }
-  .video-scene-frame {
+  .video-scene-frame-place {
     width: 104px;
   }
   /* A small frame names its footage by its icon; the card's own words name it in full. */

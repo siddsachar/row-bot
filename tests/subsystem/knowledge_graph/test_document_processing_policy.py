@@ -1285,3 +1285,52 @@ def test_a_batch_whose_last_document_fails_finishes_with_errors_and_can_be_clear
     assert [job.status for job in service.list_jobs(batch)] == ["failed"]
     assert service.get_batch(batch).status == "completed_with_errors"
     assert service.clear_finished() == 1
+
+
+def test_the_worker_says_which_model_reads_for_the_documents_page(processing, monkeypatch):
+    """C2: "Read with <model>" comes from the reviewed capture; it never names a key, a URL or a path."""
+    api, service, policy, batch, context, cfg, state = processing
+    from row_bot import embedding_providers
+    context.update(model_override="model:openai:gpt-5", reasoning_snapshot=dict(_GPT5_SNAPSHOT))
+
+    @contextmanager
+    def embedding(capture, *, validate):
+        yield SimpleNamespace(embed_documents=lambda texts: [], embed_query=lambda text: [])
+
+    monkeypatch.setattr(embedding_providers, "captured_embedding_provider", embedding)
+    with policy.worker_scope(policy.capture().digest, validate_work=lambda: None) as worker:
+        assert worker.read_with == {"model_ref": "model:openai:gpt-5", "provider_id": "openai",
+                                    "execution_location": "cloud"}
+
+
+@pytest.mark.parametrize("provider, base_url, location, where", [
+    ("openai", "", "remote", "cloud"),
+    ("custom_openai_rack", "http://192.168.1.20:8000/v1", "remote", "remote"),
+    # Marked local means private, which may be another computer on the network.
+    ("custom_openai_rack", "http://nas.local:8000/v1", "local", "remote"),
+    ("custom_openai_rack", "http://127.0.0.1:8000/v1", "local", "local"),
+    # An address here the person marked remote passes documents on.
+    ("custom_openai_rack", "http://127.0.0.1:8000/v1", "remote", "remote"),
+    ("a_provider_since_removed", "", "remote", "unknown"),
+])
+def test_only_a_known_cloud_provider_is_said_to_be_in_the_cloud(provider, base_url, location, where):
+    from row_bot.application.document_processing import _read_with
+    found = _read_with(SimpleNamespace(resolved=SimpleNamespace(
+        selection_ref=f"model:{provider}:m", provider_id=provider, base_url=base_url,
+        execution_location=location, provider_display_name="My server")))
+    assert found["execution_location"] == where
+    # Its name, never its address.
+    assert found.get("connection") == ("My server" if where == "remote" else None)
+    assert base_url == "" or base_url not in str(found)
+
+
+@pytest.mark.parametrize("host, where", [(None, "local"), ("192.168.1.30", "remote"), ("[::1]:11434", "local")])
+def test_ollama_on_another_computer_is_not_this_computer(monkeypatch, host, where):
+    from row_bot.application.document_processing import _read_with
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    if host:
+        monkeypatch.setenv("OLLAMA_HOST", host)
+    found = _read_with(SimpleNamespace(resolved=SimpleNamespace(
+        selection_ref="model:ollama:qwen3.8:27b", provider_id="ollama", base_url="",
+        execution_location="local", provider_display_name="Ollama Local")))
+    assert found["execution_location"] == where

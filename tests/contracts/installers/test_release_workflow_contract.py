@@ -47,3 +47,24 @@ def test_the_gate_refuses_unwritten_release_notes_before_anything_builds() -> No
 
     assert len(notes) == 1
     assert notes[0]["if"] == "${{ !inputs.dry_run }}"
+
+
+def test_the_gate_refuses_a_catalog_that_cannot_ship_and_holds_no_key() -> None:
+    """A dry run rehearses the check and only warns. A catalog key is only ever on the owner's machine (Apps WP5)."""
+    job = _workflow("release.yml")["jobs"]["release-gate"]
+    (step,) = [step for step in job["steps"] if "scripts/catalog_pack.py" in str(step.get("run", ""))]
+    assert "catalog_pack.py verify --version" in step["run"]
+    assert "if" not in step and "env" not in step  # Nothing skips it.
+    assert step["continue-on-error"] == "${{ inputs.dry_run }}"
+    for path in Path(".github/workflows").glob("*.yml"):
+        text = path.read_text(encoding="utf-8")
+        assert "catalog_pack.py sign" not in text and "catalog_pack.py new-key" not in text, path.name
+
+
+def test_the_gate_refuses_docs_reference_pages_that_trail_the_code_and_a_dry_run_warns() -> None:
+    """A change merged after the docs were published left v5.5.2's reference pages stale (docs.yml on the tag)."""
+    job = _workflow("release.yml")["jobs"]["release-gate"]
+    (step,) = [step for step in job["steps"] if "check_published_reference.py" in str(step.get("run", ""))]
+    assert "if" not in step and "continue-on-error" not in step  # It runs on every release, a dry run too.
+    assert step["env"]["DRY_RUN"] == "${{ inputs.dry_run }}"
+    assert 'if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi' in step["run"]

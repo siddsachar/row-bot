@@ -36,7 +36,8 @@ Topics (add one here, then publish it where its state changes):
   start-up warning, a channel, an app or a plugin that stopped or started
   needing them), and Row-Bot's own update (checked, found, moving, ready).
 - ``models``: the saved model catalog: refreshed (at start-up, every six hours,
-  on Refresh, after a provider sign-in), or a provider disconnected (B411).
+  on Refresh, after a provider sign-in), a provider disconnected (B411), a server
+  added, changed or removed, a model's check ended, or another main model chosen.
 - ``notices``: a new background notice ("Row-Bot sent you report.pdf", a
   workflow finished), for windows with no conversation stream to carry it.
 - ``learning``: Row-Bot Learning (preview): a setting or command, a job or
@@ -48,6 +49,9 @@ Topics (add one here, then publish it where its state changes):
   draft written or edited, or a draft saved or rejected.
 - ``appearance``: the look (light or dark, accent, density, transparency) saved, from
   Settings in any window or by Row-Bot from a chat, so every open window shows it.
+- ``projects``: a project made, edited, archived, deleted, restored or removed, or chats moved into or out
+  of one.
+- ``chat_documents``: a chat pointed at other documents (the chips above its message box).
 """
 from __future__ import annotations
 
@@ -61,7 +65,8 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 Topic = Literal["conversations", "runs", "approvals", "helpers", "processes", "monitor", "models", "notices",
-                "learning", "proactive", "skill_offers", "waits", "appearance", "links"]
+                "learning", "proactive", "skill_offers", "waits", "appearance", "links", "projects",
+                "chat_documents"]
 TOPICS: tuple[str, ...] = get_args(Topic)
 
 

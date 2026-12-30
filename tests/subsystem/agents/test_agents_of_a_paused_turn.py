@@ -14,6 +14,7 @@ import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+from tests.helpers.turn_workers import CEILING, join_or_fail, parent_at_rest, running_turn_workers
 
 pytestmark = pytest.mark.subsystem
 CHAT = "conversation-a"
@@ -81,7 +82,7 @@ def chat(platform, monkeypatch):  # noqa: F811
             from row_bot.tasks import _get_conn
 
             for handle in platform.registry.active(CHAT):
-                assert handle.producer_done.wait(10)
+                assert handle.producer_done.wait(CEILING)
             with _get_conn() as conn:
                 return [str(row[0]) for row in conn.execute(
                     "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (CHAT,))]
@@ -96,7 +97,9 @@ def chat(platform, monkeypatch):  # noqa: F811
         def agents(self) -> str:
             """What the conversations list says its agents are doing."""
             [group] = orchestrator.list_orchestrations(parent_thread_id=CHAT)
-            orchestrator.wait_for_parent(group["id"], timeout=5)
+            for worker in running_turn_workers():  # The end of a turn is what lets its agents go.
+                join_or_fail(worker)
+            parent_at_rest(orchestrator, group["id"])
             return orchestrator.get_thread_orchestration_activity([CHAT])[CHAT]["state"]
 
     chat = Chat()

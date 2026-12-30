@@ -203,3 +203,37 @@ def test_cancelled_query_does_not_cancel_shared_inspector_collection(tmp_path, m
         assert stored is not None and stored.workspace_id == snapshot.workspace_id
         await owner.shutdown_snapshot_refreshes()
     asyncio.run(scenario())
+
+
+def test_reader_gets_the_refreshed_snapshot_when_a_change_invalidates_it_at_once(tmp_path, monkeypatch):
+    """An agent's file change (another thread) can land just after a refresh stored its snapshot and
+    before the waiting Inspector read resumes; the read still answers instead of a 503, and the
+    snapshot is marked for the next read to scan again."""
+    from row_bot.developer import inspector_snapshot as owner
+
+    snapshot = _snapshot(tmp_path)
+    monkeypatch.setattr(owner, "_snapshots", {})
+    monkeypatch.setattr(owner, "_states", {})
+    monkeypatch.setattr(owner, "_changes", {})
+
+    async def scenario():
+        release = asyncio.Event()
+
+        async def collect(*args):
+            await release.wait()
+            return snapshot
+
+        monkeypatch.setattr(owner.asyncio, "to_thread", collect)
+        owner.request_snapshot_refresh(snapshot.workspace_id, snapshot.thread_id, debounce=0)
+        task = owner._states[(snapshot.workspace_id, snapshot.thread_id)].task
+        # Runs once the refresh has stored its snapshot, before any reader wakes.
+        task.add_done_callback(lambda _: owner.invalidate_workspace_snapshots(snapshot.workspace_id))
+        reader = asyncio.create_task(owner.wait_for_snapshot_refresh(snapshot.workspace_id, snapshot.thread_id))
+        await asyncio.sleep(0)
+        release.set()
+        read = await asyncio.wait_for(reader, 2)
+        assert read is not None and read.workspace_id == snapshot.workspace_id
+        assert not owner.snapshot_is_current(read)
+        await owner.shutdown_snapshot_refreshes()
+
+    asyncio.run(scenario())

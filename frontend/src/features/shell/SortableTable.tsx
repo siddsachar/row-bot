@@ -27,18 +27,46 @@ const COPIED = 'Table copied as CSV.';
 export function useScrollsSideways<T extends HTMLElement>() {
   const box = useRef<T>(null);
   const [sideways, setSideways] = useState(false);
+  const watched = useRef<{
+    box: Element;
+    content: Element | null;
+    end: () => void;
+  } | null>(null);
+  // Not on every draw: each reading makes the browser lay out the page.
   useLayoutEffect(() => {
     const element = box.current;
+    const content = element?.firstElementChild ?? null;
+    if (
+      watched.current?.box === element &&
+      watched.current?.content === content
+    )
+      return;
+    watched.current?.end();
+    watched.current = null;
     if (!element) return;
     const measure = () =>
       setSideways(element.scrollWidth > element.clientWidth + 1);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      measure();
+      return;
+    }
+    // It also reports once at the start, after the page is laid out.
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    if (element.firstElementChild) observer.observe(element.firstElementChild);
-    return () => observer.disconnect();
+    if (content) observer.observe(content);
+    watched.current = {
+      box: element,
+      content,
+      end: () => observer.disconnect(),
+    };
   });
+  useLayoutEffect(
+    () => () => {
+      watched.current?.end();
+      watched.current = null;
+    },
+    [],
+  );
   return [box, sideways] as const;
 }
 

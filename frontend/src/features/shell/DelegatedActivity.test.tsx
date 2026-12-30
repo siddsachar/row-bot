@@ -148,7 +148,7 @@ it('says quietly which model and reasoning each helper runs on (B386)', async ()
           status: 'running',
           model_ref: 'model:anthropic:opus',
           reasoning: 'Provider default',
-          reasoning_not_offered: 'XHigh',
+          reasoning_not_offered: 'Extra high',
         },
         { ...run, run_id: 'run-old', name: 'Older helper', status: 'running' },
       ],
@@ -156,7 +156,7 @@ it('says quietly which model and reasoning each helper runs on (B386)', async ()
   });
   expect(await screen.findByText('Opus 5.5 · High')).toBeVisible();
   expect(
-    screen.getByText('Opus 5.5 · Provider default: XHigh isn’t offered'),
+    screen.getByText('Opus 5.5 · Provider default: Extra high isn’t offered'),
   ).toBeVisible();
   // A helper from before this release shows no line rather than a guess.
   const older = screen.getByRole('button', { name: /^Older helper,/ });

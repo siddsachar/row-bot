@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from row_bot.proactive import store, timing
+from row_bot.proactive import dates, store, timing
 from row_bot.proactive.model import Candidate, Evidence
 
 logger = logging.getLogger(__name__)
@@ -128,7 +128,7 @@ def for_you(at: datetime) -> tuple[str, list[str]]:
     """What the morning brief is about: today's meetings, what waits, what was prepared overnight. (The text,
     the waiting moments it carries.) Empty text when there is nothing at all."""
     today = timing.day_start(at)
-    waiting = [moment for moment in store.list_moments(("pending",), since=today - 86400)
+    waiting = [moment for moment in dates.remembered(store.list_moments(("pending",), since=today - 86400))
                if moment["kind"] != "brief" and moment["urgency"] != "urgent"]
     waiting.reverse()  # Oldest first, as they came.
     prepared = store.drafts(_LISTED, since=today - OVERNIGHT_FROM_SECONDS, waiting=True)
@@ -155,9 +155,9 @@ def _workflow_runs_done(since: float, besides: set[str]) -> list[str]:
 def day_wrap(at: datetime) -> str:
     """What the end-of-day wrap is about: what got done today, what moved to tomorrow, the drafts waiting."""
     today = timing.day_start(at)
-    acted = [moment for moment in store.list_moments(("acted",), since=today - 7 * 86400)
+    acted = [moment for moment in dates.remembered(store.list_moments(("acted",), since=today - 7 * 86400))
              if moment["ended_at"] >= today]
-    still_open = [moment for moment in store.list_moments(("pending", "shown"))
+    still_open = [moment for moment in dates.remembered(store.list_moments(("pending", "shown")))
                   if moment["kind"] != "brief"]
     open_ids = {moment["id"] for moment in still_open}
     waiting = [draft for draft in store.drafts(100) if draft["moment_id"] in open_ids]

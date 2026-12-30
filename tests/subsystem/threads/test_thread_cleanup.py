@@ -39,6 +39,7 @@ def _fresh_stack(tmp_path, reload_for_data_dir):
             "row_bot.tools.browser_tool",
         )[:8]
     )
+    threads._ensure_thread_db()  # noqa: SLF001 -- set up on first use, as the app's start-up does
 
     return {
         "data_dir": data_dir,
@@ -87,6 +88,31 @@ def _insert_thread_task_state(tasks, thread_id: str) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def test_cleaning_up_a_deleted_chat_tells_open_windows_and_an_answered_delete_only_when_it_says_less(
+        tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    from row_bot.application import live_updates
+
+    tasks = _fresh_stack(tmp_path, reload_for_data_dir)["tasks"]
+    live = live_updates.LiveUpdates()
+    monkeypatch.setattr(live_updates, "live_updates", live)
+
+    def moved(change) -> set[str]:
+        before = live.frame()["topics"]
+        assert change()
+        return {topic for topic, revision in live.frame()["topics"].items() if revision != before[topic]}
+
+    _insert_thread_task_state(tasks, "chat-a")
+    assert moved(lambda: tasks.cleanup_thread_state("chat-a")["approvals"]) == {"runs", "approvals", "conversations"}
+
+    asked = {"tool": "delete_memory", "description": "Delete: The boat is red.", "args": {"memory_id": "boat"}}
+    tasks.create_approval_request("run", "", "conversation", "The boat is red.", resume_kind="conversation",
+                                  source_thread_id="chat-b", approval_payload_json={"interrupt": [asked]})
+    with closing(tasks._get_conn()) as conn, conn:
+        conn.execute("UPDATE approval_requests SET status = 'approved'")
+    assert moved(lambda: tasks.forget_deleted_memories(lambda memory_id: False) == 0) == set()
+    assert moved(lambda: tasks.forget_deleted_memories(lambda memory_id: memory_id == "boat")) == {"approvals"}
 
 
 def _insert_thread_checkpoint(threads, thread_id: str, checkpoint_id: str) -> None:
@@ -1098,3 +1124,24 @@ def test_compacting_the_chat_database_keeps_each_chats_newest_states_and_the_old
         assert conn.execute("SELECT COUNT(*) FROM thread_meta").fetchone()[0] == 2
     with pytest.raises(RuntimeError, match="still there from the last time"):
         chat_compact.compact(database)
+
+
+def test_an_incognito_chats_waiting_text_is_held_alone_and_goes_with_its_chat(tmp_path, reload_for_data_dir) -> None:
+    """Row-Bot 5.3 to 5.5 saved it with the chat; one that is empty has nothing to wait for."""
+    stack = _fresh_stack(tmp_path, reload_for_data_dir)
+    threads = stack["threads"]
+    everyday = threads.create_thread("Everyday")
+    private, empty = threads.create_thread("Private", incognito=True), threads.create_thread("Empty", incognito=True)
+    threads.save_thread_draft(everyday, "Kept")
+    for thread_id, text in ((private, "Private"), (empty, "")):  # As the older versions wrote it.
+        threads._thread_ui_draft_path(thread_id).write_text(  # noqa: SLF001
+            json.dumps({"thread_id": thread_id, "text": text}), encoding="utf-8")
+
+    assert stack["cleanup"].hold_incognito_drafts() == 1
+
+    assert threads.load_thread_draft(private) is None
+    assert threads.waiting_draft(private)["text"] == "Private"
+    assert not threads._thread_ui_draft_path(empty).exists()  # noqa: SLF001
+    assert threads.load_thread_draft(everyday)["text"] == "Kept" and threads.waiting_draft(everyday) is None
+    stack["cleanup"].delete_thread(private)
+    assert not threads._thread_ui_draft_path(private).exists()  # noqa: SLF001

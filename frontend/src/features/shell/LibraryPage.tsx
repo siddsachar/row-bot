@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
   Clapperboard,
+  FolderInput,
+  FolderPlus,
   LayoutTemplate,
   ListChecks,
   MessagesSquare,
@@ -13,6 +15,10 @@ import {
 import { usePhone } from '../../ui/on-your-computer';
 import { IconButton, Menu, Segmented } from '../../ui/primitives';
 import LibraryPages from '../pages/LibraryPages';
+import PhoneProjects from '../projects/PhoneProjects';
+import { usePhoneProjectsRow } from '../projects/phone-projects-row';
+import { useProjectActions } from '../projects/project-actions';
+import { useProjects } from '../projects/projects-store';
 import ConversationLibrary from './ConversationLibrary';
 import LibraryFiles from './LibraryFiles';
 import LibraryMedia from './LibraryMedia';
@@ -79,35 +85,24 @@ export default function LibraryPage() {
 }
 
 /**
- * The phone's Chats tab (D10 A): Chats | Files, with New chat and ⋯ (Select,
- * Refresh) in the header. Library links to Pages and Media open Files.
+ * The phone's Chats tab (D10 A): Chats | Files as the header's title, with New
+ * chat and ⋯ (Select, Refresh) beside it. Library links to Pages and Media open Files.
  */
 function PhoneChats() {
   const [params, setParams] = useSearchParams();
   const actions = useWorkspaceActions();
+  const projectActions = useProjectActions();
+  const projects = useProjects();
+  const above = usePhoneProjectsRow();
   const [selecting, setSelecting] = useState(false);
   // Refresh reads the list again by mounting it afresh.
   const [reads, setReads] = useState(0);
   const show = params.get('show');
   const files = show === 'files' || show === 'pages' || show === 'media';
   const slot = actions?.phoneHeaderSlot;
+  const title = actions?.phoneTitleSlot;
   return (
     <div className="library-page phone-chats">
-      <Segmented
-        label="Show"
-        className="phone-chats-switch"
-        value={files ? 'files' : 'chats'}
-        onChange={(value) => {
-          setSelecting(false);
-          setParams(value === 'files' ? { show: 'files' } : {}, {
-            replace: true,
-          });
-        }}
-        options={[
-          { value: 'chats', label: 'Chats' },
-          { value: 'files', label: 'Files' },
-        ]}
-      />
       {files ? (
         <LibraryFiles
           key={reads}
@@ -116,12 +111,39 @@ function PhoneChats() {
           }
         />
       ) : (
-        <ConversationLibrary
-          key={reads}
-          selecting={selecting}
-          onSelectingChange={setSelecting}
-        />
+        <>
+          {/* Kept to one project (from its page), the list says so itself. */}
+          {!selecting && !params.get('project') && (
+            <PhoneProjects row={above.row} />
+          )}
+          <ConversationLibrary
+            key={reads}
+            selecting={selecting}
+            onSelectingChange={setSelecting}
+            waiting={above.wait && !params.get('project')}
+            onListed={params.get('project') ? undefined : above.onListed}
+          />
+        </>
       )}
+      {title &&
+        createPortal(
+          <Segmented
+            label="Show"
+            className="phone-switch phone-chats-switch"
+            value={files ? 'files' : 'chats'}
+            onChange={(value) => {
+              setSelecting(false);
+              setParams(value === 'files' ? { show: 'files' } : {}, {
+                replace: true,
+              });
+            }}
+            options={[
+              { value: 'chats', label: 'Chats' },
+              { value: 'files', label: 'Files' },
+            ]}
+          />,
+          title,
+        )}
       {slot &&
         createPortal(
           <>
@@ -145,6 +167,26 @@ function PhoneChats() {
                         label: 'Select',
                         icon: <ListChecks size={16} />,
                         onSelect: () => setSelecting(true),
+                      },
+                      ...(actions?.newProjectChat && projects.projects.length
+                        ? [
+                            {
+                              label: 'New chat in a project…',
+                              icon: <FolderInput size={16} />,
+                              onSelect: (opener: HTMLButtonElement | null) =>
+                                projectActions.newChatIn(
+                                  (project) =>
+                                    actions.newProjectChat?.(project),
+                                  opener,
+                                ),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: 'New project',
+                        icon: <FolderPlus size={16} />,
+                        onSelect: (opener: HTMLButtonElement | null) =>
+                          projectActions.newProject(opener),
                       },
                     ]),
                 {

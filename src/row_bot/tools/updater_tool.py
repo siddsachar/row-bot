@@ -16,9 +16,10 @@ import logging
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
-from row_bot.tools.approval_gate import gate_action
+from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK, gate_action
 from row_bot.updates.external import external_mode
 
 logger = logging.getLogger(__name__)
@@ -68,13 +69,14 @@ def _check_for_updates() -> str:
         if info.html_url:
             lines.append("")
             lines.append(f"Release page: {info.html_url}")
-    lines.append("Use row_bot_install_update to install (follows this thread's approval mode).")
+    lines.append("Use row_bot_install_update to install (asks the person first).")
     return "\n".join(lines)
 
 
 def _install_update(version: str = "") -> str:
     """Approval-gated: prepare the update, or restart into the prepared one."""
     import row_bot.updater as updater
+    from row_bot.disk_space import size_words
     from row_bot.updates.engine import EngineError
 
     if external_mode():
@@ -99,7 +101,8 @@ def _install_update(version: str = "") -> str:
                 ),
                 "args": {"version": ready},
             },
-            blocked_message="BLOCKED: Installing updates is disabled in Block approval mode.",
+            risks=(OWN_DOWNLOAD_RISK, "restarts Row-Bot into a new version"),
+            blocked_message=f"{BLOCKED_PREFIX}Installing updates is disabled in Block approval mode.",
             cancelled_message="Install cancelled.",
         )
         if blocked:
@@ -121,19 +124,23 @@ def _install_update(version: str = "") -> str:
     if info is None:
         return "No update available right now."
 
+    # The parts that changed; how much that is, is known only once their list is read.
+    size = f" (usually much less than the full installer's {size_words(info.asset_size)})" if info.asset_size else ""
     blocked = gate_action(
         {
             "tool": "row_bot_install_update",
             "label": f"Download Row-Bot v{info.version}",
+            "approve_verb": "Download",
             "description": (
                 f"Download Row-Bot v{info.version} from {info.html_url} and prepare "
                 "it in the background, next to the running version. Only what "
-                "changed is downloaded, and every file is checked. Nothing changes "
-                "until Row-Bot restarts or quits."
+                f"changed is downloaded{size}, and every file is checked. This happens "
+                "once for each new version. Nothing changes until Row-Bot restarts or quits."
             ),
             "args": {"version": info.version},
         },
-        blocked_message="BLOCKED: Installing updates is disabled in Block approval mode.",
+        risks=(OWN_DOWNLOAD_RISK, "downloads a new version of Row-Bot"),
+        blocked_message=f"{BLOCKED_PREFIX}Installing updates is disabled in Block approval mode.",
         cancelled_message="Install cancelled.",
     )
     if blocked:

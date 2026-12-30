@@ -69,8 +69,8 @@ def test_one_card_per_app_with_vendors_first_and_its_other_ways_on_its_page(loca
     assert page["items"][0]["verified"] and page["items"][0]["publisher"] == "zoom on GitHub"
     detail, _ = api.read_item(owner_id="owner", item_id=page["items"][0]["id"], revision=page["revision"])
     ways = detail["about"]["ways"]
-    assert {way["id"] for way in ways} == {"mcp:official:io.github.zoom/zoom-meetings@1.0.0", "mcp:official:io.github.zoom/zoom-tasks@1.0.0"}
-    assert ways[0]["recommended"] and all(way["verified"] and way["label"] == "official" for way in ways)
+    assert {way["id"] for way in ways} >= {"mcp:official:io.github.zoom/zoom-meetings@1.0.0", "mcp:official:io.github.zoom/zoom-tasks@1.0.0"}
+    assert ways[0]["id"] == "mcp:curated:zoom-meetings-mcp" and ways[0]["recommended"] and all(way["verified"] and way["label"] == "official" for way in ways)
 
 
 def test_github_is_one_card_whose_page_offers_a_token_its_own_oauth_app_or_this_computer(local, monkeypatch):
@@ -81,22 +81,24 @@ def test_github_is_one_card_whose_page_offers_a_token_its_own_oauth_app_or_this_
     use_registry(monkeypatch, local, [github, listing("io.github.fan/github-helper", "GitHub helper")])
     page = search_catalog(query="github")
     first = page["items"][0]
-    assert first["id"] == "mcp:curated:github-hosted" and first["verified"] and first["method"] == "api_key"
+    # Sign in with GitHub is the way to start (GH1): the card opens Row-Bot's own GitHub account.
+    assert (first["id"], first["method"]) == ("builtin:account:github", "built_in")
     assert sum((row["app"] or {}).get("id") == "github" for row in page["items"] if row["kind"] != "skill") == 1
-    # The Registry's copy of the same endpoint is the same way to connect, not another card.
-    assert "mcp:official:io.github.github/github-mcp-server@1.13.0" in {a["item_id"] for a in first["attributions"]}
+    # The Registry's copy of GitHub's hosted server is that same way to connect, not another card.
+    assert "mcp:official:io.github.github/github-mcp-server@1.13.0" not in {row["id"] for row in page["items"]}
     detail, _ = api.read_item(owner_id="owner", item_id=first["id"], revision=page["revision"])
     ways = [(way["id"], way["method"], way["recommended"]) for way in detail["about"]["ways"]]
-    # The app's own order: GitHub's hosted server first, then Row-Bot's built-in GitHub account, then local.
-    assert ways == [("mcp:curated:github-hosted", "api_key", True), ("mcp:curated:github-oauth-app", "hosted_sign_in", False),
-                    ("builtin:account:github", "built_in", False), ("mcp:curated:github-github-mcp-server", "local", False)]
+    # The app's own order: Row-Bot's GitHub sign-in first, then GitHub's hosted server, then on this computer.
+    assert ways == [("builtin:account:github", "built_in", True), ("mcp:curated:github-hosted", "api_key", False),
+                    ("mcp:curated:github-oauth-app", "hosted_sign_in", False),
+                    ("mcp:curated:github-github-mcp-server", "local", False)]
 
 
 def test_a_job_reaches_the_apps_that_do_it_before_the_community(local, monkeypatch):
     use_registry(monkeypatch, local, [listing("io.github.fan/send-email", "Send Email", description="Send email from prompts")])
     page = search_catalog(kind="app", query="send email")
     first = [row["app"]["id"] if row["app"] else row["id"] for row in page["items"]][:3]
-    assert first == ["google", "microsoft-365", "resend"] or first[:2] == ["google", "resend"]
+    assert first == ["google", "outlook", "microsoft-365"]
     assert page["items"][-1]["id"] == "mcp:official:io.github.fan/send-email@1.0.0"
     google = page["items"][0]
     assert google["id"] == "builtin:account:google" and google["source"] == "builtin" and google["method"] == "built_in"

@@ -135,7 +135,7 @@ def test_a_merge_the_model_turned_down_waits_for_new_content(dream, monkeypatch)
     _threads, kg, dream_cycle, model = dream
     first = kg.save_entity("person", "Sam", "Sam plays chess.", source="test")
     second = kg.save_entity("person", "Sam", "Sam plays chess on Sundays.", source="test")
-    def search(_text, top_k, threshold, stats=None):
+    def search(_text, top_k, threshold, stats=None, accept=None, calibrated_min=0.0):
         stats["mean"] = 0.45
         return [{**kg.get_entity(entity["id"]), "score": 0.95} for entity in (first, second)]
 

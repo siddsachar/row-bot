@@ -27,6 +27,7 @@ from typing import Any, Callable
 import row_bot.status_checks as status_checks
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
 logger = logging.getLogger(__name__)
 
@@ -64,17 +65,21 @@ _PRIVATE_PATH = re.compile(
 # Each problem's one fix (Phase 18): where a kept check that warns or fails
 # is put right by hand, and what it is called there.
 _PLACES: dict[str, tuple[str, str]] = {
-    "cloud-api": ("/settings/providers", "Providers"),
+    "cloud-api": ("/settings/models#providers-api", "Models"),
     "tunnel": ("/settings/access#tunnel", "Public link"),
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
-    "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
-    "memory-index": ("/settings/knowledge#memory-graph", "Memory"),
+    "knowledge": ("/settings/knowledge", "Memory & documents"),
+    # The Memory index row is in Search index, beside the search model, on the page one constant names. It offers
+    # Download while the model isn't here, and Rebuild otherwise.
+    "memory-index": (f"/settings/{SEARCH_MODEL_PAGE[0]}#search-index", SEARCH_MODEL_PAGE[1]),
+    "restored-data": ("/settings/storage#restored-data", "Storage"),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
-    "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
+    "wiki-vault": ("/settings/knowledge#wiki-vault", "Markdown copy"),
     "logging": ("/settings/system#logging.level", "Logging"),
-    "documents": ("/settings/documents#embedding", "Documents"),
+    # The library and its queue, in Knowledge; the search model and its index are in Models (A1).
+    "documents": ("/?tab=knowledge&view=documents", "Documents"),
     "search": ("/settings/tools#search-tools", "Search tools"),
     "skills": ("/settings/skills", "Skills"),
     "tracker": ("/settings/tracker#tracker.enabled", "Tracking"),
@@ -86,15 +91,16 @@ _PLACES: dict[str, tuple[str, str]] = {
 # Settings pages by the name a check gives them (status_checks' settings_tab), as Settings names them.
 _PAGE_IDS = {
     "Preferences": "preferences", "Appearance": "appearance", "Buddy": "buddy", "Models": "models",
-    "Voice": "voice", "Memory": "knowledge", "Documents": "documents", "Tracker": "tracker", "Tools": "tools",
+    "Voice": "voice", "Memory & documents": "knowledge", "Tracker": "tracker", "Tools": "tools",
     "Skills": "skills", "Apps": "apps", "System": "system", "Devices & remote access": "access",
-    "Updates": "updates", "Data": "data",
+    "Updates": "updates", "Data": "data", "Storage": "storage",
 }
 # Kept results saved before Settings renamed these pages name them the old way (G36). Connection checks
 # can stay kept for hours, so they are read under the page's name today.
 _RENAMED_PAGES = {
     "Providers": "Models", "Accounts": "Apps", "Channels": "Apps", "MCP": "Apps", "Plugins": "Apps",
-    "Knowledge": "Memory", "Access": "Devices & remote access",
+    "Knowledge": "Memory & documents", "Memory": "Memory & documents", "Documents": "Memory & documents",
+    "Access": "Devices & remote access",
 }
 # A sign-in Row-Bot can renew from its own row on Settings › Apps.
 _ACCOUNTS = {"gmail-oauth": ("google", "Google"), "calendar-oauth": ("google", "Google"), "x-oauth": ("x", "X")}
@@ -193,9 +199,10 @@ def _results(checks: Checks, *, network: bool) -> dict[str, dict[str, Any]]:
     }
 
 
-# A check that reports only what is wrong (one result per sign-in that needs the person), by the prefix its
-# results are kept under. Once it has run, a kept problem it no longer reports was put right (W18).
-_PROBLEMS_ONLY: dict[Callable[[], Any], str] = {status_checks.check_sign_ins: "sign-in:"}
+# A check that reports only what is wrong (a sign-in that needs the person, data a restore damaged), by the prefix
+# its results are kept under. Once it has run, a kept problem it no longer reports was put right (W18).
+_PROBLEMS_ONLY: dict[Callable[[], Any], str] = {
+    status_checks.check_sign_ins: "sign-in:", status_checks.check_restored_data: "restored-data"}
 # The id a problems-only check's result gets when the check itself failed: then nothing is settled.
 _FAILED_SIGN_IN_CHECK = "sign-in:provider"
 
@@ -203,7 +210,7 @@ _FAILED_SIGN_IN_CHECK = "sign-in:provider"
 def _settled(checks: Checks, results: dict[str, dict[str, Any]]) -> tuple[str, ...]:
     """The id prefixes whose kept problems this run of *checks* settles."""
     return tuple(prefix for fn, prefix in _PROBLEMS_ONLY.items()
-                 if fn in checks and _FAILED_SIGN_IN_CHECK not in results)
+                 if fn in checks and not (fn is status_checks.check_sign_ins and _FAILED_SIGN_IN_CHECK in results))
 
 
 def _record(results: dict[str, dict[str, Any]], *, replace: bool = False, settled: tuple[str, ...] = ()) -> None:
@@ -212,6 +219,7 @@ def _record(results: dict[str, dict[str, Any]], *, replace: bool = False, settle
     problems under those prefixes that this run no longer reported."""
     with _lock:
         state = _load()
+        needed = _problems(state["checks"])
         checks = {} if replace else state["checks"]
         for check_id in [check_id for check_id in checks if check_id.startswith(settled) and check_id not in results]:
             del checks[check_id]
@@ -221,6 +229,15 @@ def _record(results: dict[str, dict[str, Any]], *, replace: bool = False, settle
                 checks[check_id] = entry
         state["checks"] = dict(list(checks.items())[-_MAX_CHECKS:])
         _save(state)
+        changed = _problems(state["checks"]) != needed
+    if changed:  # Home and the count of what needs the person follow at once.
+        from row_bot.application.live_updates import publish
+
+        publish("monitor")
+
+
+def _problems(checks: dict[str, dict[str, Any]]) -> dict[str, str]:
+    return {check_id: entry["detail"] for check_id, entry in checks.items() if entry["status"] == "error"}
 
 
 def _fix(kind: str, href: str | None, name: str, target: str | None = None) -> dict[str, Any]:
@@ -252,6 +269,22 @@ def sign_in_provider(slug: str) -> tuple[str, str] | None:
     return None
 
 
+def _place(check_id: str, settings_tab: str) -> tuple[str, str] | None:
+    """The row a check is put right in, and its name; None for a check this table doesn't know."""
+    if check_id == "documents" and settings_tab == SEARCH_MODEL_PAGE[1]:
+        check_id = "memory-index"  # A document index to rebuild is beside the memory's, not in the library.
+    return _PLACES.get(check_id)
+
+
+def settings_href(check_id: str, settings_tab: str) -> str | None:
+    """Where in Settings a check's setting is: its row when known, else its page; None when it has none."""
+    place = _place(check_id, settings_tab)
+    if place is not None and place[0].startswith("/settings/"):
+        return place[0]
+    page = _PAGE_IDS.get(settings_tab)
+    return f"/settings/{page}" if page else None
+
+
 def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None:
     """The one fix for a kept check that warns or fails (Phase 18), or None."""
     if entry["status"] not in {"warn", "error"}:
@@ -278,9 +311,8 @@ def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None
     if check_id in _ACCOUNTS:
         account, label = _ACCOUNTS[check_id]
         return _fix("reconnect_account", f"/settings/apps/{account}", label, account)
-    if check_id in _PLACES:
-        href, label = _PLACES[check_id]
-        return _fix("open", href, label)
+    if (place := _place(check_id, entry["settings_tab"])) is not None:
+        return _fix("open", *place)
     if check_id in _CHECK_AGAIN:
         return _fix("check_again", _CHECK_AGAIN[check_id], name)
     # A check this table doesn't know yet: its settings page, else check again.
@@ -315,6 +347,7 @@ def read_system_health(*, now: float | None = None) -> dict[str, Any]:
                 "stale": now - entry["checked_at"]
                 > (_NETWORK_STALE_S if entry["network"] else _LOCAL_STALE_S),
                 "fix": fix_for_check(check_id, entry),
+                "settings_href": settings_href(check_id, entry["settings_tab"]),
             }
             for check_id, entry in ordered
         ],
@@ -435,6 +468,7 @@ def recheck_default_model() -> None:
     from row_bot.application.live_updates import publish
 
     publish("learning")
+    publish("models")  # An open chat on the default model, and every model list, read it again.
     if _scheduler is not None:
         _scheduler.add_job(_recheck_default_model, id=DEFAULT_MODEL_JOB, replace_existing=True)
 
@@ -448,6 +482,16 @@ def recheck_sign_ins() -> None:
     don't keep "couldn't read your ChatGPT sign-in" once it works (W18)."""
     if _scheduler is not None:
         _scheduler.add_job(_recheck_sign_ins, id=SIGN_INS_JOB, replace_existing=True)
+
+
+def dismiss_restored_data() -> bool:
+    """The person read what a restore damaged: it leaves Monitor with Settings › Storage (U108)."""
+    from row_bot import restored_data
+
+    dismissed = restored_data.dismiss()
+    if dismissed:
+        _record({}, settled=("restored-data",))
+    return dismissed
 
 
 def _recheck_sign_ins() -> None:

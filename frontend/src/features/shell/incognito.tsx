@@ -41,7 +41,7 @@ export function useIncognitoSwitch() {
         {
           label: 'Review',
           title: 'Review in Knowledge',
-          onAction: () => navigate('/settings/knowledge'),
+          onAction: () => navigate('/?tab=knowledge'),
         },
       );
     else overlay.notify('Incognito is off: memory reads this chat from now.');

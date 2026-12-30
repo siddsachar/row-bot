@@ -38,7 +38,7 @@ def fake_change_set(workspace_id: str = "ws-test") -> ChangeSet:
         workspace_id=workspace_id,
         thread_id="thread-test",
         created_at=time.time(),
-        summary="Imported sandbox change",
+        summary="Imported container change",
         files=[
             FileChange(
                 path="app.py",

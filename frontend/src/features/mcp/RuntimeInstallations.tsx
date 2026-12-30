@@ -115,7 +115,7 @@ export function RuntimesRow({
   return (
     <SettingsItem
       label="Runtimes"
-      help={`For servers that run ${place.on}.`}
+      help={`For servers that run ${place.on}. Row-Bot’s own copies download up to about 60 MB (Node.js) and 18 MB (uv).`}
       anchor="mcp-runtimes"
       bind={false}
       className="settings-mcp-runtimes"

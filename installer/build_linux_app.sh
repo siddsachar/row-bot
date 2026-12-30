@@ -220,6 +220,20 @@ Categories=Utility;Office;
 StartupNotify=true
 DESKTOP
 
+# row-bot:// install links (EC-M1): a web page's "Add to Row-Bot" opens Add from link or file, filled in, for the
+# person to review. Not in the menu; the link is passed alone, and launcher.py refuses one with anything beside it.
+cat > "$PACKAGE_ROOT/share/applications/ai.row-bot.RowBot.OpenLink.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Row-Bot
+Comment=Open a Row-Bot install link
+Exec=row-bot --open-link %u
+Icon=row-bot
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/row-bot;
+DESKTOP
+
 cat > "$PACKAGE_ROOT/install_info.json" <<JSON
 {
   "name": "Row-Bot",

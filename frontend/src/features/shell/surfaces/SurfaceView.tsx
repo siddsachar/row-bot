@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   ArrowLeft,
+  ShieldCheck,
   ArrowRight,
   Bell,
   BellOff,
@@ -73,6 +74,7 @@ import {
   PinOff,
   type LucideIcon,
 } from 'lucide-react';
+import { looksLikeApproval } from './lookalike';
 import { useOptionalRuntime } from '../../../runtime';
 import { ModalTask, useNotify } from '../../../ui/overlays';
 import { Button, Hint, IconButton, Input, Tabs } from '../../../ui/primitives';
@@ -95,7 +97,7 @@ import {
   evaluate,
   failedCheck,
   openableUrl,
-  readPath,
+  childList,
   readsSource,
   readSurface,
   writePath,
@@ -206,35 +208,6 @@ const FLEX: Record<string, string> = {
 };
 
 /** The ids (or template items) a container draws, with each child's scope. */
-function childList(
-  value: unknown,
-  context: Context,
-  scope: Scope,
-): { id: string; scope: Scope; key: string }[] {
-  if (Array.isArray(value))
-    return value
-      .filter((id): id is string => typeof id === 'string')
-      .map((id) => ({ id, scope, key: id }));
-  if (value && typeof value === 'object') {
-    const template = value as { path?: string; componentId?: string };
-    if (!template.path || !template.componentId) return [];
-    const items = readPath(context.model, template.path, scope);
-    if (!Array.isArray(items)) return [];
-    const base =
-      template.path.startsWith('/') || !scope
-        ? template.path.startsWith('/')
-          ? template.path
-          : `/${template.path}`
-        : `${scope.base}/${template.path}`;
-    return items.slice(0, 200).map((_item, index) => ({
-      id: template.componentId!,
-      scope: { base: `${base}/${index}`, index },
-      key: `${template.componentId}:${index}`,
-    }));
-  }
-  return [];
-}
-
 function Node({
   id,
   scope,
@@ -258,7 +231,7 @@ function Node({
       />
     ) : null;
   const children = (value: unknown) =>
-    childList(value, context, scope).map((item) => (
+    childList(value, context.model, scope).map((item) => (
       <Fragment key={item.key}>
         <Node
           id={item.id}
@@ -349,7 +322,7 @@ function Node({
           }
           {...props}
         >
-          {childList(component.children, context, scope).map((item) => (
+          {childList(component.children, context.model, scope).map((item) => (
             <div role="listitem" key={item.key} className="genui-list-item">
               <Node
                 id={item.id}
@@ -939,6 +912,7 @@ export function SurfaceView({
 }) {
   const inPanel = place === 'panel';
   const spec = useMemo(() => readSurface(json), [json]);
+  const lookalike = useMemo(() => !!spec && looksLikeApproval(spec), [spec]);
   const controller = useOptionalRuntime()?.controller;
   const answers = useAnswerState(controller, target.conversationId);
   const saved = answers.surfaces?.[stateKey] as DataModel | undefined;
@@ -1073,10 +1047,10 @@ export function SurfaceView({
     say:
       place === 'board'
         ? undefined
-        : (words) => {
+        : (words, tapped) => {
             if (
               !target.conversationId ||
-              !sendPrompt(target.conversationId, words)
+              !sendPrompt(target.conversationId, words, tapped)
             )
               notify(
                 'Row-Bot can’t take that right now. Try again when it’s ready.',
@@ -1160,6 +1134,13 @@ export function SurfaceView({
         </p>
       )}
       <Node id="root" scope={undefined} context={context} depth={0} />
+      {lookalike && (
+        <p className="genui-not-approval" role="note">
+          <ShieldCheck size={14} aria-hidden />
+          Drawn by the model in its reply. Payments are approved only on
+          Row-Bot’s own card.
+        </p>
+      )}
     </section>
   );
 }

@@ -20,6 +20,7 @@ import {
 } from './overlays';
 import { Button, Input, Skeleton } from './primitives';
 import { useDialogFooter } from './dialog-footer';
+import { noticesWait } from './notice-clearance';
 
 function Form({ confirmed }: { confirmed: () => void }) {
   const [draft, setDraft] = useState('Saved example');
@@ -268,6 +269,58 @@ it('queues notifications during a modal so Escape dismisses the active task', as
   expect(await screen.findByText('Example notification')).toBeVisible();
   expect(footer).toBeVisible();
   expect(container.querySelector('.toast-viewport')).toBe(viewport);
+});
+
+it('on a phone, a notice waits while a card to answer is on the screen, and comes once it goes', async () => {
+  let seen!: (on: boolean) => void;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(told: IntersectionObserverCallback) {
+        seen = (isIntersecting) =>
+          told(
+            [{ isIntersecting } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let phone = true;
+  vi.stubGlobal('matchMedia', () => ({
+    matches: phone,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  try {
+    const page = (waiting: boolean) => (
+      <OverlayProvider>
+        <Form confirmed={vi.fn()} />
+        <p ref={waiting ? noticesWait : undefined}>Send the notes?</p>
+      </OverlayProvider>
+    );
+    const view = render(page(true));
+    act(() => seen(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Notify' }));
+    expect(screen.queryByText('Example notification')).not.toBeInTheDocument();
+    // Scrolled away, it covers nothing; back again, it waits again.
+    act(() => seen(false));
+    expect(screen.getByText('Example notification')).toBeVisible();
+    act(() => seen(true));
+    expect(screen.queryByText('Example notification')).not.toBeInTheDocument();
+    view.rerender(page(false));
+    expect(screen.getByText('Example notification')).toBeVisible();
+    view.unmount();
+    // A computer has room beside the card.
+    phone = false;
+    render(page(true));
+    act(() => seen(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Notify' }));
+    expect(screen.getByText('Example notification')).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 function NotificationFixture({ mounted }: { mounted: () => void }) {

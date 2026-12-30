@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { LocalModelRuntimeView } from '../../api/types';
 import RunOnThisComputer from './RunOnThisComputer';
@@ -84,12 +85,14 @@ function show(
 ) {
   const update = vi.fn();
   render(
-    <RunOnThisComputer
-      view={view}
-      speed={speed}
-      update={update}
-      onPick={onPick}
-    />,
+    <MemoryRouter>
+      <RunOnThisComputer
+        view={view}
+        speed={speed}
+        update={update}
+        onPick={onPick}
+      />
+    </MemoryRouter>,
   );
   return { update, onPick };
 }
@@ -365,6 +368,40 @@ it('says plainly why a download did not start', () => {
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Not enough disk space: 12.5 GB needed, 3.0 GB free.',
   );
+});
+
+it('for a folder Windows can’t start llama.cpp from, says how short it must be and offers Storage, not a download', () => {
+  show(
+    localView({
+      state: 'failed',
+      failure: { reason: 'path_too_long_models', fits_characters: 172 },
+    }),
+  );
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Windows can’t start llama.cpp from your models folder: its path is too long. Choose a models folder of 172 characters or fewer, such as C:\\RowBot, in Settings › Storage.',
+  );
+  expect(
+    screen.getByRole('link', { name: 'Open Settings › Storage' }),
+  ).toHaveAttribute('href', '/settings/storage#downloads-location');
+  expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Quicker start/ })).toBeNull();
+});
+
+it('for Row-Bot’s data folder, says to move it', () => {
+  show(
+    localView({
+      state: 'failed',
+      failure: { reason: 'path_too_long_data', fits_characters: 150 },
+    }),
+  );
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Windows can’t start llama.cpp from Row-Bot’s data folder: its path is too long. Move the data folder to a path of 150 characters or fewer, such as C:\\RowBot (set ROW_BOT_DATA_DIR to it).',
+  );
+  expect(
+    screen.getByRole('link', { name: 'Open Settings › Storage' }),
+  ).toHaveAttribute('href', '/settings/storage');
 });
 
 it('from a phone, never offers the download', () => {

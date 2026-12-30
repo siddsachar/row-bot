@@ -21,3 +21,15 @@ pytestmark = pytest.mark.subsystem
 )
 def test_a_named_link_becomes_a_slack_link_to_its_whole_address(markdown: str, mrkdwn: str) -> None:
     assert _md_to_mrkdwn(markdown) == mrkdwn
+
+
+@pytest.mark.parametrize(
+    ("markdown", "mrkdwn"),
+    [
+        ("A **bold** word", "A *bold* word"),
+        ("**Plans** and *maybe*", "*Plans* and _maybe_"),
+        ("# Heading\n**Bold** line", "*Heading*\n*Bold* line"),
+    ],
+)
+def test_bold_stays_bold_and_italic_becomes_slack_italic(markdown: str, mrkdwn: str) -> None:
+    assert _md_to_mrkdwn(markdown) == mrkdwn

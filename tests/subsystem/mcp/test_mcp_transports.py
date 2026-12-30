@@ -184,6 +184,68 @@ def test_a_server_that_refuses_the_key_says_so_and_lets_go() -> None:
         runtime.shutdown()
 
 
+@pytest.mark.parametrize(("answer", "says", "sign_in"), [
+    (401, "Notes no longer accepts the saved sign-in or key, so this wasn't done", True),
+    (500, "The connection to Notes ended before it answered", False)])
+def test_a_call_the_service_refuses_once_connected_says_why_at_once(answer, says, sign_in, tmp_path, monkeypatch) -> None:
+    """Found in the acceptance pass: a service that ended the sign-in while an app was connected left the chat waiting
+    for the whole tool timeout (2 minutes), then said "Tool error:" and nothing else."""
+    import json
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from row_bot.mcp_client import runtime
+
+    class Ends(BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)))
+            result = {"initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                                     "serverInfo": {"name": "Notes", "version": "1"}},
+                      "tools/list": {"tools": [{"name": "list_notes", "inputSchema": {"type": "object"}}]}
+                      }.get(asked["method"])
+            body = json.dumps({"jsonrpc": "2.0", "id": asked.get("id"), "result": result}).encode() if result else b""
+            self.send_response(200 if result else answer if asked["method"] == "tools/call" else 202)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.send_response(405)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        do_DELETE = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    web = ThreadingHTTPServer(("127.0.0.1", 0), Ends)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    cfg = {"enabled": True, "servers": {"Notes": {"enabled": True, "transport": "streamable_http", "tool_timeout": 25,
+                                                  "url": f"http://127.0.0.1:{web.server_address[1]}/mcp"}}}
+    monkeypatch.setattr(runtime.mcp_config, "get_config", lambda: cfg)
+    notes = runtime.McpServerRuntime("Notes", cfg["servers"]["Notes"])
+    try:
+        monkeypatch.setitem(runtime._servers, "Notes", notes)
+        runtime._schedule(notes.start())
+        assert notes._ready.wait(10) and notes.session is not None
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match=says):
+            runtime._call_tool_sync("Notes", "list_notes", {})
+        assert time.monotonic() - started < 15
+        assert notes._finished.wait(10)
+        status = runtime.get_passive_server_statuses(("Notes",))["Notes"]
+        assert (status["status"], status["sign_in_failed"]) == ("failed", sign_in)
+        # The next call says it too, and in a chat how to show the person the card to put it right.
+        with pytest.raises(RuntimeError, match='suggest_apps, call it with the need "Notes"' if sign_in else "is not running"):
+            runtime._make_tool_func("Notes", "list_notes")()
+    finally:
+        web.shutdown()
+        runtime.shutdown()
+
+
 @pytest.mark.slow
 def test_a_server_that_never_answers_the_end_of_its_session_still_lets_go() -> None:
     import socket

@@ -33,17 +33,21 @@ import bisect
 import difflib
 import hashlib
 import json
-import logging
 import pathlib
 import re
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot import memory_backups, memory_switch, memory_traces, project_memory
+from row_bot.log_redaction import memory_logger, where_failed
+from row_bot.memory_statements import keeps_all, replaces
+from row_bot.prompts import from_an_example
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -128,9 +132,10 @@ def _save_journal(entries: list[dict]) -> None:
 
 
 def _append_journal(entry: dict) -> None:
-    journal = _load_journal()
-    journal.append(entry)
-    _save_journal(journal)
+    with memory_traces.LOCK:
+        journal = _load_journal()
+        journal.append(entry)
+        _save_journal(journal)
 
 
 def get_journal(limit: int = 10) -> list[dict]:
@@ -356,6 +361,7 @@ def is_dreaming() -> bool:
 
 # ── LLM helper ───────────────────────────────────────────────────────────────
 
+MEMORY_OFF = "Memory is off, so memories were left as they are"
 NO_MODEL_SKIP = "Skipped — no model is chosen yet. Choose a model in Row-Bot."
 
 
@@ -465,14 +471,16 @@ _LESSON_NEAR_IDENTICAL = 0.9
 
 def _is_user(entity: dict) -> bool:
     """The canonical User record (by subject or alias), which Dream never pairs."""
-    names = [entity.get("subject") or "", *(entity.get("aliases") or "").split(",")]
-    return any(" ".join(name.lower().split()) == "user" for name in names)
+    import row_bot.knowledge_graph as kg
+
+    return kg.is_the_person(entity)
 
 
 def _active(entity: dict) -> bool:
     from row_bot.memory_evolution import get_properties, normalize_status
 
-    return normalize_status(get_properties(entity).get("status")) not in {"archived", "superseded"}
+    # One that waits for the person's review is theirs to decide on: no model reads it, and nothing changes it.
+    return normalize_status(get_properties(entity).get("status")) not in {"archived", "superseded", "needs_review"}
 
 
 def _is_lesson(entity: dict) -> bool:
@@ -540,11 +548,17 @@ def _find_pair_candidates(entities: list[dict], *, limit: int = _PAIRS_PER_NIGHT
     pool = {entity["id"]: entity for entity in entities if _active(entity) and not _is_user(entity)
             and len(entity.get("description") or "") <= _PAIR_DESCRIPTION_CHARS}
     closest: dict[str, tuple[float, str, str]] = {}
+    # Two projects' memories, or one project's and general memory, are never merged (P5), nor a project document's
+    # with anything else: its memories move with it. So only a memory that stays in the same place is a neighbour.
+    scopes = project_memory.Scopes()
+    places = {entity["id"]: scopes.place(entity) for entity in entities}
     for entity in pool.values():
         stats: dict = {}
+        place = places[entity["id"]]
         try:
             hits = kg.semantic_search(kg._entity_text(entity), top_k=_PAIR_NEIGHBOURS + 1, threshold=0.0,
-                                      stats=stats)
+                                      stats=stats, calibrated_min=_PAIR_MIN_SIMILARITY,
+                                      accept=lambda hit, place=place: places.get(hit["id"]) == place)
         except Exception as exc:
             # The index or the embedding model is unavailable: every other search would fail the same way.
             logger.info("Dream: memory search unavailable, comparing no more pairs tonight (%s)", exc)
@@ -591,6 +605,8 @@ def _decide_pairs(pairs: list[tuple[dict, dict, float]]) -> list[tuple[dict, dic
 
     decided: list[tuple[dict, dict, float, str]] = []
     for start in range(0, len(pairs), _PAIRS_PER_CALL):
+        if not memory_switch.memory_on():
+            return []
         chunk = pairs[start:start + _PAIRS_PER_CALL]
         try:
             raw = _llm_call(_compare_prompt(chunk), answer=_compare_answer())
@@ -614,10 +630,26 @@ def _decide_pairs(pairs: list[tuple[dict, dict, float]]) -> list[tuple[dict, dic
     return decided
 
 
+def _changed_since(entity: dict) -> bool:
+    """Whether a memory was edited or deleted since *entity* was read (a model may have answered in between)."""
+    import row_bot.knowledge_graph as kg
+
+    now = kg.get_entity(entity["id"])
+    return now is None or now["updated_at"] != entity["updated_at"]
+
+
 def _supersede(older: dict, newer: dict, similarity: float) -> dict | None:
     """The newer memory changes the older one: the older is kept, marked superseded."""
     from row_bot import memory_evolution
 
+    if not project_memory.Scopes().may_merge(older, newer):
+        return None  # Their document has joined or left a project since they were paired.
+    if _changed_since(older) or _changed_since(newer):
+        return None
+    if not replaces(older.get("description") or "", newer.get("description") or ""):
+        # The older one also says something the newer one doesn't: replacing it would hide that (U90).
+        _record_rejection("merge", _pair_key(older["id"], newer["id"]), _pair_evidence(older, newer))
+        return None
     old, new = memory_evolution.mark_superseded(
         older["id"], newer["id"], reason="A newer memory changes this one (Dream Cycle)", actor="dream_cycle")
     if not old or not new:
@@ -636,6 +668,8 @@ def _supersede(older: dict, newer: dict, similarity: float) -> dict | None:
 def _settle_pairs(pairs: list[tuple[dict, dict, float]], summary: dict, status) -> None:
     """Ask about *pairs* and act on each answer, recording merges and supersessions in *summary*."""
     for older, newer, similarity, decision in _decide_pairs(pairs):
+        if not memory_switch.memory_on():
+            return
         try:
             lesson = _is_lesson(older) or _is_lesson(newer)
             if decision == "same":
@@ -643,19 +677,17 @@ def _settle_pairs(pairs: list[tuple[dict, dict, float]], summary: dict, status) 
                 if result:
                     result["score"] = round(similarity, 4)
                     summary["merges"].append(result)
-                    status(f"Merged: '{result['duplicate_subject']}' → "
-                           f"'{result['survivor_subject']}' ({similarity:.2f})")
+                    status(f"Merged {result['duplicate_id']} into {result['survivor_id']} ({similarity:.2f})")
             elif decision == "replaces" and not lesson:
                 result = _supersede(older, newer, similarity)
                 if result:
                     summary["superseded"].append(result)
-                    status(f"Replaced: '{result['old_subject']}' by a newer memory "
-                           f"'{result['new_subject']}' ({similarity:.2f})")
+                    status(f"Replaced {result['old_id']} by the newer {result['new_id']} ({similarity:.2f})")
             else:
                 # "different" — or "replaces" for a lesson, which is never superseded.
                 _record_rejection("merge", _pair_key(older["id"], newer["id"]), _pair_evidence(older, newer))
         except Exception as exc:
-            summary["errors"].append(f"Compare error: {exc}")
+            summary["errors"].append(f"Compare error: {where_failed(exc)}")
 
 
 def _merge_prompt(entity_a: dict, entity_b: dict) -> tuple[str, dict, dict]:
@@ -708,7 +740,13 @@ def _merge_entities(entity_a: dict, entity_b: dict) -> dict | None:
         except Exception as exc:
             logger.warning("Dream merge LLM call failed: %s", exc)
             return None
+        if not all(keeps_all(entity.get("description") or "", merged_desc) for entity in (survivor, duplicate)):
+            # The duplicate is deleted, so a text that lost part of either is not written: the two stay (U90).
+            _record_rejection("merge", _pair_key(survivor["id"], duplicate["id"]), _pair_evidence(survivor, duplicate))
+            return None
 
+    if not memory_switch.memory_on():
+        return None  # Switched off while the model answered.
     return merge_into(survivor, duplicate, merged_desc)
 
 
@@ -724,6 +762,10 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
     lessons = _is_lesson(survivor), _is_lesson(duplicate)
     if any(lessons) and not all(lessons):
         return None
+    if not project_memory.Scopes().may_merge(survivor, duplicate):
+        return None  # Their document has joined or left a project since they were paired.
+    if _changed_since(survivor) or _changed_since(duplicate):
+        return None  # Edited while the model wrote: nothing is merged or deleted.
     dup_subj = duplicate.get("subject", "").strip()
     surv_subj = survivor.get("subject", "").strip()
 
@@ -734,6 +776,22 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
     if dup_subj.lower() != surv_subj.lower():
         b_aliases.add(dup_subj)
     merged_aliases = ", ".join(sorted(a_aliases | b_aliases))
+
+    # Update survivor with merged description + aliases (a lesson is left exactly as it is)
+    if not all(lessons):
+        try:
+            if kg.update_entity(
+                survivor["id"],
+                merged_desc,
+                aliases=merged_aliases if merged_aliases else None,
+                expected_updated_at=survivor["updated_at"],
+            ) is None:
+                return None  # Edited or deleted since it was compared.
+        except Exception as exc:
+            logger.warning("Dream merge update failed: %s", exc)
+            return None
+    else:
+        merged_aliases = str(survivor.get("aliases") or "")
 
     # Re-point all relations from duplicate to survivor
     try:
@@ -757,20 +815,6 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
     except Exception as exc:
         logger.debug("Re-pointing relations failed: %s", exc)
 
-    # Update survivor with merged description + aliases (a lesson is left exactly as it is)
-    if not all(lessons):
-        try:
-            kg.update_entity(
-                survivor["id"],
-                merged_desc,
-                aliases=merged_aliases if merged_aliases else None,
-            )
-        except Exception as exc:
-            logger.warning("Dream merge update failed: %s", exc)
-            return None
-    else:
-        merged_aliases = str(survivor.get("aliases") or "")
-
     # A lesson in use that was the duplicate moves to the survivor (O7), before the delete marks it gone.
     if str(duplicate.get("entity_type") or "") == "self_knowledge":
         from row_bot import learning
@@ -779,7 +823,7 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
 
     # Delete the duplicate
     try:
-        deleted = kg.delete_entity(duplicate["id"])
+        deleted = kg.delete_entity(duplicate["id"], expected_updated_at=duplicate["updated_at"])
         if not deleted:
             logger.warning(
                 "Dream merge: delete_entity(%s) returned False — zombie entity",
@@ -849,7 +893,8 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str]]],
-                       mention_ids: set[str], found: _Conversations) -> None:
+                       mention_ids: set[str], found: _Conversations,
+                       may_link: Callable[[str, str], bool]) -> None:
     lower = text.lower()
     present = [(pattern, ids) for name, (pattern, ids) in patterns.items() if name in lower]
     if not present:
@@ -904,6 +949,8 @@ def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str
         low, high = min(span_a[0], span_b[0]), max(span_a[1], span_b[1])
         if high - low > _PASSAGE_CHARS:
             continue  # named too far apart to be one passage
+        if not may_link(entity_a, entity_b):
+            continue  # what this chat says about them would leave its project
         begin, finish = spans[first][0], spans[last][1]
         if finish - begin > _PASSAGE_CHARS:
             begin = max(begin, low - (_PASSAGE_CHARS - (high - low)) // 2)
@@ -921,7 +968,12 @@ def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str
 
 
 def _read_conversations(entities: list[dict], mention_ids: set[str] | frozenset[str] = frozenset()) -> _Conversations:
-    """Read every conversation once: mentions of the *mention_ids* memories, and passages naming two of *entities*."""
+    """Read every conversation once: mentions of the *mention_ids* memories, and passages naming two of *entities*.
+
+    What a project's chat says is evidence only for that project's memories, and what other chats say only for
+    general memory (P5); a memory whose projects can't be told gets none.
+    """
+    from row_bot.chat_projects import projects_of_chats
     from row_bot.threads import _list_threads
     from row_bot.memory_extraction import _get_thread_messages, _format_conversation
 
@@ -930,16 +982,30 @@ def _read_conversations(entities: list[dict], mention_ids: set[str] | frozenset[
         for name in _entity_names(entity):
             names.setdefault(name, set()).add(entity["id"])
     patterns = {name: (_name_pattern(name), sorted(ids)) for name, ids in names.items()}
-    wanted = set(mention_ids)
     found = _Conversations()
     if not patterns:
         return found
+    try:
+        project_of = projects_of_chats()
+    except Exception:
+        logger.warning("Dream could not read which projects chats are in; reading none tonight", exc_info=True)
+        return found
+    by_id = {entity["id"]: entity for entity in entities}
+    scopes = project_memory.Scopes()
+    fillable: dict[str, set[str]] = {}  # A chat's project -> the memories its chats may fill in
     for tid, *_rest in _list_threads() or []:
+        if not memory_switch.memory_on():
+            return _Conversations()
         try:
             messages = _get_thread_messages(tid)
             if not messages:
                 continue
-            _read_conversation(_format_conversation(messages), patterns, wanted, found)
+            project_id = project_of.get(tid, "")
+            if project_id not in fillable:
+                fillable[project_id] = {entity_id for entity_id in mention_ids
+                                        if scopes.may_fill(by_id[entity_id], project_id)}
+            _read_conversation(_format_conversation(messages), patterns, fillable[project_id], found,
+                               lambda a, b, project_id=project_id: scopes.may_link(by_id[a], by_id[b], project_id))
         except Exception:
             logger.debug("Dream could not read conversation %s", tid, exc_info=True)
     return found
@@ -1013,22 +1079,26 @@ def _validate_enrichment(
         pattern = _name_pattern(name)
         if pattern.search(enriched_lower) and not pattern.search(sources):
             logger.info(
-                "Dream enrich REJECTED for '%s': names '%s', which the evidence does not",
-                entity.get("subject", ""), name,
+                "Dream enrich REJECTED for %s: it names something the evidence does not",
+                entity["id"],
             )
             return False
     return True
 
 
-def _enrich_prompt(entity: dict, excerpts: list[str]) -> str:
-    """The enrichment prompt: the entity, its known relations and the conversation excerpts."""
+def _enrich_prompt(entity: dict, excerpts: list[str], scopes: project_memory.Scopes | None = None) -> str:
+    """The enrichment prompt: the entity, its known relations and the conversation excerpts. A relation to a memory
+    that not every chat recalling this one may recall is left out: the description could name it."""
     import row_bot.knowledge_graph as kg
+    from row_bot.memory_evolution import on_hold
     from row_bot.prompts import DREAM_ENRICH_PROMPT
 
     # Build relationship context so the LLM knows entity boundaries
     rel_lines = []
+    scopes = scopes or project_memory.Scopes()
     try:
-        rels = kg.get_relations(entity["id"])
+        links = [(r, kg.get_entity(r["peer_id"]) or {}) for r in kg.get_relations(entity["id"])]
+        rels = [r for r, peer in links if scopes.seen_wherever(entity, peer) and not on_hold(peer)]
         for r in rels[:10]:
             arrow = "→" if r["direction"] == "outgoing" else "←"
             rel_lines.append(f"  {arrow} {r['relation_type']} → {r['peer_subject']}")
@@ -1080,17 +1150,18 @@ def _enrich_entity(
         logger.warning("Dream enrich LLM call failed: %s", exc)
         return None
 
-    # Safety: new description must be at least as long as the old one
+    # Safety: the new description says all the old one does, and nothing of the prompt's own examples
     old_desc = entity.get("description", "") or ""
-    if len(enriched) < len(old_desc):
+    if (len(enriched) < len(old_desc) or not keeps_all(old_desc, enriched)
+            or from_an_example(enriched, " ".join([entity.get("subject") or "", old_desc, *excerpts]))):
         turned_down()
         return None
 
     # Identity check: reject if the LLM returned the exact same text
     if enriched.strip() == old_desc.strip():
         logger.info(
-            "Dream enrich skipped identity (no change): '%s' (%d chars)",
-            entity.get("subject", ""), len(old_desc),
+            "Dream enrich skipped identity (no change): %s (%d chars)",
+            entity["id"], len(old_desc),
         )
         turned_down()
         return None
@@ -1130,15 +1201,17 @@ def _enrich_entity(
 
     if ungrounded:
         logger.warning(
-            "Dream enrich rejected for '%s': %d ungrounded sentence(s): %s",
-            entity.get("subject", ""), len(ungrounded),
-            "; ".join(ungrounded[:3]),
+            "Dream enrich rejected for %s: %d ungrounded sentence(s)",
+            entity["id"], len(ungrounded),
         )
         turned_down()
         return None
 
+    if not memory_switch.memory_on():
+        return None  # Switched off while the model answered.
     try:
-        kg.update_entity(entity["id"], enriched)
+        if kg.update_entity(entity["id"], enriched, expected_updated_at=entity["updated_at"]) is None:
+            return None  # Edited or deleted while the model wrote: another night reads what it says then.
     except Exception as exc:
         logger.warning("Dream enrich update failed: %s", exc)
         return None
@@ -1206,14 +1279,14 @@ def _find_cooccurring_pairs(entities: list[dict], conversations: _Conversations)
         _same_type = ea.get("entity_type") == eb.get("entity_type")
         if _same_type and _subj_b and len(_subj_b) > 2 and _re.search(r"\b" + _re.escape(_subj_b) + r"\b", _desc_a):
             logger.info(
-                "Dream skip infer (probable duplicate): '%s' description mentions '%s'",
-                ea.get("subject", ""), eb.get("subject", ""),
+                "Dream skip infer (probable duplicate): %s's description mentions %s",
+                ea["id"], eb["id"],
             )
             continue
         if _same_type and _subj_a and len(_subj_a) > 2 and _re.search(r"\b" + _re.escape(_subj_a) + r"\b", _desc_b):
             logger.info(
-                "Dream skip infer (probable duplicate): '%s' description mentions '%s'",
-                eb.get("subject", ""), ea.get("subject", ""),
+                "Dream skip infer (probable duplicate): %s's description mentions %s",
+                eb["id"], ea["id"],
             )
             continue
 
@@ -1287,8 +1360,8 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if _subj_a_low and _subj_b_low and len(_subj_a_low) > 2 and len(_subj_b_low) > 2:
         if _subj_a_low in _subj_b_low or _subj_b_low in _subj_a_low:
             logger.info(
-                "Dream infer rejected tautology: '%s' ↔ '%s' (substring match)",
-                entity_a.get("subject", ""), entity_b.get("subject", ""),
+                "Dream infer rejected tautology: %s ↔ %s (substring match)",
+                entity_a["id"], entity_b["id"],
             )
             return None
 
@@ -1328,7 +1401,7 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if rel_type in _BANNED_TYPES:
         logger.info(
             "Dream infer rejected vague type '%s' for %s → %s",
-            rel_type, entity_a.get("subject", ""), entity_b.get("subject", ""),
+            rel_type, entity_a["id"], entity_b["id"],
         )
         turned_down()
         return None
@@ -1344,7 +1417,7 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if final_confidence < 0.80:
         logger.info(
             "Dream infer rejected low confidence (%.2f) for %s → %s",
-            final_confidence, entity_a.get("subject", ""), entity_b.get("subject", ""),
+            final_confidence, entity_a["id"], entity_b["id"],
         )
         turned_down()
         return None
@@ -1369,6 +1442,8 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
         rel_properties["evidence"] = evidence[:500]
     rel_properties["co_occurrences"] = co_occurrence_count
 
+    if not memory_switch.memory_on():
+        return None  # Switched off while the model answered.
     # Add the relation
     try:
         rel = kg.add_relation(
@@ -1638,7 +1713,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
     try:
         snapshot = _collect_system_snapshot()
     except Exception as exc:
-        result["errors"].append(f"Snapshot collection failed: {exc}")
+        result["errors"].append(f"Snapshot collection failed: {where_failed(exc)}")
         return result
 
     # Get assistant name for prompt
@@ -1666,7 +1741,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
     try:
         raw = _llm_call(prompt, answer=_insights_answer(), max_tokens=_INSIGHTS_MAX_TOKENS)
     except Exception as exc:
-        result["errors"].append(f"Insights LLM call failed: {exc}")
+        result["errors"].append(f"Insights LLM call failed: {where_failed(exc)}")
         return result
 
     # Parse JSON array
@@ -1686,7 +1761,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
             items = []
     except (json.JSONDecodeError, TypeError) as exc:
         logger.warning("Dream insights: failed to parse LLM response: %s", exc)
-        result["errors"].append(f"JSON parse error: {exc}")
+        result["errors"].append(f"JSON parse error: {where_failed(exc)}")
         return result
 
     # Store each insight, with the model in use: it may stop applying (B124).
@@ -1715,7 +1790,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
                     result["insights_added"] += 1
                 _status(f"Insight: [{added['category']}] {added['title']}")
         except Exception as exc:
-            result["errors"].append(f"Insight store error: {exc}")
+            result["errors"].append(f"Insight store error: {where_failed(exc)}")
 
     _remember_insights_evidence(evidence)
     _prune_insights(insights, _status)
@@ -1818,7 +1893,9 @@ def run_dream_cycle(on_status=None) -> dict:
     """
     _dreaming.set()
     try:
-        return _run_dream_cycle(on_status)
+        # What it merged goes into its journal before the clean-up looks for memories that are gone.
+        with memory_traces.together():
+            return _run_dream_cycle(on_status)
     finally:
         _dreaming.clear()
 
@@ -1840,7 +1917,7 @@ def _prepare_tomorrow(summary: dict, status) -> None:
         prepared = overnight.prepare_tomorrow(should_stop=_person_back)
     except Exception as exc:
         logger.warning("Overnight preparation failed", exc_info=True)
-        summary["errors"].append(f"Preparing tomorrow: {type(exc).__name__}")
+        summary["errors"].append(f"Preparing tomorrow: {where_failed(exc)}")
         return
     summary["prepared"] = prepared
     if prepared:
@@ -1852,14 +1929,15 @@ def _with_prepared(summary: dict) -> None:
         summary["summary"] += f"; prepared {summary['prepared']} for tomorrow"
 
 
-BACKUP_NAME = "memory.db.pre-dream-whole-graph"
+BACKUP_NAME = memory_backups.WHOLE_GRAPH
 
 
 def _backup_before_first_whole_graph_cycle(cfg: dict) -> bool:
     """Copy memory.db once, before the first cycle that compares the whole graph (5.3.4) changes anything.
 
     That first night may merge or replace up to a night's pairs of memories saved long before; the copy is
-    how they come back. Taken with SQLite's own backup, so a write in progress can't tear it. False when the
+    how they come back, for 30 days; no other is made once it is gone. Taken with SQLite's own backup, so a
+    write in progress can't tear it. False when the
     copy failed: the cycle then waits for another night.
     """
     import sqlite3
@@ -1878,6 +1956,7 @@ def _backup_before_first_whole_graph_cycle(cfg: dict) -> bool:
             finally:
                 copy.close()
                 source.close()
+            memory_backups.write_date(target)
         cfg["whole_graph_backup"] = target.name
         _save_config(cfg)
         logger.info("Dream Cycle: memory backed up to %s before the first whole-graph cycle", target.name)
@@ -1925,6 +2004,7 @@ def _run_dream_cycle(on_status=None) -> dict:
         # Shown on Settings › Preferences: plain words, not "entities".
         summary["summary"] = (
             f"Skipped — waits for {min_entities} saved memories; there are {entity_count} so far"
+            if memory_switch.memory_on() else MEMORY_OFF
         )
         _prepare_tomorrow(summary, _status)  # Tomorrow's preparation doesn't wait for memories.
         _with_prepared(summary)
@@ -1932,9 +2012,11 @@ def _run_dream_cycle(on_status=None) -> dict:
         _append_journal(summary)
         return summary
 
-    all_entities = kg.list_entities(limit=100_000)
-    _status(f"Starting dream cycle — {entity_count} entities")
-    if not _backup_before_first_whole_graph_cycle(cfg):
+    # Off, the night leaves memories alone; its other work (insights, preparing tomorrow) goes on.
+    remembering = memory_switch.memory_on()
+    all_entities = kg.list_entities(limit=100_000) if remembering else []
+    _status(f"Starting dream cycle — {entity_count} entities" if remembering else MEMORY_OFF)
+    if remembering and not _backup_before_first_whole_graph_cycle(cfg):
         summary["errors"].append("Skipped: memory could not be backed up before the first whole-graph cycle")
         summary["summary"] = "Skipped — memory could not be backed up first; it will try again next night"
         _prepare_tomorrow(summary, _status)
@@ -1951,7 +2033,7 @@ def _run_dream_cycle(on_status=None) -> dict:
         _settle_pairs(candidates, summary, _status)
 
         # What is left after the merges and replacements, read again.
-        entities = [entity for entity in kg.list_entities(limit=100_000)
+        entities = [entity for entity in (kg.list_entities(limit=100_000) if memory_switch.memory_on() else [])
                     if _active(entity) and not _is_user(entity)]
 
         # ── OP2: Description enrichment ──────────────────────────────
@@ -1964,7 +2046,7 @@ def _run_dream_cycle(on_status=None) -> dict:
 
         asked = 0
         for entity in thin_entities:
-            if asked >= _ENRICH_PER_NIGHT:
+            if asked >= _ENRICH_PER_NIGHT or not memory_switch.memory_on():
                 break
             excerpts = conversations.mentions.get(entity["id"], [])
             if len(excerpts) < 2:
@@ -1979,25 +2061,26 @@ def _run_dream_cycle(on_status=None) -> dict:
                 if result:
                     summary["enrichments"].append(result)
                     _status(
-                        f"Enriched: '{result['subject']}' "
+                        f"Enriched {result['entity_id']} "
                         f"({result['old_length']} → {result['new_length']} chars)"
                     )
             except Exception as exc:
-                summary["errors"].append(f"Enrich error: {exc}")
+                summary["errors"].append(f"Enrich error: {where_failed(exc)}")
 
         # ── OP3: Confidence decay on stale inferences ────────────────
         _status("Phase 3: Decaying stale inferences…")
         summary["decayed"] = []
         summary["pruned"] = []
         try:
-            summary["decayed"], summary["pruned"] = _decay_inferences(_status)
+            if memory_switch.memory_on():
+                summary["decayed"], summary["pruned"] = _decay_inferences(_status)
             if summary["decayed"] or summary["pruned"]:
                 _status(
                     f"Decayed {len(summary['decayed'])} stale inference(s), "
                     f"pruned {len(summary['pruned'])}"
                 )
         except Exception as exc:
-            summary["errors"].append(f"Decay error: {exc}")
+            summary["errors"].append(f"Decay error: {where_failed(exc)}")
 
         # ── OP4: Relationship inference ──────────────────────────────
         _status("Phase 4: Inferring relationships…")
@@ -2005,6 +2088,8 @@ def _run_dream_cycle(on_status=None) -> dict:
         pairs = _find_cooccurring_pairs(entities, conversations)
 
         for entity_a, entity_b, excerpt, co_count in pairs[:15]:  # Cap inferences per cycle
+            if not memory_switch.memory_on():
+                break
             try:
                 result = _infer_relation(
                     entity_a, entity_b, excerpt,
@@ -2014,15 +2099,13 @@ def _run_dream_cycle(on_status=None) -> dict:
                 if result:
                     summary["inferred_relations"].append(result)
                     _status(
-                        f"Inferred: '{result['source_subject']}' "
-                        f"--[{result['relation_type']}]--> "
-                        f"'{result['target_subject']}' "
+                        f"Inferred: {result['source_id']} → {result['target_id']} "
                         f"(conf={result['confidence']:.2f}, "
                         f"co_occ={result.get('co_occurrences', '?')})"
                     )
                 # A pair the model turned down is remembered with its evidence (_infer_relation).
             except Exception as exc:
-                summary["errors"].append(f"Infer error: {exc}")
+                summary["errors"].append(f"Infer error: {where_failed(exc)}")
 
         # ── OP5: Insights analysis ───────────────────────────────────
         try:
@@ -2031,7 +2114,7 @@ def _run_dream_cycle(on_status=None) -> dict:
             if insights_result.get("errors"):
                 summary["errors"].extend(insights_result["errors"])
         except Exception as exc:
-            summary["errors"].append(f"Insights error: {exc}")
+            summary["errors"].append(f"Insights error: {where_failed(exc)}")
 
     try:
         projection = kg.repair_projections(max_entities=1000, cancelled=_dream_stop.is_set)
@@ -2056,6 +2139,8 @@ def _run_dream_cycle(on_status=None) -> dict:
     duration = (datetime.now(timezone.utc) - start_time).total_seconds()
     summary["duration_s"] = round(duration, 1)
     parts = [f"{m} merge(s), {e} enrichment(s), {r} inference(s)"]
+    if not memory_switch.memory_on():
+        parts = [MEMORY_OFF, *(parts if m or e or r else [])]  # Switched off before the night or during it.
     if summary["superseded"]:
         parts.append(f"{len(summary['superseded'])} replaced by newer memories")
     if d or p:

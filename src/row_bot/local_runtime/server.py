@@ -558,6 +558,30 @@ class LocalServer:
                 return True
         return False
 
+    def phase(self, model_id: str) -> str:
+        """What a chat waiting on ``model_id``'s first word waits for (P1-6c): ``loading`` (the server starting,
+        or the model not yet in memory), ``reading`` (loaded, and its slot is working on a request), or "" when
+        neither shows."""
+
+        if self._state == "starting":
+            return "loading"
+        connection = self._connection
+        if connection is None or self._state != "running":
+            return ""
+        base = f"http://127.0.0.1:{connection.port}"
+        try:
+            status, listed = self._http.request("GET", f"{base}/models", key=connection.api_key, timeout=2.0)
+            if status != 200:
+                return ""
+            if _status_of(model_id, listed) != "loaded":
+                return "loading"  # a model loads on its first request
+            code, slots = self._http.request("GET", f"{base}/slots?model={model_id}", key=connection.api_key,
+                                             timeout=2.0)
+        except Exception:  # noqa: BLE001
+            return ""
+        working = code == 200 and any(isinstance(slot, Mapping) and slot.get("is_processing") for slot in slots or ())
+        return "reading" if working else ""
+
     def release_gpu(self) -> bool:
         """Give the graphics card back now unless a request is being answered. True when it stopped."""
 

@@ -391,9 +391,24 @@
           "default": null,
           "title": "Approval Id"
         },
+        "approve_verb": {
+          "default": "",
+          "enum": [
+            "",
+            "Download",
+            "Install"
+          ],
+          "title": "Approve Verb",
+          "type": "string"
+        },
         "changed": {
           "default": false,
           "title": "Changed",
+          "type": "boolean"
+        },
+        "file_changes": {
+          "default": false,
+          "title": "File Changes",
           "type": "boolean"
         },
         "folder": {
@@ -693,6 +708,13 @@
           "maximum": 2147483647,
           "minimum": 0,
           "title": "Memory",
+          "type": "integer"
+        },
+        "project": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Project",
           "type": "integer"
         },
         "skills": {
@@ -1096,10 +1118,17 @@
           "title": "Bytes",
           "type": "integer"
         },
+        "done": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Done",
+          "type": "integer"
+        },
         "state": {
           "enum": [
             "thinking",
-            "writing"
+            "writing",
+            "reading"
           ],
           "title": "State",
           "type": "string"
@@ -1109,6 +1138,12 @@
           "maxLength": 120,
           "title": "Tool",
           "type": "string"
+        },
+        "total": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
         }
       },
       "required": [
@@ -1576,6 +1611,127 @@
         "payload"
       ],
       "title": "GenerationStateEvent",
+      "type": "object"
+    },
+    "GenerationWait": {
+      "additionalProperties": false,
+      "description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
+      "properties": {
+        "phase": {
+          "enum": [
+            "checking",
+            "loading",
+            "reading"
+          ],
+          "title": "Phase",
+          "type": "string"
+        }
+      },
+      "required": [
+        "phase"
+      ],
+      "title": "GenerationWait",
+      "type": "object"
+    },
+    "GenerationWaitEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Conversation Id",
+          "type": "string"
+        },
+        "event_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/GenerationWait"
+        },
+        "projection_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Projection Revision",
+          "type": "string"
+        },
+        "protocol_version": {
+          "const": "1.0",
+          "default": "1.0",
+          "title": "Protocol Version",
+          "type": "string"
+        },
+        "server_epoch": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Server Epoch",
+          "type": "string"
+        },
+        "source": {
+          "default": "runtime",
+          "enum": [
+            "runtime",
+            "checkpoint",
+            "approval",
+            "resource"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "source_epoch": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Source Epoch",
+          "type": "string"
+        },
+        "source_sequence_end": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Source Sequence End",
+          "type": "string"
+        },
+        "source_sequence_start": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Source Sequence Start",
+          "type": "string"
+        },
+        "source_stream_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Source Stream Id",
+          "type": "string"
+        },
+        "topic": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Topic",
+          "type": "string"
+        },
+        "type": {
+          "const": "generation.wait",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "topic",
+        "server_epoch",
+        "conversation_id",
+        "projection_revision",
+        "source_stream_id",
+        "source_epoch",
+        "source_sequence_start",
+        "source_sequence_end",
+        "type",
+        "payload"
+      ],
+      "title": "GenerationWaitEvent",
       "type": "object"
     },
     "MediaAvailable": {
@@ -2428,19 +2584,61 @@
       "title": "SandboxAsking",
       "type": "object"
     },
+    "SettingAction": {
+      "additionalProperties": false,
+      "description": "An action Row-Bot would take (no 'before'): its card asks \"{after}?\" with this verb, and says these.",
+      "properties": {
+        "declined": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Declined",
+          "type": "string"
+        },
+        "doing": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Doing",
+          "type": "string"
+        },
+        "verb": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Verb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb",
+        "doing",
+        "declined"
+      ],
+      "title": "SettingAction",
+      "type": "object"
+    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
       "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "after": {
-          "maxLength": 240,
+          "maxLength": 1000100,
           "minLength": 1,
           "title": "After",
           "type": "string"
         },
         "before": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 1000100,
           "title": "Before",
           "type": "string"
         },
@@ -2771,6 +2969,25 @@
           "default": null,
           "title": "Pass Id"
         },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
+        },
         "runtime_tool": {
           "default": "",
           "maxLength": 64,
@@ -3005,6 +3222,11 @@
           "title": "Allow Changes",
           "type": "boolean"
         },
+        "community": {
+          "default": false,
+          "title": "Community",
+          "type": "boolean"
+        },
         "icon": {
           "maxLength": 128,
           "title": "Icon",
@@ -3019,6 +3241,24 @@
         "name": {
           "maxLength": 128,
           "title": "Name",
+          "type": "string"
+        },
+        "no_app_from": {
+          "default": "",
+          "maxLength": 128,
+          "title": "No App From",
+          "type": "string"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
+          "type": "string"
+        },
+        "publisher": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Publisher",
           "type": "string"
         },
         "tool": {
@@ -3204,6 +3444,13 @@
           "title": "Evicted Skill Id",
           "type": "string"
         },
+        "hold_id": {
+          "default": "",
+          "maxLength": 16,
+          "pattern": "^(del-[0-9a-f]{12})?$",
+          "title": "Hold Id",
+          "type": "string"
+        },
         "job_id": {
           "default": "",
           "maxLength": 64,
@@ -3235,7 +3482,10 @@
             "pinned_surface",
             "row_bot_sandbox",
             "sandbox_reply",
-            "computer_use_setup"
+            "computer_use_setup",
+            "memory_saved",
+            "memory_updated",
+            "file_deleted"
           ],
           "title": "Kind",
           "type": "string"
@@ -3259,6 +3509,25 @@
           "default": "",
           "maxLength": 64,
           "title": "Media Kind",
+          "type": "string"
+        },
+        "memory_action": {
+          "default": "",
+          "enum": [
+            "",
+            "added",
+            "updated",
+            "replaced",
+            "unchanged"
+          ],
+          "title": "Memory Action",
+          "type": "string"
+        },
+        "memory_id": {
+          "default": "",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{0,128}$",
+          "title": "Memory Id",
           "type": "string"
         },
         "newly_active": {
@@ -3793,6 +4062,7 @@
       "generation.activity": "#/$defs/GenerationActivityEvent",
       "generation.error": "#/$defs/GenerationErrorEvent",
       "generation.state": "#/$defs/GenerationStateEvent",
+      "generation.wait": "#/$defs/GenerationWaitEvent",
       "media.available": "#/$defs/MediaAvailableEvent",
       "media.error": "#/$defs/MediaErrorEvent",
       "projection.reset": "#/$defs/ProjectionResetEvent",
@@ -3862,6 +4132,9 @@
     },
     {
       "$ref": "#/$defs/QueueChangedEvent"
+    },
+    {
+      "$ref": "#/$defs/GenerationWaitEvent"
     }
   ]
 }

@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "description": "Hold for review (or its Undo) on one memory a reply used: the reply, read again by the server.",
+  "properties": {
+    "memory_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "title": "Memory Id",
+      "type": "string"
+    },
+    "message_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Message Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message_id",
+    "memory_id"
+  ],
+  "title": "UsedMemoryHoldRequest",
+  "type": "object"
+}

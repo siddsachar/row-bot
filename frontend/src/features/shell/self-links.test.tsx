@@ -35,7 +35,9 @@ function inApp(text: string, guidePage = vi.fn()) {
 it('shows a Settings link as a chip with the row’s own name and opens it in place', () => {
   inApp('Set the hours in [the dream thing](/settings/knowledge#dream-cycle).');
 
-  const chip = screen.getByRole('link', { name: 'Memory › Dream Cycle' });
+  const chip = screen.getByRole('link', {
+    name: 'Memory & documents › Dream Cycle',
+  });
   expect(chip).not.toHaveAttribute('target');
   fireEvent.click(chip);
   expect(screen.getByLabelText('location')).toHaveTextContent(

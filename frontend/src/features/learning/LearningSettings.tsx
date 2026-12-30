@@ -38,7 +38,7 @@ import { StartingModelSheet } from './StartingModelSheet';
 import { MonthlyLimitPicker } from './MonthlyLimit';
 import {
   HF_ACCESS,
-  limitMeaning,
+  limitHint,
   moneyWords,
   percentWords,
   pictureWords,
@@ -371,6 +371,7 @@ export default function LearningSettings({
         open={setupOpen}
         onOpenChange={setSetupOpen}
         io={io}
+        comparing={learning.experimental}
         onTurnedOn={turnedOn}
         onLeave={() => setSetupOpen(false)}
       />
@@ -591,8 +592,8 @@ export default function LearningSettings({
         <SwitchSetting
           mutation={mutation}
           field="sources.workflows_and_goals"
-          label="Workflows and goals"
-          hint="The work your workflows and goals do, run by run."
+          label="Workflows and Keep going"
+          hint="The work your workflows and Keep going do, run by run."
           value={learning.sources.workflows_and_goals}
         />
         <SwitchSetting
@@ -633,7 +634,11 @@ export default function LearningSettings({
           field="monthly_token_limit"
           label="Monthly limit"
           value={learning.monthly_token_limit}
-          hint={`Learning uses ${spending.model_name ? `${spending.model_name} (your default model)` : 'your default model'} to find and test improvements. ${limitMeaning(learning.monthly_token_limit, learning.experimental)}`}
+          hint={limitHint(
+            spending,
+            learning.monthly_token_limit,
+            learning.experimental,
+          )}
           row={{
             status: (
               <StatusLine tone={spending.limit_reached ? 'warning' : undefined}>
@@ -650,7 +655,7 @@ export default function LearningSettings({
             value === null
               ? 'Learning has no monthly limit now'
               : Number(value) === 0
-                ? 'Learning makes no model calls now'
+                ? 'Learning calls no cloud models now'
                 : `Monthly limit set to ${tokenWords(Number(value))} tokens`
           }
         >

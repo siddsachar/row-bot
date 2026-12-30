@@ -1,16 +1,19 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { OutputView } from '../../api/types';
+import { OverlayProvider } from '../../ui/overlays';
 import LibraryMedia from './LibraryMedia';
 
 const runtime = vi.hoisted(() => ({
   outputs: vi.fn(),
   setMediaTags: vi.fn(),
   attachmentThumbnail: vi.fn(),
+  download: vi.fn(),
 }));
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: runtime }),
+  useOptionalRuntime: () => ({ controller: runtime }),
 }));
 
 function version(n: number, role: OutputView['role']) {
@@ -53,10 +56,16 @@ async function settle() {
   });
 }
 
+function Place() {
+  return <p data-testid="place">{useLocation().pathname}</p>;
+}
 function renderMedia() {
   render(
     <MemoryRouter>
-      <LibraryMedia />
+      <OverlayProvider>
+        <LibraryMedia />
+        <Place />
+      </OverlayProvider>
     </MemoryRouter>,
   );
 }
@@ -156,4 +165,79 @@ it('reads a long list a page at a time, the next page on Show more', async () =>
   });
   expect(within(list).getAllByRole('listitem')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+});
+
+it('offers Keep in Knowledge on an uploaded document, and only there (H2)', async () => {
+  const upload: OutputView = {
+    ...clip,
+    ref: 'chat-a:00000000-0000-0000-0000-000000000009',
+    id: 'upload',
+    name: 'Boiler manual',
+    file_name: 'Boiler manual.pdf',
+    kind: 'document',
+    versions: [],
+  };
+  renderMedia();
+  await settle();
+  await screen.findByRole('list', { name: 'Media items' });
+  expect(
+    screen.queryByRole('button', { name: /in Knowledge/ }),
+  ).not.toBeInTheDocument();
+  runtime.outputs.mockResolvedValue({ items: [upload, clip] });
+  fireEvent.click(screen.getByRole('radio', { name: 'Uploads' }));
+  await settle();
+  expect(
+    await screen.findByRole('button', {
+      name: 'Keep Boiler manual.pdf in Knowledge',
+    }),
+  ).toBeVisible();
+  expect(screen.getAllByRole('button', { name: /in Knowledge/ })).toHaveLength(
+    1,
+  );
+});
+
+it('opens a text file in the viewer, its conversation one press away there and in its menu', async () => {
+  const notes: OutputView = {
+    ...clip,
+    ref: 'chat-a:notes',
+    id: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+    name: 'trip-notes',
+    file_name: 'trip-notes.md',
+    kind: 'document',
+    role: 'final',
+    mime_type: 'application/octet-stream',
+    size: 20,
+    versions: [],
+    version_count: 1,
+  };
+  runtime.outputs.mockResolvedValue({
+    items: [notes, { ...notes, id: 'b', size: 300_000, name: 'Long notes' }],
+  });
+  runtime.download.mockResolvedValue(new Blob(['# Trip\n\nPack light']));
+  renderMedia();
+  await settle();
+  // Too big to show: it still opens in its conversation.
+  expect(
+    screen.getByRole('link', { name: 'Long notes, in Launch assets' }),
+  ).toHaveAttribute('href', '/conversations/chat-a');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Open Trip notes, in Launch assets',
+    }),
+  );
+  const viewer = await screen.findByRole('dialog', { name: 'Trip notes' });
+  expect(
+    await within(viewer).findByRole('heading', { name: 'Trip' }),
+  ).toBeVisible();
+  expect(runtime.download).toHaveBeenCalledWith(
+    'chat-a:notes',
+    expect.anything(),
+  );
+  const chat = within(viewer).getByRole('link', { name: 'Open conversation' });
+  expect(chat).toHaveAttribute('href', '/conversations/chat-a');
+  fireEvent.click(chat);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByTestId('place')).toHaveTextContent(
+    '/conversations/chat-a',
+  );
 });

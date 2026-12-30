@@ -144,6 +144,17 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           python scripts/release_gate.py "${args[@]}"
 
+      # The docs reference pages are generated from the code when the docs are published, the last step
+      # before the tag (docs/RELEASING.md); a change merged after the publish leaves them describing other
+      # code. A real release is refused; a dry run only warns.
+      - name: The published docs reference pages match the code
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          uv run --locked python scripts/docs/check_published_reference.py "${args[@]}"
+
       # The draft's notes, made now: a section that still says TODO: (cut_release.py's For Hosts
       # placeholder) is refused before anything builds. Hosts act on these notes.
       - name: The version's release notes are written
@@ -151,6 +162,13 @@ jobs:
         run: >-
           python scripts/build_update_parts.py release-notes --version "$ROW_BOT_VERSION" --notes RELEASE_NOTES.md
           --title-out "$RUNNER_TEMP/release-title.txt" --body-out "$RUNNER_TEMP/release-notes.md"
+
+      # The app catalog loads, belongs together and was read at most 30 days ago. Once the app ships a catalog
+      # key it must also be signed; that happens on the owner's machine, and no key is ever in CI
+      # (scripts/catalog_pack.py). A dry run only warns.
+      - name: The app catalog can ship with this version
+        continue-on-error: ${{ inputs.dry_run }}
+        run: uv run --locked python scripts/catalog_pack.py verify --version "$ROW_BOT_VERSION"
 
   # ---------------------------------------------------------------------------
   #  The nightly suite (full deterministic suite on Linux, Windows and macOS,
@@ -386,9 +404,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Linux build/runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rsync binutils libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+        run: bash scripts/ci_apt_install.sh rsync binutils libgl1 libegl1 libglib2.0-0 libxcb-cursor0
 
       - name: Validate Linux installer scripts
         run: bash -n build_linux_app.sh installer/build_linux_app.sh installer/install-linux.sh

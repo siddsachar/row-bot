@@ -1,5 +1,5 @@
 /**
- * The chat a hosted first run opens after a sign-in (U3) suggests one first
+ * The chat the first run opens after the model check (U3, P2-2) suggests one first
  * message. The first run marks it for this window; sending it, or any message,
  * ends that.
  */
@@ -26,5 +26,31 @@ export function clearFirstChat(): void {
     sessionStorage.removeItem(KEY);
   } catch {
     /* Nothing to clear. */
+  }
+}
+
+/** The first run's last question, "Bring your … data along?", is on screen: a reload finds it again. */
+const IMPORT_KEY = 'row-bot:first-run-import:v1';
+type ImportSources = { id: string; label: string }[];
+
+export function keepImportWaiting(sources: ImportSources | null): void {
+  try {
+    if (sources) sessionStorage.setItem(IMPORT_KEY, JSON.stringify(sources));
+    else sessionStorage.removeItem(IMPORT_KEY);
+  } catch {
+    /* Without storage a reload goes on without the question. */
+  }
+}
+
+export function importWaiting(): ImportSources | null {
+  try {
+    const sources = JSON.parse(
+      sessionStorage.getItem(IMPORT_KEY) ?? 'null',
+    ) as ImportSources | null;
+    return Array.isArray(sources) && typeof sources[0]?.label === 'string'
+      ? sources
+      : null;
+  } catch {
+    return null;
   }
 }

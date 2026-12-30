@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from threading import Event
+from threading import Event, current_thread
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -258,7 +258,7 @@ def test_a_command_without_a_draft_name_keeps_its_stored_shape():
 
 
 def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
-    from row_bot.application.conversation_writer import writer_run
+    from row_bot.application.conversation_writer import hold_folder, writer_run
     from row_bot.agent_runs import get_agent_write_lock
 
     _, conversation, _ = creation
@@ -267,13 +267,15 @@ def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
 
     def owner():
         with writer_run(conversation, workspace_id, str(uuid4()), Event()) as run_id:
+            assert hold_folder(run_id)
             owner_entered.set()
             assert owner_release.wait(5)
             assert get_agent_write_lock(f"developer:{workspace_id}")["run_id"] == run_id
 
     def waiter(cancel: Event):
         waiter_started.set()
-        with writer_run(conversation, workspace_id, str(uuid4()), cancel):
+        with writer_run(conversation, workspace_id, str(uuid4()), cancel) as run_id:
+            hold_folder(run_id)
             waiter_entered.set()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -290,6 +292,43 @@ def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
         owner_release.set()
         first.result(timeout=5)
     assert get_agent_write_lock(f"developer:{workspace_id}") is None
+
+
+def test_a_turn_takes_the_folder_when_a_tool_first_uses_it_and_keeps_it_to_its_end(creation, monkeypatch):
+    from row_bot import agent
+    from row_bot.agent_runs import get_agent_write_lock
+    from row_bot.application.conversation_writer import require_execution_writer, waiting_for_folder, writer_run
+
+    _, conversation, _ = creation
+    folder, key = "synthetic-shared-checkout", "developer:synthetic-shared-checkout"
+    said, waits, entered = [], Event(), Event()
+    using = {}
+    monkeypatch.setattr(agent, "get_active_runtime_context", lambda: {"agent_run_id": using[current_thread().name]})
+
+    def heard(status, _run):
+        said.append(status)
+        if status == "queued":
+            waits.set()
+
+    def other():
+        with writer_run("other-chat", folder, str(uuid4()), Event(), heard) as run_id:
+            using[current_thread().name] = run_id
+            entered.set()  # It runs beside the first chat until it needs the folder itself.
+            require_execution_writer(folder)
+            return get_agent_write_lock(key)["run_id"] == run_id
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with writer_run(conversation, folder, str(uuid4()), Event()) as first:
+            using[current_thread().name] = first
+            assert get_agent_write_lock(key) is None
+            require_execution_writer(folder, write=False)  # What it read stays as it was: a read takes it too.
+            assert get_agent_write_lock(key)["run_id"] == first
+            second = pool.submit(other)
+            assert entered.wait(5) and waits.wait(5)
+            assert waiting_for_folder() == {"other-chat"} and not second.done()
+        assert second.result(timeout=5)
+    assert said == ["running", "queued", "running", "completed"]
+    assert get_agent_write_lock(key) is None and not waiting_for_folder()
 
 
 def test_writer_run_records_real_completion_state(creation):
@@ -459,3 +498,74 @@ def test_media_save_command_returns_a_replayable_receipt(creation, monkeypatch):
     assert (root / result["saved_name"]).is_file()
     assert service.execute(owner_id="fixture", idempotency_key=identity,
                            command=command, target=conversation) == result
+
+
+FIRST_MESSAGE = "Sketch four beds and a shed"
+
+
+def _set_up(service, payload, *, kind="resource.setup", target="resources", revision="0", **options):
+    """What New design and New code folder send: without a chat, setting up makes one."""
+    identity = str(uuid4())
+    return service.execute(owner_id="fixture", idempotency_key=identity, command={
+        "type": kind, "command_id": identity, "expected_revision": revision, "payload": payload,
+    }, target=target, **options)
+
+
+def _name_after_first_message(service, conversation):
+    from row_bot.application.conversation_naming import name_first_message
+
+    name_first_message(conversation, FIRST_MESSAGE)
+    return service._metadata(conversation)["name"]
+
+
+@pytest.mark.parametrize("payload, name", [
+    ({"kind": "artifact", "artifact": {"mode": "document", "name": "Allotment plan"}}, "Allotment plan"),
+    ({"kind": "artifact", "deck": {"name": "Allotment plan"}}, "Allotment plan"),
+    ({"kind": "workspace", "draft_workspace": True, "draft_name": "Tiny date app"}, "Tiny date app"),
+    ({"kind": "workspace", "empty_workspace": {"folder_name": "tiny-date-app"}}, "tiny-date-app"),
+    # Nothing typed: the chat is named automatically, as before.
+    ({"kind": "artifact", "artifact": {"mode": "document", "name": "  "}}, FIRST_MESSAGE),
+    ({"kind": "artifact", "deck": {}}, FIRST_MESSAGE),
+    ({"kind": "workspace", "draft_workspace": True}, FIRST_MESSAGE),
+], ids=["design", "deck", "draft folder", "new folder", "blank design", "unnamed deck", "unnamed draft"])
+def test_a_name_the_person_typed_for_a_new_thing_stays_its_chats_name(creation, payload, name):
+    """U28: a design named "Allotment plan" named its chat, and the first message renamed the chat."""
+    from row_bot.application.conversation_creation import _draft_parent
+
+    service, _, _ = creation
+    result = _set_up(service, {**payload, "intent": "create"},
+                     authorized_folder=_draft_parent() if "empty_workspace" in payload else None)
+    assert result["status"] == "completed"
+    assert not [key for key in result if key.startswith("_")]
+    assert _name_after_first_message(service, result["conversation_id"]) == name
+
+
+def test_a_saved_design_opened_in_a_new_chat_is_named_automatically(creation):
+    from row_bot.designer.client_service import ArtifactSetup, create_artifact
+
+    service, _, _ = creation
+    design = create_artifact(str(uuid4()), ArtifactSetup(mode="document", name="Allotment plan"))
+    result = _set_up(service, {"kind": "artifact", "intent": "open", "resource_id": design.id,
+                               "expected_resource_revision": design.updated_at})
+    assert result["status"] == "completed"
+    assert _name_after_first_message(service, result["conversation_id"]) == FIRST_MESSAGE
+
+
+@pytest.mark.parametrize("payload, name", [
+    ({"kind": "artifact", "artifact": {"mode": "document", "name": "Allotment plan"}}, "Allotment plan"),
+    ({"kind": "workspace", "draft_workspace": True, "draft_name": "Tiny date app"}, "Tiny date app"),
+    ({"kind": "artifact", "artifact": {"mode": "document"}}, FIRST_MESSAGE),
+], ids=["design", "draft folder", "blank design"])
+def test_a_typed_name_stays_when_setting_up_stopped_before_the_chat_and_continues(creation, monkeypatch, payload, name):
+    from row_bot import threads
+
+    service, _, _ = creation
+    with monkeypatch.context() as patch:
+        patch.setattr(threads, "create_thread", lambda *_args, **_options: 1 / 0)
+        partial = _set_up(service, {**payload, "intent": "create"})
+    assert partial["status"] == "partial" and "conversation_id" not in partial
+    result = _set_up(service, {"setup_command_id": partial["setup_command_id"],
+                               "expected_resource_revision": partial["resource_revision"]}, kind="resource.continue")
+    assert result["status"] == "completed"
+    assert not [key for key in result if key.startswith("_")]
+    assert _name_after_first_message(service, result["conversation_id"]) == name

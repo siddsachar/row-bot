@@ -7,7 +7,7 @@ import type {
   ComputerUseSnapshot,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
-import { ComputerUseSetupCard } from '../settings/ComputerUseSetupCard';
+import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { AppLink } from '../../ui/app-link';
 import { IconButton, StatusDot } from '../../ui/primitives';

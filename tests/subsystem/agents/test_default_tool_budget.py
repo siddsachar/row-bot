@@ -18,7 +18,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from tests.helpers.snapshots import assert_matches_snapshot
 
@@ -30,15 +29,50 @@ pytestmark = pytest.mark.subsystem
 # to bind sandbox (1,848 characters, its detail in its help action): offered on demand, the model reached for one
 # in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15. Raised to 40,000
 # (18 Dec 2026, 5.5.2) for workspace_edit_file and the write tool's stop (about 830 characters): without a way to edit
-# part of a file, a model rewrote a 2,003-line file with its first 25 lines (GitHub #1495).
-BUDGET = 40_000
+# part of a file, a model rewrote a 2,003-line file with its first 25 lines (GitHub #1495). Raised to 40,424
+# (22 Dec 2026, 5.6 W2), the smallest raise, for watch_video (764 characters), after trimming analyze_image's
+# video wording and the documents and web search descriptions (40,754 -> 40,424): analyze_image saw a whole
+# video as a few stills, so a brief moment was missed; watch_video looks at a chosen stretch at a chosen rate.
+# Lowered to 36,147 (22 Dec 2026, 5.6, tools audit WP2) to lock the saving: ten follow-ups went on demand and are
+# bound once their state exists (a helper's status and wait while it runs, a page's update and read, a process's
+# check and stop, the waits' list and stop); a file's copy and move stay on demand. Lowered to 34,808 (22 Dec
+# 2026, 5.6, WP8): Row-Bot's own tools are sent without defaults that only say "not given" ("", 0, false or
+# [], where sending it is the same as leaving the field out), measured as sent (provider_tool). Raised to 34,950
+# (22 Dec 2026, 5.6, tools audit WP3), +142: one web_search(query, source) is bound where duckduckgo was, and
+# wikipedia, arxiv and youtube_search (on demand, 1,894 characters) are its sources.
+# Lowered to 34,750 (22 Dec 2026, tools audit WP3b), -200: row_bot_status 'docs' replaced row_bot_docs; the agent's
+# wiki_rebuild and wiki_stats are gone (Settings › Memory & documents, and the vault's numbers in 'memory').
+# Lowered to 34,640 (22 Dec 2026, tools audit WP3c), -110: code_folder(action=create|use|clone) replaced
+# create_code_folder and use_code_folder (bound) and clone_repository (on demand).
+# Raised to 34,750 (23 Dec 2026, tools audit WP3d b), +110: read_url reads a YouTube link as its transcript (a
+# language argument and one sentence) while YouTube is on, and youtube_transcript (on demand) is gone.
+# Lowered to 34,621 (23 Dec 2026, tools audit WP3d a), -129: weather, row_bot_proposal and search_conversations with no
+# query replaced six tools (on demand, so tool_search's catalog names four fewer).
+# Raised to 34,626 (24 Dec 2026, 5.6), +5: tool_search's catalog names media_delete (deleting a chat's file, on
+# demand).
+# Raised to 34,867 (25 Dec 2026, 5.6 H4), +241, the smallest raise: documents takes a mode and a document, so a
+# question about a whole document (every deadline, what it is about) no longer gets five passages of it.
+# Then 34,910 (+43, 5.6 H5): documents says to cite a passage by its link. qwen3.8:27b linked the right page in 25 of
+# 36 answers with that line and 6 of 28 without it.
+BUDGET = 34_910
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
+# The same chat with a code folder (23 Dec 2026, 5.6, tools audit WP7): its Git and sandbox steps are on demand,
+# and developer_preview_patch and developer_git_status became developer_apply_patch's dry run and
+# developer_workspace_info: 45,584 -> 41,056. Then 41,211 (+155) on top of WP3d: read_url's YouTube transcript
+# (+139), and search_conversations listing with no query and tool_search's shorter catalog (+16).
+# Then 41,450 (+239) for the documents tool's modes (H4), as above.
+# Then 41,486 (+36) for that tool's citation line (H5), as above.
+CODE_FOLDER_BUDGET = 41_486
+CODE_FOLDER_SNAPSHOT = SNAPSHOT.with_name("code_folder_tool_set.txt")
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
 
 
 def _chars(tool) -> int:
-    return len(json.dumps(convert_to_openai_tool(tool), ensure_ascii=False, sort_keys=True))
+    """A tool's size as the provider is sent it."""
+    from row_bot.providers.tool_schema import provider_tool
+
+    return len(json.dumps(provider_tool(tool), ensure_ascii=False, sort_keys=True))
 
 
 class PlainChat:
@@ -49,6 +83,7 @@ class PlainChat:
         self.enabled = enabled
         self.approval = "approve"
         self.allowlist: tuple[str, ...] | None = None
+        self.app_scope: dict | None = None  # this chat's apps switched off, as integrations.scope gives it
         self.thread_id = f"plain-chat-{uuid.uuid4().hex[:8]}"
         self.asked: list[str] = []
         readiness = SimpleNamespace(provider_id="anthropic", runtime_model="claude-test", capability_source="test",
@@ -78,6 +113,7 @@ class PlainChat:
                 thread_id=self.thread_id, runtime_surface="normal_chat", requested_runtime_mode="agent",
                 selected_runtime_mode="agent", approval_mode=self.approval, generation_id=f"{self.thread_id}-turn",
                 model_override=MODEL, enabled_tool_names=tuple(self.enabled), tool_allowlist=self.allowlist,
+                app_scope=self.app_scope,
             )
             graph = self.agent.get_agent_graph(list(self.enabled), tool_allowlist=self.allowlist)
             return work(graph, dict(self.agent._current_on_demand_tools_var.get()))
@@ -107,16 +143,28 @@ def plain_chat(tmp_path, monkeypatch, reload_for_data_dir):
     agent.clear_agent_cache()
 
 
-def test_a_plain_chats_tool_set_is_on_record_and_within_the_budget(plain_chat):
-    bound, on_demand = plain_chat.graph()
+def _on_record(bound: dict, on_demand: dict, snapshot: Path) -> int:
+    """Record a chat's bound tools with their sizes, and what it offers on demand; return the bound total."""
     sizes = {name: _chars(tool) for name, tool in sorted(bound.items())}
     total = sum(sizes.values())
     lines = [f"{name}: {chars}" for name, chars in sizes.items()]
     lines.append(f"TOTAL ({len(sizes)} tools): {total}")
     lines.append(f"ON DEMAND ({len(on_demand)} tools): {', '.join(sorted(on_demand))}")
+    assert_matches_snapshot(snapshot, "\n".join(lines) + "\n")
+    return total
 
-    assert_matches_snapshot(SNAPSHOT, "\n".join(lines) + "\n")
+
+def test_a_plain_chats_tool_set_is_on_record_and_within_the_budget(plain_chat):
+    total = _on_record(*plain_chat.graph(), SNAPSHOT)
+
     assert total <= BUDGET, f"The plain-chat tool block is {total} characters, over its {BUDGET} budget."
+
+
+def test_a_code_folder_chats_tool_set_is_on_record_and_within_its_budget(plain_chat, monkeypatch):
+    monkeypatch.setattr(plain_chat.agent, "_has_code_folder", lambda: True)
+    total = _on_record(*plain_chat.graph(), CODE_FOLDER_SNAPSHOT)
+
+    assert total <= CODE_FOLDER_BUDGET, f"A code folder's tool block is {total} characters, over {CODE_FOLDER_BUDGET}."
 
 
 def test_every_tool_offered_on_demand_is_named_once_in_tool_searchs_catalog(plain_chat):
@@ -147,9 +195,33 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
     assert seen == ["speak"]
 
 
+def test_the_prompt_says_row_bot_acts_on_itself_only_where_it_can(plain_chat, monkeypatch):
+    """qwen3.8:27b answered "Back up Row-Bot before I update" by looking for Row-Bot's data folder in the shell,
+    never searching for the tool that does it. A read-only Agent Profile sees that tool and is refused it."""
+    agent = plain_chat.agent
+
+    def guidance() -> str:
+        return plain_chat.run(lambda graph, on_demand: agent._agent_runtime_guidance(agent._current_tool_group_names()))
+
+    said = guidance()
+    assert "ROW-BOT ITSELF" in said and "a backup" in said and "row_bot_update_setting (tool_search finds it)" in said
+    assert guidance() == said  # turn to turn
+
+    snapshot = agent._dispatch_profile_snapshot
+    monkeypatch.setattr(agent, "_dispatch_profile_snapshot", lambda: {"tool_policy_json": {"capability": "read_only"}})
+    assert "ROW-BOT ITSELF" not in guidance()
+    monkeypatch.setattr(agent, "_dispatch_profile_snapshot", snapshot)
+    plain_chat.allowlist = ("sound", "task")
+    assert "ROW-BOT ITSELF" not in guidance()
+    plain_chat.allowlist = None
+    plain_chat.enabled = [name for name in plain_chat.enabled if name != "row_bot_status"]
+    assert "ROW-BOT ITSELF" not in guidance()
+
+
 def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends_the_turn(plain_chat):
     """A qwen3.8:27b run searched for row_bot_docs 118 times, saying each time it would call it. The search
     says how to call what it found; searching again says so plainly; a fifth identical search ends the turn."""
+    from row_bot import agent_budget
     from row_bot.agent_budget import AgentNoProgress, ExecutionBudget, activate_execution_budget, pre_model_budget_hook
 
     def turn_state():
@@ -159,12 +231,16 @@ def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends
     def search_in_a_loop(graph, on_demand):
         search = graph.tools.tools_by_name["tool_search"]
         state = turn_state()
-        activate_execution_budget(state["execution_budget"])
-        replies = [json.loads(search.invoke({"query": "speak", "limit": 1})) for _ in range(5)]
-        with pytest.raises(AgentNoProgress):
-            pre_model_budget_hook(state)
-        activate_execution_budget(turn_state()["execution_budget"])  # the next turn starts afresh
-        return replies, json.loads(search.invoke({"query": "speak", "limit": 1}))
+        before = agent_budget._ACTIVE_BUDGET_ID.set("")  # Both turns end with the test: neither is left active.
+        try:
+            activate_execution_budget(state["execution_budget"])
+            replies = [json.loads(search.invoke({"query": "speak", "limit": 1})) for _ in range(5)]
+            with pytest.raises(AgentNoProgress):
+                pre_model_budget_hook(state)
+            activate_execution_budget(turn_state()["execution_budget"])  # the next turn starts afresh
+            return replies, json.loads(search.invoke({"query": "speak", "limit": 1}))
+        finally:
+            agent_budget._ACTIVE_BUDGET_ID.reset(before)
 
     replies, next_turn = plain_chat.run(search_in_a_loop)
 
@@ -193,6 +269,38 @@ def test_a_destructive_tool_found_by_search_asks_on_the_same_card(plain_chat, mo
 
     assert plain_chat.asked == ["task_delete"]  # the card came before the tool ran
     assert "not found" in str(result)
+
+
+def test_tool_invoke_runs_a_bound_tool_through_its_own_gates(plain_chat):
+    """A K2 qwen run lost calls to tool_invoke naming a tool it already had: it runs that tool, the same wrapped
+    tool as a direct call, so a gated one still asks first."""
+    def invoke_bound(graph, on_demand):
+        bound = graph.tools.tools_by_name
+        assert {"calculate", "delete_memory"} <= set(bound) and not {"calculate", "delete_memory"} & set(on_demand)
+        invoke = bound["tool_invoke"]
+        return (invoke.invoke({"name": "calculate", "arguments": {"expression": "6 * 7"}}),
+                invoke.invoke({"name": "delete_memory", "arguments": {"memory_id": "missing"}}))
+
+    worked, deleted = plain_chat.run(invoke_bound)
+
+    assert "42" in str(worked)
+    assert plain_chat.asked == ["delete_memory"]  # the card came before the tool ran
+    assert "unknown_tool" not in str(deleted)
+
+
+def test_tool_invoke_of_a_name_that_does_not_exist_says_so_and_names_the_nearest(plain_chat):
+    def invoke_unknown(graph, on_demand):
+        invoke = graph.tools.tools_by_name["tool_invoke"]
+        return [json.loads(invoke.invoke({"name": name, "arguments": {}})) for name in ("shell_exec", "frobnicate")]
+
+    near, unknown = plain_chat.run(invoke_unknown)
+
+    assert near["error"] == {"code": "unknown_tool", "message": near["error"]["message"]}
+    assert near["error"]["message"].startswith("There is no tool named shell_exec, and nothing ran. Did you mean "
+                                               "run_command(")
+    assert unknown["error"]["message"] == ("There is no tool named frobnicate, and nothing ran. Use one of your "
+                                           "tools, or tool_search to find one.")
+    assert plain_chat.asked == []
 
 
 @pytest.mark.parametrize("low_latency", ["0", "1"])

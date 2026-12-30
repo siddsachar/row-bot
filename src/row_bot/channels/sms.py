@@ -30,7 +30,9 @@ import time
 from typing import Any
 
 from row_bot.app_port import get_app_port
-from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
+from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
+from row_bot.channels.base import Channel, ChannelCapabilities, CheckedSecret, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import auth as ch_auth
@@ -114,6 +116,85 @@ def _get_user_phone() -> str:
     return get_channel_secret("sms", "SMS_USER_PHONE")
 
 
+_ACCOUNT_SID = _re.compile(r"AC[0-9a-fA-F]{32}")
+_PHONE_NUMBER = _re.compile(r"\+[1-9]\d{6,14}")
+TWILIO_API = "https://api.twilio.com/2010-04-01"
+_MAX_NUMBERS = 50
+
+
+def list_twilio_numbers(account_sid: str, auth_token: str) -> tuple[str, ...]:
+    """The account's numbers that can send texts (SMS1), from Twilio's IncomingPhoneNumbers: its one call, when
+    the person saves the SID or token. Raises ``ChannelSecretRejected`` when Twilio refuses the pair; any other
+    failure leaves the value unchecked."""
+    import base64
+
+    from row_bot.channels.base import ChannelSecretRejected
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
+
+    basic = base64.b64encode(f"{account_sid}:{auth_token}".encode()).decode()
+    with cancellable_http_client(timeout=15, follow_redirects=False) as http:
+        response = http.get(
+            f"{TWILIO_API}/Accounts/{account_sid}/IncomingPhoneNumbers.json?PageSize={_MAX_NUMBERS}",
+            headers={"Authorization": f"Basic {basic}", "Accept": "application/json"},
+        )
+    if response.status_code == 401:
+        raise ChannelSecretRejected(
+            "Twilio didn't accept this Account SID and auth token together. Copy both again from Account Info "
+            "on your Twilio console's home page."
+        )
+    if response.status_code != 200:
+        raise ValueError("Twilio's number list failed")
+    answer = response.json()
+    rows = answer.get("incoming_phone_numbers") if isinstance(answer, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Twilio answered without a number list")
+    numbers: list[str] = []
+    for row in rows[:_MAX_NUMBERS]:
+        if not isinstance(row, dict):
+            continue
+        number = row.get("phone_number")
+        able = row.get("capabilities")
+        if isinstance(able, dict) and able.get("sms") is False:
+            continue  # A voice-only number can't text.
+        if isinstance(number, str) and _PHONE_NUMBER.fullmatch(number) and number not in numbers:
+            numbers.append(number)
+    return tuple(numbers)
+
+
+def check_twilio_secret(key: str, value: str) -> CheckedSecret | None:
+    """The check of a Twilio SID or token being saved: with the other one already saved, the account's numbers
+    to pick from (SMS1). A SID of the wrong shape is refused without asking Twilio."""
+    from row_bot.channels.base import ChannelSecretRejected
+
+    value = value.strip()
+    if key == "account_sid":
+        if not _ACCOUNT_SID.fullmatch(value):
+            raise ChannelSecretRejected(
+                "An Account SID starts AC and has 34 characters. Copy it from Account Info on your Twilio "
+                "console's home page."
+            )
+        account_sid, auth_token = value, _get_auth_token().strip()
+    elif key == "auth_token":
+        account_sid, auth_token = _get_account_sid().strip(), value
+    else:
+        return None
+    if not (_ACCOUNT_SID.fullmatch(account_sid) and auth_token):
+        return None  # The other half isn't saved yet: nothing to ask Twilio.
+    try:
+        numbers = list_twilio_numbers(account_sid, auth_token)
+    except ChannelSecretRejected:
+        if key == "auth_token":
+            raise
+        # A new SID with an old token: the token is what's wrong, so the SID is saved unchecked and the token's
+        # own check, next, lists the numbers.
+        raise ValueError("Twilio refused the saved auth token with this SID") from None
+    if not numbers:
+        return CheckedSecret("a Twilio account with no number that can text yet: buy one in the Twilio console")
+    count = "1 number" if len(numbers) == 1 else f"{len(numbers)} numbers"
+    # Read as "Saved in your keychain · it's a Twilio account with 2 numbers that can text".
+    return CheckedSecret(f"a Twilio account with {count} that can text", {"phone_number": numbers})
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Configuration & lifecycle helpers
 # ──────────────────────────────────────────────────────────────────────
@@ -186,7 +267,7 @@ def _new_conversation_for(phone: str):
 # Agent execution
 # ──────────────────────────────────────────────────────────────────────
 def build_channel_runtime_config(config: dict, purpose: str) -> dict:
-    from row_bot.channels.runtime import approval_mode_for_config
+    from row_bot.channels.runtime import level_for_config
 
     if purpose == "approval":
         runtime_surface = "approval"
@@ -201,7 +282,7 @@ def build_channel_runtime_config(config: dict, purpose: str) -> dict:
             "runtime_surface": runtime_surface,
             "runtime_mode": runtime_mode,
             "channel_streaming": False,
-            "approval_mode": approval_mode_for_config(config),
+            **level_for_config(config, purpose),
         },
     }
 
@@ -226,6 +307,7 @@ def _run_agent_sync(user_text: str, config: dict) -> tuple[str, dict | None, lis
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -279,6 +361,7 @@ def _resume_agent_sync(config: dict, approved: bool,
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -334,12 +417,12 @@ def _split_sms(text: str, max_len: int = SMS_MAX_LEN) -> list[str]:
     return parts
 
 
-def send_outbound(phone: str, text: str) -> None:
-    """Send an SMS to a phone number."""
+def send_outbound(phone: str, text: str, *, exact: bool = False) -> None:
+    """Send an SMS to a phone number. ``exact``: *text* as it is, its Markdown signs too (an approval's words)."""
     if not _running or _client is None:
         raise RuntimeError("SMS channel is not running")
 
-    parts = _split_sms(_strip_markdown(text))
+    parts = _split_sms(text if exact else _strip_markdown(text))
     for part in parts:
         _client.messages.create(
             body=part,
@@ -489,12 +572,7 @@ async def _handle_inbound_sms(request) -> Any:
             ),
         )
         if result.interrupt_data:
-            with _pending_lock:
-                _pending_interrupts[from_number] = {
-                    "data": result.interrupt_data, "config": config
-                }
-            from row_bot.channels import approval as approval_helpers
-            _send_reply(from_number, approval_helpers.interrupt_prompt(result.interrupt_data, "Reply YES or NO."))
+            _ask(from_number, result.interrupt_data, config)
         return Response("<Response/>", media_type=_XML)
     cmd_response = ch_commands.dispatch(
         "sms",
@@ -510,14 +588,20 @@ async def _handle_inbound_sms(request) -> Any:
     from row_bot.channels import approval as approval_helpers
     with _pending_lock:
         task_approval = _pending_task_approvals.get(from_number)
-    if task_approval and task_approval.get("data") is not None:
+        interrupt = _pending_interrupts.get(from_number)
+        waiting = [entry for entry in approval_helpers.all_waiting(_pending_task_approvals, from_number)
+                   if entry.get("data") is None]
+    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
+    # A reply with a waiting approval's code is for that one, also while a question waits.
+    coded = approval_helpers.names_one(body, [*([interrupt] if asks_approval else []), *waiting])
+    if task_approval and task_approval.get("data") is not None and not coded:
         # Row-Bot's question from a workflow or a helper (N4): one reply per question, then it goes on.
         state, value = approval_helpers.question_reply(task_approval, body)
         if state in {"again", "next"}:
             _send_reply(from_number, value)
             return Response("<Response/>", media_type=_XML)
         with _pending_lock:
-            _pending_task_approvals.pop(from_number, None)
+            approval_helpers.forget(_pending_task_approvals, from_number, task_approval)
         from row_bot.tasks import respond_to_approval
         result = await asyncio.get_event_loop().run_in_executor(
             None, lambda: respond_to_approval(task_approval["resume_token"], state == "answered", answer=value,
@@ -525,44 +609,42 @@ async def _handle_inbound_sms(request) -> Any:
         _send_reply(from_number, approval_helpers.answered_text(task_approval["data"], value) if result
                     else "This question can no longer be answered.")
         return Response("<Response/>", media_type=_XML)
-    if task_approval:
-        decision = approval_helpers.is_approval_text(body)
-        if decision is None:
-            _send_reply(from_number, "Approval pending. Reply YES or NO.")
+    decision = None
+    if approval_helpers.said_while_sending(body, "sms", from_number):
+        _send_reply(from_number, approval_helpers.STILL_SENDING)
+        return Response("<Response/>", media_type=_XML)
+    if not waiting and interrupt is None and (gone := approval_helpers.old_code(body, "sms", from_number)):
+        _send_reply(from_number, gone)
+        return Response("<Response/>", media_type=_XML)
+    if waiting or asks_approval:
+        decision, answered, reply = approval_helpers.answer_in_words(
+            body, [*([interrupt] if asks_approval else []), *waiting])
+        if not answered:
+            _send_reply(from_number, reply)
             return Response("<Response/>", media_type=_XML)
-        if decision is not None:
+        for entry in answered:
+            if entry is interrupt:
+                if len(answered) > 1:
+                    _send_reply(from_number, f"❌ Denied — {approval_helpers.request_name(entry)}")
+                continue
             with _pending_lock:
-                _pending_task_approvals.pop(from_number, None)
+                approval_helpers.forget(_pending_task_approvals, from_number, entry)
             try:
                 from row_bot.tasks import respond_to_approval
-                loop = asyncio.get_event_loop()
-                result = await loop.run_in_executor(
-                    None,
-                    lambda: respond_to_approval(
-                        task_approval["resume_token"], decision,
-                        note=f"{'Approved' if decision else 'Denied'} via SMS",
-                        source="sms",
-                    ),
-                )
+                token = entry["resume_token"]
+                result = await asyncio.get_event_loop().run_in_executor(
+                    None, lambda token=token: respond_to_approval(token, decision, source="sms",
+                                                                  note=f"{'Approved' if decision else 'Denied'} via SMS"))
                 action = "✅ Approved" if decision else "❌ Denied"
-                if result:
-                    _send_reply(from_number,
-                                f"{action} — {task_approval['task_name']}")
-                else:
-                    from row_bot.channels import approval as approval_helpers
-
-                    _send_reply(from_number, approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "Could not process approval — it may have expired."))
+                _send_reply(from_number, f"{action} — {entry['task_name']}" if result
+                      else approval_helpers.not_taken_text(entry["resume_token"]))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
-                _send_reply(from_number,
-                            f"Error processing approval: {exc}")
+                _send_reply(from_number, f"Error processing approval: {exc}")
+        if not any(entry is interrupt for entry in answered):
             return Response("<Response/>", media_type=_XML)
 
     # Check pending live-chat interrupts
-    with _pending_lock:
-        interrupt = _pending_interrupts.get(from_number)
-
     if interrupt:
         resume_values = None
         if approval_helpers.question_of(interrupt.get("data")) is not None:
@@ -574,15 +656,12 @@ async def _handle_inbound_sms(request) -> Any:
             resume_values = approval_helpers.question_resume(interrupt.get("data"), value)
             chosen = approval_helpers.answered_text(interrupt.get("data"), value)
             decision = True
-        else:
-            decision = approval_helpers.is_approval_text(body)
-        if decision is None:
-            _send_reply(from_number, "Approval pending. Reply YES or NO.")
-            return Response("<Response/>", media_type=_XML)
         with _pending_lock:
-            interrupt = _pending_interrupts.pop(from_number, None)
-        if interrupt is None:
-            _send_reply(from_number, "This approval is no longer pending.")
+            waits = _pending_interrupts.get(from_number) is interrupt
+            if waits:
+                _pending_interrupts.pop(from_number)
+        if not waits:
+            _send_reply(from_number, NO_LONGER_PENDING)
             return Response("<Response/>", media_type=_XML)
         if resume_values is not None:
             _send_reply(from_number, chosen)
@@ -611,11 +690,7 @@ async def _handle_inbound_sms(request) -> Any:
                 send_text=lambda message: _send_reply(from_number, message),
             )
         if new_interrupt:
-            with _pending_lock:
-                _pending_interrupts[from_number] = {
-                    "data": new_interrupt, "config": config
-                }
-            _send_reply(from_number, approval_helpers.interrupt_prompt(new_interrupt, "Reply YES or NO."))
+            _ask(from_number, new_interrupt, config)
         elif answer and not ch_runtime.channel_turn_is_suspended(answer):
             thread_id = ch_runtime.thread_id_from_config(config)
             if thread_id:
@@ -632,12 +707,7 @@ async def _handle_inbound_sms(request) -> Any:
                     ),
                 )
                 if goal_result.interrupt_data:
-                    with _pending_lock:
-                        _pending_interrupts[from_number] = {
-                            "data": goal_result.interrupt_data, "config": config
-                        }
-                    _send_reply(from_number, approval_helpers.interrupt_prompt(goal_result.interrupt_data,
-                                                                              "Reply YES or NO."))
+                    _ask(from_number, goal_result.interrupt_data, config)
         return Response("<Response/>", media_type=_XML)
 
     # Normal message
@@ -686,14 +756,31 @@ async def _handle_inbound_sms(request) -> Any:
         )
 
     if interrupt_data:
-        with _pending_lock:
-            _pending_interrupts[from_number] = {
-                "data": interrupt_data, "config": config
-            }
-        from row_bot.channels import approval as approval_helpers
-        _send_reply(from_number, approval_helpers.interrupt_prompt(interrupt_data, "Reply YES or NO."))
+        _ask(from_number, interrupt_data, config)
 
     return Response("<Response/>", media_type=_XML)
+
+
+def _ask(phone: str, interrupt_data: Any, config: dict) -> None:
+    """Ask what a turn waits on: Row-Bot's question (N4), or an approval, all of it."""
+    from row_bot.channels import approval as approval_helpers
+
+    entry = {"data": interrupt_data, "config": config}
+    if approval_helpers.question_of(interrupt_data) is not None:
+        with _pending_lock:
+            _pending_interrupts[phone] = entry
+        _send_reply(phone, approval_helpers.interrupt_prompt(interrupt_data, ""))
+        return
+    _ask_approval(phone, entry, approval_helpers.asked_words(interrupt_data), _pending_interrupts)
+
+
+def _ask_approval(phone: str, entry: dict, words: Any, store: dict[str, dict], *, in_app: bool = False) -> None:
+    from row_bot.channels import approval as approval_helpers
+
+    approval_helpers.ask_in_words(
+        "sms", phone, entry, words, store=store, stores=(_pending_interrupts, _pending_task_approvals),
+        lock=_pending_lock, send=lambda text: send_outbound(phone, text, exact=True), limit=SMS_MAX_LEN,
+        most=approval_helpers.MOST_SMS, in_app=in_app)
 
 
 def _send_reply(phone: str, text: str) -> None:
@@ -888,7 +975,7 @@ class SMSChannel(Channel):
             "1. Create a [Twilio account](https://www.twilio.com/)\n"
             "2. Get your **Account SID** and **Auth Token** from the console\n"
             "3. Buy or use a Twilio phone number\n"
-            "4. Paste credentials below and click **Save**\n"
+            "4. Paste the SID and token, then pick your number from the list Row-Bot finds\n"
             "5. Click **▶️ Start**: the main app's tunnel opens and the `/sms`\n"
             "   webhook registers with Twilio"
         )
@@ -945,6 +1032,9 @@ class SMSChannel(Channel):
             ),
         ]
 
+    def check_secret(self, key: str, value: str) -> CheckedSecret | None:
+        return check_twilio_secret(key, value)
+
     async def start(self) -> bool:
         return await start_bot()
 
@@ -983,24 +1073,24 @@ class SMSChannel(Channel):
                               config: dict) -> str | None:
         """Send a task-approval prompt and store pending state."""
         task_name = config.get("task_name", "Unknown task")
-        message = config.get("message", "Approval required.")
         resume_token = config.get("resume_token", "")
         from row_bot.channels import approval as approval_helpers
 
         question = approval_helpers.question_of(interrupt_data)
-        text = (f"{task_name}\n{approval_helpers.question_prompt(question)}" if question
-                else f"Approval: {task_name}\n{message}\nReply YES or NO.")
+        import time as _time
+
+        entry = {"resume_token": resume_token, "task_name": task_name, "_ts": _time.time(),
+                 **({"data": question} if question else {})}
         try:
-            send_outbound(str(target), text)
-            import time as _time
-            with _pending_lock:
-                _pending_task_approvals[str(target)] = {
-                    "resume_token": resume_token,
-                    "task_name": task_name,
-                    "_ts": _time.time(),
-                    **({"data": question} if question else {}),
-                }
-            return str(target)
+            if question:
+                send_outbound(str(target), f"{task_name}\n{approval_helpers.question_prompt(question)}")
+                with _pending_lock:
+                    entry["older"] = _pending_task_approvals.get(str(target))
+                    _pending_task_approvals[str(target)] = entry
+            else:
+                _ask_approval(str(target), entry, approval_helpers.pushed_words(f"Approval: {task_name}", config),
+                              _pending_task_approvals, in_app=True)
+            return approval_helpers.reference(str(target), entry)
         except Exception as exc:
             log.warning("Failed to send SMS approval: %s", exc)
             return None
@@ -1009,13 +1099,12 @@ class SMSChannel(Channel):
                                 status: str,
                                 source: str = "") -> None:
         """Clear pending task approval and notify that it was resolved elsewhere."""
-        with _pending_lock:
-            _pending_task_approvals.pop(message_ref, None)
-        from row_bot.channels.approval import resolution_words
+        from row_bot.channels.approval import forget_reference, resolution_words
 
+        place = forget_reference(_pending_task_approvals, message_ref, _pending_lock)
         action = resolution_words(status)
         try:
-            send_outbound(message_ref,
+            send_outbound(place,
                           f"{action} (via {source})" if source else action)
         except Exception:
             pass

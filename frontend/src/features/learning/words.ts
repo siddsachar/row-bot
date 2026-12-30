@@ -103,6 +103,7 @@ export function spendingWords(
   when = 'this month',
 ): string {
   const used = tokenWords(spending.used_tokens);
+  if (spending.limit_tokens === 0) return `${used} tokens ${when}`;
   return spending.limit_tokens === null
     ? `${used} tokens ${when} (no limit)`
     : `${used} of ${tokenWords(spending.limit_tokens)} tokens ${when}`;
@@ -113,17 +114,32 @@ export function spendingWords(
  * 32K, `spending.RUN_TOKENS`; a test sizes itself to what the month has left, FL1). With
  * experimental learning on, a fifth is kept for comparing methods (O178, O195).
  */
-export function limitMeaning(limit: number | null, comparing = false): string {
+function limitMeaning(limit: number | null, comparing = false): string {
   if (limit === null)
     return `No monthly cap: nothing limits Learning's spending${comparing ? ', comparing methods included' : ''}. What it spends still shows each month. Local models don't count.`;
   if (limit <= 0)
-    return 'Learning makes no model calls. Local models still work.';
+    return 'Learning calls no cloud models, Ollama’s included. Models on your own computers still work.';
   const tests = Math.floor((comparing ? limit * 0.8 : limit) / 1_000_000);
   const buys =
     tests < 1
       ? 'Enough for a small test of a change.'
       : `About ${tests} ${tests === 1 ? 'test' : 'tests'} of a change.`;
   return `${buys}${comparing ? ' A fifth of it is kept for comparing methods.' : ''} Local models don't count.`;
+}
+
+/** What Learning calls and what a limit buys, in one hint: Settings › Learning and the setup sheet both say this. */
+export function limitHint(
+  spending: Pick<LearningSnapshot['spending'], 'model_name' | 'model_local'>,
+  limit: number | null,
+  comparing = false,
+): string {
+  const meaning = limitMeaning(limit, comparing);
+  // At 0 a default model that counts isn't used at all.
+  if (limit !== null && limit <= 0 && !spending.model_local) return meaning;
+  const model = spending.model_name
+    ? `${spending.model_name} (your default model)`
+    : 'your default model';
+  return `Learning uses ${model} to find and test improvements. ${meaning}`;
 }
 
 /**
@@ -616,14 +632,15 @@ export function whyWords(change: LearningChangeView): string {
       ? parts[0]
       : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
     : 'something went wrong';
+  // What Learning saw when it drafted the change: later chats like them aren't in the counts, and it says so.
   const where =
     change.kind === 'other'
-      ? `In ${plural(why.chats, 'chat')}`
-      : `In ${plural(why.chats, 'chat')} about ${kindPhrase(change.kind)}`;
+      ? `Drafted after ${plural(why.chats, 'chat')}`
+      : `Drafted after ${plural(why.chats, 'chat')} about ${kindPhrase(change.kind)}`;
   const past = why.imported
     ? ` (${why.imported.toLocaleString()} from past chats Learning read)`
     : '';
-  return `${where}, ${what}${past}.`;
+  return `${where}: ${what}${past}.`;
 }
 
 /** "What Row-Bot is learning" beside the personal model's rows (designs §3). */
@@ -699,19 +716,25 @@ export const VERDICT_LINES: Record<
   worse: 'Worse on its own kind of work. Not used.',
   worse_elsewhere:
     'Better on its own kind of work but worse on other tasks. Not used.',
+  too_few: 'Too small a test to tell. Not used yet.',
 };
 
 /**
  * The verdict line under a test's table. The table counts whole tasks, but the verdict reads every
- * try (each task runs 3 times): when the counts tie, the line says the difference was in the tries.
- * A test of too few chats to tell any difference from chance says so instead (L-a).
+ * try (most tasks run 3 times): when the counts tie, the line says the difference was in the tries.
+ * A test of too few chats to tell any difference from chance says so instead (L-a): a gain on one
+ * (``too_few``) isn't used yet and waits for more work like it; no gain on one is not used.
  */
 export function verdictWords(
   test: NonNullable<LearningChangeView['test']>,
 ): string {
   const own = test.rows?.[0];
   if (own !== undefined && tooSmallToTell(test))
-    return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. Not used.`;
+    return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. ${
+      test.verdict === 'too_few'
+        ? 'Not used yet: it’s tested again as you do more work like it.'
+        : 'Not used.'
+    }`;
   const tie = own !== undefined && own.without === own.with_change;
   if (tie && test.verdict === 'worse')
     return 'Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used.';
@@ -726,7 +749,9 @@ function tooSmallToTell(
   return (
     Boolean(test.too_small) &&
     test.rows?.[0] !== undefined &&
-    (test.verdict === 'no_difference' || test.verdict === 'worse')
+    (test.verdict === 'no_difference' ||
+      test.verdict === 'worse' ||
+      test.verdict === 'too_few')
   );
 }
 
@@ -769,7 +794,7 @@ export function testDetailWords(
         ? ` (95% interval ${test.low} to ${test.high})`
         : '';
     parts.push(
-      `On its own kind of work: ${sign}${test.difference} points${interval}, with and without it at the same budget, each problem run 3 times.`,
+      `On its own kind of work: ${sign}${test.difference} points${interval}, with and without it on the same tasks at the same budget, each task run 1 to 3 times.`,
     );
   }
   if (test.note) parts.push(test.note);

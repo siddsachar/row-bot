@@ -132,6 +132,41 @@ export class FixtureTransport implements ClientTransport {
     transcriptRowsDelivered: 0,
   };
   private subscriptions = new Map<string, string>();
+  /** Projects (5.6), as the server keeps them; a deleted one is held for Undo. */
+  projectsData: wire.ProjectView[] = [];
+  /** Knowledge's saved documents, as Knowledge › Documents lists them. */
+  knowledgeDocuments: wire.DocumentSummary[] = [
+    'Field notes.md',
+    'Budget 2027.pdf',
+    'Reading list.txt',
+  ].map((name, index) => ({
+    id: `document-${index + 1}`,
+    name,
+    status: 'completed',
+    stage: 'completed',
+    record_state: 'saved',
+    searchability: 'unknown',
+    truncated: false,
+    error_code: null,
+    extraction_current: null,
+    extraction_total: null,
+    index_current: null,
+    index_total: null,
+    updated_at: '2026-12-01T09:00:00',
+  }));
+  /** Each project's documents (5.6 P4): links to Knowledge's, in the order added. */
+  projectDocumentLinks = new Map<
+    string,
+    { id: string; always_include: boolean; added_at: string }[]
+  >();
+  private heldProjects = new Map<
+    string,
+    {
+      project: wire.ProjectView;
+      deletedChats: wire.ConversationView[];
+      keptChats: string[];
+    }
+  >();
   private queues = new Map<string, (wire.EventRecord | wire.StreamReset)[]>();
   private wakes = new Map<string, () => void>();
   private snapshots = new Map<string, wire.Snapshot>();
@@ -218,6 +253,289 @@ export class FixtureTransport implements ClientTransport {
     if (this.scenario === 'incompatible')
       throw recorded<wire.Problem>('F-P06', 'Problem')[0];
   }
+  private projectView(project: wire.ProjectView): wire.ProjectView {
+    const chats = this.conversations.filter(
+      (row) => row.project_id === project.id,
+    );
+    return { ...structuredClone(project), chat_count: chats.length };
+  }
+  async listProjects(
+    archived: boolean,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectList> {
+    this.available(signal);
+    return {
+      items: this.projectsData
+        .filter((project) => archived || !project.archived)
+        .map((project) => this.projectView(project)),
+    };
+  }
+  async createProject(
+    body: wire.ProjectCreateRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectView> {
+    this.available(signal);
+    // Asked again under the id its page chose, it is the one made before.
+    const made = this.projectIds.get(body.project_id ?? '');
+    const before = this.projectsData.find((item) => item.id === made);
+    if (before) return this.projectView(before);
+    const now = new Date(this.clock.now()).toISOString();
+    const project: wire.ProjectView = {
+      id: `project-${this.projectsData.length + this.heldProjects.size + 1}`,
+      name: body.name.trim(),
+      icon: body.icon ?? '',
+      colour: body.colour ?? '',
+      description: body.description ?? '',
+      instructions: body.instructions ?? '',
+      defaults: body.defaults ?? {},
+      revision: '1',
+      created_at: now,
+      updated_at: now,
+      archived: false,
+      chat_count: 0,
+      last_used_at: now,
+    };
+    this.projectsData.unshift(project);
+    if (body.project_id) this.projectIds.set(body.project_id, project.id);
+    return this.projectView(project);
+  }
+  private readonly projectIds = new Map<string, string>();
+  async updateProject(
+    id: string,
+    body: wire.ProjectUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectView> {
+    this.available(signal);
+    const project = this.projectsData.find((item) => item.id === id);
+    if (!project) throw { code: 'not_found', status: 404 };
+    if (project.revision !== body.expected_revision)
+      throw { code: 'project_revision_conflict', status: 409 };
+    const source = body.defaults_from_conversation;
+    if (source && !this.conversations.some((row) => row.id === source))
+      throw { code: 'not_found', status: 404 };
+    Object.assign(
+      project,
+      Object.fromEntries(
+        Object.entries(body).filter(
+          ([key, value]) =>
+            key !== 'expected_revision' &&
+            key !== 'defaults_from_conversation' &&
+            value != null,
+        ),
+      ),
+    );
+    // A fixture chat's own settings: Ask on the fixture model.
+    if (source)
+      project.defaults = {
+        provider_id: 'fixture',
+        model_ref: 'model:fixture:fixture-model',
+        approval_mode: 'approve',
+      };
+    project.revision = String(Number(project.revision) + 1);
+    return this.projectView(project);
+  }
+  async moveToProject(
+    body: wire.ProjectMoveRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectMoveResult> {
+    this.available(signal);
+    const target = body.project_id ?? '';
+    const project = this.projectsData.find((item) => item.id === target);
+    if (target && !project) throw { code: 'not_found', status: 404 };
+    if (project?.archived) throw { code: 'project_archived', status: 409 };
+    let moved = 0;
+    const was: Record<string, string> = {};
+    for (const row of this.conversations) {
+      if (!body.conversation_ids.includes(row.id)) continue;
+      was[row.id] = row.project_id ?? '';
+      if ((row.project_id ?? '') === target) continue;
+      row.project_id = target || null;
+      row.revision = String(Number(row.revision) + 1);
+      moved += 1;
+    }
+    return { moved, was };
+  }
+  async deleteProject(
+    id: string,
+    body: wire.ProjectDeleteRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDeleteResult> {
+    this.available(signal);
+    const index = this.projectsData.findIndex((item) => item.id === id);
+    if (index < 0) throw { code: 'not_found', status: 404 };
+    const [project] = this.projectsData.splice(index, 1);
+    const chats = this.conversations.filter((row) => row.project_id === id);
+    const deletedChats = body.delete_chats ? chats : [];
+    for (const row of deletedChats)
+      this.conversations.splice(this.conversations.indexOf(row), 1);
+    for (const row of chats) row.project_id = null;
+    const keptChats = body.delete_chats ? [] : chats.map((row) => row.id);
+    this.heldProjects.set(id, { project, deletedChats, keptChats });
+    return {
+      project_id: id,
+      deleted_chats: deletedChats.length,
+      blocked_chats: 0,
+    };
+  }
+  async restoreProject(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectRestoreResult> {
+    this.available(signal);
+    const held = this.heldProjects.get(id);
+    if (!held) throw { code: 'restore_expired', status: 409 };
+    this.heldProjects.delete(id);
+    this.projectsData.unshift(held.project);
+    this.conversations.unshift(...held.deletedChats);
+    for (const row of this.conversations)
+      if (held.deletedChats.includes(row) || held.keptChats.includes(row.id))
+        row.project_id = id;
+    return { project_id: id, restored_chats: held.deletedChats.length };
+  }
+  async savedDocuments(
+    query = '',
+    status?: string,
+    _cursor?: string,
+    signal?: AbortSignal,
+    project = '',
+  ): Promise<wire.DocumentSummaryPage> {
+    this.available(signal);
+    const words = query.trim().toLowerCase();
+    const linked = (id: string) =>
+      this.projectsData.some(
+        (each) =>
+          !each.archived &&
+          (project === 'general' || each.id === project) &&
+          this.projectDocumentLinks
+            .get(each.id)
+            ?.some((link) => link.id === id),
+      );
+    const items = this.knowledgeDocuments.filter(
+      (item) =>
+        (!words || item.name.toLowerCase().includes(words)) &&
+        (!status || item.status === status) &&
+        (!project || linked(item.id) === (project !== 'general')),
+    );
+    return {
+      schema_version: 1,
+      availability: 'available',
+      revision: String(this.knowledgeDocuments.length),
+      // Each names the open projects using it (5.6 P4), as the server does.
+      items: items.map((item) => {
+        const projects = this.projectsData
+          .filter(
+            (project) =>
+              !project.archived &&
+              this.projectDocumentLinks
+                .get(project.id)
+                ?.some((link) => link.id === item.id),
+          )
+          .slice(0, 20)
+          .map((project) => ({ id: project.id, name: project.name }));
+        return {
+          ...structuredClone(item),
+          ...(projects.length ? { projects } : {}),
+        };
+      }),
+      next_cursor: null,
+      total: items.length,
+    };
+  }
+  private projectDocumentList(project: string): wire.ProjectDocumentList {
+    const links = this.projectDocumentLinks.get(project) ?? [];
+    const items = links.flatMap((link) => {
+      const found = this.knowledgeDocuments.find(
+        (item) => item.id === link.id && item.record_state !== 'removed',
+      );
+      if (!found) return [];
+      const state: wire.ProjectDocument['state'] =
+        found.status === 'failed' || found.status === 'cancelled'
+          ? 'failed'
+          : found.status === 'completed'
+            ? 'ready'
+            : // A reviewed upload waits, paused, until it is processed.
+              found.stage === 'paused'
+              ? 'waiting'
+              : 'reading';
+      return [{ ...link, name: found.name, state }];
+    });
+    return {
+      schema_version: 1,
+      project_id: project,
+      revision: JSON.stringify(
+        items.map((item) => [item.id, item.state, item.always_include]),
+      ),
+      items,
+      limit: 100,
+    };
+  }
+  private documentProject(project: string, open: boolean) {
+    const found = this.projectsData.find((item) => item.id === project);
+    if (!found) throw { code: 'not_found', status: 404 };
+    if (open && found.archived) throw { code: 'project_archived', status: 409 };
+    return found;
+  }
+  async listProjectDocuments(
+    project: string,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, false);
+    return this.projectDocumentList(project);
+  }
+  async addProjectDocuments(
+    project: string,
+    body: wire.ProjectDocumentsAddRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, true);
+    const known = body.document_ids.filter((id) =>
+      this.knowledgeDocuments.some((item) => item.id === id),
+    );
+    if (!known.length) throw { code: 'not_found', status: 404 };
+    const links = this.projectDocumentLinks.get(project) ?? [];
+    const fresh = [...new Set(known)].filter(
+      (id) => !links.some((link) => link.id === id),
+    );
+    if (links.length + fresh.length > 100)
+      throw { code: 'project_documents_full', status: 409 };
+    const now = new Date(this.clock.now()).toISOString();
+    this.projectDocumentLinks.set(project, [
+      ...links,
+      ...fresh.map((id) => ({ id, always_include: false, added_at: now })),
+    ]);
+    return this.projectDocumentList(project);
+  }
+  async updateProjectDocument(
+    project: string,
+    document: string,
+    body: wire.ProjectDocumentUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, true);
+    const link = this.projectDocumentLinks
+      .get(project)
+      ?.find((item) => item.id === document);
+    if (!link) throw { code: 'not_found', status: 404 };
+    link.always_include = body.always_include;
+    return this.projectDocumentList(project);
+  }
+  async removeProjectDocument(
+    project: string,
+    document: string,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, false);
+    const links = this.projectDocumentLinks.get(project) ?? [];
+    this.projectDocumentLinks.set(
+      project,
+      links.filter((link) => link.id !== document),
+    );
+    return this.projectDocumentList(project);
+  }
   async connect(signal?: AbortSignal): Promise<wire.HandshakeView> {
     this.counters.connects += 1;
     this.available(signal);
@@ -228,9 +546,15 @@ export class FixtureTransport implements ClientTransport {
     signal?: AbortSignal,
     group: ConversationListGroup = 'all',
     limit = 50,
+    project = '',
   ): Promise<wire.ConversationPage> {
     this.available(signal);
-    const listed = this.conversations.filter((row) => inGroup(row, group));
+    const listed = this.conversations.filter(
+      (row) =>
+        inGroup(row, group) &&
+        (!project ||
+          (project === 'none' ? !row.project_id : row.project_id === project)),
+    );
     const start = cursor ? Number(cursor) : 0;
     const items = listed.slice(start, start + limit);
     const has_more = start + items.length < listed.length;
@@ -549,11 +873,32 @@ export class FixtureTransport implements ClientTransport {
         throw { code: 'invalid_command', status: 400 };
       const id = `fixture-${command.command_id}`;
       const base = this.conversations[0];
+      if (
+        payload.project_id &&
+        !this.projectsData.some((item) => item.id === payload.project_id)
+      )
+        throw { code: 'not_found', status: 404 };
+      // The project's coordinator (P9): the one it has, or this new chat.
+      const leads = payload.coordinator
+        ? this.projectsData.find((item) => item.id === payload.project_id)
+        : undefined;
+      if (payload.coordinator && !leads)
+        throw { code: 'invalid_command', status: 422 };
+      if (leads?.coordinator_id)
+        return {
+          command_id: command.command_id,
+          conversation_id: leads.coordinator_id,
+          status: 'completed',
+        };
+      if (leads) leads.coordinator_id = id;
       this.conversations.unshift({
         ...base,
         id,
-        title: payload.title ?? 'New conversation',
+        title: leads
+          ? `${leads.name} coordinator`
+          : (payload.title ?? 'New conversation'),
         incognito: Boolean(payload.incognito),
+        project_id: payload.project_id || null,
       });
       this.snapshots.set(id, {
         ...structuredClone(this.snapshots.get(base.id)!),

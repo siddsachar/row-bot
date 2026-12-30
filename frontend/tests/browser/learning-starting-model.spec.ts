@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { accessibility, assertNoOverflow, expect, test } from './evidence';
-import { fixtureHeaders } from './surface-helpers';
+import { fixtureHeaders, trainWithoutDownload } from './surface-helpers';
 
 // Learning (preview), O124: moving an existing setup to a larger certified starting model. The fixture
 // fakes an RTX 5090 (the 32 GB tier: Qwen3.5 9B) on a setup made on a stand-in smaller certified model
@@ -83,12 +83,7 @@ async function onTheSmallModel(page: Page) {
   await page.goto('/app-v2/settings/learning');
   // Learning is on by default (O195): training a personal model is the person's own
   // step, and turning it on asks to download.
-  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
-  await page
-    .getByRole('dialog', { name: /^Download the training engine/ })
-    .getByRole('button', { name: 'Not now', exact: true })
-    .click();
-  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
+  await trainWithoutDownload(page);
   await l2x(page, 'starting-model', 'test-small');
 }
 

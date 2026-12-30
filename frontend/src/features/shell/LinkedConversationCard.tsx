@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { MessageSquareDashed, MessageSquareShare } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  ChevronRight,
+  MessageSquareDashed,
+  MessageSquareShare,
+} from 'lucide-react';
 import type { ConversationLinkView } from '../../api/types';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { Button } from '../../ui/primitives';
@@ -18,8 +22,8 @@ const STATE_WORDS: Record<ConversationLinkView['state'], string> = {
 
 /**
  * A conversation this one started or proposed (5.3.1 C), in the chat:
- * "Make the demo video · working" with Open, or a proposal with Start and
- * Not now. Its state is read again by link as the sidebar's list changes.
+ * "Make the demo video · working ›", the whole card opening it (5.6 P9), or a
+ * proposal with Start and Not now. Its state is read again by link as the sidebar's list changes.
  */
 export function LinkedConversationCard({
   linkId,
@@ -31,7 +35,6 @@ export function LinkedConversationCard({
   conversationId: string | null | undefined;
 }) {
   const { controller } = useRuntime();
-  const navigate = useNavigate();
   const [link, setLink] = useState<ConversationLinkView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -93,6 +96,22 @@ export function LinkedConversationCard({
   const proposed = state === 'proposed';
   const target = link?.conversation_id;
   const name = link?.title || title;
+  if (!proposed && target)
+    return (
+      <Link
+        to={`/conversations/${encodeURIComponent(target)}`}
+        className="transcript-card linked-conversation-card linked-conversation-link"
+        data-kind="linked_conversation"
+        data-state={state}
+        aria-label={`${name} · ${STATE_WORDS[state]}`}
+      >
+        <MessageSquareShare className="transcript-card-icon" aria-hidden />
+        <span className="transcript-card-text">
+          <strong>{name}</strong> · {STATE_WORDS[state]}
+        </span>
+        <ChevronRight className="linked-conversation-chevron" aria-hidden />
+      </Link>
+    );
   return (
     <div
       className="transcript-card linked-conversation-card"
@@ -132,14 +151,6 @@ export function LinkedConversationCard({
               Start
             </Button>
           </>
-        ) : target ? (
-          <Button
-            onClick={() =>
-              navigate(`/conversations/${encodeURIComponent(target)}`)
-            }
-          >
-            Open
-          </Button>
         ) : null}
       </div>
     </div>

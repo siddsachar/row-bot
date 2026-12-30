@@ -7,7 +7,8 @@
         "knowledge.edit",
         "knowledge.archive",
         "knowledge.restore",
-        "knowledge.resolve"
+        "knowledge.resolve",
+        "knowledge.make_general"
       ],
       "title": "Action",
       "type": "string"

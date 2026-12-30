@@ -111,8 +111,11 @@ it('walks a channel through numbered steps, says what the environment supplies a
   expect(
     within(steps[1]).queryByRole('button', { name: 'Clear Bot Token' }),
   ).toBeNull();
+  // Without pairing to fold it under, the user ID stays within reach.
   expect(
-    within(steps[2]).getByLabelText(/^Your Telegram User ID/),
+    within(
+      within(panel).getByText('More settings').closest('details')!,
+    ).getByLabelText(/^Your Telegram User ID/),
   ).toBeInTheDocument();
   // Nothing is sent until the person asks, and confirms.
   expect(review).not.toHaveBeenCalled();
@@ -190,6 +193,10 @@ it('copies the X callback address from its connect sheet', async () => {
           },
           outlook_mail: { ...account, account_id: 'outlook_mail' },
           outlook_calendar: { ...account, account_id: 'outlook_calendar' },
+          google_drive: { ...account, account_id: 'google_drive' },
+          google_docs: { ...account, account_id: 'google_docs' },
+          google_sheets: { ...account, account_id: 'google_sheets' },
+          google_tasks: { ...account, account_id: 'google_tasks' },
         }}
       />
     </MemoryRouter>,

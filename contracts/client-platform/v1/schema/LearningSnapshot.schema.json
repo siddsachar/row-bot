@@ -255,7 +255,8 @@
             "better",
             "no_difference",
             "worse",
-            "worse_elsewhere"
+            "worse_elsewhere",
+            "too_few"
           ],
           "title": "Verdict",
           "type": "string"
@@ -277,6 +278,11 @@
         "agent_saved": {
           "default": false,
           "title": "Agent Saved",
+          "type": "boolean"
+        },
+        "can_turn_on": {
+          "default": false,
+          "title": "Can Turn On",
           "type": "boolean"
         },
         "change": {
@@ -318,6 +324,19 @@
         "never_automatic": {
           "title": "Never Automatic",
           "type": "boolean"
+        },
+        "new_chats": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "New Chats"
         },
         "not_used": {
           "anyOf": [
@@ -3162,6 +3181,12 @@
         "model_name": {
           "maxLength": 256,
           "title": "Model Name",
+          "type": "string"
+        },
+        "model_server": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Model Server",
           "type": "string"
         },
         "resets_on": {

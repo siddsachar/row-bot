@@ -213,6 +213,22 @@ def test_stopping_the_download_installs_nothing(index):
     assert ffmpeg_runtime.download_state()["status"] == "stopped"
 
 
+def test_storage_waits_for_the_download_only_until_it_is_stopped(index, tmp_path):
+    from row_bot import downloads_location
+
+    index.serve(_wheel())
+    during = []
+
+    def stop():
+        during.append(downloads_location.plan(tmp_path / "models").problem)
+        raise ffmpeg_runtime.FfmpegStopped("Stopped.")
+
+    with pytest.raises(ffmpeg_runtime.FfmpegStopped):
+        ffmpeg_runtime.install(check=stop)
+    assert during == ["downloading"]
+    assert downloads_location.plan(tmp_path / "models").problem == ""
+
+
 def test_a_changed_program_is_no_longer_used(index):
     pin = index.serve(_wheel())
     found = ffmpeg_runtime.install()
@@ -246,7 +262,8 @@ def test_ask_asks_with_the_size_source_and_licence_then_downloads(index, gate):
     found, line = ffmpeg_runtime.ensure("frames", "analyze_image")
 
     [asked] = gate.asked
-    assert asked["question"] == "Looking at frames of a video needs ffmpeg (about 1 MB) from PyPI. Download it now?"
+    assert asked["question"] == "To look at a video, Row-Bot needs a one-time 1 MB video tool download."
+    assert asked["approve_verb"] == "Download"
     assert "files.pythonhosted.org" in asked["description"] and "GPL version 3 or later" in asked["description"]
     assert asked["args"]["from"] == "files.pythonhosted.org"
     assert line == "Approval: asked; approved by you"
@@ -270,36 +287,25 @@ def test_block_refuses_without_asking_or_downloading(index, gate):
 
     found, refusal = ffmpeg_runtime.ensure("edit", "edit_video")
 
-    assert found is None and refusal.startswith("BLOCKED: Video editing needs ffmpeg")
+    assert found is None and refusal.startswith("BLOCKED: To edit videos, Row-Bot needs ffmpeg")
     assert gate.asked == [] and index.web.served == []
 
 
-def test_auto_s_reviewer_may_approve_and_otherwise_asks(index, gate):
+def test_auto_asks_the_person_and_never_its_reviewer(index, gate):
+    """The owner's "Always ask": Row-Bot's own downloads are never the reviewer's to approve."""
     index.serve(_wheel())
     gate.mode = "auto"
-
-    found, line = ffmpeg_runtime.ensure("screen", "computer_use")
-
-    [reviewed] = gate.reviewed
-    assert reviewed["label"] == "Download ffmpeg"
-    assert gate.asked == []
-    assert line.startswith("Approval: approved by the reviewer")
-    assert found is not None
-
-
-def test_auto_asks_the_person_when_the_reviewer_does(index, gate):
-    from row_bot.approval_review import ReviewVerdict
-
-    index.serve(_wheel())
-    gate.mode = "auto"
-    gate.verdict = ReviewVerdict("ask", "The person didn't ask for a video.")
     gate.answer = False
 
     found, refusal = ffmpeg_runtime.ensure("edit", "edit_video")
 
     [asked] = gate.asked
-    assert asked["review"] == {"decision": "ask", "reason": "The person didn't ask for a video."}
+    assert gate.reviewed == [] and asked["review"]["reason"] == "Only you can decide what Row-Bot downloads for itself."
     assert found is None and index.web.served == []
+
+    gate.answer = True
+    found, _line = ffmpeg_runtime.ensure("edit", "edit_video")
+    assert found is not None and gate.reviewed == []
 
 
 def test_hands_off_allows_and_records_it(index, gate):

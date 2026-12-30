@@ -31,7 +31,9 @@ Priorities, in order:
   as Row-Bot telemetry, and never allow dependency telemetry to include
   Row-Bot prompts, files, memories, secrets, screenshots, tool arguments, or
   channel content. Two reviewed, opt-in exceptions are currently approved:
-  the Cua Driver integration, and the Learning (preview) training engine,
+  the Cua Driver integration, telemetry switched off by Row-Bot
+  (`CUA_DRIVER_RS_TELEMETRY_ENABLED=false` and `DO_NOT_TRACK=1` always in its
+  environment), and the Learning (preview) training engine,
   installed only after the download ask, with every library's usage reporting
   switched off and a network guard (`docs/LEARNING_ENGINE_TELEMETRY.md`).
   Future dependencies require a separate review.
@@ -87,7 +89,7 @@ Priorities, in order:
   (`src/row_bot/learning_engine/`), downloaded only when the person agrees into the
   data folder's `runtimes/learning/`, never into Row-Bot's environment or installers.
 - `src/row_bot/local_runtime/`: Run on this computer (E1): the pinned official
-  llama.cpp builds and Qwen3.5 models, downloaded only after the person presses
+  llama.cpp builds and Qwen3.8/Qwen3.5 models, downloaded only after the person presses
   Download into the data folder's `runtimes/llamacpp/` and `local_models/`, and
   the loopback `llama-server` behind the `llamacpp` endpoint
   (`docs/LOCAL_RUNTIME.md`). It imports nothing from Learning.
@@ -159,14 +161,15 @@ tiers.
   `frontend/`; `npm exec` would run vitest from the checkout root).
 - Small focused change: `uv run python scripts/run_test_matrix.py fast`
   (static checks and contracts, under 2 minutes).
-- The tests for what changed, by convention:
+- The tests for what changed, by convention, with the quick checks CI runs over
+  the whole tree (ruff safety, client-platform, the `platform` marker):
   `uv run python scripts/run_test_matrix.py changed --base origin/main`
 - Before a pull request: `uv run python scripts/run_test_matrix.py pr`, the
   Linux PR lane in one command: `quality` (lock files, ruff safety and
   deserialization lint, dependency and client-platform checks),
   `client-foundation`, runtime dependencies, one deterministic pytest pass
-  without the `slow` tests (coverage recorded, not gated) and the strict app
-  smoke.
+  without the `slow` tests and the strict app smoke. It records no coverage;
+  the nightly's Linux run does.
 - OS-sensitive code: `uv run python scripts/run_test_matrix.py platform` (the
   `platform` tests and a launcher smoke) on your own OS; CI runs it on Windows
   (Python 3.13, as shipped) and macOS for every pull request.
@@ -174,11 +177,17 @@ tiers.
   desktop; set `ROW_BOT_BROWSER_CHANNEL=msedge` to use an installed Edge) runs
   on every pull request; `browser-nightly` runs nightly; `browser-budgets`
   (performance budgets and Windows pixel baselines) needs a quiet local machine.
+- A pull request that changes the client also runs up to two nightly specs that look for the words the changed
+  files show (`scripts/browser_near_specs.py`; `changed` prints them). That job only warns, in its summary and on the
+  spec's line, and is always green: read a warning before merging.
 - Nightly (`.github/workflows/nightly.yml`): the whole deterministic suite with
-  the slow tests on Linux (with coverage), Windows and macOS, the browser
+  the slow tests on Linux (with coverage), Windows and macOS, the client's unit
+  tests with the clock 7 and 60 days ahead (`client-ahead`), the browser
   nightly set at desktop and phone and a Linux package smoke; weekly,
   installer-verify on Windows and macOS and the browser smoke on Firefox and
-  WebKit. Locally: `uv run python scripts/run_test_matrix.py nightly`.
+  WebKit. Started by hand it runs everything unless told to leave a part out
+  (`-f without_windows=true`, …; `docs/RELEASING.md`); a release counts only a
+  whole run. Locally: `uv run python scripts/run_test_matrix.py nightly`.
 - `tests/docs` and `tests/marketing` belong to `.github/workflows/docs.yml`
   (`run_test_matrix.py docs` locally).
 - The published docs site in `docs/` (its `docs/`, `assets/`, `pagefind/`,
@@ -261,7 +270,9 @@ jobs with `ROW_BOT_TEST_SHARD=k/N`.
 ## Subsystem Cautions
 
 - Providers: keep provider IDs and provider-qualified model refs explicit; live
-  catalogs and provider calls must be faked or opt-in.
+  catalogs and provider calls must be faked or opt-in. A built-in provider's key
+  goes only to its own catalog address, never one from the environment
+  (`providers/own_address.py`).
 - Channels: do not send real messages in deterministic tests; preserve `None`
   versus `[]` delivery semantics.
 - Memory/knowledge: never read or mutate real user memory in tests; cover
@@ -274,6 +285,8 @@ jobs with `ROW_BOT_TEST_SHARD=k/N`.
 - Designer/UI: reuse the React client primitives in `frontend/src/ui` and
   deterministic export/snapshot checks; run `npm --prefix frontend run check`
   for client changes; report manual visual checks when needed.
+- App catalog: a release ships its catalog files as one pack (`integrations/pack.py`); list a new catalog file
+  in `pack.PARTS`. It ships unsigned while `PUBLIC_KEYS` is empty; a key is never made or used in CI.
 - Installers/release: never add signing secrets to CI. Windows signing is
   local-only (Certum SimplySign, `scripts/release_windows.ps1`); macOS
   notarization is automated in `release.yml` with the existing Apple secrets.

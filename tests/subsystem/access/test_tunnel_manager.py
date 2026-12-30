@@ -94,6 +94,24 @@ def test_ngrok_configuration_reports_unreadable_saved_key(monkeypatch):
     assert "keyring secret is unreadable" in detail
 
 
+@pytest.mark.parametrize(("token", "expected"), [
+    ("", ("inactive", "NGROK_AUTHTOKEN is not set")),
+    ("saved-token", ("error", "pyngrok is not installed. Run: pip install pyngrok")),
+])
+def test_without_pyngrok_only_a_tunnel_the_person_set_up_is_an_error(monkeypatch, token, expected):
+    import row_bot.api_keys as api_keys
+    import row_bot.tunnel as tunnel
+
+    monkeypatch.setitem(sys.modules, "pyngrok", None)  # an install without the channels extra
+    monkeypatch.delenv("NGROK_AUTHTOKEN", raising=False)
+    monkeypatch.setattr(api_keys, "get_key", lambda name: token)
+    monkeypatch.setattr(api_keys, "key_status", lambda name: {"configured": bool(token)})
+
+    assert tunnel.ngrok_configuration_status() == expected
+    manager, _policy = _manager(FakeTunnelProvider())
+    assert manager.status()[0] == expected[0]
+
+
 def test_managed_tunnel_registers_before_exposure_and_unregisters_on_stop() -> None:
     provider = FakeTunnelProvider()
     manager, policy = _manager(provider)

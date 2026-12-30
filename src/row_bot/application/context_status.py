@@ -37,6 +37,8 @@ class ContextBreakdown(TypedDict):
     memory: int
     conversation: int
     tool_count: int
+    # The chat project's block (5.6 Projects P3); absent from snapshots saved before it.
+    project: NotRequired[int]
 
 
 class ContextUsageView(TypedDict):
@@ -80,6 +82,8 @@ def _breakdown(value: Any) -> ContextBreakdown | None:
     if not isinstance(value, Mapping):
         return None
     counts = {key: value.get(key) for key in _BREAKDOWN_KEYS}
+    if "project" in value:
+        counts["project"] = value.get("project")
     if any(type(count) is not int or not 0 <= count <= _MAX_TOKENS for count in counts.values()):
         return None
     return counts  # type: ignore[return-value]

@@ -1,5 +1,45 @@
 {
   "$defs": {
+    "ConversationKeepGoing": {
+      "additionalProperties": false,
+      "description": "A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4).",
+      "properties": {
+        "resting": {
+          "default": false,
+          "title": "Resting",
+          "type": "boolean"
+        },
+        "started_at": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "paused",
+            "waiting_approval",
+            "blocked",
+            "completed",
+            "cleared"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tokens_used": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Tokens Used",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ConversationKeepGoing",
+      "type": "object"
+    },
     "ConversationView": {
       "additionalProperties": false,
       "properties": {
@@ -37,6 +77,11 @@
           "title": "Category",
           "type": "string"
         },
+        "folder_wait": {
+          "default": false,
+          "title": "Folder Wait",
+          "type": "boolean"
+        },
         "forked_from": {
           "anyOf": [
             {
@@ -68,6 +113,33 @@
           "title": "Incognito",
           "type": "boolean"
         },
+        "keep_going": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConversationKeepGoing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last_turn": {
+          "anyOf": [
+            {
+              "enum": [
+                "stopped",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Turn"
+        },
         "parent_conversation_id": {
           "anyOf": [
             {
@@ -86,6 +158,21 @@
         "pinned": {
           "title": "Pinned",
           "type": "boolean"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9:_-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
         },
         "resource_bindings": {
           "items": {
@@ -119,6 +206,11 @@
           "maxLength": 256,
           "title": "Title",
           "type": "string"
+        },
+        "unsent": {
+          "default": false,
+          "title": "Unsent",
+          "type": "boolean"
         },
         "updated_at": {
           "default": "",

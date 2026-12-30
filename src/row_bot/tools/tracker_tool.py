@@ -39,11 +39,10 @@ from row_bot.tools import registry
 logger = logging.getLogger(__name__)
 
 # ── Data directory ───────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
+# Made on first use: importing the tool creates nothing in the data folder.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 _TRACKER_DIR = _DATA_DIR / "tracker"
-_TRACKER_DIR.mkdir(parents=True, exist_ok=True)
 _EXPORT_DIR = _TRACKER_DIR / "exports"
-_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 _DB_PATH = _TRACKER_DIR / "tracker.db"
 
 
@@ -51,6 +50,7 @@ _DB_PATH = _TRACKER_DIR / "tracker.db"
 def _get_db() -> sqlite3.Connection:
     """Return a connection to the tracker database (creates tables on first
     call)."""
+    _TRACKER_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(_DB_PATH), check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -208,6 +208,7 @@ def _export_csv(rows: list[dict], label: str) -> str:
     path = _EXPORT_DIR / f"{slug}.csv"
     if not rows:
         return ""
+    _EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     keys = list(rows[0].keys())
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys)

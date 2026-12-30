@@ -27,6 +27,8 @@ class FakeHuggingFace:
         self.pending = 2  # polls answered "authorization_pending" before the person authorizes
         self.decision = "authorize"
         self.refresh_ok = True
+        self.refresh_answer: httpx.Response | None = None  # Hugging Face's answer to a refresh, when not the usual
+        self.on_refresh = None  # runs while the refresh is in flight (another Row-Bot renewing meanwhile)
         self.device_page = "https://hf.co/oauth/device"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -54,6 +56,10 @@ class FakeHuggingFace:
                                              "scope": " ".join(auth.SCOPES)})
         if path == "/oauth/token" and form.get("grant_type") == "refresh_token":
             assert form["refresh_token"] == REFRESH
+            if self.on_refresh:
+                self.on_refresh()
+            if self.refresh_answer is not None:
+                return self.refresh_answer
             if not self.refresh_ok:
                 return httpx.Response(400, json={"error": "invalid_grant"})
             return httpx.Response(200, json={"access_token": FRESH, "expires_in": 3600})
@@ -132,6 +138,65 @@ def test_the_token_is_refreshed_before_it_expires_and_an_unrefreshable_one_asks_
     with pytest.raises(auth.SignInError) as error:
         sign_in.token()
     assert error.value.code == "expired" and sign_in.status().state == "expired"
+
+
+def _refreshes(fake) -> int:
+    return sum(request.url.path == "/oauth/token" and b"refresh_token" in request.content for request in fake.requests)
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(429, json={"error": "rate_limited"}), httpx.Response(503),
+                                    httpx.Response(500, json={"error": "server_error"}), httpx.Response(400)],
+                         ids=["429", "503", "500", "400 unnamed"])
+def test_hugging_face_having_a_problem_keeps_the_sign_in_and_tries_again(hf, keychain, answer):
+    """Only a definite refusal of this token changes the sign-in: a busy or failing Hugging Face never signs out."""
+    fake, sign_in, now = hf
+    fake.pending = 0
+    sign_in.start()
+    assert sign_in.poll() == "signed_in"
+    saved = sign_in._read()  # noqa: SLF001
+    now[0] += 3600
+    fake.refresh_answer = answer
+    with pytest.raises(auth.SignInError) as error:
+        sign_in.token()
+    assert error.value.code == "network"  # try again, not "sign in again"
+    assert sign_in._read() == saved and sign_in.status().state == "signed_in"  # noqa: SLF001
+    fake.refresh_answer = None
+    assert sign_in.token() == FRESH
+
+
+def test_a_refused_token_asks_to_sign_in_again_keeps_the_record_and_is_never_sent_again(hf, keychain):
+    fake, sign_in, now = hf
+    fake.pending = 0
+    sign_in.start()
+    assert sign_in.poll() == "signed_in"
+    now[0] += 3600
+    fake.refresh_answer = httpx.Response(400, json={"error": "invalid_grant"})
+    for _ in range(2):
+        with pytest.raises(auth.SignInError) as error:
+            sign_in.token()
+        assert error.value.code == "expired"
+    assert _refreshes(fake) == 1  # the refused token is not tried again
+    assert sign_in.status() == auth.SignInState("expired", user="ada")
+    assert sign_in._read()["refresh_token"] == REFRESH  # noqa: SLF001 - marked, not wiped
+    fake.refresh_answer, fake.pending = None, 0
+    sign_in.start()  # signing in again replaces it, mark and all
+    assert sign_in.poll() == "signed_in" and sign_in.status().state == "signed_in"
+    assert "refused_refresh" not in sign_in._read()  # noqa: SLF001
+
+
+def test_a_renewal_another_row_bot_saved_meanwhile_is_used_not_marked(hf, keychain):
+    """Two Row-Bots on one sign-in: the one whose spent token Hugging Face refuses takes the other's renewal."""
+    fake, sign_in, now = hf
+    fake.pending = 0
+    sign_in.start()
+    assert sign_in.poll() == "signed_in"
+    now[0] += 3600
+    renewed = {**sign_in._read(), "access_token": "hf_oauth_OTHER_marker", "refresh_token": "hf_oauth_OTHER_refresh",  # noqa: SLF001
+               "expires_at": now[0] + 3600}
+    fake.on_refresh = lambda: sign_in._write(renewed)  # noqa: SLF001
+    fake.refresh_answer = httpx.Response(400, json={"error": "invalid_grant"})
+    assert sign_in.token() == "hf_oauth_OTHER_marker"
+    assert sign_in._read() == renewed and sign_in.status().state == "signed_in"  # noqa: SLF001
 
 
 def test_sign_out_removes_the_tokens_from_the_keychain(hf, keychain):

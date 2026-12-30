@@ -63,6 +63,41 @@ def test_a_long_chat_never_hides_another_chats_title_from_the_first_page(service
     assert not rest["has_more"] and rest["scanned_messages"] == 11
 
 
+def test_a_search_kept_to_a_project_finds_only_its_chats_and_pages_through_them(service):
+    """In this project (5.6 P6): titles and messages of one project's chats, page by page; ``none`` finds the chats in
+    no project; a page's cursor keeps the project it was read for."""
+    from row_bot import chat_projects
+
+    _chats(("g-1", "Bed layout", ["Periwinkle along the path"]),
+           ("w-1", "Ink colours", ["A periwinkle ink for letters"]),
+           ("g-2", "Periwinkle cuttings", ["Take them in spring"]),
+           ("n-1", "Paint", ["Buy periwinkle paint"]),
+           ("g-3", "Shade plants", ["Periwinkle grows in shade"]))
+    garden, writing = chat_projects.create_project("Garden"), chat_projects.create_project("Writing")
+    chat_projects.move_conversations(["g-1", "g-2", "g-3"], garden["id"])
+    chat_projects.move_conversations(["w-1"], writing["id"])
+
+    def search(**params) -> dict:
+        response = client.get("/api/v1/search", headers=headers, params={"query": "periwinkle", **params})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        first = search(project=garden["id"], limit=2)
+        rest = search(project=garden["id"], limit=2, cursor=first["next_cursor"])
+        outside = search(project="none")
+        everywhere = search()
+        unscoped = client.get("/api/v1/search", headers=headers,
+                              params={"query": "periwinkle", "cursor": first["next_cursor"]})
+    assert first["has_more"] and len(first["items"]) == 2
+    assert _hits(first) + _hits(rest) == [("g-3", "g-3-000"), ("g-2", None), ("g-1", "g-1-000")]
+    assert not rest["has_more"]
+    assert _hits(outside) == [("n-1", "n-1-000")]
+    assert {chat for chat, _message in _hits(everywhere)} == {"g-1", "g-2", "g-3", "w-1", "n-1"}
+    assert unscoped.status_code == 410 and unscoped.json()["code"] == "cursor_expired"
+
+
 def test_a_stopped_reply_reads_without_its_stop_marker(service):
     """Found live: Find showed "⏹️ *[Stopped]*" inside a stopped reply's excerpt."""
     from langchain_core.messages import AIMessage

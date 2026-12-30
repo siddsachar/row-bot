@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 import copy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -20,7 +21,7 @@ import sys
 import time
 from typing import Any
 
-from row_bot import account_tokens, server_memory, x_accounts
+from row_bot import account_tokens, google_mcp, server_memory, x_accounts
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.hosting import hosted_by, trial
 
@@ -629,7 +630,17 @@ def _voice(root: Path) -> dict[str, Any]:
         "whisper_options": _choice_rows(_WHISPER_OPTIONS),
         "realtime_voice_options": _choice_rows(_REALTIME_VOICE_OPTIONS),
         "tts_voice_options": _choice_rows(_TTS_VOICE_OPTIONS),
+        "say_to_run": _say_to_run(),
     }
+
+
+def _say_to_run() -> list[dict[str, str]]:
+    """Every Say to run phrase, each with the item it runs and why it does nothing now."""
+    from row_bot.voice.phrases import in_use
+
+    return [{"phrase": phrase.text[:256], "kind": phrase.kind, "item_id": phrase.item_id,
+             "name": phrase.name[:256], "icon": phrase.icon[:32], "reason": phrase.reason}
+            for phrase in in_use()[:600]]
 
 
 def _system(
@@ -651,7 +662,7 @@ def _system(
     tunnel_runtime = tunnel_manager.runtime_state()
     user = _mapping(_read_json(root / "user_config.json", default={}))
     cua = _mapping(_read_json(root / "computer_use_settings.json", default={}))
-    from row_bot.computer_use.readiness import DISCLOSURE_TEXT, readiness
+    from row_bot.computer_use.readiness import install_note, readiness
     import platform
 
     cua_state = readiness(enabled=bool(_enabled("computer_use", tools, registered)))
@@ -697,14 +708,12 @@ def _system(
             else "windows"
             if cua_platform == "windows"
             else "unsupported",
-            "disclosure_acknowledged": int(cua.get("acknowledged_notice_version") or 0)
-            == 2,
             "system_binary_configured": cua.get("allow_system_cua") is True
             and bool(_text(cua.get("system_cua_path"))),
             "runtime_state": cua_state.code.value,
             "status_message": cua_state.message[:256],
             "remediation": cua_state.remediation[:256],
-            "disclosure_text": DISCLOSURE_TEXT,
+            "install_note": install_note(),
             # Left out, not null: a page 5.5.1 left open across the update refuses a field it doesn't know.
             **({"mac_permissions": permissions} if permissions else {}),
         },
@@ -1098,32 +1107,49 @@ def _knowledge(
     return result
 
 
+def _wiki_folder(root: Path, config: Mapping[str, Any]) -> tuple[str, str, Path | None]:
+    vault_path = _text(config.get("vault_path") or str(root / "vault"), 4096)
+    normalized = vault_path.replace("\\", "/")
+    if normalized.startswith("//") or "://" in normalized:
+        return vault_path, "not_local", None
+    vault = Path(vault_path)
+    try:
+        return vault_path, "available" if vault.is_dir() else "missing", vault
+    except OSError:
+        return vault_path, "unavailable", vault
+
+
+def read_wiki_copies(*, validate: Callable[[], None]) -> dict[str, Any]:
+    """Copies in the vault that hold a person's own text their article lost before 5.6. A read of its own, made by
+    the Wiki vault section alone: the first look opens every copy, which can take a minute in an old vault."""
+    from row_bot.wiki_vault import older_own_copies
+
+    validate()
+    root = get_row_bot_data_dir(create=False)
+    _, state, vault = _wiki_folder(root, _mapping(_read_json(root / "wiki_config.json", default={})))
+    found = older_own_copies(vault) if vault is not None and state == "available" else []
+    validate()
+    return {"schema_version": 1, "older": {
+        "folder": "wiki/.row-bot-recovery",
+        "count": len(found),
+        "items": [{"article": _text(article, 512), "file": _text(name, 128)} for article, name in found[:50]],
+    } if found else None, "notes": _wiki_kept_notes()}
+
+
 def _wiki(root: Path) -> dict[str, Any]:
     path = root / "wiki_config.json"
     raw = _read_json(path, default={})
     available = not path.exists() or isinstance(raw, Mapping)
     config = _mapping(raw)
-    vault_path = _text(config.get("vault_path") or str(root / "vault"), 4096)
-    normalized = vault_path.replace("\\", "/")
-    if normalized.startswith("//") or "://" in normalized:
-        path_state = "not_local"
-        vault = None
-    else:
-        vault = Path(vault_path)
-        try:
-            path_state = "available" if vault.is_dir() else "missing"
-        except OSError:
-            path_state = "unavailable"
+    vault_path, path_state, vault = _wiki_folder(root, config)
     articles = conversations = 0
     if vault is not None and path_state == "available":
         try:
             wiki_dir = vault / "wiki"
             if wiki_dir.is_dir():
-                articles = sum(
-                    1
-                    for item in wiki_dir.rglob("*.md")
-                    if item.name not in {"_index.md", "index.md"}
-                )
+                from row_bot.wiki_vault import articles_in
+
+                articles = articles_in(wiki_dir)
             conversations_dir = vault / "conversations"
             if conversations_dir.is_dir():
                 conversations = sum(1 for _item in conversations_dir.rglob("*.md"))
@@ -1156,6 +1182,24 @@ def _wiki_tidy(vault: Path) -> dict[str, Any] | None:
         "moved": len(moved),
         "folder": _text(report.get("folder"), 512),
         "review": [_text(_mapping(item).get("relative"), 512) for item in review[:50]],
+    }
+
+
+def _wiki_kept_notes() -> dict[str, Any] | None:
+    """Files with a person's own notes from memories deleted since, in the vault and any folder used before."""
+    from row_bot.wiki_vault import kept_notes
+
+    try:
+        found = kept_notes()
+    except (OSError, ValueError, sqlite3.Error):
+        logging.getLogger(__name__).warning("The kept wiki notes couldn't be listed", exc_info=True)
+        return None
+    if not found:
+        return None
+    return {
+        "count": len(found),
+        "items": [{"id": item.id, "name": _text(item.name, 256), "folder": _text(item.folder, 512),
+                   "file": _text(item.file, 256), "whole": item.whole} for item in found[:50]],
     }
 
 
@@ -1248,7 +1292,8 @@ def _documents(root: Path) -> dict[str, Any]:
     }
     document_vectors = _document_vector_status(root, normalized_config)
     local_runtime = _local_embedding_status(normalized_config)
-    memory_index = memory_index_status(root / "memory.db")
+    memory_index = _with_changed_model(root, normalized_config, memory_index_status(
+        root / "memory.db", model=local_runtime if provider == "local" else None))
     return {
         "availability": "available",
         # "" follows the conversation's model (the picker's first choice).
@@ -1371,7 +1416,7 @@ def _document_vector_status(root: Path, config: Mapping[str, Any]) -> dict[str, 
     if stale:
         return {
             "state": "stale",
-            "detail": "Built with a different search model. Rebuild to search with the current one.",
+            "detail": "Built with a different search model. Rebuild to search by meaning with the current one.",
         }
     if partial:
         return {
@@ -1397,53 +1442,113 @@ def _local_embedding_status(config: dict[str, Any]) -> dict[str, str]:
             if state != "idle":
                 return {
                     "state": state
-                    if state in {"loading", "ready", "missing", "failed"}
+                    if state in {"loading", "ready", "missing", "partial", "cached", "failed"}
                     else "unavailable",
                     "detail": _text(status.get("detail") or status.get("label"), 512),
                 }
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             pass
-    from row_bot.data_paths import downloads_dir
+    from row_bot.search_model_files import files_state
 
     model, _dimension = _LOCAL_EMBEDDING_METADATA[str(config["local_model"])]
     # Row-Bot's own copy (S10), else one downloaded before 5.5 into the shared Hugging Face cache.
-    cache_roots = [downloads_dir() / "cache" / "embeddings"]
-    cache = os.environ.get("HF_HUB_CACHE")
-    if cache:
-        cache_roots.append(Path(cache))
-    elif os.environ.get("HF_HOME"):
-        cache_roots.append(Path(os.environ["HF_HOME"]) / "hub")
-    elif os.environ.get("XDG_CACHE_HOME"):
-        cache_roots.append(Path(os.environ["XDG_CACHE_HOME"]) / "huggingface" / "hub")
-    elif os.environ.get("USERPROFILE"):
-        cache_roots.append(Path(os.environ["USERPROFILE"]) / ".cache" / "huggingface" / "hub")
     try:
-        cached = any(
-            snapshots.is_dir()
-            and next((item for item in snapshots.iterdir() if item.is_dir()), None)
-            is not None
-            for snapshots in (
-                root / ("models--" + model.replace("/", "--")) / "snapshots"
-                for root in cache_roots
-            )
-        )
+        files = files_state(model)
     except OSError:
         return {
             "state": "unavailable",
             "detail": "Saved local model cache status could not be read.",
         }
     return {
-        "state": "cached" if cached else "missing",
-        "detail": (
-            "Available in the local cache."
-            if cached
-            else "Not available in the local cache."
-        ),
-    }
+        "complete": {"state": "cached", "detail": "Available in the local cache."},
+        # A download that stopped: Download finishes it.
+        "partial": {"state": "partial",
+                    "detail": "Partly downloaded: Download finishes it, keeping the files already here."},
+        "missing": {"state": "missing", "detail": "Not available in the local cache."},
+    }[files]
 
 
-def memory_index_status(path: Path) -> dict[str, str]:
-    """Read bounded projection bookkeeping without importing its initializing owner."""
+from row_bot.search_model_files import SEARCH_MODEL_PAGE, SEARCH_MODEL_PLACE  # noqa: E402 - folders only
+
+# knowledge_graph.DEFERRED_PROJECTION_CODES: a save or removal whose search update waits, not a failed build.
+_DEFERRED_INDEX_CODES = frozenset({"upsert_incomplete", "removal_incomplete"})
+# Why a rebuild or repair failed (knowledge_graph.projection_failure_cause), in words.
+_INDEX_FAILURE_WORDS = {
+    "disk_full": "Building it failed: the disk is full. Free some space, then Rebuild.",
+    "no_permission": "Building it failed: Row-Bot wasn't allowed to write its files. Rebuild to try again.",
+    "timed_out": "Building it failed: the search model took too long. Rebuild to try again.",
+    "local_model_failed": (
+        f"Building it failed: the search model didn't load. Repair it in {SEARCH_MODEL_PLACE}, then Rebuild."
+    ),
+    "local_model_timeout": "Building it failed: the search model took too long to load. Rebuild to try again.",
+    "local_runtime_import_failed": (
+        "Building it failed: the search model's software didn't load. Restart Row-Bot, then Rebuild."
+    ),
+    "search_unreachable": (
+        "Building it failed: Row-Bot couldn't reach the search model. Check your connection, then Rebuild."
+    ),
+    "search_key_missing": "Building it failed: the search model needs an API key. Save one in Settings › Models.",
+    "search_key_refused": "Building it failed: the search model's API key was refused. Check it in Settings › Models.",
+    "search_no_credit": "Building it failed: the search model's account has no credit left.",
+    "search_rate_limited": (
+        "Building it failed: the search model's API key reached its limit for now. Rebuild in a few minutes."
+    ),
+}
+# Memories are saved either way, and found by their words until the search model is back.
+_STILL_SAVED = "Memories are still saved and found by their words."
+MODEL_GONE = (
+    "Row-Bot's memory search model isn't on this computer any more. "
+    f"Download it again in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
+)
+MODEL_NOT_YET = f"Row-Bot's memory search model isn't downloaded yet. Download it in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
+MODEL_PARTLY_DOWNLOADED = (
+    "Row-Bot's memory search model is only partly downloaded. "
+    f"Download finishes it in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
+)
+DEFERRED_INDEX = (
+    "New memories are waiting to be added to search; Row-Bot will add them when its search model is free."
+)
+
+
+# The same sentences beside the search model's own Download and Repair: no page to go to.
+_IN_PLACE = {
+    words: words.replace(f" in {SEARCH_MODEL_PLACE}", "")
+    for words in (MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED, _INDEX_FAILURE_WORDS["local_model_failed"])
+}
+
+
+def _in_place(documents: dict[str, Any]) -> dict[str, Any]:
+    """*documents* as Settings shows it: its memory index sits beside the buttons its words name."""
+    index = documents.get("memory_index")
+    if not index:
+        return documents
+    return {**documents, "memory_index": {**index, "detail": _IN_PLACE.get(index["detail"], index["detail"])}}
+
+
+def memory_index_for(root: Path) -> dict[str, str]:
+    """The memory index as Settings says it, with the selected local search model's files taken into account."""
+    return _documents(root)["memory_index"]
+
+
+def _with_changed_model(root: Path, config: Mapping[str, Any], index: dict[str, str]) -> dict[str, str]:
+    """*index*, unless it was built with another search model: then nothing in it can be searched."""
+    from .search_health import CHANGED_MODEL, built_with_another_model
+
+    if index["detail"] == MODEL_GONE and built_with_another_model(root, _active_embedding_metadata(config)):
+        return {**index, "detail": MODEL_NOT_YET}  # The one that built it was here; this one never was.
+    if index["state"] in {"not_checked", "pending"} and built_with_another_model(
+            root, _active_embedding_metadata(config)):
+        return dict(CHANGED_MODEL)
+    return index
+
+
+def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Read bounded projection bookkeeping without importing its initializing owner.
+
+    *model* is the local search model's status (None for a cloud one): without its files no build can work, so
+    that is what the index says. A save or removal whose search update waits reads as pending and catches up by
+    itself (``memory_index_retry``); only a rebuild or repair that failed says so, and why where it is known.
+    """
 
     if not path.is_file():
         return {
@@ -1491,8 +1596,7 @@ def memory_index_status(path: Path) -> dict[str, str]:
                     "detail": "Row-Bot couldn't read the memory index.",
                 }
             state_row = connection.execute(
-                "SELECT generation, vector_error FROM knowledge_projection_state "
-                "WHERE singleton = 1"
+                "SELECT generation, vector_error FROM knowledge_projection_state WHERE singleton = 1"
             ).fetchone()
             pending = int(
                 connection.execute(
@@ -1507,15 +1611,30 @@ def memory_index_status(path: Path) -> dict[str, str]:
             "state": "unavailable",
             "detail": "Row-Bot couldn't read the memory index.",
         }
+    model_state = str((model or {}).get("state") or "")
+    code, _, cause = str((state_row[1] if state_row is not None else "") or "").partition(":")
+    # Without the search model's files no build can work: that is what to fix, with Download.
+    if model_state == "partial":
+        return {"state": "missing", "detail": MODEL_PARTLY_DOWNLOADED}
+    if model_state == "missing" or (model is not None and cause == "local_model_missing"):
+        # Built once with it, it was removed; never built, it was never downloaded.
+        from .search_health import index_holds_memories
+
+        built = state_row is not None and index_holds_memories(path.parent, str(state_row[0] or ""))
+        return {"state": "missing", "detail": MODEL_GONE if built else MODEL_NOT_YET}
+    if code and code not in _DEFERRED_INDEX_CODES:
+        return {
+            "state": "failed",
+            "detail": _INDEX_FAILURE_WORDS.get(cause, "Building it failed. Rebuild to try again."),
+        }
+    if code:
+        # Saved, and found by their words meanwhile: memory_index_retry adds them to search by itself (and builds
+        # the index first if it never was, as 5.5.2 left some).
+        return {"state": "pending", "detail": DEFERRED_INDEX}
     if state_row is None or not state_row[0]:
         return {
             "state": "missing",
             "detail": "Rebuild to make it from your saved memories.",
-        }
-    if state_row[1]:
-        return {
-            "state": "failed",
-            "detail": "Building it failed. Rebuild to try again.",
         }
     if pending:
         return {
@@ -1579,6 +1698,7 @@ def _account(
     callback_url: str | None = None,
     address: str | None = None,
     x_accounts: list[dict[str, str]] | None = None,
+    server_off: bool = False,
 ) -> dict[str, Any]:
     return {
         "account_id": account_id,
@@ -1593,6 +1713,7 @@ def _account(
         "callback_url": callback_url,
         "address": address,
         "x_accounts": x_accounts or [],
+        "server_off": server_off,
     }
 
 
@@ -1640,6 +1761,7 @@ def _accounts(
     google_state = account_tokens.state("google")
     # Google lets the person untick Gmail or Calendar: the one not allowed reads as not signed in.
     google_granted = account_tokens.google_granted()
+    google_off = google_mcp.servers_off()  # Each shows on its row, with the page that turns it on.
 
     def _google(tool: str) -> str:
         signed_in = google_state in {"connected", "saved_unchecked"}
@@ -1649,9 +1771,12 @@ def _accounts(
     gmail_ops = _strings(gmail.get("selected_operations")) or list(
         _GMAIL_DEFAULT_OPERATIONS
     )
-    calendar_ops = _strings(calendar.get("selected_operations")) or list(
-        _CALENDAR_DEFAULT_OPERATIONS
-    )
+    # Moving an event between calendars went in 5.6: Google's Calendar server has no such tool.
+    calendar_ops = [
+        name
+        for name in _strings(calendar.get("selected_operations"))
+        if name != "move_calendar_event"
+    ] or list(_CALENDAR_DEFAULT_OPERATIONS)
     read_ops = _strings(x_config.get("read_operations")) or list(_X_READ_OPERATIONS)
     post_ops = _strings(x_config.get("post_operations")) or list(_X_POST_OPERATIONS)
     engage_ops = _strings(x_config.get("engage_operations")) or list(
@@ -1678,6 +1803,7 @@ def _accounts(
             configured=google_client,
             authentication_state=_google("gmail"),
             operations=gmail_ops,
+            server_off="gmail" in google_off,
         ),
         "calendar": _account(
             account_id="calendar",
@@ -1685,7 +1811,27 @@ def _accounts(
             configured=google_client,
             authentication_state=_google("calendar"),
             operations=calendar_ops,
+            server_off="calendar" in google_off,
         ),
+        # Google's other products: their actions are Google MCP tools, the risky ones off until chosen.
+        **{
+            product: _account(
+                account_id=product,
+                enabled=_enabled(product, tools, registered),
+                configured=google_client,
+                authentication_state=_google(product),
+                server_off=product in google_off,
+                operations=[
+                    name
+                    for name in _strings(
+                        _mapping(tool_configs.get(product)).get("selected_operations")
+                    )
+                    if name in operations
+                ]
+                or [name for name, kind in operations.items() if kind != "high"],
+            )
+            for product, operations in google_mcp.OPERATIONS.items()
+        },
         "x": _account(
             account_id="x",
             enabled=_enabled("x", tools, registered),
@@ -1785,6 +1931,7 @@ def _preferences(root: Path) -> dict[str, Any]:
         },
         "window_mode": window_mode,
         "desktop_notifications": user.get("desktop_notifications") is not False,
+        "keep_awake": user.get("keep_awake") is not False,
         "dream_cycle": {
             "enabled": dream.get("enabled") is not False,
             "window_start": start,
@@ -1915,6 +2062,7 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
         "identity.self_improvement_enabled": True,
         "window_mode": "native",
         "desktop_notifications": True,
+        "keep_awake": True,
         "dream_cycle.enabled": True,
         "dream_cycle.window_start": 1,
         "dream_cycle.window_end": 5,
@@ -1936,25 +2084,87 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
 }
 
 
-def _revision(value: Mapping[str, Any]) -> str:
-    # An update check writes its own times by itself, and the server's memory use moves by itself; they
-    # are not a setting the person changed, so they never make a change the person is making stale.
-    value = copy.deepcopy(dict(value))
-    updates = value.get("preferences", {}).get("updates")
-    if isinstance(updates, dict):
-        updates.pop("last_check", None)
-        updates.pop("last_success", None)
-    value.get("system", {}).pop("memory", None)
-    # Voice's language notices follow saved settings, or languages heard lately (in memory): never stale-making.
-    value.get("voice", {}).get("language", {}).pop("notices", None)
-    # Learning's data appears by itself: on a new profile start-up (or Learning's first record) makes its store
-    # after Settings may have been read, and the first Learning change then failed as stale (L-6).
-    value.get("learning", {}).pop("has_data", None)
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, ensure_ascii=True, separators=(",", ":")
-        ).encode()
-    ).hexdigest()
+# What Row-Bot changes or finds out by itself, some of it seconds after a start: a document or download that finished,
+# a new memory, a run of the Dream Cycle, a sign-in checked. None is a setting the person saved, so none makes a
+# change they are making stale (L-6, U81). "*" is every item. The trackers are the other half of the revision.
+_CHANGES_BY_ITSELF = (
+    "accounts.*.authentication_state",
+    "accounts.github.configured",
+    "documents.document_vectors",
+    "documents.indexed_documents",
+    "documents.local_runtime",
+    "documents.memory_index",
+    "knowledge.availability",
+    "knowledge.connected_components",
+    "knowledge.entities",
+    "knowledge.entity_types",
+    "knowledge.isolated_entities",
+    "knowledge.largest_component",
+    "knowledge.relations",
+    "knowledge.status_counts",
+    "learning.has_data",
+    "plugins",
+    "preferences.dream_cycle.last_run",
+    "preferences.dream_cycle.last_summary",
+    "preferences.updates.last_check",
+    "preferences.updates.last_success",
+    "system.browser.runtime_state",
+    "system.computer_use.install_note",
+    "system.computer_use.mac_permissions",
+    "system.computer_use.remediation",
+    "system.computer_use.runtime_state",
+    "system.computer_use.status_message",
+    "system.logging.directory_available",
+    "system.memory",
+    "system.mobile_access",
+    "system.tunnel.active_count",
+    "system.tunnel.last_error",
+    "system.tunnel.main_app_url",
+    "system.tunnel.runtime_state",
+    "system.workspace.exists",
+    "tracker.availability",
+    "tracker.items",
+    "tracker.total_entries",
+    "voice.language.notices",
+    "voice.live_providers",
+    "voice.local.sensevoice_path_configured",
+    "voice.local.whisper_installed",
+    "voice.say_to_run",
+    "voice.tts.installed",
+    "wiki.articles",
+    "wiki.conversations",
+    "wiki.path_state",
+    "wiki.tidy",
+)
+
+
+def _leave_out(value: Any, path: tuple[str, ...]) -> None:
+    if not isinstance(value, dict):
+        return
+    if len(path) == 1:
+        value.pop(path[0], None)
+        return
+    for child in value.values() if path[0] == "*" else [value.get(path[0])]:
+        _leave_out(child, path[1:])
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+                          ).hexdigest()[:32]
+
+
+def _revision(sections: Mapping[str, Any]) -> str:
+    """Two halves: the saved settings, then what the trackers hold (``same_revision``)."""
+    saved = copy.deepcopy(dict(sections))
+    for path in _CHANGES_BY_ITSELF:
+        _leave_out(saved, tuple(path.split(".")))
+    tracker = sections["tracker"]
+    return _digest(saved) + _digest([tracker["items"], tracker["total_entries"]])
+
+
+def same_revision(current: str, seen: str, *, trackers: bool = False) -> bool:
+    """Whether the settings are still those the person saw. Deleting trackers also asks that no entry came since."""
+    return current == seen if trackers else current[:32] == seen[:32]
 
 
 def read_settings_snapshot(
@@ -1973,7 +2183,7 @@ def read_settings_snapshot(
         "tracker": _tracker(root, tools, registered),
         "knowledge": _knowledge(root, tools, registered),
         "wiki": _wiki(root),
-        "documents": _documents(root),
+        "documents": _in_place(_documents(root)),
         "tools": _tools(tools, tool_configs, global_config, registered),
         "accounts": _accounts(root, tools, tool_configs, registered),
         "utilities": _utilities(tools, registered),

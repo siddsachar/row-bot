@@ -1,4 +1,6 @@
+import { personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
+import { besideChatOr, readWantedChanged } from '../../api/read-place';
 import type { BuddyReceipt as WireReceipt } from '../../api/types';
 import {
   createBuddyPanelSession,
@@ -23,12 +25,15 @@ function receipt(value: WireReceipt): BuddyReceipt {
 /** Bounded private conversation sessions inside the existing authenticated owner. */
 export function createBuddySessions(controller: ClientController) {
   const entries = new Map<string, BuddyPanelSession>();
-  const identity = () => {
-    const h = controller.getSnapshot().handshake;
-    return h
-      ? JSON.stringify([h.instance_id, h.server_epoch, h.client_session_id])
-      : '';
+  // Reads of a session that ended; a waiting one is forgotten with it.
+  const reads = new Map<string, AbortController>();
+  const end = (conversation: string) => {
+    entries.get(conversation)?.purge();
+    entries.delete(conversation);
+    reads.get(conversation)?.abort();
+    reads.delete(conversation);
   };
+  const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
   let disposed = false;
   const guard = () => {
@@ -41,9 +46,26 @@ export function createBuddySessions(controller: ClientController) {
     const generation = controller.getSnapshot().projection?.generation;
     return generation && `${generation.generation_id}:${generation.status}`;
   };
+  // While it runs, Buddy's status is read at the fast pace throughout.
+  const running = () => {
+    const current = controller.getSnapshot();
+    const status = current.projection?.generation?.status;
+    return status === 'running' || status === 'stopping'
+      ? (current.selectedConversationId ?? null)
+      : null;
+  };
   let activity = controller.getSnapshot().activity;
   let generation = turn();
+  let holding: string | null = running();
+  const follow = () => {
+    const now = running();
+    if (now === holding) return;
+    if (holding) entries.get(holding)?.hold(false);
+    holding = now;
+    if (holding) entries.get(holding)?.hold(true);
+  };
   const stopFollowing = controller.subscribe(() => {
+    follow();
     const current = controller.getSnapshot();
     const now = turn();
     if (current.activity === activity && now === generation) return;
@@ -62,14 +84,25 @@ export function createBuddySessions(controller: ClientController) {
           ([, session]) => !session.hasRetained(),
         );
         if (!settled) throw new Error('buddy_session_full');
-        settled[1].purge();
-        entries.delete(settled[0]);
+        end(settled[0]);
       }
-      const session = createBuddyPanelSession(
+      // Someone passing through a chat leaves before its Buddy is known: the
+      // rest is asked for only where that Buddy shows (its chat, Home, the
+      // sidebar or Settings), never behind Chats or another chat.
+      const abort = new AbortController();
+      reads.set(conversation, abort);
+      const signal = besideChatOr(
+        conversation,
+        () => session.isObserved(),
+        abort.signal,
+      );
+      const session: BuddyPanelSession = createBuddyPanelSession(
         {
-          snapshot: (signal) => controller.buddy(conversation, signal),
-          packs: (cursor) => controller.buddyPacks(conversation, cursor),
-          pack: (id) => controller.buddyPack(conversation, id),
+          snapshot: (own) => controller.buddy(conversation, own ?? signal),
+          packs: (cursor) =>
+            controller.buddyPacks(conversation, cursor, signal),
+          pack: (id) => controller.buddyPack(conversation, id, signal),
+          observed: readWantedChanged,
           review: (request) => controller.reviewBuddy(conversation, request),
           execute: async (command) =>
             receipt(await controller.executeBuddy(conversation, command)),
@@ -79,16 +112,19 @@ export function createBuddySessions(controller: ClientController) {
         guard,
       );
       entries.set(conversation, session);
+      if (conversation === holding) session.hold(true);
       return session;
     },
     hasRetained: () =>
       !disposed &&
       [...entries.values()].some((session) => session.hasRetained()),
+    signedOut() {
+      entries.forEach((session) => session.signedOut());
+    },
     dispose() {
       disposed = true;
       stopFollowing();
-      entries.forEach((session) => session.purge());
-      entries.clear();
+      [...entries.keys()].forEach(end);
     },
   };
 }

@@ -8,19 +8,23 @@ Search uses SQLite's literal substring matching (ASCII case insensitive).
 from __future__ import annotations
 
 import base64
-from dataclasses import asdict, dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
-import logging
 import stat
 import re
 import sqlite3
 import time
+from collections.abc import Collection
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
-from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir
+from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
+from row_bot.log_redaction import memory_logger
+from row_bot.project_memory import GENERAL_KEY, KEY as PROJECT_KEY, Scopes
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 
 class KnowledgeViewError(ValueError):
@@ -58,6 +62,10 @@ class DocumentSummary:
     # Why the saved job stopped (failed, cancelled): a code, never its message,
     # which can hold local paths. The client turns it into words.
     error_code: str | None = None
+    # A reviewed upload waiting, paused, for the person to start reading it.
+    waiting: bool = False
+    # The upload it came in (a job's batch), so its row can read it again.
+    batch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +122,8 @@ class EntityDetail:
     can_restore: bool
     can_resolve: bool
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
+    # The projects whose chats or documents taught it: none for general memory, None while they can't be read.
+    project_ids: tuple[str, ...] | None = ()
 
 
 @dataclass(frozen=True)
@@ -171,6 +181,113 @@ class DocumentSummaryPage:
 
 
 @dataclass(frozen=True)
+class DocumentSection:
+    """One stored section summary of a document: what Row-Bot read in that part (C2)."""
+
+    index: int
+    summary: str
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class DocumentSectionPage:
+    schema_version: int
+    revision: str
+    items: tuple[DocumentSection, ...]
+    total: int | None
+    next_cursor: str | None
+    availability: Literal["available", "missing", "unavailable"]
+
+
+@dataclass(frozen=True)
+class DocumentReader:
+    """The model that read a document, as its reviewed processing captured it (C2)."""
+
+    model_ref: str
+    provider_id: str
+    execution_location: str
+    # The name of the connection it ran through, when that is the person's own (``remote``).
+    connection: str = ""
+
+
+@dataclass(frozen=True)
+class DocumentDetail:
+    """A document's page (C2): its row, the file, who read it, its summary, sections and facts found.
+
+    ``document`` is ``None`` when the library has no such document. Sections and facts are paged.
+    """
+
+    schema_version: int
+    availability: Literal["available", "missing", "unavailable"]
+    document: DocumentSummary | None
+    extension: str
+    size_bytes: int | None
+    created_at: str
+    completed_at: str
+    read_with: DocumentReader | None
+    summary_id: str
+    summary: str
+    summary_truncated: bool
+    sections: DocumentSectionPage
+    facts: EntitySummaryPage
+
+
+@dataclass(frozen=True)
+class MemoryConversation:
+    """A chat a memory came from or was used in, as it stands now.
+
+    ``present``: it can be opened. ``deleted``: it is gone (its old name, if the memory kept one).
+    ``private``: an incognito chat, never named or linked. ``unknown``: the chats couldn't be read.
+    """
+
+    id: str
+    name: str
+    state: Literal["present", "deleted", "private", "unknown"]
+
+
+@dataclass(frozen=True)
+class MemoryDocument:
+    """A document a memory was read from: ``present`` (its page opens), ``removed`` or ``unknown``."""
+
+    id: str
+    name: str
+    state: Literal["present", "removed", "unknown"]
+
+
+@dataclass(frozen=True)
+class MemoryUse:
+    """One recall that put this memory in front of the model."""
+
+    timestamp: str
+    surface: str
+    conversation: MemoryConversation | None
+
+
+@dataclass(frozen=True)
+class MemoryProvenance:
+    """Where one memory came from and where it was last used (F1). Read only."""
+
+    schema_version: int
+    availability: Literal["available", "missing", "unavailable"]
+    entity_id: str
+    revision: str  # The detail's revision, so a panel can tell it is about the same memory.
+    origin: Literal[
+        "chat", "document", "import", "manual", "dream_cycle", "review", "wiki", "other"
+    ]
+    conversation: MemoryConversation | None
+    message_index: int | None
+    document: MemoryDocument | None
+    app_label: str  # The app an import came from ("ChatGPT"); empty otherwise.
+    project_ids: tuple[str, ...] | None  # None while they can't be read.
+    learned_at: str
+    changed_at: str
+    recall_count: int | None
+    last_recalled_at: str
+    uses_availability: Literal["available", "missing", "unavailable", "corrupt"]
+    uses: tuple[MemoryUse, ...]
+
+
+@dataclass(frozen=True)
 class KnowledgeGraphNode:
     id: str
     revision: str
@@ -185,6 +302,8 @@ class KnowledgeGraphNode:
     status: Literal["active", "needs_review", "superseded", "archived"]
     tier: Literal["core", "semantic", "episodic", "resource"]
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
+    # The projects whose chats or documents taught it: none for general memory, None while they can't be read.
+    project_ids: tuple[str, ...] | None = ()
 
 
 @dataclass(frozen=True)
@@ -220,6 +339,13 @@ class KnowledgeGraphSnapshot:
     entity_types: tuple[str, ...]
     sources: tuple[str, ...]
     status_counts: KnowledgeStatusCounts
+    # The scope asked for: '' everything, GENERAL, or one project. The nodes, edges, totals, types and sources are its
+    # own; the rest counts every saved memory.
+    project: str = ""
+    saved_entities: int = 0
+    project_counts: dict[str, int] = field(default_factory=dict)
+    # Memories in no scope, because which projects they belong to can't be read now.
+    left_out: int = 0
 
 
 _STATUSES = {
@@ -246,8 +372,9 @@ _STAGES = {
 
 
 _SQLITE_VALUE_LIMIT = 16 * 1024 * 1024
-_SQLITE_STEP_LIMIT = 10_000_000
-_QUERY_SECONDS = 2.0
+# Bounds on runaway work. A list of 100,000 memories takes 19M steps; their map's first read, from a cold disk, 2 s.
+_SQLITE_STEP_LIMIT = 30_000_000
+_QUERY_SECONDS = 5.0
 # The graph opens on up to 2,000 best-connected memories; "Show all" asks for up
 # to this many, with at most _GRAPH_EDGE_LIMIT links between them (B251).
 _GRAPH_NODE_LIMIT = 5000
@@ -328,6 +455,25 @@ def _entity(row):
     )
 
 
+def _waiting_projection(conn, ordinary_tables, sql):
+    """A queued document whose reviewed upload is paused waits for the person to start reading it (5.6 P4).
+    Stores without the batches table, or without a job's batch, read as before.
+    A job's batch is listed too, so Knowledge › Documents can retry it from its row (C1)."""
+    jobs = {row[1] for row in conn.execute('PRAGMA table_xinfo("document_jobs")')}
+    if "batch_id" in jobs:
+        sql = sql.replace("NULL batch_id", "j.batch_id batch_id", 1)
+    if "document_batches" not in ordinary_tables:
+        return sql
+    batch_columns = list(conn.execute('PRAGMA table_xinfo("document_batches")'))
+    batches = {row[1] for row in batch_columns}
+    if (any(row[6] != 0 for row in batch_columns) or "batch_id" not in jobs
+            or not {"id", "status"}.issubset(batches)):
+        return sql
+    waiting = ("(j.status='queued' AND EXISTS(SELECT 1 FROM document_batches b WHERE b.id=j.batch_id "
+               "AND b.status='paused' AND substr(b.id,1,7)='client_')) waiting")
+    return sql.replace("0 waiting", waiting, 1)
+
+
 def _document(row):
     status = row["status"] if row["status"] in _STATUSES else "unknown"
     stage = row["stage"] if row["stage"] in _STAGES else "unknown"
@@ -366,6 +512,9 @@ def _document(row):
         _text(row["updated_at"]),
         bool(row["truncated"]),
         error_code=code,
+        waiting=bool(row["waiting"]),
+        # The upload it came in, so its row can read it again (C1).
+        batch_id=_identity(row["batch_id"]) if row["batch_id"] else None,
     )
 
 
@@ -616,6 +765,51 @@ def _read(path, required, sql, params, build, page, key, offset, expected, limit
     return page(1, revision, tuple(items), total, next_cursor, availability)
 
 
+# Knowledge's scope outside any project.
+GENERAL = "general"
+_PROJECT_COUNTS = 1000
+
+
+@dataclass(frozen=True)
+class _MemoryScopes:
+    """Where every saved memory belongs, and its status, read in the caller's transaction, before a limit cuts."""
+
+    total: int
+    chosen: int
+    counts: dict[str, int]
+    left_out: int
+    # Normalized as the saved list filters it.
+    statuses: dict[str, int]
+
+
+def _memory_scopes(conn: sqlite3.Connection, project: str) -> _MemoryScopes:
+    """Read them in one pass, and give *conn* the SQL function ``in_scope(id)``: whether a memory is in *project*."""
+    scopes, chosen, counts, left_out = Scopes(), set(), Counter(), 0
+    statuses = Counter(dict.fromkeys(_ENTITY_STATUSES, 0))
+    for row in conn.execute(
+        """
+        SELECT id, substr(source,1,4096) source, substr(subject,1,256) subject,
+          CASE WHEN json_valid(properties) THEN json_extract(properties,?) END learned_in,
+          CASE WHEN json_valid(properties) THEN json_extract(properties,?) END made_general,
+          CASE WHEN json_valid(properties) THEN lower(json_extract(properties,'$.status')) END status FROM entities
+        """,
+        (f"$.{PROJECT_KEY}", f"$.{GENERAL_KEY}"),
+    ):
+        projects = memory_project_ids(
+            {"source": row["source"], "subject": row["subject"],
+             "properties": {PROJECT_KEY: row["learned_in"], GENERAL_KEY: row["made_general"]}}, scopes)
+        statuses[row["status"] if row["status"] in _ENTITY_STATUSES else "active"] += 1
+        if projects is None:
+            left_out += 1
+            continue
+        counts.update(projects)
+        if project in projects or (project == GENERAL and not projects):
+            chosen.add(row["id"])
+    conn.create_function("in_scope", 1, chosen.__contains__)
+    return _MemoryScopes(
+        statuses.total(), len(chosen), dict(counts.most_common(_PROJECT_COUNTS)), left_out, dict(statuses))
+
+
 def list_saved_entities(
     *,
     query: str = "",
@@ -625,8 +819,11 @@ def list_saved_entities(
     tier: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    project: str = "",
 ) -> EntitySummaryPage:
-    """Search the entire saved subject/description/alias/tag library, literally."""
+    """Search the entire saved subject/description/alias/tag library, literally. With a *project*, only what belongs
+    to it; with ``GENERAL``, only general memory. The total and the cursor count what is left. The memory named so
+    comes first, then names that start with it or have it, so a page never holds only mentions of it."""
     if (
         status is not None
         and status not in _ENTITY_STATUSES
@@ -637,7 +834,7 @@ def list_saved_entities(
     ):
         raise KnowledgeViewError("invalid_knowledge_query")
     term, key, offset, expected = _parameters(
-        "entities", query, (entity_type, status, source, tier), cursor, limit
+        "entities", query, (entity_type, status, source, tier, project or None), cursor, limit
     )
     sql = """
         WITH normalized AS (
@@ -669,15 +866,25 @@ def list_saved_entities(
               AND (? IS NULL OR normalized_source=?) AND (? IS NULL OR normalized_tier=?)
               AND (?='' OR instr(lower(subject),lower(?))>0
               OR instr(lower(description),lower(?))>0 OR instr(lower(aliases),lower(?))>0
-              OR instr(lower(tags),lower(?))>0)) matched
-        FROM normalized ORDER BY id
+              OR instr(lower(tags),lower(?))>0)
+              AND (?='' OR in_scope(id))) matched
+        FROM normalized ORDER BY CASE instr(lower(subject),lower(?)) WHEN 1 THEN length(subject)>length(?)
+          WHEN 0 THEN 3 ELSE 2 END, id
     """
+
+    def scoped(conn: sqlite3.Connection, _tables: set[str]) -> str:
+        if project:
+            _memory_scopes(conn, project)
+        else:
+            conn.create_function("in_scope", 1, lambda _id: True)
+        return sql
+
     return _read(
         get_memory_db_path(create_parent=False),
         {
             "entities": "id entity_type subject description aliases tags properties source updated_at"
         },
-        sql,
+        scoped,
         (
             entity_type,
             entity_type,
@@ -690,6 +897,9 @@ def list_saved_entities(
             term,
             term,
             term,
+            term,
+            term,
+            project,
             term,
             term,
         ),
@@ -770,6 +980,14 @@ def _source_bucket(source: str, props: dict[str, Any]) -> str:
     if actor == "manual" or lowered in {"", "live", "manual", "chat"}:
         return "manual"
     return "other"
+
+
+def memory_project_ids(entity: dict[str, Any], scopes: Scopes) -> tuple[str, ...] | None:
+    """The projects a memory belongs to, for a client, every one of them; None while that can't be told."""
+    projects = scopes.of(entity)
+    if projects is None:
+        return None
+    return tuple(sorted(value for value in projects if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)))
 
 
 def _source_label(source: str, bucket: str) -> str:
@@ -1045,6 +1263,7 @@ def read_saved_entity_detail(entity_id: str) -> EntityDetail:
         status == "archived",
         status == "needs_review",
         _source_label(entity["source"], bucket),
+        memory_project_ids(entity, Scopes()),
     )
 
 
@@ -1228,28 +1447,375 @@ def read_memory_change_log() -> MemoryChangePage:
     return MemoryChangePage(1, "available", tuple(items))
 
 
+_PROVENANCE_USES = 5
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9:_.-]{1,128}")
+
+
+def memory_origin(source: str, context: dict[str, Any]) -> str:
+    """Where a memory came from, by who saved it: its source first, then its context's kind and actor."""
+    lowered = source.lower()
+    kind = str(context.get("kind") or "").lower()
+    actor = str(context.get("actor") or "").lower()
+    if lowered.startswith("document:") or kind == "document":
+        return "document"
+    if lowered.startswith("import:") or kind == "import":
+        return "import"
+    if lowered.startswith("dream"):
+        return "dream_cycle"
+    if lowered == "review" or kind == "review":
+        return "review"
+    if lowered.startswith("wiki") or actor == "wiki":
+        return "wiki"
+    if lowered in {"extraction", "background_extraction"} or actor == "extraction":
+        return "chat"
+    if lowered in {"", "live", "manual", "chat"} or actor == "manual":
+        return "manual"
+    return "other"
+
+
+def _conversation_id(value: Any) -> str:
+    return value if isinstance(value, str) and _CONVERSATION_ID.fullmatch(value) else ""
+
+
+def _read_conversations(identifiers: list[str]) -> dict[str, tuple[str, bool]] | None:
+    """Each saved chat's name and whether it is incognito, by id; ``None`` when the chats can't be read."""
+    if not identifiers:
+        return {}
+
+    def select(conn, _tables):
+        columns = {row[1] for row in conn.execute('PRAGMA table_info("thread_meta")')}
+        private = "incognito<>0" if "incognito" in columns else "0"
+        marks = ",".join("?" * len(identifiers))
+        return (
+            "SELECT substr(thread_id,1,129) thread_id, substr(COALESCE(name,''),1,257) name,"
+            f" {private} private, 1 matched FROM thread_meta WHERE thread_id IN ({marks})"
+        )
+
+    page = _read(
+        get_threads_db_path(create_parent=False),
+        {"thread_meta": "thread_id name"},
+        select,
+        tuple(identifiers),
+        lambda row: _RawValue(
+            json.dumps([row["thread_id"], _bounded_text(row["name"], 256), bool(row["private"])])
+        ),
+        _RawPage,
+        "memory-conversations",
+        0,
+        None,
+        len(identifiers),
+    )
+    if page.availability == "missing":
+        return {}
+    if page.availability != "available":
+        return None
+    found: dict[str, tuple[str, bool]] = {}
+    for item in page.items:
+        identifier, name, private = json.loads(item.value)
+        found[identifier] = (name, private)
+    return found
+
+
+def _conversation(
+    identifier: str, saved: dict[str, tuple[str, bool]] | None, remembered_name: str = ""
+) -> MemoryConversation:
+    if saved is None:
+        return MemoryConversation(identifier, _bounded_text(remembered_name, 256), "unknown")
+    if identifier not in saved:
+        return MemoryConversation("", _bounded_text(remembered_name, 256), "deleted")
+    name, private = saved[identifier]
+    if private:
+        # An incognito chat is never named or linked from memory.
+        return MemoryConversation("", "", "private")
+    return MemoryConversation(identifier, name or _bounded_text(remembered_name, 256), "present")
+
+
+def _read_document(document_id: str, remembered_name: str) -> MemoryDocument:
+    """The document a memory was read from, from the document store as it stands now."""
+    name = _bounded_text(remembered_name, 256).replace("\\", "/").rsplit("/", 1)[-1]
+    if not document_id:
+        return MemoryDocument("", name, "unknown")
+
+    def select(conn, tables):
+        removed = "0"
+        if "document_removals" in tables:
+            columns = {row[1] for row in conn.execute('PRAGMA table_info("document_removals")')}
+            if {"target", "snapshot", "result"}.issubset(columns):
+                # The library's own rule: a completed removal of this very file, not of an earlier copy.
+                removed = """EXISTS(SELECT 1 FROM document_removals d
+                    WHERE d.target=j.id AND json_extract(d.result,'$.document_id')=j.id
+                    AND json_extract(d.result,'$.status')='complete'
+                    AND json_extract(d.snapshot,'$.record.content_sha256')=j.content_sha256
+                    AND json_extract(d.snapshot,'$.record.size_bytes')=j.size_bytes
+                    AND json_extract(d.snapshot,'$.record.staged_path')=j.staged_path
+                    AND json_extract(d.snapshot,'$.record.original_name')=j.original_name)"""
+        return (
+            "SELECT substr(j.original_name,-256) name,"
+            f" {removed} removed, 1 matched FROM document_jobs j WHERE j.id=?"
+        )
+
+    page = _read(
+        get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db",
+        {"document_jobs": "id original_name content_sha256 size_bytes staged_path"},
+        select,
+        (document_id,),
+        lambda row: _RawValue(json.dumps([_text(row["name"]), bool(row["removed"])])),
+        _RawPage,
+        "memory-document:" + document_id,
+        0,
+        None,
+        1,
+    )
+    if page.availability == "missing":
+        return MemoryDocument(document_id, name, "removed")
+    if page.availability != "available":
+        return MemoryDocument(document_id, name, "unknown")
+    if not page.items:
+        return MemoryDocument(document_id, name, "removed")
+    saved_name, removed = json.loads(page.items[0].value)
+    saved_name = saved_name.replace("\\", "/").rsplit("/", 1)[-1] or name
+    return MemoryDocument(document_id, saved_name, "removed" if removed else "present")
+
+
+FORGET_LIMIT = 5000  # Memories one forget-by-source may take; more is refused, never cut.
+_FORGET_SOURCE_ID = re.compile(r"[A-Za-z0-9:_.-]{1,128}")
+
+
+def _prop(path: str) -> str:
+    # json_extract on text that isn't JSON is an error in SQLite: read it only from valid JSON.
+    return f"(CASE WHEN json_valid(properties) THEN json_extract(properties,'{path}') END)"
+
+
+@dataclass(frozen=True)
+class SourceSelection:
+    """What forgetting one chat or one document takes, as one store holds it now (5.6 F2).
+
+    ``entities`` and ``links`` are full rows. A chat's memories are those first learned in it; its ``links`` are
+    links learned only in it between memories that stay. A document's are the facts read from it, never its own
+    memory in the graph (the hub that stands for it while it is in the library), with the links read from it
+    that don't touch the hub. ``kept_elsewhere``: memories that also hold what was learned elsewhere, which stay.
+    ``unrecorded``: for a chat, memories Row-Bot saved before 5.6, which record no chat at all.
+    """
+
+    kind: Literal["chat", "document"]
+    source_id: str
+    entities: tuple[dict[str, Any], ...]
+    links: tuple[dict[str, Any], ...]
+    kept_elsewhere: int
+    unrecorded: int
+    revision: str
+
+
+def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> SourceSelection:
+    """The selection on *conn*, read inside the caller's transaction: the passive review and the write both use
+    this, so what is forgotten is exactly what was counted."""
+    if kind not in {"chat", "document"} or not isinstance(source_id, str) or not _FORGET_SOURCE_ID.fullmatch(
+            source_id):
+        raise KnowledgeViewError("invalid_knowledge_query")
+    from row_bot.knowledge_graph import SHARED_RECORD
+
+    conn.row_factory = sqlite3.Row
+    if kind == "chat":
+        entities = conn.execute(
+            f"SELECT * FROM entities WHERE {_prop('$.source_thread_id')}=? AND NOT {SHARED_RECORD}"
+            f" ORDER BY id LIMIT ?", (source_id, FORGET_LIMIT + 1)).fetchall()
+        kept = conn.execute(
+            f"SELECT COUNT(*) FROM entities WHERE ({_prop('$.source_context.thread_id')}=?"
+            f" AND COALESCE({_prop('$.source_thread_id')},'')<>?) OR ({_prop('$.source_thread_id')}=? AND {SHARED_RECORD})",
+            (source_id, source_id, source_id)).fetchone()[0]
+        unrecorded = conn.execute(
+            f"SELECT COUNT(*) FROM entities WHERE source IN ('live','manual','chat') AND"
+            f" {_prop('$.source_thread_id')} IS NULL AND {_prop('$.source_context.actor')}='manual'"
+            f" AND {_prop('$.source_context.surface')} IS NULL").fetchone()[0]
+        links = conn.execute(
+            f"SELECT * FROM relations WHERE {_prop('$.source_thread_ids[0]')}=?"
+            f" AND (CASE WHEN json_valid(properties) THEN json_array_length(properties,'$.source_thread_ids') END)=1"
+            f" ORDER BY id LIMIT ?", (source_id, FORGET_LIMIT * 4 + 1)).fetchall()
+    else:
+        hub = "(entity_type='media' AND " + _prop("$.source_context.kind") + "='document')"
+        learned = f"(source='document:'||? OR {_prop('$.source_context.document_id')}=?)"
+        entities = conn.execute(
+            f"SELECT * FROM entities WHERE {learned} AND NOT {hub} AND NOT {SHARED_RECORD} ORDER BY id LIMIT ?",
+            (source_id, source_id, FORGET_LIMIT + 1)).fetchall()
+        hubs = {row[0] for row in conn.execute(f"SELECT id FROM entities WHERE {learned} AND {hub}",
+                                               (source_id, source_id))}
+        links = [row for row in conn.execute(
+            "SELECT * FROM relations WHERE source='document:'||? ORDER BY id LIMIT ?",
+            (source_id, FORGET_LIMIT * 4 + 1)) if row["source_id"] not in hubs and row["target_id"] not in hubs]
+        kept = conn.execute(f"SELECT COUNT(*) FROM entities WHERE {learned} AND NOT {hub} AND {SHARED_RECORD}",
+                            (source_id, source_id)).fetchone()[0]
+        unrecorded = 0
+    if len(entities) > FORGET_LIMIT or len(links) > FORGET_LIMIT * 4:
+        raise KnowledgeViewError("knowledge_forget_too_many")
+    rows = tuple(dict(row) for row in entities)
+    forgotten = {row["id"] for row in rows}
+    # A link to a forgotten memory goes with it (and comes back with it): only the others are listed here.
+    link_rows = tuple(dict(row) for row in links
+                      if row["source_id"] not in forgotten and row["target_id"] not in forgotten)
+    digest = hashlib.sha256(json.dumps([kind, source_id], ensure_ascii=True).encode())
+    for row in (*rows, *link_rows):
+        digest.update(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":"),
+                                 default=str).encode())
+        digest.update(b"\n")
+    return SourceSelection(kind, source_id, rows, link_rows, int(kept), int(unrecorded), digest.hexdigest())
+
+
+def read_source_selection(kind: str, source_id: str) -> tuple[str, SourceSelection | None]:
+    """The selection from a passive read-only snapshot: (availability, selection)."""
+    found: list[SourceSelection] = []
+    refused: list[KnowledgeViewError] = []
+
+    def select(conn, _tables):
+        try:
+            found.append(source_selection(conn, kind, source_id))
+        except KnowledgeViewError as error:
+            refused.append(error)  # The read itself is fine: say why, not "unavailable".
+        return "SELECT 1 matched"
+
+    page = _read(get_memory_db_path(create_parent=False), {"entities": "id properties source",
+                 "relations": "id source_id target_id properties source"}, select, (),
+                 lambda _row: _RawValue(""), _RawPage, "forget-source", 0, None, 1)
+    if refused:
+        raise refused[0]
+    if page.availability != "available":
+        return page.availability, None
+    return "available", found[0]
+
+
+def _empty_provenance(availability: str, entity_id: str = "") -> MemoryProvenance:
+    return MemoryProvenance(
+        1, availability, entity_id, "", "other", None, None, None, "", (), "", "", None, "",
+        "missing", (),
+    )
+
+
+def read_memory_provenance(entity_id: str) -> MemoryProvenance:
+    """Where one memory came from (a chat and message, a document, an import, the person, the Dream Cycle or
+    Review memory) and its last five recalls, from the same recall log Knowledge › Activity reads.
+
+    Passive like every read here: it opens the stores read only and initializes nothing. A chat is linked only
+    while it exists and isn't incognito; a document only while it is in the library.
+    """
+    detail = read_saved_entity_detail(entity_id)
+    if detail.availability != "available":
+        return _empty_provenance(detail.availability)
+    page = _read(
+        get_memory_db_path(create_parent=False),
+        {"entities": "id properties source"},
+        "SELECT substr(properties,1,65537) properties, substr(source,1,4097) source, 1 matched"
+        " FROM entities WHERE id=?",
+        (detail.id,),
+        lambda row: _RawValue(json.dumps([_text(row["properties"]), _text(row["source"])])),
+        _RawPage,
+        "memory-provenance:" + detail.id,
+        0,
+        None,
+        1,
+    )
+    if page.availability != "available" or not page.items:
+        return _empty_provenance(page.availability if page.availability != "available" else "missing")
+    raw_properties, source = json.loads(page.items[0].value)
+    props = _safe_properties(raw_properties)
+    context = props.get("source_context") if isinstance(props.get("source_context"), dict) else {}
+    origin = memory_origin(source, context)
+
+    learned_in = _conversation_id(props.get("source_thread_id")) or (
+        _conversation_id(context.get("thread_id")) if origin == "chat" else ""
+    )
+    remembered_name = props.get("source_thread_name") or context.get("thread_name") or ""
+    uses_availability, rows = _audit_rows("memory_recall_trace.json")
+    recalls: list[dict[str, Any]] = []
+    for row in reversed(rows):
+        selected = row.get("selected_ids") if isinstance(row.get("selected_ids"), list) else []
+        if row.get("allowed") and detail.id in selected[:64]:
+            recalls.append(row)
+            if len(recalls) == _PROVENANCE_USES:
+                break
+    wanted = list(
+        dict.fromkeys(
+            value
+            for value in [learned_in, *(_conversation_id(row.get("thread_id")) for row in recalls)]
+            if value
+        )
+    )
+    saved = _read_conversations(wanted)
+
+    document = None
+    if origin == "document":
+        document_id = context.get("document_id")
+        suffix = source[len("document:"):] if source.lower().startswith("document:") else ""
+        if not isinstance(document_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", document_id):
+            document_id = suffix if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", suffix) else ""
+        document = _read_document(
+            document_id,
+            context.get("display_name") or context.get("document_title") or (suffix if not document_id else ""),
+        )
+    message_index = props.get("source_message_index")
+    message_index = message_index if type(message_index) is int and 0 <= message_index <= 2**31 - 1 else None
+    uses = tuple(
+        MemoryUse(
+            _bounded_text(row.get("ts") or row.get("timestamp"), 128),
+            _bounded_text(row.get("runtime_surface"), 64),
+            _conversation(identifier, saved) if (identifier := _conversation_id(row.get("thread_id"))) else None,
+        )
+        for row in recalls
+    )
+    return MemoryProvenance(
+        1,
+        "available",
+        detail.id,
+        detail.revision,
+        origin,
+        _conversation(learned_in, saved, remembered_name) if learned_in else None,
+        message_index if learned_in else None,
+        document,
+        detail.source_label,
+        detail.project_ids,
+        detail.created_at,
+        detail.updated_at,
+        detail.recall_count,
+        detail.last_recalled_at,
+        uses_availability,
+        uses if uses_availability == "available" else (),
+    )
+
+
 def list_saved_documents(
     *,
     query: str = "",
     status: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    document_id: str | None = None,
+    project: str = "",
+    linked: Collection[str] = (),
 ) -> DocumentSummaryPage:
     """Read saved jobs, records, and legacy markers without probing live indexes.
 
     Newest first. ``removed`` filters like a status: a removed document keeps its job's old one.
+    With a *project*, only its documents, whose ids are *linked*; with ``GENERAL``, only those not *linked* to any.
+    The total and the cursor count what is left.
+    ``document_id`` reads just that document, with the same states as its row (C2).
     """
-    term, key, offset, expected = _parameters("documents", query, status, cursor, limit)
+    if document_id is not None and (
+        not isinstance(document_id, str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", document_id)
+    ):
+        raise KnowledgeViewError("invalid_knowledge_query")
+    kind = "documents" if document_id is None else "documents:" + document_id
+    term, key, offset, expected = _parameters(kind, query, (status, project or None), cursor, limit)
     if status is not None and status not in _STATUSES | {"unknown", "removed"}:
         raise KnowledgeViewError("invalid_knowledge_query")
     root = get_row_bot_data_dir(create=False)
     marker_availability, markers = _legacy_document_markers(root)
+    if document_id is not None:
+        markers = tuple(marker for marker in markers if marker["id"] == document_id)
     if marker_availability == "unavailable":
         return _document_page_unavailable(expected)
     database = root / "document_ingestion" / "jobs.db"
     if not database.is_file() and marker_availability == "available":
+        # Known only by name, so none is in a project.
         return _legacy_document_page(
-            markers, term, status, key, offset, expected, limit
+            markers if project in ("", GENERAL) else [], term, status, key, offset, expected, limit
         )
     marker_json = json.dumps(markers, ensure_ascii=True, separators=(",", ":"))
     sql = """
@@ -1262,22 +1828,22 @@ def list_saved_documents(
                 j.index_progress_current index_current, j.index_progress_total index_total,
                 j.extraction_progress_current extraction_current,
                 j.extraction_progress_total extraction_total, j.updated_at, j.error_code,
-                1 has_job, (r.document_id IS NOT NULL) has_record, 0 removed,
+                1 has_job, (r.document_id IS NOT NULL) has_record, 0 removed, 0 waiting,
                 (r.document_id IS NOT NULL AND j.completed_at!='' AND r.completed_at!=''
                  AND j.completed_at=r.completed_at AND j.staged_path=r.staged_path
                  AND j.content_sha256=r.content_sha256 AND j.size_bytes=r.size_bytes) consistent,
-                0 legacy_order, j.id catalog_order
+                0 legacy_order, j.id catalog_order, NULL batch_id
             FROM document_jobs j LEFT JOIN document_records r ON r.document_id=j.id
             UNION ALL
             SELECT r.document_id, r.original_name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,r.document_id
+                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,0,r.document_id,NULL
             FROM document_records r LEFT JOIN document_jobs j ON j.id=r.document_id
             WHERE j.id IS NULL
         ), catalog AS (
             SELECT * FROM saved
             UNION ALL
             SELECT legacy.id, legacy.name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,1,legacy.catalog_order
+                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,0,1,legacy.catalog_order,NULL
             FROM legacy
             WHERE NOT EXISTS (
                 SELECT 1 FROM document_records r WHERE r.original_name=legacy.name
@@ -1286,13 +1852,15 @@ def list_saved_documents(
         SELECT substr(id,1,129) id, substr(name,-256) name, substr(status,1,64) status,
             substr(stage,1,64) stage, index_current,index_total,extraction_current,extraction_total,
             substr(updated_at,1,64) updated_at,substr(error_code,1,129) error_code,
-            has_job,has_record,consistent,removed,
+            has_job,has_record,consistent,removed,waiting,substr(batch_id,1,129) batch_id,
             length(name)>256 truncated,
             ((? IS NULL OR (CASE WHEN has_job AND NOT has_record AND removed THEN 'removed'
               WHEN status IN
               ('staging','queued','indexing','searchable','extracting','completed','failed','cancelled','skipped_duplicate')
               THEN status ELSE 'unknown' END)=?)
-              AND (?='' OR instr(lower(name),lower(?))>0)) matched
+              AND (?='' OR instr(lower(name),lower(?))>0)
+              AND (? IS NULL OR catalog.id=?)
+              AND (?='' OR (catalog.id IN (SELECT value FROM json_each(?)))=?)) matched
         FROM catalog ORDER BY legacy_order, updated_at DESC, catalog_order
     """
     required = {
@@ -1301,10 +1869,20 @@ def list_saved_documents(
     }
 
     def removal_projection(conn, ordinary_tables):
+        projected = _waiting_projection(conn, ordinary_tables, sql)
+        # Only made searchable (H2): "searchable" once done, never "completed", which means read in full.
+        # A store this version hasn't opened for writing yet has no such column.
+        if any(row[1] == "read_depth" for row in conn.execute('PRAGMA table_info("document_records")')):
+            projected = projected.replace(
+                "SELECT j.id, j.original_name name, j.status,",
+                "SELECT j.id, j.original_name name, CASE WHEN j.status='completed' AND r.read_depth='search' AND j.completed_at=r.completed_at "
+                "THEN 'searchable' ELSE j.status END status,",
+                1,
+            )
         # Legacy stores without the K07 table remain readable. When present,
         # consult its canonical snapshot within this same read transaction.
         if "document_removals" not in ordinary_tables:
-            return sql
+            return projected
         columns = list(conn.execute('PRAGMA table_xinfo("document_removals")'))
         if any(row[6] != 0 for row in columns) or not {
             "target",
@@ -1319,13 +1897,14 @@ def list_saved_documents(
             AND json_extract(d.snapshot,'$.record.size_bytes')=j.size_bytes
             AND json_extract(d.snapshot,'$.record.staged_path')=j.staged_path
             AND json_extract(d.snapshot,'$.record.original_name')=j.original_name) removed"""
-        return sql.replace("0 removed", removed, 1)
+        return projected.replace("0 removed", removed, 1)
 
     return _read(
         database,
         required,
         removal_projection,
-        (marker_json, status, status, term, term),
+        (marker_json, status, status, term, term, document_id, document_id, project,
+         json.dumps(sorted(linked)), int(project != GENERAL)),
         _document,
         DocumentSummaryPage,
         key,
@@ -1356,14 +1935,18 @@ def _empty_graph_snapshot(
     )
 
 
-def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
+def read_knowledge_graph(*, limit: int = 250, project: str = "") -> KnowledgeGraphSnapshot:
     """Return one bounded, passive graph snapshot without initializing owners.
+
+    With a *project* (or ``GENERAL``), only its memories and the links between them. They are chosen before the limit
+    cuts, so no memories here means the project has none, and the total says how many a cut left out.
 
     The projection excludes raw properties, embeddings, database paths, and
     unbounded provenance. Nodes and their in-scope edges are read in one SQLite
     snapshot so counts, revisions, and topology agree.
     """
-    if type(limit) is not int or not 1 <= limit <= _GRAPH_NODE_LIMIT:
+    if (type(limit) is not int or not 1 <= limit <= _GRAPH_NODE_LIMIT
+            or not isinstance(project, str) or not re.fullmatch(r"[A-Za-z0-9_-]{0,64}", project)):
         raise KnowledgeViewError("invalid_knowledge_query")
     path = get_memory_db_path(create_parent=False)
     root = get_row_bot_data_dir(create=False).absolute()
@@ -1441,44 +2024,37 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
                 if not columns.issubset(found):
                     raise ValueError("Unsupported saved schema")
 
-            totals = conn.execute(
-                "SELECT (SELECT COUNT(*) FROM entities),(SELECT COUNT(*) FROM relations)"
-            ).fetchone()
-            total_entities, total_relations = int(totals[0]), int(totals[1])
-            # Every memory's status, normalized as the saved list filters it.
-            status_counts = dict.fromkeys(_ENTITY_STATUSES, 0)
-            for status, count in conn.execute(
-                """
-                SELECT CASE WHEN json_valid(properties) THEN
-                  CASE lower(COALESCE(json_extract(properties,'$.status'),'active'))
-                    WHEN 'needs_review' THEN 'needs_review' WHEN 'superseded' THEN 'superseded'
-                    WHEN 'archived' THEN 'archived' ELSE 'active' END
-                  ELSE 'active' END,COUNT(*) FROM entities GROUP BY 1
-                """
-            ):
-                status_counts[status] = int(count)
+            memory_scopes = _memory_scopes(conn, project)
+            total_entities = memory_scopes.chosen if project else memory_scopes.total
+            total_relations = int(conn.execute(
+                "SELECT COUNT(*) FROM relations"
+                + (" WHERE in_scope(source_id) AND in_scope(target_id)" if project else "")
+            ).fetchone()[0])
             rows = conn.execute(
                 """
-                WITH degree AS (
-                  SELECT entity_id,COUNT(*) relation_count FROM (
-                    SELECT source_id entity_id FROM relations
-                    UNION ALL SELECT target_id entity_id FROM relations
-                  ) GROUP BY entity_id
+                WITH linked AS (
+                  -- Counted through the relations' own indexes: grouping every link took most of this read's work.
+                  SELECT id, (SELECT COUNT(*) FROM relations WHERE source_id=entities.id)
+                    + (SELECT COUNT(*) FROM relations WHERE target_id=entities.id) relation_count
+                  FROM entities WHERE ?='' OR in_scope(id)
+                ), chosen AS (
+                  SELECT e.rowid,l.relation_count FROM linked l JOIN entities e ON e.id=l.id
+                  ORDER BY (lower(trim(e.subject))='user') DESC,l.relation_count DESC,e.updated_at DESC,e.id LIMIT ?
                 )
                 SELECT substr(e.id,1,129) id,substr(e.entity_type,1,65) entity_type,
                   substr(e.subject,1,257) subject,substr(e.description,1,1025) description,
                   substr(e.aliases,1,4097) aliases,substr(e.properties,1,65537) properties,
                   substr(e.source,1,4097) source,substr(e.updated_at,1,129) updated_at,
-                  COALESCE(d.relation_count,0) relation_count
-                FROM entities e LEFT JOIN degree d ON d.entity_id=e.id
-                ORDER BY (lower(trim(e.subject))='user') DESC,
-                  COALESCE(d.relation_count,0) DESC,e.updated_at DESC,e.id LIMIT ?
+                  c.relation_count
+                FROM chosen c JOIN entities e ON e.rowid=c.rowid
+                ORDER BY (lower(trim(e.subject))='user') DESC,c.relation_count DESC,e.updated_at DESC,e.id
                 """,
-                (limit + 1,),
+                (project, limit + 1),
             ).fetchall()
             truncated = len(rows) > limit
             rows = rows[:limit]
             nodes: list[KnowledgeGraphNode] = []
+            scopes = Scopes()
             node_ids: list[str] = []
             entity_types: set[str] = set()
             sources: set[str] = set()
@@ -1530,6 +2106,7 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
                     status,
                     tier,
                     _source_label(raw["source"], source),
+                    memory_project_ids(raw, scopes),
                 )
                 nodes.append(node)
                 node_ids.append(identifier)
@@ -1590,9 +2167,171 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
                 center_id,
                 tuple(sorted(entity_types)),
                 tuple(sorted(sources)),
-                KnowledgeStatusCounts(**status_counts),
+                KnowledgeStatusCounts(**memory_scopes.statuses),
+                project,
+                memory_scopes.total,
+                memory_scopes.counts,
+                memory_scopes.left_out,
             )
         finally:
             conn.close()
     except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
         return _empty_graph_snapshot("unavailable")
+
+
+_DETAIL_SUMMARY_CHARS = 20000
+_DETAIL_SECTION_CHARS = 2000
+_READER_LOCATIONS = {"local", "remote", "cloud", "unknown"}
+
+
+def _empty_section_page(availability: str) -> DocumentSectionPage:
+    return DocumentSectionPage(1, hashlib.sha256(availability.encode()).hexdigest(), (), None, None, availability)
+
+
+def _reader(context) -> DocumentReader | None:
+    value = context.get("read_with") if isinstance(context, dict) else None
+    if not isinstance(value, dict):
+        return None
+    model_ref, provider, location = (value.get(key) for key in ("model_ref", "provider_id", "execution_location"))
+    if not (isinstance(model_ref, str) and 1 <= len(model_ref) <= 512 and isinstance(provider, str)
+            and 1 <= len(provider) <= 128 and location in _READER_LOCATIONS):
+        return None
+    connection = value.get("connection")
+    return DocumentReader(model_ref, provider, location, connection[:128] if isinstance(connection, str) else "")
+
+
+_NOT_REMOVED = """ AND NOT EXISTS (SELECT 1 FROM document_removals d
+    WHERE d.target={owner} OR (d.target='*' AND json_valid(d.snapshot) AND EXISTS (
+        SELECT 1 FROM json_each(d.snapshot,'$.documents') WHERE value={owner})))"""
+
+
+def _section(row) -> DocumentSection:
+    return DocumentSection(_number(row["window_index"]) or 0, _text(row["summary"]), bool(row["truncated"]))
+
+
+def _sections_sql(_conn, ordinary_tables, table="document_map_summaries", owner="job_id") -> str:
+    """A document's section summaries; none once the person asked to remove it, however far the removal got."""
+    return (
+        f"SELECT window_index, substr(summary,1,{_DETAIL_SECTION_CHARS}) summary,"
+        f" length(summary)>{_DETAIL_SECTION_CHARS} truncated, 1 matched"
+        f" FROM {table} s WHERE s.{owner}=?"
+        + (_NOT_REMOVED.format(owner=f"s.{owner}") if "document_removals" in ordinary_tables else "")
+        + " ORDER BY window_index"
+    )
+
+
+def read_document_detail(
+    document_id: str,
+    *,
+    sections_cursor: str | None = None,
+    facts_cursor: str | None = None,
+    limit: int = 50,
+) -> DocumentDetail:
+    """One document's page (C2), read passively like every view here: nothing is initialized or written.
+
+    Its row as the library shows it, the file, the model that read it (when its processing recorded one),
+    the summary Row-Bot wrote (its hub memory), the stored section summaries and the facts found in it,
+    both paged. A document read before sections were stored, or added only, shows what it has; one that was
+    removed never shows its sections. Clear finished takes the job, so its file and sections are then its record's.
+    """
+    page = list_saved_documents(document_id=document_id, limit=1)
+    empty_facts = EntitySummaryPage(1, hashlib.sha256(b"missing").hexdigest(), (), None, None, "missing")
+    if page.availability == "unavailable":
+        return DocumentDetail(1, "unavailable", None, "", None, "", "", None, "", "", False,
+                              _empty_section_page("unavailable"), empty_facts)
+    document = page.items[0] if page.items else None
+    if document is None:
+        return DocumentDetail(1, page.availability, None, "", None, "", "", None, "", "", False,
+                              _empty_section_page("missing"), empty_facts)
+    jobs = get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db"
+    extension, size, created, completed = "", None, "", ""
+    sections = _empty_section_page("missing")
+    if document.record_state in {"saved", "job_only", "partial", "removed"}:
+        file_page = _read(
+            jobs,
+            {"document_jobs": "id extension size_bytes created_at completed_at"},
+            "SELECT substr(extension,1,16) extension, size_bytes, substr(created_at,1,64) created_at,"
+            " substr(completed_at,1,64) completed_at, 1 matched FROM document_jobs WHERE id=?",
+            (document.id,),
+            lambda row: _RawValue(json.dumps([_text(row["extension"]), _number(row["size_bytes"]),
+                                              _text(row["created_at"]), _text(row["completed_at"])])),
+            _RawPage, "document-file:" + document.id, 0, None, 1,
+        )
+        if file_page.items:
+            extension, size, created, completed = json.loads(file_page.items[0].value)
+        term, key, offset, expected = _parameters(
+            "document-sections:" + document.id, "", None, sections_cursor, limit
+        )
+        del term
+        sections = _read(
+            jobs,
+            {"document_map_summaries": "job_id window_index summary"},
+            _sections_sql,
+            (document.id,),
+            _section,
+            DocumentSectionPage, key, offset, expected, limit,
+        )
+    elif document.record_state == "record_only" and not document.id.startswith("legacy:"):
+        file_page = _read(
+            jobs,
+            {"document_records": "document_id original_name size_bytes completed_at"},
+            "SELECT substr(original_name,-256) name, size_bytes, substr(completed_at,1,64) completed_at, 1 matched"
+            " FROM document_records WHERE document_id=?",
+            (document.id,),
+            lambda row: _RawValue(json.dumps([PurePosixPath(_text(row["name"]).replace("\\", "/")).suffix.lower()[:16],
+                                              _number(row["size_bytes"]), _text(row["completed_at"])])),
+            _RawPage, "document-file:" + document.id, 0, None, 1,
+        )
+        if file_page.items:
+            extension, size, completed = json.loads(file_page.items[0].value)
+        _, key, offset, expected = _parameters("document-sections:" + document.id, "", None, sections_cursor, limit)
+        sections = _read(
+            jobs,
+            {},
+            lambda _conn, tables: _sections_sql(_conn, tables, "document_sections", "document_id")
+            if "document_sections" in tables
+            else "SELECT 0 window_index, '' summary, 0 truncated, 0 matched WHERE ?=''",
+            (document.id,), _section, DocumentSectionPage, key, offset, expected, limit,
+        )
+    # The hub memory carries the summary; every memory Row-Bot took from the document shares its source.
+    # Only versions before 4.6.0 named it by the file, which another document may share: never for any other row.
+    source = document.id
+    if document.id.startswith("legacy:"):
+        _, markers = _legacy_document_markers(get_row_bot_data_dir(create=False))
+        source = next((marker["name"] for marker in markers if marker["id"] == document.id), document.id)
+    source = "document:" + source
+    memory = get_memory_db_path(create_parent=False)
+    hub_page = _read(
+        memory,
+        {"entities": "id entity_type description properties source created_at"},
+        f"SELECT substr(id,1,129) id, substr(description,1,{_DETAIL_SUMMARY_CHARS}) description,"
+        f" length(description)>{_DETAIL_SUMMARY_CHARS} truncated,"
+        " CASE WHEN json_valid(properties) THEN substr(json_extract(properties,'$.source_context'),1,65536)"
+        " END context, 1 matched"
+        f" FROM entities WHERE entity_type='media' AND source=? ORDER BY created_at, id LIMIT 1",
+        (source,),
+        lambda row: _RawValue(json.dumps([_identity(row["id"]), _text(row["description"]),
+                                          bool(row["truncated"]), row["context"]])),
+        _RawPage, "document-hub:" + document.id, 0, None, 1,
+    )
+    hub_id, summary, summary_truncated, reader = "", "", False, None
+    if hub_page.items:
+        hub_id, summary, summary_truncated, context = json.loads(hub_page.items[0].value)
+        try:
+            reader = _reader(json.loads(context)) if isinstance(context, str) else None
+        except ValueError:
+            reader = None
+    term, key, offset, expected = _parameters("document-facts:" + document.id, "", None, facts_cursor, limit)
+    del term
+    facts = _read(
+        memory,
+        {"entities": "id entity_type subject description source updated_at"},
+        "SELECT substr(id,1,129) id, substr(entity_type,1,64) entity_type, substr(subject,1,256) subject,"
+        " substr(description,1,1000) description, substr(updated_at,1,64) updated_at,"
+        " (length(subject)>256 OR length(description)>1000 OR length(entity_type)>64) truncated, 1 matched"
+        " FROM entities WHERE source=? AND id!=? ORDER BY updated_at DESC, id",
+        (source, hub_id),
+        _entity, EntitySummaryPage, key, offset, expected, limit,
+    )
+    return DocumentDetail(1, "available", document, extension, size, created, completed, reader, hub_id,
+                          summary, summary_truncated, sections, facts)

@@ -530,7 +530,7 @@ def _run(*, command_id, job_id, pack_id, prompt, mode, source, expected_config_r
                 publish_pack()
                 record("completed", status="completed")
     except Exception as error:
-        known = str(getattr(error, "code", "") or error)
+        known = "hatch_cancelled" if isinstance(error, InterruptedError) else str(getattr(error, "code", "") or error)
         code = known if known in {"hatch_cancelled", "hatch_job_changed", "buddy_revision_conflict",
             "file_revision_conflict", "hatch_storage_changed", "generated_media_too_large"} else "hatch_generation_uncertain" if provider_pending else "hatch_incomplete"
         status = "cancelled" if code == "hatch_cancelled" else "uncertain" if provider_pending or proof_received else "partial" if saved["retained_copy"] else "failed"

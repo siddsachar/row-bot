@@ -10,6 +10,7 @@ import {
   composer,
   fixtureState,
 } from './unified-helpers';
+import { onPhone, PHONES } from './phone-helpers';
 import { signInPage } from './sign-in-helpers';
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 
@@ -134,9 +135,11 @@ test('connect a hosted app with sign-in, then turn it off and remove it', async 
   await expect(
     consent.getByText('You sign in to Linear in your browser.'),
   ).toBeVisible();
-  // Looking things up is the default: changes are a choice.
+  // Looking things up is the default, in the words of the permissions Linear documents: changes are a choice.
   await expect(
-    consent.getByRole('radio', { name: /^Look things up Reads/ }),
+    consent.getByRole('radio', {
+      name: /^Look things up Read your workspace\. It can’t create and change items\./,
+    }),
   ).toBeChecked();
   await checkLayout(page, info, 'apps-consent');
   await approveSignIn(context, page, () =>
@@ -148,7 +151,7 @@ test('connect a hosted app with sign-in, then turn it off and remove it', async 
     access.locator('summary', { hasText: 'Looks things up' }),
   ).toBeVisible();
   await expect(
-    access.locator('summary', { hasText: 'Always asks first' }),
+    access.locator('summary', { hasText: 'Always needs approval' }),
   ).toBeVisible();
   // Asked once, in the consent: the sheet shows that choice rather than asking again.
   await expect(access.getByRole('radio')).toHaveCount(0);
@@ -199,6 +202,53 @@ test('connect a hosted app with sign-in, then turn it off and remove it', async 
   await remove.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page).toHaveURL(/settings\/apps$/);
   await expect(page.getByRole('heading', { name: 'Your apps' })).toHaveCount(0);
+});
+
+test('an app that pages its tools gets them all, and says when it offers more than Row-Bot can use', async ({
+  page,
+  context,
+}, info) => {
+  await seed(page, '/__p5_fixture/apps?more_tools=1100');
+  try {
+    await openApps(page, context);
+    await find(page, 'linear');
+    await page.getByRole('link', { name: /^Linear/ }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await approveSignIn(context, page, () =>
+      page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Connect', exact: true })
+        .click(),
+    );
+    const access = page.getByRole('dialog');
+    await expect(access).toHaveAccessibleName("Here's what Linear can do");
+    await access.getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(
+      page.getByTestId('conversation-pane').getByText('Ready', { exact: true }),
+    ).toBeVisible();
+    const note = page.getByText(
+      /Linear offers more tools than Row-Bot can use: it has the first 1000, and this list shows 256\./,
+    );
+    await expect(note).toBeVisible();
+    await note.scrollIntoViewIfNeeded();
+    await checkLayout(page, info, 'apps-more-tools');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(note).toBeVisible();
+    await note.scrollIntoViewIfNeeded();
+    await checkLayout(page, info, 'apps-more-tools-phone');
+  } finally {
+    // The next journey connects Linear afresh, with its three tools.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await seed(page, '/__p5_fixture/apps');
+    await page.getByRole('button', { name: 'More for Linear' }).click();
+    await page.getByRole('menuitem', { name: 'Remove…' }).click();
+    const remove = page.getByRole('dialog');
+    await remove
+      .getByRole('switch', { name: 'Also delete saved keys and data' })
+      .click();
+    await remove.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(page).toHaveURL(/settings\/apps$/);
+  }
 });
 
 test('connect an API-key app with one pasted key', async ({
@@ -267,6 +317,86 @@ test('fix sign-in after stopping half way', async ({ page, context }, info) => {
     .click();
   await expect(
     page.getByTestId('conversation-pane').getByText('Ready', { exact: true }),
+  ).toBeVisible();
+});
+
+test('a sign-in allowed only in part says so, and signing in again allows more', async ({
+  page,
+  context,
+}, info) => {
+  await seed(page, '/__p5_fixture/apps');
+  const asked = 'pages:read pages:write comments:read';
+  for (const granted of ['pages:read comments:read', asked])
+    await seed(
+      page,
+      `/__p5_fixture/apps/grant?${new URLSearchParams({ asked, granted })}`,
+    );
+  await openApps(page, context, '/app-v2/settings/apps/asana');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await approveSignIn(context, page, () =>
+    dialog.getByRole('button', { name: 'Connect', exact: true }).click(),
+  );
+  await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(page.getByText('Not allowed: Pages write')).toBeVisible();
+  await checkLayout(page, info, 'apps-sign-in-part');
+  await approveSignIn(context, page, () =>
+    page.getByRole('button', { name: 'Sign in again to allow more' }).click(),
+  );
+  await expect(page.getByText('Not allowed: Pages write')).toHaveCount(0);
+  const allowed = page.locator('summary', {
+    hasText: 'Allowed when you signed in',
+  });
+  await expect(allowed).toContainText('3');
+  await allowed.click();
+  await expect(page.getByText('Pages write', { exact: true })).toBeVisible();
+});
+
+test('using credits is left out of looking things up unless it is ticked, and then asks first', async ({
+  page,
+  context,
+}, info) => {
+  await seed(page, '/__p5_fixture/apps?credits=true');
+  const asked = 'pages:read comments:read text_to_speech';
+  await seed(
+    page,
+    `/__p5_fixture/apps/grant?${new URLSearchParams({ asked, granted: asked })}`,
+  );
+  await openApps(page, context, '/app-v2/settings/apps/sentry');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  const speech = dialog.getByRole('checkbox', { name: 'Make speech' });
+  await expect(speech).not.toBeChecked();
+  await speech.check();
+  await dialog
+    .locator('summary', { hasText: 'What Row-Bot asks Sentry for' })
+    .click();
+  await expect(
+    dialog.getByText('Uses your credits', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText('Change your pages', { exact: true }),
+  ).toHaveCount(0);
+  await checkLayout(page, info, 'apps-credits-consent');
+  await approveSignIn(context, page, () =>
+    dialog.getByRole('button', { name: 'Connect', exact: true }).click(),
+  );
+  await expect(
+    dialog.getByText(/You allowed it to use your credits/),
+  ).toBeVisible();
+  // Stopped here, setup carries on from what was allowed: nothing left to tick, and Allow finishes it.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue setup' }).click();
+  await expect(dialog.getByText(/You’re signed in already/)).toBeVisible();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await checkLayout(page, info, 'apps-signed-in-already');
+  await dialog.getByRole('button', { name: 'Continue setup' }).click();
+  await expect(
+    dialog.getByText(/You allowed it to use your credits/),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(
+    page.locator('summary', { hasText: 'Uses credits' }),
   ).toBeVisible();
 });
 
@@ -431,7 +561,7 @@ test('pending and unavailable catalogs explain themselves and offer a way on', a
     page.getByRole('heading', { name: /No apps match/ }),
   ).toBeVisible();
   await expect(
-    page.getByRole('button', { name: 'Search online catalogs' }).first(),
+    page.getByRole('button', { name: 'Refresh catalogs' }).first(),
   ).toBeVisible();
   await checkLayout(page, info, 'apps-empty');
 });
@@ -443,7 +573,10 @@ test('Apps works with the keyboard and names everything for screen readers', asy
   await openApps(page, context);
   await page.getByRole('searchbox', { name: 'Search apps' }).focus();
   await page.keyboard.type('context7');
-  const card = page.getByRole('link', { name: /^Context7/ }).first();
+  // The search's own result: the list shown before it goes as the results come, and the focus with it.
+  const card = page
+    .getByRole('region', { name: 'Best match' })
+    .getByRole('link', { name: /^Context7/ });
   await expect(card).toBeVisible();
   await card.focus();
   await page.keyboard.press('Enter');
@@ -523,12 +656,23 @@ test('GitHub is one card, and its token goes only to the keychain', async ({
   await expect(
     page.getByRole('heading', { name: 'GitHub', exact: true }),
   ).toBeVisible();
-  const ways = page.getByRole('region', { name: 'Ways to connect' });
+  // GitHub's card opens Row-Bot's own sign-in (GH1); GitHub's servers are its other ways.
+  await expect(
+    page.getByRole('button', { name: 'Sign in with GitHub' }),
+  ).toBeVisible();
+  await page.getByText('Other ways to connect', { exact: true }).click();
+  const ways = page.locator('details', { hasText: 'Other ways to connect' });
   await expect(ways.getByText('GitHub with your own OAuth app')).toBeVisible();
   await expect(
     ways.getByText('GitHub MCP Server on this computer'),
   ).toBeVisible();
   await views(page, info, 'p4-github-detail', true);
+  // The token way: GitHub's hosted server.
+  await ways
+    .getByRole('link')
+    .filter({ hasNotText: /own OAuth app|on this computer/ })
+    .first()
+    .click();
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await page
     .getByRole('dialog')
@@ -700,4 +844,79 @@ test('a picked bundle is checked, reviewed and asks for its own settings', async
     'password',
   );
   await expect(page.getByLabel('Notes folder (optional)')).toHaveValue('notes');
+});
+
+/** The ⋯ menu is beside the app's name, which wraps; a main button is a pill below, beside who made it. */
+async function phoneHeader(page: Page, name: string, main?: string) {
+  const heading = page.getByRole('heading', { name, exact: true });
+  const menu = page.getByRole('button', { name: `More for ${name}` });
+  await expect(heading).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoOverflow(page);
+    const title = (await heading.boundingBox())!;
+    const about = (await heading.locator('..').boundingBox())!;
+    const more = (await menu.boundingBox())!;
+    expect(Math.min(more.width, more.height)).toBeGreaterThanOrEqual(44);
+    expect(more.x).toBeGreaterThanOrEqual(title.x + title.width);
+    expect(more.x + more.width).toBeLessThanOrEqual(width);
+    const middle = more.y + more.height / 2;
+    expect(middle).toBeGreaterThan(about.y);
+    expect(middle).toBeLessThan(about.y + about.height);
+    if (!main) continue;
+    const button = (await page
+      .getByRole('article')
+      .getByRole('button', { name: main, exact: true })
+      .boundingBox())!;
+    // A pill under the header: at the end of the line that says who made it, or under that line on a small phone.
+    expect(button.y).toBeGreaterThanOrEqual(more.y + more.height);
+    expect(button.y).toBeGreaterThanOrEqual(about.y + about.height);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(button.width).toBeLessThan(width * 0.6);
+    if (width === 390)
+      expect(button.x + button.width).toBeGreaterThan(width - 24);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+  }
+}
+
+test.describe('on a phone', () => {
+  onPhone(PHONES[1]!);
+
+  test("an app's menu stays beside its name, however long", async ({
+    page,
+    context,
+  }) => {
+    await seed(page, '/__p5_fixture/connect-anything');
+    await openApps(page, context);
+    await page
+      .getByRole('link', { name: /^Blender Build/ })
+      .first()
+      .click();
+    const long = 'Blender for Architecture, Engineering and Construction Teams';
+    // Earlier journeys leave this app in a state of their own: the page shows the one it's given here.
+    for (const [name, label] of [
+      ['Blender', 'Continue setup'],
+      [long, 'Continue setup'],
+      [long, ''],
+    ] as const) {
+      const item = (url: URL) => url.pathname.endsWith('/integrations/detail');
+      await page.route(item, async (route) => {
+        const response = await route.fetch();
+        const text = await response.text();
+        const view = JSON.parse(
+          text.replaceAll(/"name": ?"Blender"/g, `"name":"${name}"`),
+        );
+        view.plan = null;
+        view.entry.blockers = [];
+        view.entry.next_action = {
+          kind: label ? 'continue_setup' : 'none',
+          label,
+        };
+        await route.fulfill({ response, json: view });
+      });
+      await page.reload();
+      await phoneHeader(page, name, label);
+      await page.unroute(item);
+    }
+  });
 });

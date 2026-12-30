@@ -2032,14 +2032,14 @@ def test_agent_graph_installs_custom_tool_validation_repair(tmp_path, monkeypatc
 
     assert isinstance(graph.tools, ToolNode)
     # read_tool_output pages through results shortened when created; it is bound with every tool set.
-    assert set(graph.tools.tools_by_name) == {"duckduckgo", "read_tool_output", "ask_person"}
+    # DuckDuckGo is the web source of the one web_search (tools audit WP3).
+    assert set(graph.tools.tools_by_name) == {"web_search", "read_tool_output", "ask_person"}
     assert "ROW_BOT_TOOL_VALIDATION_RETRY_REQUIRED" in graph.tools.tools_by_name["read_tool_output"].invoke({})
     assert "ROW_BOT_TOOL_VALIDATION_RETRY_REQUIRED" in graph.tools.tools_by_name["ask_person"].invoke({})
-    bound_tool = graph.tools.tools_by_name["duckduckgo"]
-    # Profile enforcement copies the tool; the bound schema and validation
-    # repair must survive that wrapper and still dispatch valid arguments.
-    assert bound_tool.args_schema is tool.args_schema
-    assert "Invalid tool call for duckduckgo" in bound_tool.invoke({})
+    bound_tool = graph.tools.tools_by_name["web_search"]
+    # Profile enforcement copies the tool; the validation repair must survive that wrapper, and a valid call
+    # still reaches the search tool underneath.
+    assert "Invalid tool call for web_search" in bound_tool.invoke({})
     assert "ROW_BOT_TOOL_VALIDATION_RETRY_REQUIRED" in bound_tool.invoke({})
     assert bound_tool.invoke({"query": "validation repair"}) == "ok:validation repair"
 

@@ -30,6 +30,7 @@ TRUSTED_AGENT_PROVIDERS = {
     "opencode_zen",
     "opencode_go",
     "codex",
+    "chatgpt_siwc",
     "claude_subscription",
     "xai_oauth",
     "ollama_cloud",

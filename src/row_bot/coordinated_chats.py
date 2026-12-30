@@ -34,8 +34,10 @@ def status(service: Any, conversation_id: str) -> dict[str, Any]:
     handle = next(iter(service.registry.active(conversation_id)), None)
     if handle is not None:
         since = datetime.fromtimestamp(handle.started_at).astimezone().isoformat(timespec="seconds")
+        from row_bot.application.conversation_writer import waiting_for_folder
+
         return {"state": "working", "since": since, "step": handle.step, "waits_on": "",
-                "stopping": handle.status == "stopping"}
+                "stopping": handle.status == "stopping", "folder_wait": conversation_id in waiting_for_folder()}
     from row_bot.agent_orchestrator import ACTIVE_ORCHESTRATION_STATUSES, get_active_orchestration
 
     group = get_active_orchestration(conversation_id)
@@ -94,14 +96,24 @@ def _waits_on(conversation_id: str) -> tuple[str, str] | None:
 
 
 def _ended(conversation_id: str) -> ChatState:
+    return ended_early([conversation_id]).get(conversation_id, "done")
+
+
+def ended_early(conversation_ids: list[str]) -> dict[str, Literal["stopped", "failed"]]:
+    """The chats whose last turn was stopped or didn't finish, of these; the others' ended as it should."""
     from row_bot.runtime import admissions
 
+    if not conversation_ids:
+        return {}
+    marks = ", ".join("?" * len(conversation_ids))
     with admissions.reading() as conn:
-        row = conn.execute("SELECT terminal_status FROM generation_passes WHERE conversation_id = ? AND "
-                           "execution_id != '' ORDER BY admission_sequence DESC LIMIT 1", (conversation_id,)).fetchone()
+        rows = conn.execute("SELECT conversation_id, terminal_status, MAX(admission_sequence) FROM generation_passes "
+                            f"WHERE execution_id != '' AND conversation_id IN ({marks}) GROUP BY conversation_id",
+                            tuple(conversation_ids)).fetchall()
     # A turn still marked as waiting, with nothing left to answer, was stopped there.
-    ended = str(row[0]) if row else ""
-    return "failed" if ended == "interrupted" else "stopped" if ended in ("stopped", "waiting_approval") else "done"
+    states: dict[str, Literal["stopped", "failed"]] = {
+        "interrupted": "failed", "stopped": "stopped", "waiting_approval": "stopped"}
+    return {str(row[0]): states[row[1]] for row in rows if row[1] in states}
 
 
 def _one_line(text: str) -> str:
@@ -185,7 +197,9 @@ def state_words(found: dict[str, Any]) -> str:
     said = {"working": "working", "waiting": "waiting for the person", "done": "done", "stopped": "stopped",
             "failed": "its last turn didn't finish"}[found["state"]]
     words = said + (f" since {found['since'][:16].replace('T', ' ')}" if found["since"] else "")
-    if step := found["step"]:
+    if found.get("folder_wait"):
+        words += ", waiting for its code folder, where another chat works now"
+    elif step := found["step"]:
         words += f", using {step['tool']}" + (f" ({step['detail']})" if step["detail"] else "")
     return words + (f", who is asked: {found['waits_on']}" if found["waits_on"] else "")
 
@@ -193,6 +207,7 @@ def state_words(found: dict[str, Any]) -> str:
 def read(service: Any, conversation_id: str, name: str, messages: int, *, private: bool, own: bool) -> str:
     """A chat's state and its last *messages*, bounded, for the model of another chat: nothing of a *private* one,
     all of its *own*."""
+    from row_bot.chat_links import link
     from row_bot.external_content import wrap
     from row_bot.tool_outputs import note_quoted_conversations
     from row_bot.tools.conversation_search_tool import _FENCE_TAG, _others_may_have_written
@@ -200,7 +215,7 @@ def read(service: Any, conversation_id: str, name: str, messages: int, *, privat
     if private:
         return (f"“{name}” is incognito. What's in an incognito chat stays in it, so other chats can't read it or "
                 "write to it: only the person does.")
-    head = f"“{name}” (id {conversation_id}): {state_words(status(service, conversation_id))}."
+    head = f"{link(conversation_id, name)}: {state_words(status(service, conversation_id))}."
     said = _messages(conversation_id, own=own)
     shown: list[str] = []
     room = _READ_CHARS

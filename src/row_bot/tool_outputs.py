@@ -153,6 +153,41 @@ class ConversationSlots:
             return self._items.pop(key, None)
 
 
+class ConversationLists(ConversationSlots):
+    """Every item each conversation's tools made (pictures, clips), in order, for its own reply only (R17): a chat
+    app's turn that made two pictures sends both. ``take`` is the newest (and clears the rest); ``take_all`` is
+    every one, oldest first. At most ``MOST`` per conversation: the newest are kept, and ``left_out`` counts the
+    rest until they are taken, so the reply can say so."""
+
+    MOST = 10
+
+    def put(self, value: Any) -> None:
+        thread_id = current_thread_id()
+        with self._lock:
+            items, left_out = self._items.pop(thread_id, ([], 0))
+            items = items + [value]
+            self._items[thread_id] = (items[-self.MOST:], left_out + max(0, len(items) - self.MOST))
+            while len(self._items) > self._KEEP:
+                self._items.pop(next(iter(self._items)))
+
+    def take(self, thread_id: str | None = None) -> Any:
+        items = self.take_all(thread_id)
+        return items[-1] if items else None
+
+    def take_all(self, thread_id: str | None = None) -> list:
+        """This conversation's items (``None``: the running one's), oldest first, removed with the count of those
+        left out; never another conversation's."""
+        key = current_thread_id() if thread_id is None else str(thread_id)
+        with self._lock:
+            items, _left_out = self._items.pop(key, ([], 0))
+            return list(items)
+
+    def left_out(self, thread_id: str) -> int:
+        """How many of *thread_id*'s items were left out (the oldest, past ``MOST``) since they were last taken."""
+        with self._lock:
+            return self._items.get(str(thread_id), ([], 0))[1]
+
+
 def _thread_folder(thread_id: str | None) -> Path:
     tid = current_thread_id() if thread_id is None else thread_id
     return outputs_root() / thread_folder_name(tid)
@@ -280,6 +315,30 @@ def copy_saved_outputs(source_thread_id: str, target_thread_id: str, handles: It
             shutil.copyfile(record, target / record.name)
         copied += 1
     return copied
+
+
+def forget_outputs_from(tools: Iterable[str], *, before: float | None = None) -> int:
+    """Remove every saved output that came from one of *tools* (all, or those saved before *before*), in every
+    conversation: a service's results that may be kept only so long, or not after it is disconnected (Google's,
+    A1). Returns how many went."""
+    names = {str(tool) for tool in tools}
+    root = outputs_root()
+    if not names or not root.exists():
+        return 0
+    removed = 0
+    for record in root.glob("*/out_*.json"):
+        text = record.with_suffix(".txt")
+        try:
+            if not names & set((_read_source(record) or {}).get("tools", [])):
+                continue
+            if before is not None and text.exists() and text.stat().st_mtime >= before:
+                continue
+            text.unlink(missing_ok=True)
+            record.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            logger.warning("Could not remove a saved tool output %s", record.name, exc_info=True)
+    return removed
 
 
 def sweep_orphaned_outputs(thread_ids: Iterable[str], *, older_than: float | None = None) -> int:

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { FlaskConical } from 'lucide-react';
 import type { SandboxKeep, SandboxKeepChange } from '../../api/types';
 import { Button, Kbd } from '../../ui/primitives';
@@ -93,40 +93,56 @@ function Row({ change, whole }: { change: SandboxKeepChange; whole: boolean }) {
   );
 }
 
+/** Whether the card shows only the start of what is kept: "Use it" comes once all of it was opened. */
+export function keepIsCut(keep: SandboxKeep): boolean {
+  return (
+    keep.changes.length > SHOWN_ROWS ||
+    keep.changes.some(
+      (change) =>
+        (change.before?.length ?? 0) + (change.after?.length ?? 0) > SHORT_ROW,
+    )
+  );
+}
+
 /**
  * Keeping one of a sandbox's workflows, skills or agents here (X2): every
  * change, a step or line at a time, what isn't copied, and Not now or Use it.
  * The person approves every word, so the whole change is always one click away.
  */
 export default function SandboxKeepCard({
+  ref,
   keep,
   settled,
   phone,
   keyboard,
   shortcut,
+  opened,
+  onOpen,
   resolution,
   error,
   onDecide,
 }: {
+  ref?: Ref<HTMLElement>;
   keep: SandboxKeep;
   settled: boolean;
   phone: boolean;
   keyboard: boolean;
   shortcut: boolean;
+  /** All of it was shown: only then can it be used. */
+  opened: boolean;
+  onOpen: () => void;
   resolution: string;
   error: string;
   onDecide: (decision: 'approve' | 'reject') => void;
 }) {
-  const [whole, setWhole] = useState(false);
+  const [folded, setFolded] = useState(false);
+  const whole = opened && !folded;
   const what = `${keep.kind} “${keep.item}”`;
-  const long = keep.changes.some(
-    (change) =>
-      (change.before?.length ?? 0) + (change.after?.length ?? 0) > SHORT_ROW,
-  );
-  const more = keep.changes.length > SHOWN_ROWS || long;
+  const more = keepIsCut(keep);
   const rows = whole ? keep.changes : keep.changes.slice(0, SHOWN_ROWS);
   return (
     <aside
+      ref={ref}
       className="approval-card"
       data-kind="sandbox-keep"
       data-layout={phone ? 'phone' : undefined}
@@ -162,7 +178,10 @@ export default function SandboxKeepCard({
             type="button"
             className="approval-card-whole"
             aria-expanded={whole}
-            onClick={() => setWhole(!whole)}
+            onClick={() => {
+              setFolded(whole);
+              onOpen();
+            }}
           >
             {whole
               ? 'Show less'
@@ -185,9 +204,9 @@ export default function SandboxKeepCard({
           variant="primary"
           aria-keyshortcuts={shortcut ? 'Control+Enter Meta+Enter' : undefined}
           disabled={settled}
-          onClick={() => onDecide('approve')}
+          onClick={() => (more && !opened ? onOpen() : onDecide('approve'))}
         >
-          Use it
+          {more && !opened ? 'Review' : 'Use it'}
           {keyboard && shortcut && (
             <span aria-hidden className="approval-card-kbd">
               <Kbd keys="Mod+Enter" />

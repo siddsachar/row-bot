@@ -84,7 +84,6 @@ def test_macos_cua_install_finds_the_driver_in_the_reviewed_release_layout(tmp_p
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(readiness.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(readiness.platform, "machine", lambda: "arm64")
-    readiness.acknowledge_disclosure()
     asset = readiness.selected_asset()
     top = asset["name"].removesuffix(".tar.gz")  # The release's archive unpacks into this folder.
     archive = tmp_path / asset["name"]

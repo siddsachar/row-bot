@@ -1,4 +1,4 @@
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -409,4 +409,208 @@ test('authenticated browser presentation has no ambient native authority', async
       'Deterministic browser presentation fixture. Paired-cookie issuance, exact-origin authentication and revocation are covered by the access/API subsystem tests because this loopback desktop runner is deliberately local-owner authenticated.',
   });
   await captureSurface(page, testInfo, 'remote-desktop-browser-surface');
+});
+
+test.describe('what a window loads before Home shows', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('the code of other screens is not in it', async ({ page }) => {
+    const html = await (await page.request.get('/app-v2/')).text();
+    const script = html.match(/src="([^"]*\/assets\/index-[^"]+\.js)"/)?.[1];
+    expect(script).toBeTruthy();
+    const { byteLength } = await (await page.request.get(script!)).body();
+    // 1.4 MB in December 2026; 2.2 MB with every screen's code.
+    expect(byteLength).toBeLessThan(1_600_000);
+  });
+
+  test('the code that comes after it adds no stylesheet to the window', async ({
+    page,
+  }) => {
+    const html = await (await page.request.get('/app-v2/')).text();
+    const first = [
+      ...html.matchAll(/<link rel="stylesheet"[^>]*href="([^"]+)"/g),
+    ]
+      .map((link) => link[1])
+      .sort();
+    // The settings screen's code, which brought a stylesheet of its own,
+    // comes after the first screen.
+    const later = page.waitForResponse((response) =>
+      /\/assets\/SettingRoute-[^/]+\.js$/.test(response.url()),
+    );
+    await page.goto('/app-v2/');
+    await expect(
+      page.getByRole('heading', { name: 'Home', exact: true }),
+    ).toBeVisible();
+    const styles = await page.locator('style').count();
+    await later;
+    // A stylesheet added now lays the whole window out again.
+    const shown = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
+        .map((link) => new URL(link.href).pathname)
+        .sort(),
+    );
+    expect(shown).toEqual(first);
+    expect(await page.locator('style').count()).toBe(styles);
+  });
+
+  test('a tab pressed before its code has come keeps Home until it has', async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.use.viewport!.width < 1024,
+      'A phone goes between these screens from its tab bar',
+    );
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/assets/KnowledgeHome-*.js', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto('/app-v2/');
+    await page.getByRole('tab', { name: 'Knowledge', exact: true }).click();
+    await expect(page).toHaveURL(/tab=knowledge/);
+    // Home stays as it was: no empty page, no spinner in its place.
+    const panel = (name: string) => page.getByRole('tabpanel', { name });
+    await expect(panel('Overview')).toBeVisible();
+    await expect(page.getByText('Opening Home')).toHaveCount(0);
+    release();
+    await expect(panel('Knowledge')).toBeVisible();
+  });
+});
+
+test('a page left while its code still comes never says that it couldn’t load', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    setInterval(() => {
+      if (document.body?.innerText.includes('couldn’t load'))
+        sessionStorage.setItem('said', 'yes');
+    }, 20);
+  });
+  let leaving = false;
+  const slowly = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  // Settings' code is still on its way, and so is the page opened instead of it.
+  await page.route(
+    /\/assets\/(SettingRoute|SettingsShell)-[^/]+\.js$/,
+    async (route) => {
+      if (!leaving) await slowly(3_000);
+      // Cut off meanwhile: there is no one to answer.
+      await route.continue().catch(() => undefined);
+    },
+  );
+  await page.route('**/app-v2/', async (route) => {
+    if (leaving && route.request().isNavigationRequest()) await slowly(1_000);
+    await route.continue();
+  });
+  await page.goto('/app-v2/settings/models', { waitUntil: 'commit' });
+  await expect(page.getByLabel('Opening view')).toBeVisible();
+  leaving = true;
+  await page.goto('/app-v2/');
+  await expect(
+    page.getByRole('heading', { name: 'Home', exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('said'))).toBeNull();
+});
+
+test.describe('one of the scripts Row-Bot starts with does not load', () => {
+  test.use({ consoleJudged: false });
+  // The app's own entry imports it, so nothing of the app has run.
+  const START_SCRIPT = '**/assets/vendor-*.js';
+  const failed = (page: Page) =>
+    page.getByText('Your workspace didn’t open', { exact: true });
+
+  /** Counts the times the page opened, by itself or not. */
+  function countOpenings(page: Page): () => number {
+    let opened = 0;
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+        opened += 1;
+    });
+    return () => opened;
+  }
+
+  test('once: Row-Bot opens by itself, at the same place, and stays open', async ({
+    page,
+  }) => {
+    const openings = countOpenings(page);
+    await page.route(START_SCRIPT, (route) =>
+      openings() === 1 ? route.abort() : route.continue(),
+    );
+    const place = '/app-v2/?tab=learning&view=model';
+    await page.goto(place);
+    await expect(
+      page.getByRole('heading', { name: 'Learning', exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(place);
+    expect(openings()).toBe(2);
+    await expect(failed(page)).toHaveCount(0);
+
+    // Open and working: a script that fails now is no reason to reload it.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const script = document.createElement('script');
+          script.type = 'module';
+          script.src = '/app-v2/assets/vendor-missing0.js';
+          script.addEventListener('error', () => setTimeout(resolve, 1_000));
+          document.head.append(script);
+        }),
+    );
+    expect(openings()).toBe(2);
+    await expect(
+      page.getByRole('heading', { name: 'Learning', exact: true }),
+    ).toBeVisible();
+  });
+
+  test('every time: it says so, and Try again opens it once it can', async ({
+    page,
+  }, testInfo) => {
+    const openings = countOpenings(page);
+    await page.route(START_SCRIPT, (route) => route.abort());
+    await page.goto('/app-v2/');
+    await expect(failed(page)).toBeVisible();
+    expect(openings()).toBe(2);
+    const again = page.getByRole('button', { name: 'Try again', exact: true });
+    for (const [size, viewport] of [
+      ['desktop', { width: 1440, height: 900 }],
+      ['phone', { width: 390, height: 844 }],
+    ] as const) {
+      await page.setViewportSize(viewport);
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        const before = openings();
+        await again.click();
+        // One press opens the page once: it never goes on reloading.
+        await expect.poll(openings).toBe(before + 1);
+        await expect(page.locator('html')).toHaveAttribute(
+          'data-theme',
+          scheme,
+        );
+        await expect(failed(page)).toBeVisible();
+        await captureSurface(page, testInfo, `start-failed-${size}-${scheme}`);
+        expect(openings()).toBe(before + 1);
+      }
+    }
+    await page.unroute(START_SCRIPT);
+    await again.click();
+    await expect(page.getByRole('main').first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(failed(page)).toHaveCount(0);
+  });
+
+  test('the desktop Buddy’s page opens by itself too, with no words', async ({
+    page,
+  }) => {
+    const openings = countOpenings(page);
+    await page.route(START_SCRIPT, (route) =>
+      openings() === 1 ? route.abort() : route.continue(),
+    );
+    await page.goto('/app-v2/buddy-overlay?fixture=normal');
+    await expect.poll(openings).toBe(2);
+    await expect(page.locator('#root > *').first()).toBeAttached({
+      timeout: 15_000,
+    });
+    await expect(failed(page)).toHaveCount(0);
+  });
 });

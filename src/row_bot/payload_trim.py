@@ -6,8 +6,7 @@ installer builds (``installer/build_installer.ps1``, ``build_mac_app.sh`` and
 staged version:
 
 - ``trim``: removes libraries' test suites, C++ headers, link-time libraries,
-  debug symbols, unused Google API discovery documents, pip's console-script
-  launchers, the standard library's test suite, and the bytecode-only folders a
+  debug symbols, pip's console-script launchers, the standard library's test suite, and the bytecode-only folders a
   removed library leaves behind. ``.dist-info`` folders are never touched.
 - ``bytecode``: removes any ``__pycache__`` and compiles deterministic,
   path-independent bytecode (``unchecked-hash``) for the app and for the
@@ -250,14 +249,6 @@ def trim(python_root: Path, rules: Mapping[str, Any] | None = None) -> TrimRepor
         target = site / Path(item["path"])
         if target.exists() or target.is_symlink():
             _remove(target, "headers and build files", report)
-
-    discovery = site_rules["discovery_documents"]
-    documents = site / Path(discovery["path"])
-    if documents.is_dir():
-        kept = set(discovery["keep"])
-        for document in sorted(documents.glob("*.json")):
-            if document.name not in kept:
-                _remove(document, "Google API discovery documents", report)
 
     keep = {site / Path(item["path"]) for item in site_rules.get("keep", [])}
     test_names = set(site_rules["test_directories"]["names"])

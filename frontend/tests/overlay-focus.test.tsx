@@ -32,7 +32,7 @@ function Launcher() {
   );
 }
 
-it('returns focus to a primary-pointer opener even when native mousedown blurs it', async () => {
+it('returns focus to a pressed opener where the browser does not focus it', async () => {
   render(
     <OverlayProvider>
       <Launcher />
@@ -41,9 +41,9 @@ it('returns focus to a primary-pointer opener even when native mousedown blurs i
   const opener = screen.getByRole('button', { name: 'Open task' });
   expect(opener).not.toHaveFocus();
   pointerDown(opener);
-  expect(opener).toHaveFocus();
+  // Left to the browser: focus by a script here draws a keyboard's ring.
+  expect(opener).not.toHaveFocus();
   fireEvent.mouseDown(opener, { button: 0 });
-  opener.blur();
   fireEvent.click(opener, { button: 0, detail: 1 });
   expect(
     await screen.findByRole('dialog', { name: 'Pointer opened task' }),

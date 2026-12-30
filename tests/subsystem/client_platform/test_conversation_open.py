@@ -151,6 +151,27 @@ def test_open_fences_legacy_revision_change(service, monkeypatch):
         read_open(service, conversation)
 
 
+def test_a_chat_moved_to_a_project_while_it_opens_opens_in_that_project(service, monkeypatch):
+    from row_bot import chat_projects, threads
+    from row_bot.application import conversation_drafts
+    from row_bot.application.conversation_open import read_open
+    service.readiness_factory = lambda _: False
+    conversation = threads.create_thread("Moved open", seed_default_skills=False)
+    garden = chat_projects.create_project("Garden")["id"]
+    actual = conversation_drafts.read_draft
+
+    def moving(*args):
+        result = actual(*args)
+        chat_projects.move_conversations([conversation], garden)  # Only the first one changes anything.
+        return result
+
+    monkeypatch.setattr(conversation_drafts, "read_draft", moving)
+    opened = read_open(service, conversation)
+    assert opened["conversation"]["project_id"] == garden
+    assert opened["conversation"]["revision"] == opened["workspace"]["revision"] == \
+        str(service._metadata(conversation)["client_revision"])
+
+
 def test_open_rejects_oversized_legacy_draft_without_truncating_saved_data(service, tmp_path, monkeypatch):
     from row_bot import threads
     from row_bot.application.conversation_open import read_open

@@ -49,12 +49,14 @@ function pending<T>() {
 }
 
 function harness(items: TaskSummary[] = []) {
-  const state = {
-    handshake: {
-      client_session_id: 'session',
-      instance_id: 'instance',
-      server_epoch: 'epoch',
-    },
+  const handshake = {
+    client_session_id: 'session',
+    instance_id: 'instance',
+    server_epoch: 'epoch',
+  };
+  let state = {
+    handshake: handshake as typeof handshake | null,
+    lastHandshake: handshake as typeof handshake | null,
   };
   const listeners = new Set<() => void>();
   const savedTasks = vi.fn(async (): Promise<TaskSummaryPage> => ({
@@ -131,6 +133,14 @@ function harness(items: TaskSummary[] = []) {
   );
   return {
     controller,
+    /** The line goes down or comes back, or Row-Bot refuses this page. */
+    line: (now: 'down' | 'back' | 'refused') => {
+      state = {
+        handshake: now === 'back' ? handshake : null,
+        lastHandshake: now === 'refused' ? null : handshake,
+      };
+      listeners.forEach((listener) => listener());
+    },
     taskEditSessions,
     application,
     savedTasks,
@@ -189,6 +199,159 @@ it('opens a new workflow in the full-page editor and resumes its draft after unm
   expect(controller.command).not.toHaveBeenCalled();
   second.unmount();
   act(() => taskEditSessions.dispose());
+});
+
+it('keeps the open editor and its text over a lost line, and hides it without a sign-in', async () => {
+  const { taskEditSessions, application, line } = harness();
+  render(application());
+  await screen.findByText('No workflows yet');
+  fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  fireEvent.change(name, { target: { value: 'Half written' } });
+  act(() => line('down'));
+  // The same field, not one drawn again: what is being typed goes on.
+  expect(screen.getByRole('textbox', { name: 'Name' })).toBe(name);
+  act(() => line('back'));
+  expect(screen.getByRole('textbox', { name: 'Name' })).toBe(name);
+  act(() => line('refused'));
+  expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+  act(() => line('back'));
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+    'Half written',
+  );
+  act(() => taskEditSessions.dispose());
+});
+
+it.each([
+  ['once the watch is stopped', true],
+  ['even when the watch could not be stopped', false],
+])(
+  'a workflow made from a watch closes its editor %s (B4)',
+  async (_, stops) => {
+    const { controller, taskEditSessions, application, taskEditor } = harness();
+    const fields = {
+      name: 'Watch: the deploy',
+      description: '',
+      icon: '',
+      prompts: ['Check the deploy.'],
+      enabled: true,
+      schedule: 'interval_minutes:30',
+      at: null,
+      notify_only: false,
+      notify_label: '',
+      channels: null,
+    };
+    const stop = pending<boolean>();
+    const afterCreate = vi.fn(() => stop.promise);
+    act(() => {
+      taskEditSessions.open('task', '', fields.name, {
+        key: 'watch:w1',
+        fields,
+        afterCreate,
+      });
+    });
+    vi.mocked(controller.command).mockResolvedValue({
+      status: 'completed',
+      task_saved: true,
+      task_created: true,
+      task_id: 'task-9',
+    } as never);
+    taskEditor.mockResolvedValue({
+      id: 'task-9',
+      revision: 'a'.repeat(64),
+      fields,
+      agent_profile_id: 'workflow-default',
+      approval_mode: 'block',
+      conversation_id: '',
+      legacy_delivery: false,
+    } as never);
+    render(application());
+    const editor = screen.getByRole('region', { name: 'Workflow editor' });
+    await userEvent.click(
+      within(editor).getByRole('button', { name: 'Save workflow' }),
+    );
+    await waitFor(() => expect(afterCreate).toHaveBeenCalledOnce());
+    // The watch is put away before the editor goes: a page reloaded or
+    // closed straight after Save no longer cancels it.
+    expect(
+      screen.getByRole('region', { name: 'Workflow editor' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    await act(async () => stop.resolve(stops));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('region', { name: 'Workflow editor' }),
+      ).toBeNull(),
+    );
+    act(() => taskEditSessions.dispose());
+  },
+);
+
+it('a workflow made from a watch still closes its editor when stopping it throws (B4)', async () => {
+  const { controller, taskEditSessions, application, taskEditor } = harness();
+  const fields = {
+    name: 'Watch: the deploy',
+    description: '',
+    icon: '',
+    prompts: ['Check the deploy.'],
+    enabled: true,
+    schedule: 'interval_minutes:30',
+    at: null,
+    notify_only: false,
+    notify_label: '',
+    channels: null,
+  };
+  act(() => {
+    taskEditSessions.open('task', '', fields.name, {
+      key: 'watch:w1',
+      fields,
+      afterCreate: () => Promise.reject(new Error('network')),
+    });
+  });
+  vi.mocked(controller.command).mockResolvedValue({
+    status: 'completed',
+    task_saved: true,
+    task_created: true,
+    task_id: 'task-9',
+  } as never);
+  taskEditor.mockResolvedValue({
+    id: 'task-9',
+    revision: 'a'.repeat(64),
+    fields,
+    agent_profile_id: 'workflow-default',
+    approval_mode: 'block',
+    conversation_id: '',
+    legacy_delivery: false,
+  } as never);
+  render(application());
+  await userEvent.click(screen.getByRole('button', { name: 'Save workflow' }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('region', { name: 'Workflow editor' }),
+    ).toBeNull(),
+  );
+  act(() => taskEditSessions.dispose());
+});
+
+it('says when the workflow editor could not open, and stops saying it once one opens', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { taskEditSessions, application } = harness();
+  const view = render(application());
+  await screen.findByText('No workflows yet');
+
+  act(() => void taskEditSessions.open('settings', ''));
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+  expect(screen.getByRole('form', { name: 'Create task' })).toBeVisible();
+  expect(
+    screen.queryByText('Couldn’t open the workflow editor. Try again.'),
+  ).toBeNull();
+  view.unmount();
+  act(() => taskEditSessions.dispose());
+  warn.mockRestore();
 });
 
 it('edits a saved workflow in the same full-page editor as New (B253)', async () => {
@@ -420,6 +583,24 @@ const DIGEST: TaskSummary = {
   agent_profile_id: 'builtin:row_bot_default',
   approval_mode: 'approve',
 };
+
+it('on a phone says so when a link to fix a workflow’s folder could not open its settings', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const media = onPhone();
+  const { taskEditSessions, application } = harness();
+  const view = render(
+    application(`/?tab=workflows&workflow=${'x'.repeat(129)}&fix=folder`),
+  );
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  expect(warn).toHaveBeenCalledWith('task_editor_refused:invalid');
+  view.unmount();
+  act(() => taskEditSessions.dispose());
+  media.restore();
+  warn.mockRestore();
+});
 
 it('on a phone lists workflows as rows and opens a ?workflow= link as its sheet (C2)', async () => {
   const media = onPhone();

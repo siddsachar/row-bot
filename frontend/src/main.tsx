@@ -1,15 +1,18 @@
 import './platform/random-uuid';
+import './feature-styles';
 import { createBuddySessions } from './features/buddy/buddy-sessions';
 import {
   OpenConversationRequests,
   publishBuddyTarget,
 } from './features/buddy/BuddyFollow';
+import { deviceDrafts } from './api/device-drafts';
 import { bindDraftSync } from './draft-sync';
 import { shareBuddyVoice } from './features/buddy/living/voice';
 import { reloadAfterUpdate } from './api/stale-build';
 import { keepNativeLease } from './native-lease';
 import { keepAccessSessionRenewed } from './api/access-renewal';
 import { explainSlowStart } from './slow-start';
+import { watchSignIn } from './api/behind-page';
 import { claimLauncherSignIn, forgetSetupCode } from './api/sign-in';
 import { createKnowledgeSessions } from './features/knowledge/knowledge-sessions';
 import { Component, Suspense, type ReactNode } from 'react';
@@ -29,15 +32,18 @@ import { PwaStatus } from './pwa';
 import { ThemeProvider } from './ui/theme';
 import { OverlayProvider } from './ui/overlays';
 import { installInputModality } from './ui/input-modality';
+import { installTextSize } from './ui/text-size';
+import { keepTypedText } from './ui/keep-typed';
 import { setServerTimezone, setServerUtcOffset } from './ui/format';
 import { setPlace } from './api/place';
 import { setMemoryLimit } from './api/server-memory';
 import { EmptyState, ErrorState, Skeleton } from './ui/primitives';
 import Workspace, { panelMetrics } from './features/shell/Workspace';
+import { loadHomeTab } from './features/shell/Home';
 import { EditMenu } from './features/shell/EditMenu';
 import DesktopReconnecting from './features/shell/DesktopReconnecting';
 import SignedInNotice from './features/shell/SignedInNotice';
-import { resourcePanelMetrics } from './features/panels/ResourcePanel';
+import { resourcePanelMetrics } from './features/panels/resource-panel-metrics';
 import { createWorkspaceEditSessions } from './features/panels/workspace-edit-sessions';
 import { createWorkspaceProcessSessions } from './features/panels/workspace-process-sessions';
 import { createWorkspaceImportSessions } from './features/panels/workspace-import-sessions';
@@ -66,13 +72,13 @@ import { createPluginSettingsSession } from './features/settings/PluginSettings'
 import { createSkillsSettingsSession } from './features/settings/SkillsSettings';
 import { createGoalProfileSettingsSession } from './features/settings/GoalProfileSettings';
 import { createConversationActionsSession } from './features/settings/ConversationActions';
-import BrowserWindow from './features/browser/BrowserWindow';
 import { loadedPage } from './features/shell/loaded-page';
 import {
   bindActiveConversationSession,
   browserSessionStorage,
 } from './active-conversation-session';
 import './ui/styles/index.css';
+import './later-styles';
 
 // The component gallery is a design-system check for development and fixture
 // builds; a production build leaves it out and /primitives is an unknown view.
@@ -80,7 +86,14 @@ const Gallery =
   import.meta.env.DEV || import.meta.env.VITE_ENABLE_FIXTURES === '1'
     ? loadedPage(() => import('./features/shell/Gallery'))
     : null;
+const BrowserWindow = loadedPage(
+  () => import('./features/browser/BrowserWindow'),
+);
 const LibraryPage = loadedPage(() => import('./features/shell/LibraryPage'));
+const ProjectPage = loadedPage(() => import('./features/projects/ProjectPage'));
+const ProjectsIndex = loadedPage(
+  () => import('./features/projects/ProjectsIndex'),
+);
 const Onboarding = loadedPage(() => import('./features/shell/Onboarding'));
 const SettingRoute = loadedPage(
   () => import('./features/settings/SettingRoute'),
@@ -159,6 +172,8 @@ class RenderBoundary extends Component<
 }
 async function start() {
   installInputModality();
+  installTextSize();
+  keepTypedText();
   // A setup page's sign-in link opened in a browser already signed in: its code leaves the address (A1).
   forgetSetupCode();
   const opened = explainSlowStart(
@@ -182,12 +197,16 @@ async function start() {
       fixtureTransport = transport;
     },
   });
+  // What is written and not sent survives a reload and a phone closing the app.
+  controller.keepDraftsOnDevice(deviceDrafts);
   const disposeActiveConversationSession = bindActiveConversationSession(
     controller,
     location.pathname.replace(/^\/app-v2(?:\/|$)/, '/') || '/',
     browserSessionStorage(),
   );
+  const homeTab = loadHomeTab(new URLSearchParams(location.search).get('tab'));
   await controller.start();
+  await homeTab;
   opened();
   // Background state reaches the sidebar, Home and Monitor at once (B407).
   provideLive(controller.live);
@@ -222,6 +241,7 @@ async function start() {
   };
   followPlace();
   const unfollowPlace = controller.subscribe(followPlace);
+  const unwatchSignIn = watchSignIn(controller);
   const releaseNativeLease = keepNativeLease(controller, platform);
   // A phone or computer signed in by invitation stays signed in (B137).
   const stopAccessRenewal = keepAccessSessionRenewed();
@@ -407,6 +427,11 @@ async function start() {
                       <Route path="primitives" element={<Gallery />} />
                     )}
                     <Route path="library" element={<LibraryPage />} />
+                    <Route path="projects" element={<ProjectsIndex />} />
+                    <Route
+                      path="projects/:projectId"
+                      element={<ProjectPage />}
+                    />
                     <Route path="setup" element={<Onboarding />} />
                     <Route path="settings" element={<SettingsIndex />} />
                     <Route
@@ -510,6 +535,7 @@ async function start() {
       unshareBuddyVoice();
       unfollowServerClock();
       unfollowPlace();
+      unwatchSignIn();
       releaseNativeLease();
       stopAccessRenewal();
       controller.dispose();

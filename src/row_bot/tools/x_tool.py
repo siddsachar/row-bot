@@ -33,9 +33,9 @@ from row_bot.x_accounts import XAccount, XAccountChoice
 logger = logging.getLogger(__name__)
 
 # ── Data paths ───────────────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
+# Made on first save: importing the tool creates nothing in the data folder.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 _X_DIR = _DATA_DIR / "x"
-_X_DIR.mkdir(parents=True, exist_ok=True)
 _TIER_PATH = _X_DIR / "tier_info.json"  # The sign-ins themselves are in the system keychain (x_accounts).
 
 # ── X API v2 base URL ───────────────────────────────────────────────────────
@@ -124,6 +124,7 @@ def _load_tier_info() -> dict:
 
 
 def _save_tier_info(info: dict):
+    _X_DIR.mkdir(parents=True, exist_ok=True)
     with open(_TIER_PATH, "w") as f:
         json.dump(info, f, indent=2)
 

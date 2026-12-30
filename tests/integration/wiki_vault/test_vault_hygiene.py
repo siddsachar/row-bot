@@ -8,6 +8,8 @@ import time
 
 import pytest
 
+from tests.helpers.kept_copies import first_days_over
+
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem]
 
 
@@ -42,6 +44,8 @@ def test_old_unedited_copies_are_pruned_and_edited_ones_kept(wiki_stack):
         _age(copy, 40)
 
     with wiki._export_lock:
+        assert wiki.prune_recovery_copies() == 0  # 5.5.2 could lose a text its earlier article still has.
+        first_days_over()
         removed = wiki.prune_recovery_copies()
 
     assert removed >= 1
@@ -64,6 +68,19 @@ def test_recent_copies_wait_their_thirty_days(wiki_stack):
     with wiki._export_lock:
         assert wiki.prune_recovery_copies() == 0
     assert sorted(copy.name for copy in _recovery(wiki_stack).iterdir()) == before
+
+
+def test_the_thirty_days_start_when_an_old_article_is_put_aside(wiki_stack):
+    wiki, kg = wiki_stack["wiki_vault"], wiki_stack["kg"]
+    alice = _article(wiki_stack)
+    _age(wiki.export_entity(alice), 90)  # Nothing changed for three months.
+    kg.delete_entity(alice["id"])
+
+    with wiki._export_lock:
+        wiki.prune_recovery_copies()
+
+    kept = [copy.read_text(encoding="utf-8") for copy in _recovery(wiki_stack).glob("*.retained")]
+    assert len(kept) == 1 and "Alice has enough synthetic content" in kept[0]
 
 
 def test_delete_all_leaves_no_copy_of_the_deleted_memories(wiki_stack):

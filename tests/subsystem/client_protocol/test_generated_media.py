@@ -343,19 +343,30 @@ def test_a_made_picture_is_named_by_the_title_its_reply_uses(conversation, monke
 
 
 def test_analyze_image_finds_a_chat_file_named_as_its_file_path(conversation, monkeypatch):
-    """R2: the video tool's review sheet is a chat file; file_path looked only in the workspace."""
-    from row_bot.tools import vision_tool
+    """R2: the video tool's review sheet is a chat file; file_path looked only in the workspace. A picture the person
+    attached, one Row-Bot made and a screenshot it kept for the chat are looked at without a card."""
+    from row_bot.application.attachments import register_attachment
+    from row_bot.tools import approval_gate, image_gen_tool, vision_tool
 
-    looked: list[list[str]] = []
-    monkeypatch.setattr(vision_tool, "_analyze_files",
-                        lambda question, files, sheet, frames: looked.append(files) or "Seen.")
+    looked: list[bytes] = []
     monkeypatch.setattr(vision_tool, "_get_vision_service", lambda: type("Service", (), {
-        "capture_and_analyze": staticmethod(lambda question, source, file_path: f"Image file not found: {file_path}"),
-    })())
+        "look_at": staticmethod(lambda data, question: looked.append(data) or "Seen.")})())
+    monkeypatch.setattr(vision_tool, "_analyze_files", lambda *_said: pytest.fail("one picture is one look"))
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: "fixture")
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "approve")
+    monkeypatch.setattr("langgraph.types.interrupt", lambda card: pytest.fail(f"asked: {card}"))
+    pictures = {name: b"\x89PNG\r\n\x1a\n" + name.encode() for name in ("holiday", "lighthouse", "page")}
+    register_attachment("fixture", "holiday.png", pictures["holiday"])
 
-    assert vision_tool._analyze_image("Is the text legible?", source="file",
-                                      file_path="Launch v1 review.jpg") == "Seen."
-    assert looked == [["Launch v1 review.jpg"]]
+    def made(name: str, role: str) -> str:
+        image_gen_tool._set_pending_image(base64.b64encode(pictures[name]).decode(), f"{name}.png", role)
+        return "Done."
+    _run_tool("generate_image", {"prompt": "x"}, lambda prompt: made("lighthouse", "final"))
+    _run_tool("browser_take_screenshot", {}, lambda: made("page", "working"))
+
+    for name, data in pictures.items():
+        assert vision_tool._analyze_image("What is it?", source="file", file_path=f"{name}.png") == "Seen."
+        assert looked.pop() == data
 
 
 def test_a_later_turn_edits_the_chats_last_picture_or_one_by_its_name(conversation, monkeypatch):

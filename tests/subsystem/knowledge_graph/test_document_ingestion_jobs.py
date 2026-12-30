@@ -8,6 +8,8 @@ import sqlite3
 
 import pytest
 
+from tests.helpers.stopped_clock import stop_clock
+
 
 pytestmark = pytest.mark.platform
 
@@ -100,6 +102,11 @@ def test_a_locked_queue_is_not_taken_for_a_damaged_one(tmp_path, monkeypatch, re
     monkeypatch.setattr(jobs.DocumentJobService, "_connect", impatient)
     with contextlib.closing(sqlite3.connect(service.db_path)) as other:
         other.execute("BEGIN IMMEDIATE")
+        # Nothing to change in it: it opens while something else writes.
+        assert jobs.DocumentJobService(tmp_path / "data").get_batch(batch).id == batch
+        other.rollback()
+        other.execute("PRAGMA user_version=0")
+        other.execute("BEGIN IMMEDIATE")
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             jobs.DocumentJobService(tmp_path / "data")
     assert not list(service.root.glob("jobs.corrupt-*.db"))
@@ -127,6 +134,20 @@ def test_partial_and_corrupt_schema_recover(tmp_path, monkeypatch, reload_for_da
     corrupt = jobs.DocumentJobService(corrupt_dir)
     assert corrupt.create_batch()
     assert list(corrupt_db_dir.glob("jobs.corrupt-*.db"))
+
+
+def test_a_document_queue_set_aside_twice_in_a_second_keeps_both_copies(tmp_path, monkeypatch, reload_for_data_dir):
+    jobs, _service_instance = _service(tmp_path, monkeypatch, reload_for_data_dir)
+    stop_clock(monkeypatch, jobs)
+    folder = tmp_path / "corrupt" / "document_ingestion"
+    folder.mkdir(parents=True)
+    for damaged in (b"the first queue", b"the second queue"):
+        for file in folder.glob("jobs.db*"):
+            file.unlink()
+        (folder / "jobs.db").write_bytes(damaged)
+        jobs.DocumentJobService(tmp_path / "corrupt")
+
+    assert {copy.read_bytes() for copy in folder.glob("jobs.corrupt-*.db")} == {b"the first queue", b"the second queue"}
 
 
 def test_fifo_claims_index_all_documents_before_extraction(tmp_path, monkeypatch, reload_for_data_dir):

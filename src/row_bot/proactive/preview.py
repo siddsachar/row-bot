@@ -25,7 +25,8 @@ LEVELS = ("off", "quiet", "balanced", "eager")
 
 # Each surface a moment really went to, as the preview names it.
 _SURFACES = {"buddy": "buddy", "desktop": "notification", "notice": "notification", "push": "phone",
-             "channel": "chat_app"}
+             "channel": "chat_app",
+             "for_you": "buddy"}  # A brief opened from Buddy's bubble.
 
 
 def _when(moment: dict[str, Any]) -> float:

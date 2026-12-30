@@ -152,12 +152,23 @@ def _dream_entry(item: dict[str, Any]) -> dict[str, Any]:
         }
         for value in _items(item.get("inferred_relations"), 50)
     ]
+    insights = item.get("insights")
+    insights = insights if isinstance(insights, dict) else {}
+
+    def count(key: str) -> int:
+        return len(item[key]) if isinstance(item.get(key), list) else 0
+
     return {
         "timestamp": _bounded(item.get("timestamp"), 128),
         "summary": _bounded(item.get("summary"), 512),
         "merges": merges,
         "enrichments": enrichments,
         "inferred_relations": inferred,
+        "replaced": count("superseded"),
+        "links_weakened": count("decayed"),
+        "links_removed": count("pruned"),
+        "insights": _number(insights.get("insights_added")),
+        "prepared": _number(item.get("prepared")),
         "errors": [_bounded(value, 512) for value in (item.get("errors") or [])[:20]],
     }
 
@@ -452,9 +463,10 @@ def _mcp_problems() -> list[dict[str, str]]:
         return []
     enabled = int(status.get("enabled_server_count") or 0)
     # Only an app that tried and failed: one still starting or connecting (every app, just after Row-Bot
-    # starts) isn't a problem yet (B400).
+    # starts) isn't a problem yet (B400), and one the person stopped while it started isn't one at all.
     failed = sum(1 for server in (status.get("servers") or {}).values()
-                 if server.get("enabled") and server.get("status") in _MCP_FAILED)
+                 if server.get("enabled") and server.get("status") in _MCP_FAILED
+                 and server.get("start_problem") != "check_stopped")
     if not status.get("enabled") or not enabled or not failed:
         return []
     return [_problem("mcp", "An app isn't connected" if failed == 1 else f"{failed} apps aren't connected",
@@ -485,14 +497,22 @@ def _app_problems() -> list[dict[str, Any]]:
     listed = {problem["id"] for problem in _plugin_problems()}
     for item in (item for row in rows for item in (row, *row.get("children", ()))):
         words = _APP_NEEDS.get(item.get("readiness") or "")
+        unsafe = item.get("readiness") == "ready" and bool((item.get("upkeep") or {}).get("no_fixes"))
+        if unsafe:  # It works, but its vendor stopped fixing its security problems: its page offers what replaces it.
+            # One that was never set up runs nothing, so it needs nobody.
+            words = "{} gets no more security fixes"
         if item.get("lifecycle") != "installed" or words is None or _bounded(str(item["id"]), 64) in listed:
             continue
         name = str((item.get("app") or {}).get("name") or item["name"])
-        detail = next((str(b["message"]) for b in item.get("blockers", ()) if b.get("message")),
-                      "It can't be used until this is fixed.")
+        first = next((b for b in item.get("blockers", ()) if b.get("message")), None)
+        if first and first.get("code") == "start_stopped" and not unsafe:
+            continue  # The person stopped it themselves: its page offers it again, nothing calls them to it.
+        detail = str(item["upkeep"]["note"]) if unsafe else str(first["message"]) if first else "It can't be used until this is fixed."
+        if first and first.get("code") in {"change_unconfirmed", "configuration_recovery"} and item.get("kind") in {"mcp", "skill"}:
+            detail = f"Row-Bot couldn't confirm your last change to {name}. Open it to check."
         item_id = str(item["id"])
         # Its page with its fix (a sign-in, its key) started at once.
-        href = f"/settings/apps/item?id={item_id}&fix=1" if _APP_ID.fullmatch(item_id) else "/settings/apps"
+        href = f"/settings/apps/item?id={item_id}" + ("" if unsafe else "&fix=1") if _APP_ID.fullmatch(item_id) else "/settings/apps"
         problems.append(_problem(f"app:{item_id}", words.format(name), detail, "mcp", _open(href, name)))
     return problems
 

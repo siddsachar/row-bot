@@ -47,10 +47,10 @@ def execute(client, command, **callbacks):
         **{'validate_action': lambda kind: None, 'validate_review': lambda command, review: None, **callbacks})
 
 
-def saved(client, subject='Synthetic subject', properties=None):
+def saved(client, subject='Synthetic subject', properties=None, source='live'):
     _, kg, _ = client
     with kg.projection_batch(drain_on_exit=False):
-        return kg.save_entity('fact', subject, 'Original body', properties=properties)
+        return kg.save_entity('fact', subject, 'Original body', properties=properties, source=source)
 
 
 def reviewed_maintenance(client, kind, entities):
@@ -135,7 +135,7 @@ def test_delete_all_requires_exact_catalog_and_reports_cleanup_truthfully(client
     rows = [saved(client, 'First'), saved(client, 'Second')]
     cleared = []
     from row_bot import wiki_vault
-    monkeypatch.setattr(wiki_vault, 'clear_wiki_folder', lambda: cleared.append(True) or 2)
+    monkeypatch.setattr(wiki_vault, 'clear_wiki_folder', lambda deleted: cleared.append(deleted) or 2)
     command, review = reviewed_maintenance(client, 'knowledge.delete_all', [])
     assert review['entity_count'] == 2
     result = execute_maintenance(client, command, review)
@@ -144,7 +144,9 @@ def test_delete_all_requires_exact_catalog_and_reports_cleanup_truthfully(client
     assert result['cleanup'] == {
         'lexical_index': 'completed', 'vector_index': 'skipped', 'wiki': 'completed'
     }
-    assert cleared == [True] and kg.count_entities() == 0
+    # The vault is told which memories went, so a folder that isn't there now loses them once it is back.
+    assert [sorted(item['id'] for item in deleted) for deleted in cleared] == [sorted(row['id'] for row in rows)]
+    assert kg.count_entities() == 0
 
 
 def test_delete_all_of_more_than_a_hundred_entries_completes_and_counts_them_all(client, monkeypatch):
@@ -152,7 +154,7 @@ def test_delete_all_of_more_than_a_hundred_entries_completes_and_counts_them_all
     _, kg, context = client
     monkeypatch.setattr(kg, '_skip_reindex', True)
     from row_bot import wiki_vault
-    monkeypatch.setattr(wiki_vault, 'clear_wiki_folder', lambda: 0)
+    monkeypatch.setattr(wiki_vault, 'clear_wiki_folder', lambda _deleted: 0)
     for index in range(105):
         kg.save_entity('concept', f'Entry {index:03d}', 'A saved memory.')
     command, review = reviewed_maintenance(client, 'knowledge.delete_all', [])
@@ -489,3 +491,45 @@ def test_legacy_user_alias_selection_preserves_priority_and_merge_behavior(clien
         merged = kg.save_entity('fact', ' USER ', 'New detail', aliases='ignored', source='ignored')
     assert merged['id'] == person['id'] and merged['description'] == 'Personal detail. New detail'
     assert merged['aliases'] == person['aliases'] and merged['tags'] == 'keep' and merged['source'] == 'test'
+
+
+def test_a_projects_memory_can_be_made_general_and_shows_where_it_was_learned(client):
+    """Knowledge shows which project taught a memory; making it general keeps everything else (5.6 P5)."""
+    api, kg, _ = client
+    learned = saved(client, properties={'chat_project_id': 'writing', 'private': 'keep'})
+    general = saved(client, 'General subject')
+
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ('writing',)
+    graph = {node.id: node.project_ids for node in api.knowledge_views.read_knowledge_graph().nodes}
+    assert graph == {learned['id']: ('writing',), general['id']: ()}
+
+    result = execute(client, reviewed(client, 'knowledge.make_general', learned))
+
+    entity = kg.get_entity(result['entity_id'])
+    props = json.loads(entity['properties'])
+    assert 'chat_project_id' not in props and props['private'] == 'keep'
+    assert entity['description'] == 'Original body'
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ()
+    # A memory that is already general has nothing to move.
+    with pytest.raises(ValueError, match='knowledge_changed'):
+        reviewed(client, 'knowledge.make_general', kg.get_entity(general['id']))
+
+
+def test_a_documents_memory_made_general_leaves_its_documents_projects(client, reload_for_data_dir):
+    """It belongs to every project its document is in until the person makes it general (5.6 P4)."""
+    api, kg, _ = client
+    _threads, chat_projects = reload_for_data_dir(None, 'row_bot.threads', 'row_bot.chat_projects')
+    project = chat_projects.create_project('Orchard')['id']
+    chat_projects.link_documents(project, ['upload_orchard'])
+    learned = saved(client, source='document:upload_orchard')
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == (project,)
+
+    execute(client, reviewed(client, 'knowledge.make_general', learned))
+
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ()
+    # Adding the document to another project later doesn't take the memory back.
+    other = chat_projects.create_project('Fleet')['id']
+    chat_projects.link_documents(other, ['upload_orchard'])
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ()
+    with pytest.raises(ValueError, match='knowledge_changed'):
+        reviewed(client, 'knowledge.make_general', kg.get_entity(learned['id']))

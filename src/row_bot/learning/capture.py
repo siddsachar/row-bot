@@ -632,8 +632,9 @@ class Capture:
                 self._data += 1
             self._cond.notify()
             if self._start_thread and self._thread is None and not self._stopping:
-                self._thread = threading.Thread(target=self._run, name="learning-capture", daemon=True)
-                self._thread.start()
+                thread = threading.Thread(target=self._run, name="learning-capture", daemon=True)
+                thread.start()
+                self._thread = thread  # Kept only once it runs: the next note tries again.
         return True
 
     def _take(self) -> list[Any]:
@@ -841,20 +842,22 @@ class Capture:
         return True
 
     def _stopped_midway(self, turn: Turn, asked: dict[str, str], store: LearningStore, sink: _Sink) -> bool:
-        """The turn's chat turned incognito (N11), or a payment was asked about in it, after its scope was
-        decided. Nothing more of the turn is written, including what is queued now. What was written before
-        incognito stays (it was said openly); a payment's turn keeps nothing, since what it wrote already
-        proposed the payment, and when the writer reached it mustn't matter."""
+        """The turn's chat turned incognito (N11), a payment was asked about in it, or a Google tool returned
+        in it (A1), after its scope was decided. Nothing more of the turn is written, including what is queued
+        now. What was written before incognito stays (it was said openly); a payment's or Google's turn keeps
+        nothing, since what it wrote already proposed the payment or asked for Google's data, and when the
+        writer reached it mustn't matter."""
 
         from row_bot.learning import scope
 
         for thread in dict.fromkeys((turn.thread_id, turn.conversation_id)):
             if thread not in asked:
                 asked[thread] = ("incognito" if scope.is_incognito([thread], lookup=self._lookup) else
-                                 "payment" if scope.is_payment_chat([thread], lookup=self._lookup) else "")
+                                 "payment" if scope.is_payment_chat([thread], lookup=self._lookup) else
+                                 "google" if scope.is_google_chat([thread], lookup=self._lookup) else "")
             if asked[thread]:
                 turn.allowed = False
-                if asked[thread] == "payment":
+                if asked[thread] in ("payment", "google"):
                     store.purge_episode(turn.episode_id)
                     sink.records = [record for record in sink.records
                                     if getattr(record, "episode_id", None) != turn.episode_id]

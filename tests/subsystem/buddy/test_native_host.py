@@ -297,6 +297,24 @@ def test_show_main_can_open_a_proactive_place_and_nothing_else() -> None:
     assert len(harness.main.scripts) == 4
 
 
+def test_show_main_opens_an_install_links_page_and_nothing_else() -> None:
+    """EC-M1: the window's control port asks without a key, so the host takes only an install link's page."""
+    harness = Harness()
+    host = harness.host
+    page = "settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp&kind=mcp"
+    assert host.show_main(None, None, page) is True
+    assert host.show_main(None, None, "settings/apps?add_refused=1") is True
+    assert harness.main.scripts == [
+        "window.dispatchEvent(new CustomEvent('row-bot-open-install-link', { detail: \"" + shown + "\" }));"
+        for shown in (page, "settings/apps?add_refused=1")]
+    for bad in ("settings/system", "settings/apps?add=http%3A%2F%2Fmcp.example.com", page + "&run=1",
+                "settings/apps?add=https%3A%2F%2Fa.example%3Fapi_key%3D1", "conversations/x", 7):
+        assert host.show_main(None, None, bad) is False
+    assert host.show_main("conversation-2", None, page) is False
+    assert host.show_main(None, "for-you", page) is False
+    assert len(harness.main.scripts) == 2
+
+
 @pytest.mark.parametrize("role,allowed", [
     ("main", {"status", "tear_off", "dock"}),
     ("buddy", {"status", "dock", "hide", "ready"}),

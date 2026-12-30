@@ -7,14 +7,30 @@ import {
   type MouseEvent,
   type SyntheticEvent,
 } from 'react';
-import { Download, File as FileIcon, Maximize2 } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  File as FileIcon,
+  FileText,
+  Maximize2,
+  MessageSquare,
+  Trash2,
+} from 'lucide-react';
 import { clientError } from '../../api/errors';
+import { PictureZoom } from './PictureZoom';
 import { useRuntime } from '../../runtime';
 import { useNotify, useOverlay } from '../../ui/overlays';
 import { announceSaved } from './save-file';
+import { formatBytes } from './format-bytes';
+import { useFileDeleted } from './deleted-files';
+import { AppLink } from '../../ui/app-link';
 import { Button, IconButton } from '../../ui/primitives';
 import { readAhead, resumed } from '../video/media-urls';
 import { CodeBlock, languageForFile } from './CodeBlock';
+import { FileMarkdown } from './FileMarkdown';
+import { resolveLanguage } from './syntax-languages';
+import { opensAsText, readText, TEXT_LIMIT } from './text-files';
 
 type PreviewKind = 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'download';
 const images = new Set([
@@ -54,9 +70,6 @@ const textTypes = new Set([
   'application/sql',
   'application/toml',
 ]);
-/** Text previews stay bounded; larger files keep the download card. */
-const TEXT_LIMIT = 256 * 1024;
-
 function mediaType(value: string) {
   return value.split(';', 1)[0].trim().toLowerCase();
 }
@@ -94,11 +107,7 @@ export function fileKind(mime: string, name = ''): string {
   return extension ? `${extension} file` : 'File';
 }
 
-export function formatBytes(value: number) {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${Math.ceil(value / 1024)} KB`;
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { formatBytes };
 
 // Results are immutable per reference, so a settled download is kept for the
 // session (bounded) and reused when the same result mounts again, for example
@@ -181,6 +190,51 @@ function sharedDownload(
   );
   return current.result;
 }
+/** A file whole: kept from before, being read already, or read now. */
+function wholeFile(
+  controller: ReturnType<typeof useRuntime>['controller'],
+  reference: string,
+  mime: string,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const key = `${mediaType(mime)} ${reference}`;
+  const cached = remembered(controller, key);
+  if (cached) return Promise.resolve(cached);
+  return sharedDownload(
+    controller,
+    key,
+    (stop) => controller.download(reference, stop),
+    signal,
+  ).then((blob) => {
+    remember(controller, key, blob);
+    return blob;
+  });
+}
+
+/** A picture as a chat shows it: a lighter copy, or the file when it's small. */
+function screenCopy(
+  controller: ReturnType<typeof useRuntime>['controller'],
+  reference: string,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const key = `screen ${reference}`;
+  const cached = remembered(controller, key);
+  if (cached) return Promise.resolve(cached);
+  return sharedDownload(
+    controller,
+    key,
+    async (stop) => {
+      const blob = await controller.attachmentDisplay(reference, stop);
+      if (!blob) throw new Error('media_unavailable');
+      return blob;
+    },
+    signal,
+  ).then((blob) => {
+    remember(controller, key, blob);
+    return blob;
+  });
+}
+
 /** Tests and sign-out: drop remembered results for a controller. */
 export function forgetMediaPreviews(owner: object) {
   recent.delete(owner);
@@ -241,6 +295,8 @@ export const MediaPreview = memo(function MediaPreview({
   downloadName: givenName,
   caption,
   size,
+  width,
+  height,
   fill = false,
 }: {
   reference: string;
@@ -250,10 +306,14 @@ export const MediaPreview = memo(function MediaPreview({
   /** For generated images: the prompt, shown on hover and in the viewer. */
   caption?: string;
   size?: number;
+  /** A picture's or video's own size: its place is kept while it loads. */
+  width?: number;
+  height?: number;
   /** Shown in the media viewer: as large as it fits, with its download below. */
   fill?: boolean;
 }) {
   const downloadName = givenName || defaultDownloadName(mime, caption || label);
+  const fileName = givenName || label || '';
   const accessibleLabel = label || 'Generated result';
   const displayLabel = label || 'generated result';
   const { controller, platform } = useRuntime();
@@ -267,12 +327,17 @@ export const MediaPreview = memo(function MediaPreview({
     /** A PDF's frame address: its own, which only Row-Bot's pages may frame. */
     frame?: string;
     bytes: number;
+    /** The screen copy of a picture: opening and saving use the file itself. */
+    copy?: boolean;
   } | null>(null);
   const [error, setError] = useState<{
     reference: string;
     mime: string;
     message: string;
+    /** The file isn't there any more: nothing to try again. */
+    gone: boolean;
   } | null>(null);
+  const deleted = useFileDeleted(reference);
   const [failedUrl, setFailedUrl] = useState('');
   const [attempt, setAttempt] = useState(0);
   // A browser that can't play a video's H.264 plays its WebM copy (G1).
@@ -282,10 +347,14 @@ export const MediaPreview = memo(function MediaPreview({
   } | null>(null);
   const webmFetch = useRef<AbortController | null>(null);
   const player = useRef<HTMLMediaElement | null>(null);
+  const picture = useRef<HTMLImageElement | null>(null);
   // A file with no inline preview and a known size shows its card at once and
   // is fetched only when it is downloaded: a 150 MB CSV is never pulled in
   // just to draw its card.
-  const onDemand = previewKind(mime, '') === 'download' && size !== undefined;
+  const onDemand =
+    previewKind(mime, '') === 'download' &&
+    size !== undefined &&
+    !(fill && size <= TEXT_LIMIT && opensAsText(fileName, mime));
   const setPlayer = useCallback((node: HTMLMediaElement | null) => {
     const previous = player.current;
     if (previous && previous !== node) {
@@ -297,37 +366,43 @@ export const MediaPreview = memo(function MediaPreview({
   }, []);
 
   useEffect(() => {
-    if (onDemand) return;
+    if (onDemand || deleted) return;
     const abort = new AbortController();
     let owned = '';
     setResult(null);
     setError(null);
     setFailedUrl('');
-    const key = `${mediaType(mime)} ${reference}`;
-    const cached = attempt === 0 ? remembered(controller, key) : undefined;
     const played = previewKind(mime, '');
     const whole = () =>
-      cached
-        ? Promise.resolve(cached)
-        : attempt === 0
-          ? sharedDownload(
-              controller,
-              key,
-              (signal) => controller.download(reference, signal),
-              abort.signal,
-            )
-          : controller.download(reference, abort.signal);
+      attempt === 0
+        ? wholeFile(controller, reference, mime, abort.signal)
+        : controller.download(reference, abort.signal).then((blob) => {
+            remember(controller, `${mediaType(mime)} ${reference}`, blob);
+            return blob;
+          });
+    let copy = false;
     void (
-      played === 'video' || played === 'audio'
-        ? // What has no address to play from (not really a video, or a post's
-          // own file) is read whole, and shows as what it is.
-          controller
-            .mediaAddress(reference, abort.signal)
-            .catch((cause: unknown) => {
+      played === 'image' && !fill && attempt === 0
+        ? screenCopy(controller, reference, abort.signal).then(
+            (blob) => {
+              copy = true;
+              return blob;
+            },
+            (cause: unknown) => {
               if (abort.signal.aborted) throw cause;
               return whole();
-            })
-        : whole()
+            },
+          )
+        : played === 'video' || played === 'audio'
+          ? // What has no address to play from (not really a video, or a post's
+            // own file) is read whole, and shows as what it is.
+            controller
+              .mediaAddress(reference, abort.signal)
+              .catch((cause: unknown) => {
+                if (abort.signal.aborted) throw cause;
+                return whole();
+              })
+          : whole()
     )
       .then(async (blob) => {
         if (abort.signal.aborted) return;
@@ -335,8 +410,7 @@ export const MediaPreview = memo(function MediaPreview({
           setResult({ reference, mime, url: blob, kind: played, bytes: 0 });
           return;
         }
-        if (!cached) remember(controller, key, blob);
-        let kind = previewKind(mime, blob.type);
+        let kind = copy ? played : previewKind(mime, blob.type);
         let body: Blob = blob;
         let text: string | undefined;
         let frame: string | undefined;
@@ -349,9 +423,14 @@ export const MediaPreview = memo(function MediaPreview({
             frame = (await controller.attachmentFrame(reference, abort.signal))
               .frame_url;
           } else kind = 'download';
-        } else if (kind === 'text') {
-          if (blob.size <= TEXT_LIMIT) text = await blob.text();
-          else kind = 'download';
+        } else if (
+          kind === 'text' ||
+          // The viewer opens a file whose name says text, once its bytes agree.
+          (fill && kind === 'download' && opensAsText(fileName, mime))
+        ) {
+          const words = blob.size <= TEXT_LIMIT ? await readText(blob) : null;
+          kind = words === null ? 'download' : 'text';
+          text = words ?? undefined;
         }
         if (abort.signal.aborted) return;
         owned = URL.createObjectURL(body);
@@ -363,19 +442,38 @@ export const MediaPreview = memo(function MediaPreview({
           text,
           frame,
           bytes: blob.size,
+          copy,
         });
       })
       .catch((cause: unknown) => {
-        if (!abort.signal.aborted)
-          setError({ reference, mime, message: clientError(cause).message });
+        if (abort.signal.aborted) return;
+        const { code, message } = clientError(cause);
+        setError({ reference, mime, message, gone: code === 'not_found' });
       });
     return () => {
       abort.abort();
       if (owned) URL.revokeObjectURL(owned);
     };
-  }, [controller, reference, mime, attempt, onDemand]);
+  }, [controller, reference, mime, fileName, attempt, onDemand, fill, deleted]);
   useEffect(() => () => webmFetch.current?.abort(), []);
 
+  /** Opens a text file in the viewer; nothing for any other file. */
+  const openFile = (name: string, bytes: number) =>
+    opensAsText(name, mime) && bytes <= TEXT_LIMIT
+      ? () =>
+          openMediaViewer(overlay, {
+            reference,
+            mime,
+            name: label || name,
+            fileName: name,
+            size: bytes,
+          })
+      : undefined;
+  if (
+    deleted ||
+    (error?.reference === reference && error.mime === mime && error.gone)
+  )
+    return <DeletedPreview reference={reference} label={label} />;
   if (onDemand)
     return (
       <FileOnDemand
@@ -384,6 +482,7 @@ export const MediaPreview = memo(function MediaPreview({
         label={label || 'Generated file'}
         name={downloadName}
         size={size}
+        onOpen={fill ? undefined : openFile(fileName, size)}
       />
     );
   const current =
@@ -395,6 +494,15 @@ export const MediaPreview = memo(function MediaPreview({
       {label ? 'Retry preview' : 'Retry generated result'}
     </Button>
   );
+  // The place it will take, kept while it loads. A video's is wide until its
+  // size is known.
+  const video = previewKind(mime, '') === 'video';
+  const shape =
+    width && height ? `${width} / ${height}` : video ? '16 / 9' : undefined;
+  const place = {
+    'data-sized': !fill && shape ? 'true' : undefined,
+    style: !fill && shape ? { aspectRatio: shape } : undefined,
+  };
   if (!current)
     return failure ? (
       <div
@@ -410,12 +518,18 @@ export const MediaPreview = memo(function MediaPreview({
         className="media-preview-status"
         data-kind={previewKind(mime, '')}
         data-media-ref={reference}
+        {...place}
       >
         Loading {displayLabel}…
       </p>
     );
 
   const decodeFailed = failedUrl === current.url;
+  const language = languageForFile(downloadName, current.mime);
+  // A picture in a message has its download among its tools, and a text file
+  // in its code block's header: neither gets a second one below.
+  const actions =
+    decodeFailed || (current.kind === 'image' ? fill : current.kind !== 'text');
   const onError = () => setFailedUrl(current.url);
   const webmKey = `${attempt} ${current.url}`;
   const copy = webm?.key === webmKey ? webm : null;
@@ -448,6 +562,17 @@ export const MediaPreview = memo(function MediaPreview({
     const link = event.currentTarget;
     if (link.dataset.browser) return;
     event.preventDefault();
+    saveThrough(link);
+  };
+  // A text file's one download is its code block's icon: it saves the file
+  // itself, as the link does, never the text as shown.
+  const saveFile = () => {
+    const link = document.createElement('a');
+    link.href = saveUrl(current.url);
+    link.download = downloadName;
+    saveThrough(link);
+  };
+  const saveThrough = (link: HTMLAnchorElement) => {
     void platform.discover().then(async (found) => {
       if (found.status === 'ok' && found.value.kind === 'pywebview')
         void platform.save(reference, downloadName).then((result) => {
@@ -457,13 +582,40 @@ export const MediaPreview = memo(function MediaPreview({
       else {
         // A player's address may be gone by now (Row-Bot started again): the
         // download gets its own, and the browser reads it straight to disk.
+        // A picture shown by its screen copy is saved as the file itself.
+        let file = '';
         if (isAddress)
           link.href = saveUrl(
             await controller.mediaAddress(reference).catch(() => current.url),
           );
+        else if (current.copy) {
+          try {
+            file = URL.createObjectURL(
+              await wholeFile(
+                controller,
+                reference,
+                mime,
+                new AbortController().signal,
+              ),
+            );
+          } catch {
+            overlay.notify(
+              'Row-Bot couldn’t save that picture. Try again.',
+              'warning',
+            );
+            return;
+          }
+          link.href = file;
+        }
         link.dataset.browser = 'true';
-        link.click();
-        if (isAddress) delete link.dataset.browser;
+        if (link.isConnected) link.click();
+        else {
+          document.body.append(link);
+          link.click();
+          link.remove();
+        }
+        if (isAddress || file) delete link.dataset.browser;
+        if (file) setTimeout(() => URL.revokeObjectURL(file), 60_000);
       }
     });
   };
@@ -480,14 +632,27 @@ export const MediaPreview = memo(function MediaPreview({
       <span className="media-preview-download-text">Download</span>
     </a>
   );
-  const openViewer = () =>
+  const openViewer = () => {
+    const shown = picture.current?.naturalWidth ?? 0;
     overlay.open({
       title: accessibleLabel,
       description: caption ?? '',
       className: 'media-lightbox',
       content: (
         <figure className="media-lightbox-figure">
-          <img src={current.url} alt={accessibleLabel} />
+          <PictureZoom>
+            {current.copy ? (
+              <FullPicture
+                reference={reference}
+                mime={mime}
+                copy={current.url}
+                density={width && shown ? shown / width : 1}
+                alt={accessibleLabel}
+              />
+            ) : (
+              <img src={current.url} alt={accessibleLabel} />
+            )}
+          </PictureZoom>
           <a
             className="button secondary"
             href={current.url}
@@ -499,6 +664,7 @@ export const MediaPreview = memo(function MediaPreview({
         </figure>
       ),
     });
+  };
   return (
     <div
       className="media-preview"
@@ -510,13 +676,18 @@ export const MediaPreview = memo(function MediaPreview({
       data-fill={fill ? 'true' : undefined}
     >
       {!decodeFailed && current.kind === 'image' && fill && (
-        <img src={current.url} alt={accessibleLabel} onError={onError} />
+        <PictureZoom>
+          <img src={current.url} alt={accessibleLabel} onError={onError} />
+        </PictureZoom>
       )}
       {!decodeFailed && current.kind === 'image' && !fill && (
         <div className="media-image-frame">
           <img
+            ref={picture}
             className="message-media"
             src={current.url}
+            width={width}
+            height={height}
             alt={accessibleLabel}
             onError={onError}
             onClick={openViewer}
@@ -557,6 +728,7 @@ export const MediaPreview = memo(function MediaPreview({
           className="media-preview-status"
           data-kind="video"
           data-media-ref={reference}
+          {...place}
         >
           Loading {displayLabel}…
         </p>
@@ -566,6 +738,7 @@ export const MediaPreview = memo(function MediaPreview({
           ref={setPlayer}
           className="message-media"
           src={copy?.url ?? current.url}
+          style={fill ? undefined : { aspectRatio: `auto ${shape}` }}
           controls
           preload="metadata"
           playsInline
@@ -587,36 +760,148 @@ export const MediaPreview = memo(function MediaPreview({
       {!decodeFailed && current.kind === 'text' && (
         <CodeBlock
           text={current.text ?? ''}
-          language={languageForFile(downloadName, current.mime)}
+          language={language}
           title={label}
+          download={{ label: `Download ${displayLabel}`, save: saveFile }}
+          rendered={
+            resolveLanguage(language) === 'markdown' ? (
+              <FileMarkdown text={current.text ?? ''} />
+            ) : undefined
+          }
         />
       )}
       {!decodeFailed && current.kind === 'download' && (
-        <div className="media-file-card">
-          <span className="media-file-icon" aria-hidden>
-            <FileIcon />
-          </span>
-          <span className="media-file-text">
-            <strong>{label || 'Generated file'}</strong>
-            <small>
-              {formatBytes(size ?? current.bytes)} ·{' '}
-              {fileKind(current.mime, downloadName)}
-            </small>
-          </span>
-        </div>
+        <FileCard
+          label={label || 'Generated file'}
+          name={downloadName}
+          mime={current.mime}
+          size={size ?? current.bytes}
+          onOpen={fill ? undefined : openFile(fileName, current.bytes)}
+        />
       )}
       {decodeFailed && (
         <div role="alert" className="media-preview-error">
-          This generated result could not be previewed. Download it or retry.{' '}
-          {retry}
+          This file could not be previewed. Download it or retry. {retry}
         </div>
       )}
-      {(current.kind !== 'image' || fill || decodeFailed) && (
-        <div className="media-preview-actions">{download}</div>
-      )}
+      {actions && <div className="media-preview-actions">{download}</div>}
     </div>
   );
 });
+
+/** In place of a file that was deleted from its chat: what it was, and nothing to press. */
+function DeletedPreview({
+  reference,
+  label,
+}: {
+  reference: string;
+  label?: string;
+}) {
+  return (
+    <p className="media-preview-gone" data-media-ref={reference}>
+      <Trash2 size={15} aria-hidden />
+      {label ? `“${label}” was deleted.` : 'This file was deleted.'}
+    </p>
+  );
+}
+
+/**
+ * A picture in the viewer: its screen copy at once, then the file itself in
+ * the same place. `density` is the copy's width by the file's, so the copy
+ * takes the file's size.
+ */
+function FullPicture({
+  reference,
+  mime,
+  copy,
+  density,
+  alt,
+}: {
+  reference: string;
+  mime: string;
+  copy: string;
+  density: number;
+  alt: string;
+}) {
+  const { controller } = useRuntime();
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const abort = new AbortController();
+    let owned = '';
+    wholeFile(controller, reference, mime, abort.signal).then(
+      (blob) => {
+        if (abort.signal.aborted) return;
+        owned = URL.createObjectURL(blob);
+        setUrl(owned);
+      },
+      // The copy stays: the person still sees the picture.
+      () => undefined,
+    );
+    return () => {
+      abort.abort();
+      if (owned) URL.revokeObjectURL(owned);
+    };
+  }, [controller, reference, mime]);
+  const [ready, setReady] = useState('');
+  return (
+    <>
+      {ready !== url || !url ? (
+        <img src={copy} srcSet={`${copy} ${density}x`} alt={alt} />
+      ) : (
+        <img src={url} alt={alt} />
+      )}
+      {url && ready !== url && (
+        // Read in full before it takes the copy's place: nothing blinks.
+        <img src={url} alt="" hidden onLoad={() => setReady(url)} />
+      )}
+    </>
+  );
+}
+
+/** A file by its name, size and kind; one that is text opens in the viewer when pressed. */
+function FileCard({
+  label,
+  name,
+  mime,
+  size,
+  onOpen,
+}: {
+  label: string;
+  name: string;
+  mime: string;
+  size: number;
+  onOpen?: () => void;
+}) {
+  const about = (
+    <>
+      <span className="media-file-icon" aria-hidden>
+        {onOpen ? <FileText /> : <FileIcon />}
+      </span>
+      <span className="media-file-text">
+        <strong>{label}</strong>
+        <small>
+          {formatBytes(size)} · {fileKind(mime, name)}
+          {size > TEXT_LIMIT && opensAsText(name, mime)
+            ? ' · Too big to open here'
+            : ''}
+        </small>
+      </span>
+    </>
+  );
+  return onOpen ? (
+    <button
+      type="button"
+      className="media-file-card"
+      aria-label={`Open ${label}`}
+      aria-haspopup="dialog"
+      onClick={onOpen}
+    >
+      {about}
+    </button>
+  ) : (
+    <div className="media-file-card">{about}</div>
+  );
+}
 
 function FileOnDemand({
   reference,
@@ -624,12 +909,14 @@ function FileOnDemand({
   label,
   name,
   size,
+  onOpen,
 }: {
   reference: string;
   mime: string;
   label: string;
   name: string;
   size: number;
+  onOpen?: () => void;
 }) {
   const { platform } = useRuntime();
   const [busy, setBusy] = useState(false);
@@ -653,17 +940,13 @@ function FileOnDemand({
       data-media-ref={reference}
       data-kind="download"
     >
-      <div className="media-file-card">
-        <span className="media-file-icon" aria-hidden>
-          <FileIcon />
-        </span>
-        <span className="media-file-text">
-          <strong>{label}</strong>
-          <small>
-            {formatBytes(size)} · {fileKind(mime, name)}
-          </small>
-        </span>
-      </div>
+      <FileCard
+        label={label}
+        name={name}
+        mime={mime}
+        size={size}
+        onOpen={onOpen}
+      />
       {error && (
         <div role="alert" className="media-preview-error">
           {error}
@@ -693,6 +976,9 @@ export function showsAsThumbnail(mime: string): boolean {
   return previewKind(mime, '') === 'image';
 }
 
+/** The longest side of a server thumbnail, in pixels. */
+const THUMBNAIL = 160;
+
 /**
  * An attached picture in the transcript: its small server thumbnail inline.
  * The whole file is read only when it is opened in the media viewer (a
@@ -703,20 +989,31 @@ export function AttachmentThumbnail({
   mime,
   name,
   size,
+  width,
+  height,
 }: {
   reference: string;
   mime: string;
   name: string;
   size?: number;
+  width?: number;
+  height?: number;
 }) {
   const { controller } = useRuntime();
   const overlay = useOverlay();
+  const scale =
+    width && height ? Math.min(1, THUMBNAIL / Math.max(width, height)) : 0;
   const [thumbnail, setThumbnail] = useState<{
     reference: string;
     url: string;
   } | null>(null);
   const [failed, setFailed] = useState('');
+  const [ready, setReady] = useState('');
+  const deleted = useFileDeleted(reference);
+  const [gone, setGone] = useState('');
   useEffect(() => {
+    if (deleted) return;
+    setGone('');
     const abort = new AbortController();
     let owned = '';
     controller.attachmentThumbnail(reference, abort.signal).then(
@@ -729,22 +1026,28 @@ export function AttachmentThumbnail({
         owned = URL.createObjectURL(blob);
         setThumbnail({ reference, url: owned });
       },
-      () => {
-        if (!abort.signal.aborted) setFailed(reference);
+      (cause: unknown) => {
+        if (abort.signal.aborted) return;
+        if (clientError(cause).code === 'not_found') setGone(reference);
+        else setFailed(reference);
       },
     );
     return () => {
       abort.abort();
       if (owned) URL.revokeObjectURL(owned);
     };
-  }, [controller, reference]);
+  }, [controller, reference, deleted]);
   const open = () => openMediaViewer(overlay, { reference, mime, name, size });
   const view = (
     <IconButton size="sm" label={`View ${name} full size`} onClick={open}>
       <Maximize2 size={15} aria-hidden />
     </IconButton>
   );
-  const shown = thumbnail?.reference === reference ? thumbnail.url : '';
+  const loaded = thumbnail?.reference === reference ? thumbnail.url : '';
+  // Read in full before it takes the waiting place: the message keeps its height.
+  const shown = loaded && ready === loaded ? loaded : '';
+  if (deleted || gone === reference)
+    return <DeletedPreview reference={reference} label={name} />;
   if (failed === reference)
     return (
       <div
@@ -774,8 +1077,26 @@ export function AttachmentThumbnail({
         data-kind="image"
         data-thumbnail="true"
         data-media-ref={reference}
+        data-sized={scale ? 'true' : undefined}
+        style={
+          scale
+            ? {
+                width: Math.max(1, Math.round(width! * scale)),
+                aspectRatio: `${width} / ${height}`,
+              }
+            : undefined
+        }
       >
         Loading {name}…
+        {loaded && (
+          <img
+            src={loaded}
+            alt=""
+            hidden
+            onLoad={() => setReady(loaded)}
+            onError={() => setFailed(reference)}
+          />
+        )}
       </p>
     );
   return (
@@ -800,26 +1121,103 @@ export function AttachmentThumbnail({
   );
 }
 
-/** A picture or video by its reference, opened in the media viewer: as large
- * as the window allows, with its player and download (a post's files are
- * checked there before they go out). */
-export function openMediaViewer(
-  overlay: ReturnType<typeof useOverlay>,
-  media: { reference: string; mime: string; name: string; size?: number },
-) {
-  overlay.open({
-    title: media.name,
-    description: '',
-    className: 'media-lightbox',
-    content: (
+/** A recording kept in several files: one part at a time, each with its player and download. */
+function PartsPreview({
+  references,
+  mime,
+  name,
+}: {
+  references: readonly string[];
+  mime: string;
+  name: string;
+}) {
+  const [part, setPart] = useState(0);
+  const label = `${name}, part ${part + 1} of ${references.length}`;
+  return (
+    <div className="media-parts">
       <MediaPreview
-        reference={media.reference}
-        mime={media.mime}
-        label={media.name}
-        downloadName={media.name}
-        size={media.size}
+        reference={references[part]}
+        mime={mime}
+        label={label}
+        downloadName={defaultDownloadName(mime, `${name} part ${part + 1}`)}
         fill
       />
+      <div className="media-parts-steps" role="group" aria-label="Parts">
+        <IconButton
+          label="Previous part"
+          disabled={part === 0}
+          onClick={() => setPart(part - 1)}
+        >
+          <ChevronLeft size={18} aria-hidden />
+        </IconButton>
+        <span aria-live="polite">
+          Part {part + 1} of {references.length}
+        </span>
+        <IconButton
+          label="Next part"
+          disabled={part === references.length - 1}
+          onClick={() => setPart(part + 1)}
+        >
+          <ChevronRight size={18} aria-hidden />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
+/** A picture, video or text file by its reference, opened in the media viewer:
+ * as large as the window allows, with its player and download (a post's files
+ * are checked there before they go out). *title*: the viewer's heading when it
+ * should read as words, not the file's name ("Slack outbox"). */
+export function openMediaViewer(
+  overlay: ReturnType<typeof useOverlay>,
+  media: {
+    reference: string;
+    mime: string;
+    name: string;
+    size?: number;
+    title?: string;
+    /** The file's own name, when *name* is what a person calls it ("Plan"). */
+    fileName?: string;
+    /** Opened outside its chat: the chat it is from, one press away. */
+    chat?: string;
+    /** A long recording's other files, in order: the viewer steps through them. */
+    laterParts?: readonly string[];
+  },
+) {
+  const file = media.laterParts?.length ? (
+    <PartsPreview
+      references={[media.reference, ...media.laterParts]}
+      mime={media.mime}
+      name={media.name}
+    />
+  ) : (
+    <MediaPreview
+      reference={media.reference}
+      mime={media.mime}
+      label={media.name}
+      downloadName={media.fileName ?? media.name}
+      size={media.size}
+      fill
+    />
+  );
+  overlay.open({
+    title: media.title ?? media.name,
+    description: '',
+    className: 'media-lightbox',
+    content: media.chat ? (
+      <div className="media-from-chat">
+        {file}
+        <AppLink
+          className="button secondary"
+          to={`/conversations/${encodeURIComponent(media.chat)}`}
+          onClick={() => overlay.close()}
+        >
+          <MessageSquare size={16} aria-hidden /> Open conversation
+        </AppLink>
+      </div>
+    ) : (
+      file
     ),
   });
 }

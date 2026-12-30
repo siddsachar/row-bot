@@ -56,10 +56,11 @@ async function seed(
   conversation: string,
   state: string,
   mode = 'judged',
+  more: { every_minutes?: number; project?: boolean } = {},
 ) {
   const seeded = await page.request.post('/__b4_fixture/watch', {
     headers: fixtureHeaders(),
-    data: { conversation_id: conversation, state, mode },
+    data: { conversation_id: conversation, state, mode, ...more },
   });
   expect(seeded.ok(), await seeded.text()).toBe(true);
 }
@@ -93,7 +94,7 @@ test('a watch card shows its last check and what it used, with Check now, Pause 
   const watch = card(page);
   await expect(watch).toContainText('Watching PR 590 is ready to merge');
   await expect(watch).toContainText(
-    'every 30 min · 1 of 20 changes · 12k tokens · $0.04',
+    'Every 30 minutes · 1 of 20 changes · 12k tokens · $0.04',
   );
   await expect(watch).toContainText(': Checks still running (3 of 5).');
   for (const name of ['Check now', 'Pause watching', 'Stop watching'])
@@ -130,7 +131,7 @@ test('the header says what the chat waits for, and opens its details (V18)', asy
   await expect(chip).toHaveText('Watching PR 590 is ready to merge');
   await expect(chip).toHaveAttribute(
     'title',
-    'PR 590 is ready to merge: every 30 min',
+    'PR 590 is ready to merge: every 30 minutes',
   );
   await everywhere(page, info, 'watch-header', header);
 
@@ -209,9 +210,98 @@ test('/watch with a page sets a watch at once, with no model call, and the palet
     }),
   ).toBeVisible();
   await expect(card(page)).toContainText('Watching https://status.example.com');
-  await expect(card(page)).toContainText('every 10 min');
+  await expect(card(page)).toContainText('Every 10 minutes');
   await expect(composer(page)).toHaveValue('');
   expect((await fixtureState(page)).calls).toHaveLength(before);
+});
+
+/** Whether the middle of `target` is what a tap there reaches: nothing covers it. */
+function reachable(target: Locator) {
+  return target.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      box.left + box.width / 2,
+      box.top + box.height / 2,
+    );
+    return Boolean(hit && (hit === element || element.contains(hit)));
+  });
+}
+
+test('on a phone the Waiting strip covers nothing: an empty chat scrolls on under a fade, a chat keeps its last reply above it', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(PHONE);
+  const conversation = await newConversation(page);
+  // Two watches: a compact line each.
+  await seed(page, conversation, 'capped', 'command');
+  await seed(page, conversation, 'trouble');
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const rows = strip.locator('.waits-compact-row');
+  await expect(rows).toHaveCount(2);
+  await dismissNotices(page);
+  const transcript = page.getByRole('log', { name: 'Conversation' });
+  const more = page.getByRole('button', { name: 'More ideas' });
+  const hides = () =>
+    transcript.evaluate(
+      (element) => element.scrollHeight > element.clientHeight + 1,
+    );
+  // The fade shows only where something is hidden: with all of it in sight,
+  // none.
+  if (await hides())
+    await expect(transcript).toHaveAttribute('data-clipped', 'end');
+  else await expect(transcript).not.toHaveAttribute('data-clipped');
+  // On a short phone the suggestions run on under the strip: the cut edge
+  // fades, and nothing sits on them.
+  await page.setViewportSize({ width: 375, height: 667 });
+  await expect.poll(hides).toBe(true);
+  await expect(transcript).toHaveAttribute('data-clipped', 'end');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `watch-strip-empty-chat-phone-${appearance}`);
+  }
+  await transcript.evaluate((element) =>
+    element.scrollTo(0, element.scrollHeight),
+  );
+  await expect(transcript).toHaveAttribute('data-clipped', 'start');
+  await expect(more).toBeInViewport({ ratio: 1 });
+  expect(await reachable(more)).toBe(true);
+  // A chat with no messages has no Latest to go to.
+  await expect(
+    page.getByRole('button', { name: 'Latest messages' }),
+  ).toHaveCount(0);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(
+      page,
+      info,
+      `watch-strip-empty-chat-end-phone-${appearance}`,
+    );
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  // A chat of three exchanges, on a short phone, opens at its last reply,
+  // whole above the strip.
+  const seeded = await page.request.post('/__b1_fixture/seed', {
+    headers: fixtureHeaders(),
+  });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+  await seed(page, 'b1-workshop-chat', 'capped', 'command');
+  await seed(page, 'b1-workshop-chat', 'trouble');
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('/app-v2/conversations/b1-workshop-chat');
+  await expect(rows).toHaveCount(2);
+  const last = page
+    .getByRole('article', { name: 'Row-Bot message' })
+    .last()
+    .getByText('Welcome, neighbours');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await reachable(last)).toBe(true);
+  await expect(transcript).not.toHaveAttribute('data-clipped');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `watch-strip-chat-end-phone-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
 });
 
 test('an ended watch offers to become a workflow; saving the workflow puts the watch away', async ({
@@ -251,4 +341,266 @@ test('an ended watch offers to become a workflow; saving the workflow puts the w
   await page.goto(`/app-v2/conversations/${conversation}`);
   await expect(composer(page)).toBeVisible();
   await expect(card(page)).toHaveCount(0);
+});
+
+test('on a phone an ended watch becomes a workflow in the chat: a sheet says what it will do, Cancel keeps the watch, Create opens the new workflow, where it turns off', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(PHONE);
+  const conversation = await newConversation(page);
+  await seed(page, conversation, 'expired', 'command', {
+    every_minutes: 1440,
+    project: true,
+  });
+  const make = card(page).getByRole('button', { name: 'Make this a workflow' });
+  const review = page.getByRole('dialog', { name: 'Make this a workflow' });
+  await make.click();
+  await expect(review.locator('dl > div')).toHaveText([
+    'NameWatch: CI on PR 590',
+    /^SendsRun `gh pr checks 590` and compare its output with the last run/,
+    'How oftenEvery day',
+    'ProjectRelease 5.6',
+    /^Approvals(Ask|Auto|Block)/,
+  ]);
+  // Opened with a press, not a key: no focus ring on its Close.
+  await expect(review.locator(':focus-visible')).toHaveCount(0);
+  await views(page, info, 'watch-workflow-phone-sheet', review);
+  const level = await review
+    .locator('dl > div')
+    .last()
+    .locator('dd')
+    .innerText();
+
+  // Cancel, and Back, change nothing: the chat and the watch stay.
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(review).toHaveCount(0);
+  await expect(make).toBeFocused();
+  await expect(card(page)).toContainText('Stopped watching CI on PR 590');
+  await make.click();
+  await expect(review).toBeVisible();
+  await page.goBack();
+  await expect(review).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation}`));
+
+  // A double tap makes one, and its own sheet opens.
+  await make.click();
+  await review.getByRole('button', { name: 'Create workflow' }).dblclick();
+  const made = page.getByRole('dialog', { name: 'Watch: CI on PR 590' });
+  await expect(made).toBeVisible();
+  await expect(made).toContainText('Every day');
+  await expect(made).toContainText('Release 5.6');
+  await expect(made).toContainText(
+    {
+      Ask: 'Asks before actions',
+      Auto: 'Auto approvals',
+      Block: 'Blocks actions',
+    }[level.split('\n')[0]]!,
+  );
+  await views(page, info, 'watch-workflow-phone-made', made);
+  await made.locator('.toggle-control').click();
+  await expect(
+    made.getByRole('switch', { name: 'Turn on workflow: Watch: CI on PR 590' }),
+  ).not.toBeChecked();
+  await made.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(made).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('list', { name: 'Workflows' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Watch: CI on PR 590' }),
+  ).toHaveCount(1);
+
+  // The watch ended with it.
+  await page.goto(`/app-v2/conversations/${conversation}`);
+  await expect(composer(page)).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
+});
+
+test('on a phone, a watch pressed while its new chat still opens gets the focus back after Cancel', async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  const hold = async (pattern: RegExp) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(pattern, async (route) => {
+      await held;
+      await route.continue();
+    });
+    return release;
+  };
+  const open = await hold(/\/conversations\/[^/]+\/open$/);
+  await page.goto('/app-v2/?new=chat');
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
+  const conversation = new URL(page.url()).pathname.split('/').at(-1)!;
+  await seed(page, conversation, 'expired', 'command');
+  const make = card(page).getByRole('button', { name: 'Make this a workflow' });
+  await expect(make).toBeVisible();
+  const read = await hold(/\/api\/v1\/waits$/);
+  await make.click();
+  // The chat has opened: it follows what happens there now.
+  const following = page.waitForResponse(/\/subscriptions$/);
+  open();
+  await following;
+  await expect(make).toBeFocused();
+  read();
+  const review = page.getByRole('dialog', { name: 'Make this a workflow' });
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(review).toHaveCount(0);
+  await expect(make).toBeFocused();
+});
+
+test('a watch that could not be put away when its workflow was saved keeps its card, which says so', async ({
+  page,
+}, info) => {
+  // Chromium says the stop it never sent failed; WebKit's line gives no reason,
+  // and the evidence leaves it out.
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'watches',
+      fixture: 'a stop that never reaches the server',
+      signature: 'Failed to load resource: net::ERR_FAILED',
+      count: 1,
+      upTo: true,
+    }),
+  });
+  const conversation = await newConversation(page);
+  // A second watch: on a phone the strip shows a line each.
+  await seed(page, conversation, 'watching');
+  await seed(page, conversation, 'capped', 'command');
+  await page.reload();
+  const watch = card(page).filter({ hasText: 'CI on PR 590' });
+  await watch.getByRole('button', { name: 'Make this a workflow' }).click();
+  await expect(page).toHaveURL(/tab=workflows/);
+  // The stop never reaches the server.
+  await page.route('**/api/v1/waits/*/stop', (route) => route.abort('failed'));
+  await page
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'Workflow editor' }),
+  ).toHaveCount(0);
+
+  // Back to the chat in the app: the watch still runs, and its card says so.
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation}`));
+  await expect(watch).toContainText('Stopped watching CI on PR 590');
+  await expect(watch).toContainText('Couldn’t put this watch away. Try again.');
+  await dismissNotices(page);
+  await watch.scrollIntoViewIfNeeded();
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'watch-unstopped-light');
+  // On a phone, a line each: the problem stays under its line while it's
+  // closed, as the strip's other problems do.
+  await page.setViewportSize(PHONE);
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const line = strip
+    .locator('.waits-compact')
+    .filter({ hasText: 'CI on PR 590' });
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(2);
+  await expect(card(page)).toHaveCount(0);
+  await expect(line.locator('.waits-compact-problem')).toHaveText(
+    'Couldn’t put this watch away. Try again.',
+  );
+  await expect(
+    strip
+      .locator('.waits-compact')
+      .filter({ hasText: 'PR 590 is ready to merge' })
+      .locator('.waits-compact-problem'),
+  ).toHaveCount(0);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await line.scrollIntoViewIfNeeded();
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'watch-unstopped-phone-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  // Open, its card (under the line, without the name again) says so instead.
+  await line.locator('.waits-compact-row').click();
+  await expect(line.locator('.watch-card')).toContainText(
+    'Couldn’t put this watch away. Try again.',
+  );
+  await expect(line.locator('.waits-compact-problem')).toHaveCount(0);
+
+  // Trying again puts it away.
+  await page.unroute('**/api/v1/waits/*/stop');
+  await line.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(line).toHaveCount(0);
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(0);
+});
+
+test('on a phone the Waiting strip stays within a quarter of the screen: a line per watch past one, a count past two, a problem in sight', async ({
+  page,
+}, info) => {
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const share = () =>
+    strip.evaluate(
+      (element) => element.getBoundingClientRect().height / window.innerHeight,
+    );
+  const shots = async (name: string) => {
+    await dismissNotices(page);
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `${name}-${appearance}`);
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  };
+  await page.setViewportSize(PHONE);
+  const conversation = await newConversation(page);
+  const reload = async (count: number) => {
+    await page.reload();
+    await expect(composer(page)).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'What would you like to work on?' }),
+    ).toBeVisible();
+    await expect(strip).toBeVisible();
+    if (count < 3) await expect(card(page)).toHaveCount(count === 1 ? 1 : 0);
+  };
+
+  // One watch: its card, whole. The header says nothing the strip says.
+  await seed(page, conversation, 'watching');
+  await reload(1);
+  await expect(strip.getByRole('button', { name: 'Check now' })).toBeVisible();
+  await expect(page.locator('.conversation-waiting-chip')).toHaveCount(0);
+  await shots('watch-strip-1-phone');
+
+  // Two: a line each, the problem under its line.
+  await seed(page, conversation, 'trouble');
+  await reload(2);
+  const rows = strip.locator('.waits-compact-row');
+  await expect(rows).toHaveCount(2);
+  await expect(strip.locator('.waits-compact-problem')).toHaveText(
+    /Couldn’t check|Couldn't check/,
+  );
+  await expect(strip.getByRole('button', { name: 'Check now' })).toHaveCount(0);
+  expect(await share()).toBeLessThanOrEqual(0.25);
+  await shots('watch-strip-2-phone');
+  // A tap opens that one watch's card under its line, and closes it again.
+  await rows.first().click();
+  await expect(rows.first()).toHaveAttribute('aria-expanded', 'true');
+  await expect(card(page)).toHaveCount(1);
+  await shots('watch-strip-2-open-phone');
+  await rows.first().click();
+  await expect(card(page)).toHaveCount(0);
+
+  // Three: a count, with the problem still in sight.
+  await seed(page, conversation, 'capped', 'command');
+  await reload(3);
+  await expect(strip.getByText('3 waiting')).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(strip.locator('.waits-compact-problem')).toBeVisible();
+  expect(await share()).toBeLessThanOrEqual(0.25);
+  await shots('watch-strip-3-phone');
+  await strip.getByRole('button', { name: 'Show', exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  await shots('watch-strip-3-shown-phone');
+
+  // A computer is as it was: a card each, and the header's chip.
+  await page.setViewportSize(DESKTOP);
+  await page.reload();
+  await expect(card(page)).toHaveCount(3);
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(0);
+  await expect(page.locator('.conversation-waiting-chip')).toBeVisible();
+  await shots('watch-strip-3-desktop');
 });

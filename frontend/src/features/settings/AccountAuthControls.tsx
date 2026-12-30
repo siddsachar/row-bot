@@ -19,7 +19,7 @@ import { useRuntime } from '../../runtime';
 import { Button } from '../../ui/primitives';
 import SignInWait from '../apps/SignInWait';
 
-type Account = 'google' | 'x' | 'microsoft';
+type Account = 'google' | 'x' | 'microsoft' | 'github';
 type Owner = {
   load: (account: Account) => Promise<AccountAuthSnapshot>;
   send: (
@@ -28,6 +28,12 @@ type Owner = {
   ) => Promise<AccountAuthReceipt>;
   receipt: (account: Account, commandId: string) => Promise<AccountAuthReceipt>;
   cancel: (account: Account, commandId: string) => Promise<AccountAuthReceipt>;
+  /** Finishes a sign-in from another device with the address its browser ended on (EC-G3). */
+  address?: (
+    account: Account,
+    commandId: string,
+    address: string,
+  ) => Promise<AccountAuthReceipt>;
   /** Opens the provider's sign-in page in this device's browser. */
   open?: (url: string) => void;
 };
@@ -43,6 +49,7 @@ const NAMES: Record<Account, string> = {
   google: 'Google',
   x: 'X',
   microsoft: 'Microsoft',
+  github: 'GitHub',
 };
 /** Where the person takes Row-Bot's access away at the service itself (H1). */
 const REVOKE: Record<Account, { href: string; label: string }[]> = {
@@ -65,6 +72,12 @@ const REVOKE: Record<Account, { href: string; label: string }[]> = {
     },
     { href: 'https://myapps.microsoft.com', label: 'My Apps (work or school)' },
   ],
+  github: [
+    {
+      href: 'https://github.com/settings/applications',
+      label: 'GitHub’s authorized apps',
+    },
+  ],
 };
 
 /** The provider's sign-in page from a receipt: an https address, or ''. */
@@ -79,6 +92,15 @@ function signInPage(receipt: AccountAuthReceipt): string {
  * it. null for any other receipt.
  */
 function signInCode(receipt: AccountAuthReceipt): PlanSignIn | null {
+  // Google from another device (EC-G3): its page, then the address the browser ends on, pasted back.
+  const pasted = signInPage(receipt);
+  if (pasted && receipt.snapshot.sign_in === 'paste')
+    return {
+      method: 'oauth_client',
+      delivery: 'paste',
+      authorization_url: pasted,
+      expires_in: null,
+    };
   if (receipt.phase !== 'running' || !receipt.device_code) return null;
   const page = safeExternalUrl(receipt.device_code.verification_uri);
   if (!page?.startsWith('https://')) return null;
@@ -105,20 +127,22 @@ function CodeWait({ children }: { children: ReactNode }) {
 /**
  * Why this device can't start the account's sign-in, in plain words ('' when
  * it can). The desktop app on the computer Row-Bot runs on signs in through
- * that computer's browser; another device signs in through Row-Bot's one
- * public HTTPS address, which the provider must list.
+ * that computer's browser; another device pastes back Google's address, or
+ * signs in through Row-Bot's one public HTTPS address, which the provider must
+ * list.
  */
 export function signInBlocked(snapshot: AccountAuthSnapshot | null): string {
   if (!snapshot || snapshot.sign_in !== 'unavailable') return '';
   switch (snapshot.sign_in_blocker) {
-    case 'desktop_client':
-      return 'Your Google client is a Desktop app, which returns only to the computer Row-Bot runs on. To sign in from this device, make a Web application client in Google’s Quick setup as the guide shows, and paste its Client ID and secret. Check and Disconnect work from here.';
     case 'redirect_not_listed':
-      return 'Your Google client doesn’t list the redirect address the guide shows. Add it to the client in Google Cloud, then paste its Client ID and secret again. Check and Disconnect work from here.';
+      return 'Your Google client is a Web application that doesn’t list Row-Bot’s address. Make a Desktop app client as the guide shows and paste its Client ID and secret: it signs in from here too. Check and Disconnect work from here.';
     default:
       return 'Signing in from this device returns to Row-Bot’s public HTTPS address, and Row-Bot doesn’t have one yet: add it in Settings › Devices & remote access, or sign in from the Row-Bot desktop app on the computer it runs on. Check and Disconnect work from here.';
   }
 }
+
+/** Google products a sign-in asks for (G2). */
+export type GoogleProducts = NonNullable<AccountAuthCommand['products']>;
 
 /** A Google or X account's actions, for its row on the Accounts page (B263). */
 export type AccountAuth = {
@@ -133,9 +157,16 @@ export type AccountAuth = {
   blocked: string;
   /** An action is running or its outcome is still being checked. */
   locked: boolean;
+  /** A sign-in code is showing, with its own steps: the setup guide folds meanwhile. */
+  showingCode: boolean;
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
+  /**
+   * Google: sign in allowing exactly these products (G2), as the account
+   * `googleAccount` names (its ID) when there are several (EC-G4b).
+   */
+  signInFor: (products: GoogleProducts, googleAccount?: string) => void;
   /** Asks to remove the saved sign-in (confirmed in `feedback`). */
   disconnect: () => void;
   /**
@@ -143,6 +174,12 @@ export type AccountAuth = {
    * ID ('' for the sign-in from before 5.3 not yet named) and its handle.
    */
   removeX: (account: { id: string; handle: string }) => void;
+  /** Google: add another account, through Google's account chooser (EC-G4). */
+  addGoogle: () => void;
+  /** Google: asks to remove one of several accounts, confirmed in `feedback`; the others stay. */
+  removeGoogle: (account: { id: string; address: string }) => void;
+  /** Google: make one of several accounts the default, used when a chat doesn't say which. */
+  makeDefault: (id: string) => void;
   importFile: (file: File | undefined) => void;
   /** Saves the person's own Google client as pasted: its Client ID and Client secret. */
   saveGoogleClient: (clientId: string, clientSecret: string) => void;
@@ -180,10 +217,17 @@ export function useAccountAuth(
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  // Google's disconnect deletes the memories saved from Google's data unless the person keeps them (A1).
+  const [keepMemories, setKeepMemories] = useState(false);
   /** The X account a confirmed disconnect removes (N7); the others stay. */
   const [removing, setRemoving] = useState<{
     id: string;
     handle: string;
+  } | null>(null);
+  /** The Google account a confirmed disconnect removes, while several are connected. */
+  const [removingGoogle, setRemovingGoogle] = useState<{
+    id: string;
+    address: string;
   } | null>(null);
   const [missingReceipt, setMissingReceipt] = useState(false);
   const active = useRef(false);
@@ -244,6 +288,8 @@ export function useAccountAuth(
     action: AccountAuthCommand['action'],
     credentials_json = '',
     x_account = '',
+    products: GoogleProducts = [],
+    google: { add_account?: boolean; google_account?: string } = {},
   ) {
     if (!snapshot || pending || busy || active.current) return;
     active.current = true;
@@ -259,6 +305,14 @@ export function useAccountAuth(
       confirmed: action === 'disconnect',
       credentials_json,
       ...(x_account ? { x_account } : {}),
+      ...(products.length ? { products } : {}),
+      ...(action === 'disconnect' && account === 'google' && keepMemories
+        ? { keep_memories: true }
+        : {}),
+      ...(google.add_account ? { add_account: true } : {}),
+      ...(google.google_account
+        ? { google_account: google.google_account }
+        : {}),
     };
     sessionStorage.setItem(pendingKey(account), command.command_id);
     setPending(command.command_id);
@@ -271,8 +325,9 @@ export function useAccountAuth(
       const url = signInPage(result);
       setPage(url);
       setCode(signInCode(result));
-      // Its link below stays for a browser that blocks the page opening.
-      if (url) owner.open?.(url);
+      // Its link below stays for a browser that blocks the page opening. A
+      // pasted-back sign-in opens its page from its own steps.
+      if (url && result.snapshot.sign_in !== 'paste') owner.open?.(url);
       setNotice(result.message);
       if (result.phase !== 'running' && result.phase !== 'cancel_requested') {
         sessionStorage.removeItem(pendingKey(account));
@@ -297,7 +352,12 @@ export function useAccountAuth(
         sessionStorage.removeItem(pendingKey(account));
         setPending('');
       }
-      setError(issue.message);
+      // The shared wording is Outlook's (its app setting): GitHub's code comes from Row-Bot's own app.
+      setError(
+        account === 'github' && issue.code === 'account_device_code_unavailable'
+          ? 'GitHub didn’t give a sign-in code. Check your connection and try again, or use a token or the GitHub CLI.'
+          : issue.message,
+      );
     } finally {
       active.current = false;
       setBusy(false);
@@ -314,6 +374,22 @@ export function useAccountAuth(
       await send('import_credentials', await file.text());
     } catch (cause) {
       setError(clientError(cause).message);
+    }
+  }
+
+  /** The address another device's browser ended on; a refusal throws, worded by the form. */
+  async function finishPasted(address: string) {
+    if (!pending || !owner.address) return;
+    const result = await owner.address(account, pending, address);
+    setSnapshot(result.snapshot);
+    setPhase(result.phase);
+    setPage(signInPage(result));
+    setCode(signInCode(result));
+    setNotice(result.message);
+    if (result.phase !== 'running' && result.phase !== 'cancel_requested') {
+      sessionStorage.removeItem(pendingKey(account));
+      setPending('');
+      changed.current?.();
     }
   }
 
@@ -348,11 +424,36 @@ export function useAccountAuth(
               Remove {removing.handle} from Row-Bot? Its sign-in is deleted from{' '}
               {place.noun}; your other X accounts stay.
             </p>
+          ) : removingGoogle ? (
+            <p>
+              Remove {removingGoogle.address} from Row-Bot? Its sign-in is
+              deleted from {place.noun}; your other Google accounts stay.
+            </p>
           ) : (
             <p>
               Remove {name}’s sign-in from {place.noun}? You’ll need to sign in
               again.
             </p>
+          )}
+          {account === 'google' && (
+            <>
+              <p>
+                What Row-Bot kept of Google’s mail, events, files and tasks goes
+                too.
+              </p>
+              <label className="settings-account-confirm-choice">
+                <input
+                  type="checkbox"
+                  checked={!keepMemories}
+                  onChange={(event) => setKeepMemories(!event.target.checked)}
+                />
+                <span>
+                  {removingGoogle
+                    ? `Also delete memories saved from ${removingGoogle.address}`
+                    : 'Also delete memories saved from Google'}
+                </span>
+              </label>
+            </>
           )}
           <p className="settings-account-revoke">
             To take Row-Bot’s access away at {name} too, open{' '}
@@ -374,10 +475,23 @@ export function useAccountAuth(
               onClick={() => {
                 setConfirmDisconnect(false);
                 setRemoving(null);
-                void send('disconnect', '', removing?.id ?? '');
+                setRemovingGoogle(null);
+                void send(
+                  'disconnect',
+                  '',
+                  removing?.id ?? '',
+                  [],
+                  removingGoogle
+                    ? { google_account: removingGoogle.id || undefined }
+                    : {},
+                );
               }}
             >
-              {removing ? `Remove ${removing.handle}` : 'Remove sign-in'}
+              {removing
+                ? `Remove ${removing.handle}`
+                : removingGoogle
+                  ? `Remove ${removingGoogle.address}`
+                  : 'Remove sign-in'}
             </Button>
             <Button
               variant="ghost"
@@ -385,6 +499,7 @@ export function useAccountAuth(
               onClick={() => {
                 setConfirmDisconnect(false);
                 setRemoving(null);
+                setRemovingGoogle(null);
               }}
             >
               Cancel
@@ -400,10 +515,10 @@ export function useAccountAuth(
             busy={busy}
             stop={
               <Button disabled={busy} onClick={() => void cancel()}>
-                Stop
+                Cancel
               </Button>
             }
-            onFinish={async () => undefined}
+            onFinish={finishPasted}
           />
         </CodeWait>
       )}
@@ -491,19 +606,40 @@ export function useAccountAuth(
     canSignIn:
       snapshot?.sign_in === 'this_computer' ||
       snapshot?.sign_in === 'link' ||
+      snapshot?.sign_in === 'paste' ||
       snapshot?.sign_in === 'device',
     blocked: signInBlocked(snapshot),
     locked: busy || Boolean(pending),
+    showingCode: Boolean(code),
     check: () => void send('check'),
     start: () => void send('start'),
+    signInFor: (products, googleAccount) =>
+      void send(
+        'start',
+        '',
+        '',
+        products,
+        googleAccount ? { google_account: googleAccount } : {},
+      ),
     disconnect: () => {
       setRemoving(null);
+      setRemovingGoogle(null);
+      setKeepMemories(false); // each time, delete is the default
       setConfirmDisconnect(true);
     },
     removeX: (x) => {
       setRemoving(x);
+      setRemovingGoogle(null);
       setConfirmDisconnect(true);
     },
+    addGoogle: () => void send('start', '', '', [], { add_account: true }),
+    removeGoogle: (google) => {
+      setRemoving(null);
+      setRemovingGoogle(google);
+      setConfirmDisconnect(true);
+    },
+    makeDefault: (id) =>
+      void send('make_default', '', '', [], { google_account: id }),
     importFile: (file) => void importFile(file),
     saveGoogleClient: (clientId, clientSecret) =>
       void send(
@@ -541,6 +677,8 @@ export default function ConnectedAccountAuth({
       controller.accountAuthReceipt(which, commandId),
     cancel: (which, commandId) =>
       controller.cancelAccountAuth(which, commandId),
+    address: (which, commandId, address) =>
+      controller.finishAccountAuthSignIn(which, commandId, address),
     open: (url) => void platform.openExternal?.(url),
   });
   const auth = useAccountAuth(account, owner.current, onChanged);

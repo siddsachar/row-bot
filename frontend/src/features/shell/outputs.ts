@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { File, FileText, Film, Image, Music } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { OutputFilter, OutputPage, OutputView } from '../../api/types';
+import { besideChat } from '../../api/read-place';
 import { useRuntime } from '../../runtime';
+import { useFileChanges } from './deleted-files';
 
 /*
  * The outputs list (W3): one server list behind a chat's Outputs pane,
@@ -132,6 +134,12 @@ export function versionWords(output: OutputView) {
     : '';
 }
 
+/** "22 parts", or "" for a file that is whole. */
+export function partsWords(output: OutputView) {
+  const later = output.later_parts?.length ?? 0;
+  return later ? `${later + 1} parts` : '';
+}
+
 /** A refresh waits this long for the burst it is part of (a turn's files) to end. */
 export const REFRESH_SETTLE_MS = 1000;
 
@@ -151,11 +159,17 @@ export function useOutputs(filter: OutputFilter, refresh = '', enabled = true) {
     error: string;
   }>({ key, page: null, error: '' });
   const fetched = useRef('');
+  // A file deleted or brought back shows at once, not after the settle.
+  const changes = useFileChanges();
+  const seen = useRef(changes);
   useEffect(() => {
     if (!enabled) return;
     const abort = new AbortController();
+    const asked = JSON.parse(key) as OutputFilter;
+    // A chat's own files are listed beside it, never behind another page.
+    if (asked.conversation_id) besideChat(asked.conversation_id, abort.signal);
     const load = () =>
-      controller.outputs(JSON.parse(key) as OutputFilter, abort.signal).then(
+      controller.outputs(asked, abort.signal).then(
         (result) => {
           if (abort.signal.aborted) return;
           fetched.current = key;
@@ -170,15 +184,17 @@ export function useOutputs(filter: OutputFilter, refresh = '', enabled = true) {
             }));
         },
       );
+    const now = seen.current !== changes;
+    seen.current = changes;
     const timer =
-      fetched.current === key
+      fetched.current === key && !now
         ? window.setTimeout(load, REFRESH_SETTLE_MS)
         : (load(), 0);
     return () => {
       window.clearTimeout(timer);
       abort.abort();
     };
-  }, [controller, enabled, key, refresh]);
+  }, [controller, enabled, key, refresh, changes]);
   return read.key === key
     ? { page: read.page, error: read.error }
     : { page: null, error: '' };

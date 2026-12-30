@@ -59,7 +59,7 @@ def test_row_bot_status_reports_agents_profiles_and_goals(tmp_path, reload_for_d
         thread_id="child-thread",
         workspace_path=str(tmp_path),
     )
-    goal = goals.start_goal(thread_id, "ship status coverage", max_turns=5)
+    goal = goals.start_goal(thread_id, "ship status coverage")
     goals.update_goal_progress(
         goal_id=goal["id"],
         progress="Seeded the status checks",
@@ -104,13 +104,12 @@ def test_row_bot_status_reports_agents_profiles_and_goals(tmp_path, reload_for_d
     assert "selected tools" not in agent_profiles
 
     goal_status = status_tool._row_bot_status("goals")
-    assert "**Goals**" in goal_status
+    assert "**Keep going**" in goal_status
     assert "Current goals:" in goal_status
     assert "Recent goals:" not in goal_status
     assert "ship status coverage" in goal_status
     assert "paused" in goal_status
     assert "Seeded the status checks" in goal_status
-    assert "Default turn limit: none" in goal_status
 
 
 def test_row_bot_status_reports_plugin_tools_and_stale_plugins(tmp_path, monkeypatch, reload_for_data_dir):
@@ -172,7 +171,6 @@ def test_row_bot_status_agents_goals_empty_state_and_overview(tmp_path, reload_f
 
     goals = status_tool._row_bot_status("goals")
     assert "No Goal Mode records yet." in goals
-    assert "Default turn limit: none" in goals
 
     # The overview stays short (G8) and points to each area instead of repeating it.
     overview = status_tool._row_bot_status("overview")
@@ -593,6 +591,10 @@ def test_row_bot_makes_a_chat_stricter_on_the_persons_ok_and_its_controls_move_o
 
     assert result.startswith("This chat's approval level is now Ask")
     assert asked[0].description == "This chat's approval level: Auto → Ask"
+    from row_bot.self_settings import approval_payload
+
+    card = approval_payload(asked[0])["change"]
+    assert (card["before"], card["after"]) == ("Auto", "Ask")  # The card says what it is now, not only what it becomes.
     assert "Undo:" not in result  # Loosening it again is the person's own, in the chat's level menu.
     assert threads._get_thread_approval_mode(thread_id) == "approve"
     assert [(conversation, event) for conversation, event, _payload in published] == [
@@ -634,8 +636,8 @@ def test_row_bot_sets_this_chats_thinking_for_its_model_and_can_put_it_back(
     caps = reasoning.ReasoningCapabilities(supported_efforts=("low", "medium", "high"), can_disable=True,
                                            source="test", revision="1")
     monkeypatch.setattr(reasoning, "resolve_reasoning_capabilities_for_ref", lambda _ref: caps)
-    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
-    published = []
+    asked, published = [], []
+    monkeypatch.setattr("row_bot.self_settings.approve", asked.append)
     monkeypatch.setattr(client_platform_service.projection, "publish", lambda *args: published.append(args))
     agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
     try:
@@ -646,6 +648,7 @@ def test_row_bot_sets_this_chats_thinking_for_its_model_and_can_put_it_back(
     finally:
         agent._set_active_runtime_context()
 
+    assert asked[0].title == "Change this chat's thinking"
     assert result.splitlines()[0].startswith("This chat thinks at High")
     assert saved == {"kind": "effort", "effort": "high"}
     assert status == "undone"
@@ -696,5 +699,24 @@ def test_how_people_say_a_stricter_level_lands_on_the_level_the_picker_names(
 
     assert threads._get_thread_approval_mode(thread_id) == level
     assert result.startswith(f"This chat's approval level is now {words} (")
-    does = {"approve": "asks before anything that makes changes", "block": "nothing that makes changes runs"}
+    does = {"approve": "asks before anything that makes changes", "block": "nothing that makes changes runs or asks"}
     assert does[level] in result
+    assert "code folder" not in result
+
+
+@pytest.mark.parametrize(("phrase", "said"), [("ask me before anything", True), ("read only", False)])
+def test_a_stricter_level_in_a_code_folder_chat_says_that_edits_there_do_not_ask(
+        tmp_path, monkeypatch, reload_for_data_dir, phrase, said):
+    threads, agent, status_tool, thread_id = _chat_at(tmp_path, reload_for_data_dir, "auto")
+    from row_bot.application.client_platform import client_platform_service
+
+    monkeypatch.setattr("row_bot.developer.tool_context.infer_workspace_id_from_thread", lambda _thread: "folder")
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
+    monkeypatch.setattr(client_platform_service.projection, "publish", lambda *_args: None)
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
+    try:
+        result = status_tool._update_setting("chat_approval_level", phrase)
+    finally:
+        agent._set_active_runtime_context()
+
+    assert ("except edits to files in this chat's code folder" in result) is said

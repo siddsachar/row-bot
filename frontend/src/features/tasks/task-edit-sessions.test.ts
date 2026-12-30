@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type { TaskEditableFields, TaskSaveResult } from '../../api/types';
 import { createTaskEditSessions } from './task-edit-sessions';
@@ -85,6 +85,24 @@ it('keeps independent bounded task and settings drafts through close and re-open
   owner.dispose();
 });
 
+it('opens an untouched filled-in draft with its new fields, and keeps one the person changed', () => {
+  const { owner } = fixture();
+  const open = (name: string) =>
+    owner.open('task', '', name, {
+      key: 'watch:one',
+      fields: { ...fields, name },
+    })!;
+  open('Before');
+  owner.close();
+  const next = open('After');
+  expect(next.session.seed?.name).toBe('After');
+  next.session.get('fields', fields);
+  next.session.set('fields', { ...fields, name: 'Mine' }, true);
+  owner.close();
+  const kept = open('Later');
+  expect(kept.session.get('fields', fields).name).toBe('Mine');
+});
+
 it('retains one exact promise and original command through response loss and a new selection', async () => {
   const { owner, controller } = fixture();
   const entry = owner.open('task')!;
@@ -140,7 +158,7 @@ it('never evicts dirty or uncertain sessions at capacity and exposes explicit re
   owner.dispose();
 });
 
-it('purges private drafts and pending command holders on authentication loss and denies late settlement', async () => {
+it('purges private drafts and pending command holders for another Row-Bot and denies late settlement', async () => {
   const { owner, controller, state, emit } = fixture();
   const entry = owner.open('task')!;
   entry.session.get('draft', '');
@@ -150,16 +168,17 @@ it('purges private drafts and pending command holders on authentication loss and
   const operation = entry.session.run(() => entry.edits.create(fields));
   state.handshake = null;
   emit();
+  expect(entry.session.get('draft', '')).toBe('Private draft');
+  state.handshake = {
+    client_session_id: 'next',
+    server_epoch: 'epoch',
+    instance_id: 'another-instance',
+  };
+  emit();
   expect(entry.session.get('draft', '')).toBe('');
   expect(entry.session.getMeta().active).toBe(false);
   expect(owner.hasRetained()).toBe(false);
   expect(owner.getSnapshot().drafts).toEqual([]);
-  state.handshake = {
-    client_session_id: 'next',
-    server_epoch: 'epoch',
-    instance_id: 'instance',
-  };
-  emit();
   response.resolve({ status: 'completed', task_id: 'task', task_saved: true });
   await expect(operation).rejects.toMatchObject({
     code: 'authentication_required',
@@ -223,4 +242,42 @@ it('forgets every draft of a deleted workflow, even one still waiting (B122)', (
   ]);
   expect(editor.session.getMeta().active).toBe(false);
   owner.dispose();
+});
+
+it('says why it refuses to open an editor, logs a stable code, and forgets it once one opens', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  const { owner, state, emit } = fixture(1);
+
+  // Asked for something it can't open: settings name a saved workflow.
+  expect(owner.open('settings', '')).toBeNull();
+  expect(owner.getSnapshot().refused).toBe('invalid');
+  expect(warn).toHaveBeenLastCalledWith('task_editor_refused:invalid');
+
+  // Opening one clears it; a second while the first holds unsaved changes is refused as full.
+  const first = owner.open('task', 'first')!;
+  expect(owner.getSnapshot().refused).toBeNull();
+  first.session.set('draft', 'Unsaved', true);
+  expect(owner.open('task', 'second')).toBeNull();
+  expect(owner.getSnapshot()).toMatchObject({
+    refused: 'full',
+    capacity: true,
+  });
+  expect(warn).toHaveBeenLastCalledWith('task_editor_refused:full');
+
+  // Not connected: the reason is said until the editor is closed.
+  state.handshake = null;
+  emit();
+  expect(owner.open('task')).toBeNull();
+  expect(owner.getSnapshot().refused).toBe('disconnected');
+  expect(warn).toHaveBeenLastCalledWith('task_editor_refused:disconnected');
+  owner.close();
+  expect(owner.getSnapshot().refused).toBeNull();
+
+  // The page closing: refused too, and logged, though nothing is listening any more.
+  owner.dispose();
+  expect(owner.open('task')).toBeNull();
+  expect(warn).toHaveBeenLastCalledWith('task_editor_refused:closing');
+  // The codes carry no workflow, draft or name.
+  expect(warn.mock.calls.flat().join(' ')).not.toMatch(/first|second|Unsaved/);
 });

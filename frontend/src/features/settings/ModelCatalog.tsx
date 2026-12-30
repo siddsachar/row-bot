@@ -58,6 +58,13 @@ function listing(model: Row) {
   return model.favourite_rank != null ? 'In your models' : '';
 }
 
+/** What a server's model's own check says, until the model can be used. */
+const checkWords = {
+  waiting: 'Not checked yet',
+  running: 'Checking…',
+  failed: "Didn't pass Row-Bot's check",
+};
+
 /** A row with the star saved stars give it. */
 function marked(model: Row, state: ModelVisibilityState): Row {
   const rank = state.favourites.indexOf(model.selection_ref) + 1;
@@ -98,6 +105,8 @@ export default function ModelCatalog({
   const [page, setPage] = useState<CachedModelPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  // The list on screen is being read again: its rows and cursor are old.
+  const [rereading, setRereading] = useState(false);
   const [busyRef, setBusyRef] = useState('');
   const [error, setError] = useState('');
   const [cursorExpired, setCursorExpired] = useState(false);
@@ -105,6 +114,10 @@ export default function ModelCatalog({
   const [summaryReload, setSummaryReload] = useState(0);
   const ticket = useRef(0);
   const more = useRef<AbortController | null>(null);
+  // The list on screen, and the model whose check was asked for here.
+  const listed = useRef('');
+  const shown = useRef(0);
+  const checking = useRef<Row | null>(null);
   const browseRows = !!provider || !!query;
   const surfaceLabel =
     surfaces.find((item) => item.id === surface)?.label ?? surface;
@@ -124,42 +137,86 @@ export default function ModelCatalog({
   }, [controller, surface, reload, summaryReload, refreshSignal]);
 
   useEffect(() => {
+    shown.current = page?.items.length ?? 0;
+  }, [page]);
+
+  useEffect(() => {
     const abort = new AbortController();
     const current = ++ticket.current;
     more.current?.abort();
     more.current = null;
-    setPage(null);
-    setCursorExpired(false);
+    setLoadingMore(false);
+    // The same list read again stays on screen until its new rows are here.
+    const list = JSON.stringify([surface, provider, query]);
+    const again = listed.current === list;
+    listed.current = list;
+    const keep = again ? shown.current : 0;
+    if (!again) {
+      setPage(null);
+      setCursorExpired(false);
+    }
+    setRereading(false);
     if (!browseRows) return () => abort.abort();
-    setLoading(true);
+    setLoading(!again);
+    setRereading(again);
     setError('');
-    void controller
-      .modelCatalogPage(
+    const read = (cursor?: string) =>
+      controller.modelCatalogPage(
         surface,
         provider || undefined,
         query,
-        undefined,
+        cursor,
         abort.signal,
-      )
-      .then(
-        (result) => {
-          if (!abort.signal.aborted && current === ticket.current) {
-            setPage(result);
-            setLoading(false);
-          }
-        },
-        (cause) => {
-          if (!abort.signal.aborted && current === ticket.current) {
-            setError(clientError(cause).message);
-            setLoading(false);
-          }
-        },
       );
+    /** The first page, and as many more as were on screen. */
+    async function readAgain() {
+      let result = await read();
+      while (result.next_cursor && result.items.length < keep) {
+        let next: CachedModelPage;
+        try {
+          next = await read(result.next_cursor);
+        } catch {
+          break; // The rows read so far still show.
+        }
+        if (next.revision !== result.revision) break;
+        result = { ...next, items: [...result.items, ...next.items] };
+      }
+      return result;
+    }
+    void readAgain().then(
+      (result) => {
+        if (!abort.signal.aborted && current === ticket.current) {
+          setPage(result);
+          setLoading(false);
+          setRereading(false);
+          setCursorExpired(false);
+          const asked = checking.current;
+          const now = result.items.find(
+            (item) => item.selection_ref === asked?.selection_ref,
+          );
+          if (asked && now?.check !== 'running') {
+            checking.current = null;
+            if (now?.check === 'waiting')
+              setError(
+                `Row-Bot couldn't check ${asked.display_name}: its server didn't answer in time. Try again.`,
+              );
+          }
+        }
+      },
+      (cause) => {
+        if (!abort.signal.aborted && current === ticket.current) {
+          setError(clientError(cause).message);
+          setLoading(false);
+          setRereading(false);
+        }
+      },
+    );
     return () => abort.abort();
   }, [controller, surface, provider, query, reload, browseRows, refreshSignal]);
 
   async function showMore() {
-    if (!page?.next_cursor || more.current || cursorExpired) return;
+    if (!page?.next_cursor || more.current || cursorExpired || rereading)
+      return;
     const abort = new AbortController();
     more.current = abort;
     const current = ticket.current;
@@ -182,12 +239,12 @@ export default function ModelCatalog({
         if (failure.code === 'cursor_expired') setCursorExpired(true);
       }
     } finally {
-      more.current = null;
+      if (more.current === abort) more.current = null;
       if (!abort.signal.aborted) setLoadingMore(false);
     }
   }
 
-  async function act(kind: 'default' | 'favourite', model: Row) {
+  async function act(kind: 'default' | 'favourite' | 'check', model: Row) {
     if (busyRef) return;
     setBusyRef(model.selection_ref);
     setError('');
@@ -195,8 +252,25 @@ export default function ModelCatalog({
       // Keep the loaded rows (and the reader's place): refetching would reset
       // to the first page and drop a row reached through "Show more models".
       let update: (item: Row) => Row = (item) => item;
+      const checked = (item: Row): Row =>
+        item.selection_ref === model.selection_ref
+          ? { ...item, check: 'running' }
+          : item;
+      if (kind === 'check') {
+        checking.current = model;
+        await controller.checkModel(model.selection_ref);
+        setPage((current) =>
+          current ? { ...current, items: current.items.map(checked) } : current,
+        );
+        return;
+      }
       if (kind === 'default') {
         await onDefault(surface, model);
+        // Row-Bot checks a model once it is the main one.
+        if (model.check === 'waiting') {
+          checking.current = model;
+          update = checked;
+        }
       } else {
         const saved = await controller.updateModelVisibility({
           action: model.favourite_rank != null ? 'unfavourite' : 'favourite',
@@ -210,6 +284,7 @@ export default function ModelCatalog({
         current ? { ...current, items: current.items.map(update) } : current,
       );
     } catch (cause) {
+      checking.current = null;
       setError(clientError(cause).message);
     } finally {
       setBusyRef('');
@@ -288,9 +363,9 @@ export default function ModelCatalog({
       {cursorExpired && (
         <div className="settings-divided settings-catalog-note">
           <Button
+            disabled={rereading}
             onClick={() => {
               setError('');
-              setCursorExpired(false);
               setReload((value) => value + 1);
             }}
           >
@@ -368,7 +443,13 @@ export default function ModelCatalog({
           </div>
           {!page.items.length && (
             <p className="settings-divided settings-catalog-note">
-              No matching models. Try another provider or search.
+              {/* In one provider's sheet: an empty chat list hasn't been
+                  loaded yet; another job may simply have none there. */}
+              {fixed && !query
+                ? surface === 'chat'
+                  ? 'No models listed yet. Refresh the list to load them.'
+                  : `${providerName(fixed)} lists no ${surfaceLabel.toLowerCase()} models.`
+                : 'No matching models. Try another provider or search.'}
             </p>
           )}
           <ul className="settings-model-row-list">
@@ -377,6 +458,10 @@ export default function ModelCatalog({
                 model.configured &&
                 model.runtime_ready &&
                 model.installed === true;
+              // A server's model Row-Bot has not checked yet is a choice too:
+              // it is checked once it is the main model or gets a message.
+              const unchecked =
+                model.check === 'waiting' || model.check === 'running';
               const favourite = model.favourite_rank != null;
               const isDefault = defaults[surface] === model.selection_ref;
               const meta = [
@@ -400,17 +485,31 @@ export default function ModelCatalog({
                       )}
                     </strong>
                     <small>
+                      {model.check && (
+                        <span
+                          className={
+                            model.check === 'failed'
+                              ? 'settings-catalog-warning'
+                              : undefined
+                          }
+                        >
+                          {checkWords[model.check]}
+                          {' · '}
+                        </span>
+                      )}
                       {meta.join(' · ')}
                       {!model.configured && (
                         <span className="settings-catalog-warning">
                           {' · '}Connect first
                         </span>
                       )}
-                      {model.configured && !model.runtime_ready && (
-                        <span className="settings-catalog-warning">
-                          {' · '}Unavailable
-                        </span>
-                      )}
+                      {model.configured &&
+                        !model.runtime_ready &&
+                        !model.check && (
+                          <span className="settings-catalog-warning">
+                            {' · '}Unavailable
+                          </span>
+                        )}
                     </small>
                   </div>
                   <span
@@ -428,6 +527,16 @@ export default function ModelCatalog({
                     </span>
                   </span>
                   <div className="settings-model-row-actions">
+                    {model.check && (
+                      <Button
+                        className="settings-model-check"
+                        aria-label={`Check ${model.display_name}`}
+                        disabled={model.check === 'running' || !!busyRef}
+                        onClick={() => void act('check', model)}
+                      >
+                        Check
+                      </Button>
+                    )}
                     {model.local_settings && (
                       <LocalModelSettingsButton
                         controller={controller}
@@ -445,7 +554,9 @@ export default function ModelCatalog({
                       }
                       pressed={favourite}
                       className="settings-model-favourite"
-                      disabled={(!usable && !favourite) || !!busyRef}
+                      disabled={
+                        (!usable && !unchecked && !favourite) || !!busyRef
+                      }
                       onClick={() => void act('favourite', model)}
                     >
                       <Star
@@ -459,7 +570,11 @@ export default function ModelCatalog({
                         size="sm"
                         // Says what it does: chat's is the main model (F11).
                         label={`Make ${model.display_name} the ${surface === 'chat' ? 'main' : surface} model`}
-                        disabled={!usable || isDefault || !!busyRef}
+                        disabled={
+                          !(usable || (unchecked && surface === 'chat')) ||
+                          isDefault ||
+                          !!busyRef
+                        }
                         onClick={() => void act('default', model)}
                       >
                         <Check size={14} aria-hidden />
@@ -474,7 +589,7 @@ export default function ModelCatalog({
             <div className="settings-divided settings-catalog-more">
               <Button
                 variant="ghost"
-                disabled={loadingMore || cursorExpired}
+                disabled={loadingMore || cursorExpired || rereading}
                 onClick={() => void showMore()}
               >
                 {loadingMore ? 'Loading more models…' : 'Show more models'}

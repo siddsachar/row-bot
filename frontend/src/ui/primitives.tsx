@@ -11,13 +11,13 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type ComponentPropsWithRef,
   type CSSProperties,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
-  type SelectHTMLAttributes,
 } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
@@ -64,21 +64,22 @@ export const Button = forwardRef<
       onPointerDown={(event) => {
         props.onPointerDown?.(event);
         pointerFocusPrevented.current = event.defaultPrevented;
-        // WebKit does not focus pointer-clicked buttons. Record a real opener
-        // before imperative dialogs run, respecting Radix's focus decisions.
-        if (event.button === 0 && !event.defaultPrevented && !props.disabled)
-          event.currentTarget.focus({ preventScroll: true });
       }}
       onClick={(event) => {
-        // WebKit's native mousedown can blur the pointerdown focus. Capture
-        // the opener at click time before an imperative overlay opens.
+        // WebKit does not focus a pressed button: do it before an overlay opens
+        // and records its opener. Other browsers already have, and focus moved
+        // by a script instead can draw a keyboard's ring, here and on Close.
         if (
+          document.activeElement !== event.currentTarget &&
           event.detail > 0 &&
           event.button === 0 &&
           !pointerFocusPrevented.current &&
           !props.disabled
         )
-          event.currentTarget.focus({ preventScroll: true });
+          event.currentTarget.focus({
+            preventScroll: true,
+            focusVisible: false,
+          } as FocusOptions);
         props.onClick?.(event);
       }}
     />
@@ -133,7 +134,7 @@ export const Toggle = forwardRef<
     </span>
   );
 });
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select(props: ComponentPropsWithRef<'select'>) {
   return (
     <select {...props} className={`input select ${props.className ?? ''}`} />
   );
@@ -189,14 +190,17 @@ export function Field({
     </label>
   );
 }
-// Whether the last press was a finger. Focus then comes from the app (back to
-// a button once its sheet closes), not from the keyboard, and a label opened
-// by it would sit over the composer until the next tap.
+// Whether the last input was a press, and a finger's. Focus then comes from the
+// app (back to a button once its menu closes), not from the keyboard, and a
+// label opened by it would sit over the page until the next press. A mouse
+// still opens a label by resting on its button; a finger can't rest.
+let pressedLast = false;
 let touchedLast = false;
 if (typeof document !== 'undefined') {
   document.addEventListener(
     'pointerdown',
     (event) => {
+      pressedLast = true;
       touchedLast = event.pointerType === 'touch';
     },
     true,
@@ -204,6 +208,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener(
     'keydown',
     () => {
+      pressedLast = false;
       touchedLast = false;
     },
     true,
@@ -245,12 +250,15 @@ export function Hint({
       >
         <Tooltip.Trigger
           asChild
-          onFocus={() => {
-            if (!pointerDown.current && !touchedLast) {
-              focusOwned.current = true;
-              setFromFocus(true);
-              setOpen(true);
+          onFocus={(event) => {
+            if (pointerDown.current || pressedLast) {
+              // Radix opens its label on any focus but its own press's.
+              event.preventDefault();
+              return;
             }
+            focusOwned.current = true;
+            setFromFocus(true);
+            setOpen(true);
           }}
           onBlur={() => {
             pointerDown.current = false;
@@ -388,9 +396,12 @@ export function Menu({
   open,
   onOpenChange,
   tabIndex,
+  note,
 }: {
   label: string;
   actions: MenuAction[];
+  /** A line above the choices, about all of them. */
+  note?: string;
   children?: ReactNode;
   triggerRef?: RefObject<HTMLButtonElement | null>;
   focusAfterClose?: () => HTMLElement | null;
@@ -461,6 +472,9 @@ export function Menu({
             if (target?.isConnected) target.focus({ preventScroll: true });
           }}
         >
+          {note && (
+            <Dropdown.Label className="menu-note">{note}</Dropdown.Label>
+          )}
           {orderMenuActions(actions).map((action, index) => (
             // Two rows may share a label (a headset is a microphone and a speaker).
             <Fragment key={`${index}:${action.label}`}>
@@ -924,6 +938,8 @@ export type SegmentedOption<T extends string> = {
   /** Icon-only option: the label stays as its accessible name and tooltip. */
   hideLabel?: boolean;
   disabled?: boolean;
+  /** A count beside the label ("Review 3"); `label` describes it in words. */
+  badge?: { text: string; label: string };
 };
 
 /** A single-choice radio group styled as a compact segmented control. */
@@ -998,6 +1014,7 @@ export function Segmented<T extends string>({
             aria-checked={checked}
             // Named on the radio itself, so every assistive tool reads it (U15).
             aria-label={option.label}
+            aria-description={option.badge?.label}
             tabIndex={index === tabbable ? 0 : -1}
             disabled={option.disabled}
             onClick={() => onChange(option.value)}
@@ -1005,6 +1022,11 @@ export function Segmented<T extends string>({
           >
             {option.icon}
             {!option.hideLabel && <span>{option.label}</span>}
+            {option.badge && (
+              <span className="segmented-badge" aria-hidden>
+                {option.badge.text}
+              </span>
+            )}
           </button>
         );
         return option.hideLabel ? (

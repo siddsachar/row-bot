@@ -300,8 +300,7 @@ class ChatCodexResponses(BaseChatModel):
         if int(getattr(response, "status_code", 0) or 0) == 401 and self._captured_snapshot is None:
             credentials = codex_auth.codex_runtime_credentials(refresh_if_needed=False)
             if credentials.refresh_token:
-                refreshed = codex_auth.refresh_codex_token(credentials.refresh_token)
-                codex_auth.save_codex_oauth_tokens(refreshed)
+                codex_auth.refresh_saved_codex(credentials.refresh_token)
                 response = self._post_once(body)
         status_code = int(getattr(response, "status_code", 0) or 0)
         if status_code < 200 or status_code >= 300:
@@ -361,8 +360,7 @@ class ChatCodexResponses(BaseChatModel):
         credentials = codex_auth.codex_runtime_credentials(refresh_if_needed=False)
         if not credentials.refresh_token:
             return False
-        refreshed = codex_auth.refresh_codex_token(credentials.refresh_token)
-        codex_auth.save_codex_oauth_tokens(refreshed)
+        codex_auth.refresh_saved_codex(credentials.refresh_token)
         return True
 
     def _raise_for_status(self, response: Any) -> None:
@@ -696,7 +694,9 @@ def _sse_event_from_lines(event_name: str, data_lines: list[str]) -> dict[str, A
         if payload.get("type") == "response.failed":
             message = _response_error_message(payload)
             failed = CodexBusyError if _SERVER_SIDE.search(message) else RuntimeError
-            raise failed(f"Codex Responses stream failed: {message}")
+            exc = failed(f"Codex Responses stream failed: {message}")
+            exc.code = _response_error_code(payload)  # type: ignore[attr-defined]  # The official route's codes.
+            raise exc
         return payload
     return None
 
@@ -707,6 +707,12 @@ def _response_error_message(payload: dict[str, Any]) -> str:
     if isinstance(error, dict):
         return str(error.get("message") or error.get("code") or "response.failed")[:300]
     return "response.failed"
+
+
+def _response_error_code(payload: dict[str, Any]) -> str:
+    response = payload.get("response") if isinstance(payload.get("response"), dict) else {}
+    error = response.get("error") if isinstance(response.get("error"), dict) else payload.get("error")
+    return str(error.get("code") or "")[:100] if isinstance(error, dict) else ""
 
 
 def _assistant_text_from_events(events: list[dict[str, Any]]) -> str:

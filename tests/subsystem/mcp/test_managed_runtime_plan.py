@@ -404,3 +404,20 @@ def test_private_download_directory_os_alias_is_canonicalized(owner, monkeypatch
     assert result.ok
     assert (target / "private-created-directory/runtime.zip").is_file()
     assert runtime._managed_bin_dir(plan.runtime_id) is not None
+
+
+def test_a_runtime_windows_could_not_start_from_its_folder_is_refused_before_downloading(owner, monkeypatch):
+    """Windows refuses a program path over 259 characters: said plainly, with nothing downloaded or made."""
+    from row_bot import windows_start_paths
+
+    tmp, _data, calls, make = owner
+    deep = tmp / ("r" * (250 - len(str(tmp)) - 1))
+    monkeypatch.setattr(runtime, "runtimes_dir", lambda: deep / "runtimes")
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(deep))
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", True)
+
+    result = runtime.install_runtime_plan(make())
+
+    assert not result.ok and not calls and not deep.exists()
+    assert result.message.startswith("Row-Bot can't start its synthetic runtime: its program's path is 287 characters")
+    assert "Move Row-Bot's data folder to a shorter path of 222 characters or fewer" in result.message

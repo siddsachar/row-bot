@@ -263,10 +263,11 @@ def _page_shell(title: str, content: str, *, script: str = "") -> str:
 </html>"""
 
 
-def _neutral_connect_page() -> str:
+def _neutral_connect_page(*, signed_in: bool) -> str:
     return _page_shell(
         "Connect to Row-Bot",
-        """
+        f"""
+{"" if signed_in else setup_words.FORGET_UNSENT}
 <h1>Connect to this Row-Bot</h1>
 <p class="lead">This Row-Bot requires approval from its owner. To connect this device:</p>
 <ol class="steps">
@@ -501,8 +502,11 @@ def build_access_router(
                 return RedirectResponse(
                     "/setup", status_code=303, headers=ACCESS_RESPONSE_HEADERS
                 )
+            context = _context(request)
             return HTMLResponse(
-                _neutral_connect_page(),
+                _neutral_connect_page(
+                    signed_in=context is not None and context.authenticated
+                ),
                 headers=CONNECT_PAGE_HEADERS,
             )
         try:

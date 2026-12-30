@@ -914,6 +914,11 @@ def shutdown(timeout: float = 10.0) -> None:
             runner.releases.shutdown()
         if runner.comparisons is not None:
             runner.comparisons.stop()
+        # A count for the screens builds the tools' schemas, which makes the workspace folder: it ends here, not
+        # after Row-Bot (or a test, in the next test's folder) has moved on.
+        for planner in (runner.planner, runner.remote_planner):
+            if planner is not None:
+                planner.wait_for_count(min(timeout, 5.0))
 
 
 def learning_turned_off() -> None:

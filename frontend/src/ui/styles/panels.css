@@ -358,6 +358,10 @@
   background: var(--surface-overlay);
   box-shadow: var(--shadow-overlay);
 }
+/* Shown with the first click; the second one of a double-click is the page's. */
+.design-ask[data-ready='false'] {
+  pointer-events: none;
+}
 .design-ask-input {
   min-width: 0;
   height: 28px;
@@ -417,7 +421,10 @@
 /* Export: the formats are the presets; one click exports. */
 .export-formats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(calc(96 * var(--text-px)), 1fr)
+  );
   gap: 6px;
 }
 .export-result {
@@ -2044,6 +2051,16 @@ button.design-tile-main:focus-visible {
   border-radius: var(--radius-control);
   background: var(--code-background);
 }
+/* A Markdown file as it reads, on the page's own surface. */
+.dev-markdown {
+  max-width: none;
+  max-height: max(320px, calc(100cqh - 120px));
+  padding: 14px 16px;
+  overflow: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
 .diff-table {
   width: max-content;
   min-width: 100%;
@@ -2051,7 +2068,7 @@ button.design-tile-main:focus-visible {
   color: var(--code-text);
   font-family: var(--font-mono);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   font-variant-ligatures: none;
 }
 .diff-table .diff-col-number {
@@ -2161,7 +2178,7 @@ button.design-tile-main:focus-visible {
   min-width: max-content;
   font-family: var(--font-mono);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   font-variant-ligatures: none;
 }
 .code-view-gutter {
@@ -2350,7 +2367,7 @@ button.dev-process-main:hover {
   color: var(--code-text);
   font-family: var(--font-mono);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   white-space: pre-wrap;
   word-break: break-word;
 }

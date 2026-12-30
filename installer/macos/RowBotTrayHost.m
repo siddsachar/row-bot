@@ -10,11 +10,15 @@
 //   3. starts it again only when it exits with 75, or after a failed start of a
 //      version that is not verified yet while the next launch can make
 //      progress. Two unverified launches in a row roll back to a runnable
-//      previous; a slow start is never stopped (the app may be migrating data).
+//      previous; a slow start is never stopped (the app may be migrating data);
+//   4. leaves the menu-bar item to a launcher from 5.6, so fixes to it come with
+//      background updates (S13). It draws its own only when the launcher doesn't
+//      claim it in time, ends, gives it back, or is older.
 // The same rules live in src/row_bot/install_layout.py, Row-Bot.exe and the
 // Linux row-bot wrapper (shared cases: contracts/install-layout/launch-cases.json).
 // Run from a download or a disk image, it first offers to move itself to
 // Applications; already in an Applications folder (even translocated), never.
+// A Row-Bot open from there is quit first: it would go on, on the new files.
 #import <Cocoa/Cocoa.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
@@ -22,6 +26,7 @@
 #import <dlfcn.h>
 #import <errno.h>
 #import <glob.h>
+#import <libproc.h>
 #import <signal.h>
 #import <stdio.h>
 #import <string.h>
@@ -38,6 +43,12 @@ static NSInteger const RowBotMaxUnverifiedLaunches = 2;
 static NSTimeInterval const RowBotQuickRelaunch = 30.0;
 static NSInteger const RowBotMaxQuickRelaunches = 3;
 static NSInteger const RowBotMaxErrorRelaunches = 5;
+// The menu-bar item (S13): the host names a claim file in this variable for the launcher it starts, and waits.
+// Whoever creates the file first, the launcher or the host, draws the item; the other never does.
+static NSString * const RowBotMenuClaimEnv = @"ROW_BOT_HOST_MENU_CLAIM";
+// The first version whose launcher draws it; "-0" puts every 5.6.0 pre-release above it.
+static NSString * const RowBotFirstMenuLauncher = @"5.6.0-0";
+static NSTimeInterval const RowBotMenuClaimWait = 8.0;
 
 static NSString *RowBotHomeDataDir(void) {
     NSString *envDataDir = [[[NSProcessInfo processInfo] environment] objectForKey:@"ROW_BOT_DATA_DIR"];
@@ -99,6 +110,15 @@ static void RowBotLog(NSString *dataDir, NSString *format, ...) {
     }
 }
 
+// How long the host waits for the launcher's claim; ROW_BOT_HOST_MENU_WAIT (seconds) shortens it for tests.
+static NSTimeInterval RowBotMenuClaimWaitSeconds(void) {
+    double seconds = [[[[NSProcessInfo processInfo] environment] objectForKey:@"ROW_BOT_HOST_MENU_WAIT"] doubleValue];
+    if (seconds <= 0) {
+        seconds = RowBotMenuClaimWait;
+    }
+    return MIN(30.0, MAX(0.5, seconds));
+}
+
 static NSDictionary *RowBotReadJSONFile(NSString *path) {
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data) {
@@ -134,6 +154,15 @@ static BOOL RowBotIsVersionName(id value) {
                                                                              options:0
                                                                                error:nil];
     return [pattern numberOfMatchesInString:name options:0 range:NSMakeRange(0, name.length)] == 1;
+}
+
+// Whether HOME (a version's python folder) has the library `--run-python` loads.
+static BOOL RowBotHasPythonLibrary(NSString *home) {
+    NSString *pattern = [home stringByAppendingPathComponent:@"lib/libpython3.*.dylib"];
+    glob_t found = {0};
+    BOOL has = glob(pattern.fileSystemRepresentation, 0, NULL, &found) == 0 && found.gl_pathc > 0;
+    globfree(&found);
+    return has;
 }
 
 static NSString *RowBotVersionOrNil(id value) {
@@ -388,6 +417,37 @@ static NSString *RowBotMoveFailed(NSString *step, NSString *reason, NSString **p
     return nil;
 }
 
+// The program a process runs, where its file is now; nil when it is gone or isn't this person's.
+static NSString *RowBotProgramOf(pid_t pid) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    int length = pid > 0 ? proc_pidpath(pid, path, sizeof(path)) : 0;
+    return length > 0 ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:(NSUInteger)length] : nil;
+}
+
+static BOOL RowBotIsUnder(NSString *path, NSString *folder) {
+    char real[PATH_MAX];
+    NSString *resolved = realpath(folder.fileSystemRepresentation, real) ? @(real) : folder;
+    return [path hasPrefix:[resolved stringByAppendingString:@"/"]];
+}
+
+// Whether any program runs from folder.
+static BOOL RowBotRunsFrom(NSString *folder) {
+    int count = proc_listallpids(NULL, 0);
+    if (count <= 0) {
+        return YES;  // Not known: folder is kept.
+    }
+    // Room for the ones started meanwhile.
+    NSMutableData *pids = [NSMutableData dataWithLength:(NSUInteger)(count + 256) * sizeof(pid_t)];
+    count = proc_listallpids(pids.mutableBytes, (int)pids.length);
+    const pid_t *found = pids.bytes;
+    for (int index = 0; index < count; index++) {
+        if (RowBotIsUnder(RowBotProgramOf(found[index]), folder)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 // Puts a copy of source in folder as Row-Bot.app: copied under a hidden name in
 // folder, verified, then swapped in with one rename (renamex_np RENAME_SWAP, or
 // RENAME_EXCL when there is none yet), so Row-Bot.app is at every moment either
@@ -446,6 +506,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 @property(nonatomic, copy) NSString *activeVersion;
 @property(nonatomic, copy) NSArray<NSString *> *launchArguments;
 @property(nonatomic, assign) BOOL argumentsGiven;
+// A row-bot:// install link (EC-M1) that came before the launcher started: the first launch opens it.
+@property(nonatomic, copy) NSString *pendingLink;
+@property(nonatomic, assign) BOOL finishedLaunching;
 @property(nonatomic, copy) NSString *dataDir;
 @property(nonatomic, copy) NSString *launcherStatePath;
 @property(nonatomic, assign) NSInteger lastWindowPid;
@@ -454,6 +517,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 @property(nonatomic, assign) NSInteger errorRelaunches;
 @property(nonatomic, strong) NSDate *launchedAt;
 @property(nonatomic, strong) dispatch_source_t termSource;
+// The running launcher's claim file when it was asked to draw the menu-bar item, and the timer that watches it.
+@property(nonatomic, copy) NSString *menuClaimPath;
+@property(nonatomic, strong) NSTimer *menuWatch;
 @end
 
 @implementation RowBotHost
@@ -474,13 +540,20 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     self.launcherStatePath = [self.dataDir stringByAppendingPathComponent:RowBotLauncherStateFileName];
     self.lastWindowPid = 0;
 
-    // Arguments after "--" replace the default ones (smoke tests start a server this way).
+    // Arguments after "--" replace the default ones (smoke tests start a server this way). They keep --no-tray
+    // unless they choose the tray or the server themselves: a launcher in tray mode draws a menu-bar item of its own
+    // way beside the one drawn for this app, a second one (S13).
     NSArray<NSString *> *argv = [[NSProcessInfo processInfo] arguments];
     NSUInteger separator = [argv indexOfObject:@"--"];
     self.argumentsGiven = separator != NSNotFound;
-    self.launchArguments = self.argumentsGiven
+    NSArray<NSString *> *given = self.argumentsGiven
         ? [argv subarrayWithRange:NSMakeRange(separator + 1, argv.count - separator - 1)]
-        : @[@"--no-tray", @"--native"];
+        : nil;
+    BOOL choosesMode = [given containsObject:@"--tray"] || [given containsObject:@"--no-tray"] ||
+                       [given containsObject:@"--server"];
+    self.launchArguments = !self.argumentsGiven ? @[@"--no-tray", @"--native"]
+        : choosesMode ? given
+        : [@[@"--no-tray"] arrayByAddingObjectsFromArray:given];
     return self;
 }
 
@@ -528,7 +601,13 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         NSFileManager *fm = [NSFileManager defaultManager];
         for (NSString *name in [fm contentsOfDirectoryAtPath:versions error:nil] ?: @[]) {
             if (RowBotIsVersionName(name) && RowBotCompareVersions(name, version) != NSOrderedDescending) {
-                [fm removeItemAtPath:[versions stringByAppendingPathComponent:name] error:nil];
+                NSString *folder = [versions stringByAppendingPathComponent:name];
+                if (RowBotRunsFrom(folder)) {
+                    // An earlier Row-Bot is still open; a later start deletes it (prepareLaunch).
+                    RowBotLog(nil, @"kept_staged_version version=%@ reason=running", name);
+                    continue;
+                }
+                [fm removeItemAtPath:folder error:nil];
                 RowBotLog(nil, @"removed_staged_version version=%@", name);
             }
         }
@@ -553,6 +632,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         state = RowBotNewState(self.seedVersion);
         RowBotWriteState(state);
         active = self.seedVersion;
+    } else if ([active isEqualToString:self.seedVersion] && !RowBotVersionOrNil(state[@"previous"])) {
+        // What an earlier start kept because it still ran.
+        [self removeStagedVersionsUpTo:self.seedVersion];
     }
 
     NSInteger launches = MAX(0, RowBotIntegerValue(state[@"unverified_launches"]));
@@ -632,10 +714,38 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     if ([self offerMoveToApplications]) {
         return;
     }
-    [self installStatusItem];
+    // No menu-bar item yet: the launcher draws it, or this app does (launchPrimary).
     RowBotLog(self.dataDir, @"host_started bundle=%@ seed=%@ root=%@",
               [[NSBundle mainBundle] bundlePath], self.seedVersion, RowBotInstallRoot());
+    self.finishedLaunching = YES;
     [self startPrimaryLauncherIfNeeded];
+}
+
+// row-bot:// install links (EC-M1): a web page's "Add to Row-Bot". The launcher checks the link and opens Add from
+// link or file, filled in, for the person to look up and review; nothing runs from a link. Only the first
+// row-bot:// address is taken, and it goes to the launcher as one argument.
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    (void)application;
+    NSString *link = nil;
+    for (NSURL *url in urls) {
+        if (url.scheme && [url.scheme caseInsensitiveCompare:@"row-bot"] == NSOrderedSame) {
+            link = url.absoluteString;
+            break;
+        }
+    }
+    if (link.length == 0 || link.length > 4096) {
+        return;
+    }
+    RowBotLog(self.dataDir, @"install_link_opened");
+    if (self.pythonTask && self.pythonTask.running) {
+        // A second start, as from a shortcut: it hands the link to the running launcher (waiting while it starts).
+        [self startPythonLauncherWithArguments:@[@"--open-link", link]];
+        return;
+    }
+    self.pendingLink = link;
+    if (self.finishedLaunching) {
+        [self startPrimaryLauncherIfNeeded];
+    }
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
@@ -696,6 +806,39 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     return plan == RowBotMovePlanOffer;
 }
 
+// Whether the app at path is open: an app started from it, or this data folder's launcher running its files.
+- (BOOL)isOpenFrom:(NSString *)path {
+    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:RowBotBundleIdentifier]) {
+        if (app.processIdentifier != getpid() && !app.terminated &&
+            RowBotIsUnder(RowBotProgramOf(app.processIdentifier), path)) {
+            return YES;
+        }
+    }
+    pid_t launcher = (pid_t)RowBotIntegerValue([self launcherState][@"pid"]);
+    return launcher > 1 && launcher != getpid() && RowBotIsUnder(RowBotProgramOf(launcher), path);
+}
+
+// Quits the Row-Bot open from path, as its own Quit does (this version's launcher asks it), and waits until its
+// programs have ended. NO when it is still open then: nothing is ended by force, and a copy on another data folder
+// isn't asked.
+- (BOOL)closeRowBotAt:(NSString *)path {
+    if (![self isOpenFrom:path]) {
+        return YES;
+    }
+    RowBotLog(self.dataDir, @"closing_open_app path=%@", path);
+    self.versionDir = self.seedDir;
+    NSTask *quit = [self startPythonLauncherWithArguments:@[@"--quit"]];
+    [quit waitUntilExit];
+    int code = quit ? quit.terminationStatus : -1;
+    // Its app ends a moment after its launcher.
+    for (int waited = 0; code == 0 && waited < 60 && [self isOpenFrom:path]; waited++) {
+        [NSThread sleepForTimeInterval:0.25];
+    }
+    BOOL open = [self isOpenFrom:path];
+    RowBotLog(self.dataDir, @"open_app_%@ quit_code=%d", open ? @"still_open" : @"closed", code);
+    return !open;
+}
+
 - (void)showError:(NSString *)message {
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = RowBotAppName;
@@ -710,12 +853,22 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     }
     NSString *source = [[NSBundle mainBundle] bundlePath];
     NSString *original = RowBotOriginalBundlePath(source);
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *applications = @"/Applications";
+    if (![fm isWritableFileAtPath:applications]) {
+        applications = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"];
+    }
+    NSString *installed = [applications stringByAppendingPathComponent:@"Row-Bot.app"];
     RowBotLog(self.dataDir, @"move_offered bundle=%@ original=%@", source, original);
     [NSApp activateIgnoringOtherApps:YES];
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"Move Row-Bot to your Applications folder?";
     alert.informativeText = @"Row-Bot is running from a download or a disk image. From Applications it starts "
                             @"from the same place every time and can keep itself up to date.";
+    if ([self isOpenFrom:installed]) {
+        alert.informativeText = @"Row-Bot is open from there. It closes first, which stops a reply, workflow or other "
+                                @"work it is doing now. Your chats, memories and settings stay.";
+    }
     [alert addButtonWithTitle:@"Move to Applications"];
     [alert addButtonWithTitle:@"Not Now"];
     alert.showsSuppressionButton = YES;
@@ -728,11 +881,17 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         return NO;
     }
 
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *applications = @"/Applications";
-    if (![fm isWritableFileAtPath:applications]) {
-        applications = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"];
-        RowBotEnsureDirectory(applications);
+    RowBotEnsureDirectory(applications);
+    while (![self closeRowBotAt:installed]) {
+        NSAlert *open = [[NSAlert alloc] init];
+        open.messageText = @"Row-Bot is still open";
+        open.informativeText = @"Quit it from its icon in the menu bar, then choose Try Again. Nothing has changed yet.";
+        [open addButtonWithTitle:@"Try Again"];
+        [open addButtonWithTitle:@"Cancel"];
+        if ([open runModal] != NSAlertFirstButtonReturn) {
+            RowBotLog(self.dataDir, @"move_cancelled reason=still_open");
+            return NO;
+        }
     }
     // The app already in Applications is replaced only by a verified copy, and
     // trashed only once that copy is in its place.
@@ -814,6 +973,130 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 
     menu.delegate = self;
     self.statusItem.menu = menu;
+}
+
+// -- Who draws the menu-bar item (S13) ----------------------------------------
+
+// Whether this launch asks the launcher to draw the menu-bar item, and the claim file it gets. Never once this app
+// drew its own (it keeps it), nor a launcher from before 5.6, nor one given --server or --tray, which draw none of
+// this kind: for those this app draws its own at once.
+- (NSString *)menuClaimForLaunch {
+    [self forgetMenuClaim];
+    if (self.statusItem) {
+        return nil;
+    }
+    NSString *reason = nil;
+    if (RowBotCompareVersions(self.activeVersion, RowBotFirstMenuLauncher) == NSOrderedAscending) {
+        reason = @"old_launcher";
+    } else if ([self.launchArguments containsObject:@"--server"] || [self.launchArguments containsObject:@"--tray"]) {
+        reason = @"launcher_mode";
+    }
+    if (reason) {
+        [self takeMenuBecause:reason];
+        return nil;
+    }
+    // A new name each launch; "launcher-*" keeps it out of backups and restores (profile_restore.LOCAL_NAMES).
+    NSString *name = [NSString stringWithFormat:@"launcher-menu-%@.claim", [[NSUUID UUID] UUIDString]];
+    self.menuClaimPath = [self.dataDir stringByAppendingPathComponent:name];
+    return self.menuClaimPath;
+}
+
+// The claim of a launcher that has ended: its file goes, and nothing watches it any more.
+- (void)forgetMenuClaim {
+    [self.menuWatch invalidate];
+    self.menuWatch = nil;
+    if (self.menuClaimPath) {
+        [[NSFileManager defaultManager] removeItemAtPath:self.menuClaimPath error:nil];
+    }
+    self.menuClaimPath = nil;
+}
+
+// Whether the running launcher drew the menu-bar item: its claim file is there, and this app drew none.
+- (BOOL)launcherHasMenu {
+    return !self.statusItem && self.menuClaimPath != nil &&
+           [[NSFileManager defaultManager] fileExistsAtPath:self.menuClaimPath];
+}
+
+- (BOOL)isWatchingClaim:(NSString *)claim of:(NSTask *)task {
+    return task != nil && self.pythonTask == task && task.running && !self.statusItem &&
+           [self.menuClaimPath isEqualToString:claim];
+}
+
+// Waits for the launcher's claim: there in time, the launcher draws the item; not there by then, this app does.
+- (void)watchMenuClaimOf:(NSTask *)task {
+    NSString *claim = self.menuClaimPath;
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RowBotMenuClaimWaitSeconds()];
+    __weak RowBotHost *weakSelf = self;
+    self.menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
+        RowBotHost *host = weakSelf;
+        if (![host isWatchingClaim:claim of:task]) {
+            [timer invalidate];
+            return;
+        }
+        if ([[NSFileManager defaultManager] fileExistsAtPath:claim]) {
+            [timer invalidate];
+            RowBotLog(host.dataDir, @"menu_bar owner=launcher version=%@ pid=%d", host.activeVersion,
+                      task.processIdentifier);
+            [host watchClaimedMenu:claim of:task];
+        } else if ([deadline timeIntervalSinceNow] <= 0) {
+            [timer invalidate];
+            [host takeMenuBecause:@"no_answer"];
+        }
+    }];
+}
+
+// While the launcher has the item: its claim file gone means it couldn't draw it after all, and this app does.
+- (void)watchClaimedMenu:(NSString *)claim of:(NSTask *)task {
+    __weak RowBotHost *weakSelf = self;
+    self.menuWatch = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
+        RowBotHost *host = weakSelf;
+        if (![host isWatchingClaim:claim of:task]) {
+            [timer invalidate];
+            return;
+        }
+        if (![[NSFileManager defaultManager] fileExistsAtPath:claim]) {
+            [timer invalidate];
+            [host takeMenuBecause:@"launcher_gave_back"];
+        }
+    }];
+    self.menuWatch.tolerance = 0.5;
+}
+
+// This app draws its own menu-bar item, as before 5.6, unless the launcher claimed it first. Once drawn it stays for
+// the rest of this app's run and no later launch is asked: there is never a second item.
+- (void)takeMenuBecause:(NSString *)reason {
+    if (self.statusItem) {
+        return;
+    }
+    NSString *claim = self.menuClaimPath;
+    if (claim) {
+        int fd = open(claim.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0 && errno == EEXIST) {
+            RowBotLog(self.dataDir, @"menu_bar owner=launcher version=%@ pid=%d", self.activeVersion,
+                      self.pythonTask.processIdentifier);
+            [self watchClaimedMenu:claim of:self.pythonTask];
+            return;
+        }
+        if (fd >= 0) {
+            ssize_t written = write(fd, "host\n", 5);
+            (void)written;
+            close(fd);
+        }
+    }
+    [self installStatusItem];
+    RowBotLog(self.dataDir, @"menu_bar owner=host reason=%@", reason);
+}
+
+// A launcher that ends for good: one that drew the menu-bar item and ended normally was quit, so this app quits too;
+// otherwise this app draws its own item, so Row-Bot can be opened or quit from the menu bar again.
+- (void)launcherEnded:(int)code hadMenu:(BOOL)hadMenu {
+    if (hadMenu && code == 0) {
+        RowBotLog(self.dataDir, @"launcher_quit host_follows");
+        self.quitting = YES;
+        [NSApp terminate:nil];
+        return;
+    }
+    [self takeMenuBecause:@"launcher_ended"];
 }
 
 // The version a background update staged and marked ready, if it can start.
@@ -940,6 +1223,7 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     [env setObject:@"utf-8" forKey:@"PYTHONIOENCODING"];
     [env setObject:@"1" forKey:@"PYTHONDONTWRITEBYTECODE"];
     [env setObject:@"1" forKey:@"ROW_BOT_NATIVE_TRAY_HOST"];
+    [env removeObjectForKey:RowBotMenuClaimEnv];  // Only launchPrimary asks, and only its own launcher.
     // The launcher runs the window and the splash with this, as Row-Bot (B385).
     [env setObject:[[NSBundle mainBundle] executablePath] forKey:@"ROW_BOT_HOST_EXECUTABLE"];
     // Python starts in the app folder: launcher.py counts the paths the person types from the folder Row-Bot
@@ -959,6 +1243,11 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 }
 
 - (NSTask *)startPythonLauncherWithArguments:(NSArray<NSString *> *)arguments {
+    return [self startPythonLauncherWithArguments:arguments menuClaim:nil];
+}
+
+// CLAIM, when set, asks the launcher to draw the menu-bar item (S13).
+- (NSTask *)startPythonLauncherWithArguments:(NSArray<NSString *> *)arguments menuClaim:(NSString *)claim {
     NSString *python = [self pythonIn:self.versionDir];
     NSString *appDir = [self.versionDir stringByAppendingPathComponent:@"app"];
     NSString *launcher = [appDir stringByAppendingPathComponent:@"launcher.py"];
@@ -972,10 +1261,23 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     }
 
     NSTask *task = [[NSTask alloc] init];
-    task.executableURL = [NSURL fileURLWithPath:python];
+    NSString *home = [self.versionDir stringByAppendingPathComponent:@"python"];
+    // A launcher that draws the menu-bar item runs as Row-Bot (--run-python, B385): macOS names the item by its
+    // process, and the interpreter run directly is "python3" there (System Settings > Menu Bar listed it so).
+    BOOL asRowBot = claim != nil && RowBotHasPythonLibrary(home);
+    if (asRowBot) {
+        task.executableURL = [NSURL fileURLWithPath:[[NSBundle mainBundle] executablePath]];
+        task.arguments = [@[@"--run-python", home, launcher] arrayByAddingObjectsFromArray:arguments];
+    } else {
+        task.executableURL = [NSURL fileURLWithPath:python];
+        task.arguments = [@[launcher] arrayByAddingObjectsFromArray:arguments];
+    }
     task.currentDirectoryURL = [NSURL fileURLWithPath:appDir];
-    task.arguments = [@[launcher] arrayByAddingObjectsFromArray:arguments];
-    task.environment = [self launcherEnvironment];
+    NSMutableDictionary *environment = [self launcherEnvironment];
+    if (claim) {
+        [environment setObject:claim forKey:RowBotMenuClaimEnv];
+    }
+    task.environment = environment;
     if ([task.environment[@"PLAYWRIGHT_BROWSERS_PATH"] hasPrefix:self.dataDir]) {
         RowBotEnsureDirectory(task.environment[@"PLAYWRIGHT_BROWSERS_PATH"]);
     }
@@ -985,16 +1287,31 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         RowBotLog(self.dataDir, @"python_launch_failed error=%@", error.localizedDescription ?: @"unknown");
         return nil;
     }
-    RowBotLog(self.dataDir, @"python_launched version=%@ pid=%d args=%@", self.activeVersion,
-              task.processIdentifier, [arguments componentsJoinedByString:@" "]);
+    // An install link's address is never logged.
+    NSMutableArray<NSString *> *logged = [arguments mutableCopy];
+    NSUInteger linkAt = [logged indexOfObject:@"--open-link"];
+    if (linkAt != NSNotFound && linkAt + 1 < logged.count) {
+        logged[linkAt + 1] = @"<link>";
+    }
+    RowBotLog(self.dataDir, @"python_launched version=%@ pid=%d as=%@ args=%@", self.activeVersion,
+              task.processIdentifier, asRowBot ? @"row-bot" : @"python", [logged componentsJoinedByString:@" "]);
     return task;
 }
 
 - (void)launchPrimary {
     [self prepareLaunch];
     self.launchedAt = [NSDate date];
-    NSTask *task = [self startPythonLauncherWithArguments:self.launchArguments];
+    NSArray<NSString *> *arguments = self.launchArguments;
+    if (self.pendingLink) {
+        // Once: a relaunch (an update, a crash) starts on Home.
+        arguments = [arguments arrayByAddingObjectsFromArray:@[@"--open-link", self.pendingLink]];
+        self.pendingLink = nil;
+    }
+    NSString *claim = [self menuClaimForLaunch];
+    NSTask *task = [self startPythonLauncherWithArguments:arguments menuClaim:claim];
     if (!task) {
+        [self forgetMenuClaim];
+        [self takeMenuBecause:@"launch_failed"];
         return;
     }
     self.pythonTask = task;
@@ -1005,6 +1322,23 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
             [weakSelf launcherExited:finished version:version];
         });
     };
+    if (claim) {
+        RowBotLog(self.dataDir, @"menu_bar ask version=%@ pid=%d", version, task.processIdentifier);
+        [self watchMenuClaimOf:task];
+    }
+}
+
+// Whether this data folder's launcher, other than the one that ended, was started by another running Row-Bot app.
+// One whose app is gone (B382) isn't: this app stays, as its menu-bar item.
+- (BOOL)anotherAppHasTheLauncherAfter:(pid_t)ended {
+    pid_t launcher = (pid_t)RowBotIntegerValue([self launcherState][@"pid"]);
+    struct proc_bsdinfo info;
+    if (launcher <= 1 || launcher == ended ||
+        proc_pidinfo(launcher, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info)) {
+        return NO;
+    }
+    pid_t parent = (pid_t)info.pbi_ppid;
+    return parent > 1 && parent != getpid() && [[RowBotProgramOf(parent) lastPathComponent] isEqualToString:@"row-bot"];
 }
 
 - (void)launcherExited:(NSTask *)task version:(NSString *)version {
@@ -1014,6 +1348,8 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     if (task != self.pythonTask || self.quitting) {
         return;
     }
+    BOOL hadMenu = [self launcherHasMenu];
+    [self forgetMenuClaim];
     if (self.restartForUpdate) {
         self.restartForUpdate = NO;
         RowBotLog(self.dataDir, @"relaunching for update");
@@ -1021,7 +1357,14 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         [self launchPrimary];
         return;
     }
+    if (code == 0 && [self anotherAppHasTheLauncherAfter:task.processIdentifier]) {
+        // It showed the Row-Bot that was already open, which has its own menu-bar item: this app is done (U18).
+        RowBotLog(self.dataDir, @"handed_over");
+        [NSApp terminate:nil];
+        return;
+    }
     if (![self relaunchAfterExit:version code:code]) {
+        [self launcherEnded:code hadMenu:hadMenu];
         return;
     }
     if (code == RowBotRelaunchExitCode) {
@@ -1030,11 +1373,13 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         self.quickRelaunches = quick ? self.quickRelaunches + 1 : 0;
         if (self.quickRelaunches >= RowBotMaxQuickRelaunches) {
             RowBotLog(self.dataDir, @"relaunch asked for %ld times within seconds; stopping", (long)self.quickRelaunches);
+            [self launcherEnded:code hadMenu:hadMenu];
             return;
         }
     } else if (++self.errorRelaunches >= RowBotMaxErrorRelaunches) {
         // A safety net: the state rules alone stop after a rollback or two tries.
         RowBotLog(self.dataDir, @"stopped after %ld failed starts in a row", (long)self.errorRelaunches);
+        [self launcherEnded:code hadMenu:hadMenu];
         return;
     }
     RowBotLog(self.dataDir, @"relaunching");
@@ -1174,7 +1519,7 @@ static BOOL RowBotIsOneOf(const char *word, const char *const *words) {
 }
 
 // The launcher's own commands for a terminal. Only these first words: macOS may add arguments of its own.
-static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "--help", "-h", "--compact-chats",
+static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "mcp", "--help", "-h", "--compact-chats",
                                                      "--restore-data", NULL};
 // What the Mac app doesn't offer: it says so instead of opening the app.
 static const char *const RowBotNotOnMac[] = {"--reset-db", "--reset-tasks-db", NULL};
@@ -1190,6 +1535,9 @@ static int RowBotLauncherCommand(int argc, const char *argv[]) {
     for (NSString *name in environment) {
         setenv(name.UTF8String, environment[name].UTF8String, 1);
     }
+    // execv hands on this program's own environment, so what launcherEnvironment leaves out goes here too: a menu
+    // claim this program was given is only ever for launchPrimary's launcher, never a terminal command's (S13 c2).
+    unsetenv(RowBotMenuClaimEnv.UTF8String);
     // The launcher's parent is now the terminal, not this app: it must not watch or end it as its host.
     unsetenv("ROW_BOT_NATIVE_TRAY_HOST");
     char **arguments = calloc((size_t)argc + 2, sizeof(char *));
@@ -1412,6 +1760,11 @@ static int RowBotInstallCopyCommand(int argc, const char *argv[]) {
     }
     NSString *displaced = nil;
     NSString *problem = nil;
+    RowBotHost *host = [[RowBotHost alloc] init];
+    if (![host closeRowBotAt:[@(argv[3]) stringByAppendingPathComponent:@"Row-Bot.app"]]) {
+        fprintf(stderr, "row-bot: Row-Bot is still open. Quit it, then try again. Nothing was changed.\n");
+        return 1;
+    }
     NSString *installed = RowBotInstallCopy([NSString stringWithUTF8String:argv[2]], [NSString stringWithUTF8String:argv[3]],
                                             [NSString stringWithUTF8String:argv[4]], &displaced, &problem);
     if (!installed) {

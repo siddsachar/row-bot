@@ -6,7 +6,7 @@
 .always-allow-words {
   margin: 0;
   font-size: var(--text-15);
-  line-height: 22px;
+  line-height: calc(22 * var(--text-px));
 }
 .always-allow-words code,
 .always-rule-words code {

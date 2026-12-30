@@ -13,7 +13,10 @@ import type {
 } from '../../api/types';
 import { relativeTime } from '../../ui/format';
 import { Button, Field, Select, Toggle } from '../../ui/primitives';
+import { usePhone } from '../../ui/on-your-computer';
+import { PhoneBack } from '../projects/PhoneProjects';
 import { SettingsGroup, StatusLine } from '../settings/anatomy';
+import { PhonePlace } from '../shell/PhonePlace';
 import RuntimeInstallations from '../mcp/RuntimeInstallations';
 
 /** Where a catalog stands, in plain words. */
@@ -119,7 +122,7 @@ function UseApps() {
     <div className="app-section">
       <Field
         label="Use apps"
-        hint="Chats and workflows can use your connected apps; changes ask first. Off stops every app at once, and each keeps its settings."
+        hint="Chats and workflows can use your connected apps; their changes follow each app’s access and the chat’s Approvals. Off stops every app at once, and each keeps its settings."
         layout="row"
       >
         <Toggle
@@ -216,7 +219,7 @@ function AppViews() {
     <div className="app-section">
       <Field
         label="Show app views in chat"
-        hint="Some apps show their results as an interactive view. Views run apart from Row-Bot and ask before changing anything."
+        hint="Some apps show their results as an interactive view. Views run apart from Row-Bot, and what they change needs approval as in the chat."
         layout="row"
       >
         <Toggle
@@ -235,6 +238,7 @@ function AppViews() {
 export default function Advanced() {
   const { controller } = useRuntime();
   const place = usePlace();
+  const phone = usePhone();
   const [sources, setSources] = useState<IntegrationSourceView[]>([]);
   const [schedule, setSchedule] = useState<CatalogSchedule | null>(null);
   const [error, setError] = useState('');
@@ -297,10 +301,16 @@ export default function Advanced() {
     }
   };
   return (
-    <div className="stack">
-      <Link className="settings-link app-back" to="/settings/apps">
-        <ArrowLeft size={14} aria-hidden /> Apps
-      </Link>
+    <div className="apps-advanced stack">
+      {phone ? (
+        <PhonePlace back={<PhoneBack to="/settings/apps" />}>
+          <h1>Advanced</h1>
+        </PhonePlace>
+      ) : (
+        <Link className="settings-link app-back" to="/settings/apps">
+          <ArrowLeft size={14} aria-hidden /> Apps
+        </Link>
+      )}
       <SettingsGroup title="Apps in chats" anchor="chats">
         <UseApps />
         <AppViews />
@@ -309,8 +319,8 @@ export default function Advanced() {
         <div className="app-section">
           <p className="settings-help">
             Row-Bot searches copies kept {place.on}. Updating fetches the latest
-            copy; what you type leaves {place.again} only when you choose Search
-            online catalogs in an Apps search.
+            copy. What you type leaves {place.again} only when you choose Search
+            online catalogs while looking for skills.
           </p>
           <ul className="catalog-list">
             {listed.map((source) => (

@@ -554,7 +554,7 @@ async def get_workspace_inspector(resource_id: str, conversation_id: str,
     from row_bot.threads import _get_thread_project_workspace, _get_thread_approval_mode
     workspace = _query_workspace(resource_id, conversation_id)
     snapshot = owner.get_snapshot(resource_id, conversation_id)
-    if snapshot is None or refresh:
+    if snapshot is None or refresh or not owner.snapshot_is_current(snapshot):
         if await asyncio.to_thread(workspace_has_custom_read_hooks, workspace.path):
             raise ValueError("workspace_read_hooks_unavailable")
         owner.request_snapshot_refresh(resource_id, conversation_id, debounce=0)

@@ -6,6 +6,8 @@ from typing import Any
 
 from row_bot.application.client_platform import ClientPlatformError, _COMMAND_LOCK
 
+_READS = 3  # A chat moved to a project or renamed while it opens is read again; one that never settles is refused.
+
 
 def read_open(service: Any, conversation_id: str, *, limit: int = 100) -> dict:
     """Read a revision-fenced public view without input admission or observation."""
@@ -25,14 +27,17 @@ def read_open(service: Any, conversation_id: str, *, limit: int = 100) -> dict:
     with _COMMAND_LOCK, threads.checkpoint_mutation(conversation_id):
         if admissions.deletion_state(conversation_id) != "active":
             raise ClientPlatformError("conversation_deleting")
-        conversation = service.get_conversation(conversation_id)
-        history = history_window(service, conversation_id, limit=limit)
-        if workspace["revision"] != conversation["revision"]:
-            # The chat changed meanwhile: read its workspace again at this revision. Its model's readiness was
-            # just checked, so this read reuses it.
-            workspace = conversation_workspace(service, conversation_id)
-        draft = read_draft(service, conversation_id)
-        current = service._metadata(conversation_id)
+        for _ in range(_READS):
+            conversation = service.get_conversation(conversation_id)
+            history = history_window(service, conversation_id, limit=limit)
+            if workspace["revision"] != conversation["revision"]:
+                # The chat changed meanwhile: read its workspace again at this revision. Its model's readiness
+                # was just checked, so this read reuses it.
+                workspace = conversation_workspace(service, conversation_id)
+            draft = read_draft(service, conversation_id)
+            current = service._metadata(conversation_id)
+            if conversation["revision"] == workspace["revision"] == str(current["client_revision"]):
+                break
         if admissions.deletion_state(conversation_id) != "active":
             raise ClientPlatformError("conversation_deleting")
         if conversation["revision"] != workspace["revision"] or str(current["client_revision"]) != conversation["revision"]:

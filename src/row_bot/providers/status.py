@@ -66,6 +66,13 @@ def _provider_catalog_stats(provider_id: str) -> dict[str, object]:
                 list_codex_model_infos_for_status(),
                 fallback_source="codex_status_catalog",
             )
+        if provider_id == "chatgpt_siwc":
+            from row_bot.providers.chatgpt_siwc import list_chatgpt_siwc_model_infos_for_status
+
+            return _model_infos_stats(
+                list_chatgpt_siwc_model_infos_for_status(),
+                fallback_source="chatgpt_siwc_status_catalog",
+            )
         if provider_id == "claude_subscription":
             from row_bot.providers.claude_subscription import list_claude_subscription_model_infos_for_status
 

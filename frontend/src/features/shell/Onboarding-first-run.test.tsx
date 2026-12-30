@@ -2,7 +2,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { OnboardingSnapshot } from '../../api/types';
+import {
+  clearFirstChat,
+  firstChatPending,
+  keepImportWaiting,
+} from './first-chat';
 import { OnboardingCenter } from './Onboarding';
+import { WorkspaceActionsContext } from './workspace-actions';
 
 const mock = vi.hoisted(() => ({
   test: { resolve: (() => undefined) as (value: unknown) => void },
@@ -122,6 +128,80 @@ it('keeps the first run on screen while the chosen model is tested, then opens H
       expected_revision: 'b'.repeat(64),
     }),
   );
+});
+
+it('a reload at the import question asks it again, and Not now still opens the first chat (U48)', async () => {
+  clearFirstChat();
+  keepImportWaiting([{ id: 'hermes', label: 'Hermes Agent' }]);
+  const newChat = vi.fn();
+  // What the server says by then: a model is chosen and setup is complete.
+  const done = { ...fresh, needs_model: false, setup_complete: true };
+  render(
+    <WorkspaceActionsContext.Provider value={{ newChat } as never}>
+      <MemoryRouter initialEntries={['/setup']}>
+        <OnboardingCenter
+          owner={{ load: vi.fn(async () => done), send: vi.fn() }}
+        />
+      </MemoryRouter>
+    </WorkspaceActionsContext.Provider>,
+  );
+  expect(
+    await screen.findByRole('heading', {
+      name: 'Bring your Hermes Agent data along?',
+    }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  expect(newChat).toHaveBeenCalledOnce();
+  expect(firstChatPending()).toBe(true);
+  clearFirstChat();
+  keepImportWaiting(null);
+});
+
+it('opens the first chat, with its one suggested message, once the chosen model answers (P2-2)', async () => {
+  clearFirstChat();
+  mock.controller.testChosenModel.mockResolvedValue({
+    schema_version: 1,
+    ok: true,
+    detail: 'qwen3.8:27b answered.',
+    elapsed_ms: 900,
+  });
+  const send = vi.fn(
+    async (command: { command_id: string; action: string }) => ({
+      schema_version: 1 as const,
+      command_id: command.command_id,
+      status: 'completed' as const,
+      snapshot: {
+        ...fresh,
+        revision: 'b'.repeat(64),
+        needs_model: false,
+        default_model: 'model:ollama:qwen3.8:27b',
+        setup_complete: command.action === 'finish_models',
+      },
+    }),
+  );
+  const newChat = vi.fn();
+  render(
+    <MemoryRouter initialEntries={['/setup']}>
+      <WorkspaceActionsContext.Provider
+        value={{ resetLayout: vi.fn(), newChat }}
+      >
+        <OnboardingCenter owner={{ load: vi.fn(async () => fresh), send }} />
+      </WorkspaceActionsContext.Provider>
+      <Location />
+    </MemoryRouter>,
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: /On this computer/ }),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: /qwen3\.8:27b/ }));
+
+  await waitFor(() => expect(newChat).toHaveBeenCalledOnce());
+  expect(newChat).toHaveBeenCalledWith();
+  expect(firstChatPending()).toBe(true);
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ action: 'finish_models' }),
+  );
+  clearFirstChat();
 });
 
 it('leaves the first run for Home when a model is chosen on another device', async () => {

@@ -38,6 +38,14 @@ def test_runtime_persistence_modules_use_row_bot_data_dir(tmp_path):
             "tools.registry",
             "tools.gmail_tool",
             "tools.calendar_tool",
+            "tools.google_workspace_tool",
+            "google_accounts",
+            "google_content",
+            "google_mcp",
+            "account_tokens",
+            "tool_outputs",
+            "activity_log",
+            "proactive.store",
             "tools.x_tool",
             "tts",
             "wiki_vault",
@@ -78,8 +86,14 @@ def test_runtime_persistence_modules_use_row_bot_data_dir(tmp_path):
         checks = {
             "threads.DATA_DIR": runtime_module("threads").DATA_DIR,
             "tools.registry.DATA_DIR": runtime_module("tools.registry").DATA_DIR,
-            "tools.gmail_tool._GMAIL_DIR": runtime_module("tools.gmail_tool")._GMAIL_DIR,
-            "tools.calendar_tool._CALENDAR_DIR": runtime_module("tools.calendar_tool")._CALENDAR_DIR,
+            # Google's sign-ins are in the keychain (account_tokens); the data folder holds the list of accounts
+            # (EC-G4), the files Gmail may attach, and what A1 clears on disconnect: kept results, the Activity log
+            # and Proactive's moments.
+            "google_accounts._path": runtime_module("google_accounts")._path(),
+            "tools.gmail_tool._DATA_DIR": runtime_module("tools.gmail_tool")._DATA_DIR,
+            "tool_outputs.outputs_root": runtime_module("tool_outputs").outputs_root(),
+            "activity_log._path": runtime_module("activity_log")._path(),
+            "proactive.store._DB_PATH": runtime_module("proactive.store")._DB_PATH,
             "tools.x_tool._X_DIR": runtime_module("tools.x_tool")._X_DIR,
             "tts._ROW_BOT_DIR": runtime_module("tts")._ROW_BOT_DIR,
             "wiki_vault._DATA_DIR": runtime_module("wiki_vault")._DATA_DIR,

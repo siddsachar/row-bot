@@ -194,7 +194,7 @@ it('a comparison that left the main model out for the month’s limit says so an
       ...row,
       cells: row.cells.filter((cell) => cell.key !== 'main'),
     })),
-    note: 'Testing used 0 tokens (and 1.1M on this computer).',
+    note: 'Testing used 0 tokens (and 1.1M on local models).',
     main_unavailable: 'limit',
   });
   wrap(

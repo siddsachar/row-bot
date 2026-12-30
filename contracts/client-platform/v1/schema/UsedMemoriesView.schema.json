@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "UsedMemory": {
+      "additionalProperties": false,
+      "properties": {
+        "entity_type": {
+          "maxLength": 64,
+          "title": "Entity Type",
+          "type": "string"
+        },
+        "memory_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "saved": {
+          "title": "Saved",
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "",
+            "active",
+            "needs_review",
+            "superseded",
+            "archived"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "subject": {
+          "maxLength": 256,
+          "title": "Subject",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "subject",
+        "entity_type",
+        "status",
+        "saved"
+      ],
+      "title": "UsedMemory",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The memories Row-Bot recalled for one reply (\"Recalled N memories this turn\", G2), from the chat's own record.",
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/UsedMemory"
+      },
+      "maxItems": 64,
+      "title": "Items",
+      "type": "array"
+    },
+    "message_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Message Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "message_id",
+    "items"
+  ],
+  "title": "UsedMemoriesView",
+  "type": "object"
+}

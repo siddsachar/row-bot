@@ -56,7 +56,7 @@ def test_docker_network_policy_blocks_network_and_install_when_off(tmp_path, mon
     assert result.ran is False
     assert result.decision is not None
     assert result.decision.decision == "block"
-    assert "Docker Sandbox network is Off" in result.stderr
+    assert "The container network is Off" in result.stderr
 
 
 def test_confirmed_shell_command_can_cross_approval_gate_for_safe_workspace(tmp_path, monkeypatch) -> None:

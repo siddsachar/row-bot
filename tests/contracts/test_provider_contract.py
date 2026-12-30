@@ -94,6 +94,44 @@ def test_custom_fake_provider_runtime_uses_fake_transport(tmp_path, monkeypatch)
     assert chat_model.kwargs["base_url"] == "http://127.0.0.1:65535/v1"
 
 
+def test_rapid_mlx_streams_its_thinking_apart_and_reports_usage() -> None:
+    """Rapid-MLX's reasoning parser streams delta.reasoning_content, which may interleave with content (its L-06),
+    and sends a usage trailer when asked (L-04)."""
+    import httpx
+    from langchain_core.messages import HumanMessage
+
+    from row_bot.providers.custom import normalize_custom_endpoint
+    from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
+
+    endpoint = normalize_custom_endpoint({"id": "rapid-mlx", "profile": "rapid_mlx", "base_url": "http://localhost:8000/v1"})
+    assert endpoint["supports_reasoning_content"] is True
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "Two plus "}}]},
+        {"choices": [{"index": 0, "delta": {"content": "It's "}}]},
+        {"choices": [{"index": 0, "delta": {"reasoning_content": "two is four."}}]},
+        {"choices": [{"index": 0, "delta": {"content": "4."}, "finish_reason": "stop"}]},
+        {"choices": [], "usage": {"prompt_tokens": 21, "completion_tokens": 9, "total_tokens": 30}},
+    ]
+    seen: list[dict] = []
+
+    def complete(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, content=body.encode("utf-8"), headers={"Content-Type": "text/event-stream"})
+
+    with httpx.Client(transport=httpx.MockTransport(complete)) as client:
+        chat = ChatOpenAICompatible(model_name="qwen3.5-4b", base_url=endpoint["base_url"], endpoint=endpoint,
+                                    api_key="", http_client=client, context_captured=True, captured_context_size=8192)
+        reply = None
+        for chunk in chat.stream([HumanMessage(content="What's two plus two?")]):
+            reply = chunk if reply is None else reply + chunk
+
+    assert seen[0]["stream_options"] == {"include_usage": True}
+    assert reply.content == "It's 4."
+    assert reply.additional_kwargs["reasoning_content"] == "Two plus two is four."
+    assert (reply.usage_metadata["input_tokens"], reply.usage_metadata["output_tokens"]) == (21, 9)
+
+
 def test_rapid_mlx_chat_preserves_openai_content_parts_and_native_tool_history() -> None:
     import httpx
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -162,6 +200,58 @@ def test_every_builtin_provider_has_refresh_ownership_or_an_explicit_exemption()
     assert set(REFRESHABLE_CLOUD_PROVIDER_IDS).isdisjoint(explicit_exemptions)
     assert set(REFRESHABLE_CLOUD_PROVIDER_IDS) | explicit_exemptions == provider_ids
 
+
+
+def test_chatgpts_two_sign_ins_are_two_providers_and_pictures_stay_on_codex() -> None:
+    """C1: the Codex sign-in stays the main route (every plan, chat and pictures); OpenAI's official route is a
+    second provider with its own address, secrets and models, and no pictures."""
+    from row_bot.providers.auth_store import OAUTH_PROVIDER_IDS
+    from row_bot.providers.catalog import get_provider_definition, provider_billing
+    from row_bot.providers.media import IMAGE_PROVIDER_META, VIDEO_PROVIDER_META
+    from row_bot.providers.models import AuthMethod, TransportMode
+
+    codex = get_provider_definition("codex")
+    official = get_provider_definition("chatgpt_siwc")
+
+    assert codex is not None and official is not None
+    assert official.auth_methods == (AuthMethod.OAUTH_PKCE,)
+    assert official.default_transport == TransportMode.OPENAI_RESPONSES
+    assert official.base_url == "https://api.openai.com/v1" and codex.base_url != official.base_url
+    assert provider_billing("chatgpt_siwc") == provider_billing("codex") == "subscription"
+    assert {"codex", "chatgpt_siwc"} <= set(OAUTH_PROVIDER_IDS)
+    assert "codex" in IMAGE_PROVIDER_META
+    assert "chatgpt_siwc" not in IMAGE_PROVIDER_META and "chatgpt_siwc" not in VIDEO_PROVIDER_META
+
+
+def test_a_request_on_chatgpts_official_route_keeps_to_what_plan_usage_accepts(monkeypatch) -> None:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    from row_bot.providers import chatgpt_siwc
+    from row_bot.providers.transports.chatgpt_siwc_responses import ChatGPTPlanResponses
+
+    monkeypatch.setattr(chatgpt_siwc, "chatgpt_siwc_runtime_credentials", lambda **kwargs: chatgpt_siwc.SIWCTokenSet(
+        "access", "refresh", client_id="oaiapp_x", scopes=chatgpt_siwc.SIWC_SCOPES))
+    sent: list[dict] = []
+    done = [b"event: response.completed", b'data: {"type": "response.completed", "response": {"id": "r"}}', b""]
+
+    class _Responses:
+        def post(self, url, **kwargs):
+            sent.append({"url": url, **kwargs})
+            return types.SimpleNamespace(status_code=200, text="", iter_lines=lambda: iter(done))
+
+        def close(self):
+            pass
+
+    ChatGPTPlanResponses(model_name="gpt-5.5", http_client=_Responses()).invoke(
+        [SystemMessage("Be brief."), HumanMessage("Hi")], temperature=0.3, max_output_tokens=9)
+    body = sent[0]["json"]
+
+    assert sent[0]["url"] == "https://api.openai.com/v1/responses"
+    assert sent[0]["headers"]["Authorization"] == "Bearer access"
+    assert body["store"] is False and body["stream"] is True and body["instructions"] == "Be brief."
+    assert all(item.get("role") != "system" for item in body["input"])
+    assert not {"temperature", "max_output_tokens", "metadata", "truncation", "user", "client_metadata",
+                "previous_response_id", "background", "safety_identifier"} & set(body)
 
 def _counting_clock(monkeypatch, step: float = 0.01) -> None:
     """Each look at the clock moves it on, so a long stream spans many seconds without real waiting."""

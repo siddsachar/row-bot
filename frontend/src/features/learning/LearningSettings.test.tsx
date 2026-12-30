@@ -205,7 +205,7 @@ it('the setup sheet fills in the saved choices, turns on with one tap and never 
   const sheet = await screen.findByRole('dialog', { name: 'Turn on Learning' });
   for (const name of [
     /^My chats/,
-    'Workflows and goals',
+    'Workflows and Keep going',
     'Also learn from the last 30 days of chats',
   ])
     expect(within(sheet).getByRole('checkbox', { name })).toBeChecked();
@@ -417,9 +417,15 @@ it('the setup sheet turns Learning on with no monthly limit and says what that m
   );
   expect(
     within(sheet).getByText(
-      "No monthly cap: nothing limits Learning's spending. What it spends still shows each month. Local models don't count.",
+      /^Learning uses .* to find and test improvements\. No monthly cap: nothing limits Learning's spending\. What it spends still shows each month\. Local models don't count\.$/,
     ),
   ).toBeVisible();
+  // At 0 the default model isn't used, so the sheet doesn't say it is.
+  const limit = within(sheet).getByRole('combobox', { name: 'Monthly limit' });
+  fireEvent.change(limit, { target: { value: '0' } });
+  expect(within(sheet).getByText(/^Learning calls no cloud/)).toBeVisible();
+  expect(within(sheet).queryByText(/^Learning uses/)).toBeNull();
+  fireEvent.change(limit, { target: { value: 'none' } });
   fireEvent.click(
     within(sheet).getByRole('button', { name: 'Turn on Learning' }),
   );
@@ -608,6 +614,32 @@ it('the monthly limit takes a custom amount at once and asks before No limit', a
     expect.anything(),
   );
 });
+
+it.each([
+  ['a cloud model', false],
+  ['a model on this computer', true],
+])(
+  'at a limit of 0 it never says Learning uses %s it does not call',
+  (_what, model_local) => {
+    const spending = {
+      ...learningSnapshot().spending,
+      model_name: 'the-default',
+      model_local,
+      limit_tokens: 0,
+    };
+    showSaving(
+      fakeIO(learningSnapshot({ state: 'on', spending })),
+      { ...learningSettings, enabled: true, monthly_token_limit: 0 },
+      {},
+    );
+    const said = screen.getByRole('combobox', { name: 'Monthly limit' });
+    expect(said).toHaveAccessibleDescription(/Learning calls no cloud models/);
+    if (model_local)
+      expect(said).toHaveAccessibleDescription(/Learning uses the-default/);
+    else
+      expect(said).not.toHaveAccessibleDescription(/Learning uses the-default/);
+  },
+);
 
 it('with no monthly limit, what this month used still shows', () => {
   const io = fakeIO(

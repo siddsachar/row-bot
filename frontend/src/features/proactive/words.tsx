@@ -288,21 +288,35 @@ export function currentBrief(
   );
 }
 
-/** The brief's "- item" lines, without its closing "That's everything" line. */
+/**
+ * The brief's lines without their list or heading marks and without its
+ * closing "That's everything" line. A model may answer in plain sentences:
+ * its words show all the same (U100).
+ */
 export function briefLines(body: string): string[] {
   return body
     .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('- '))
-    .map((line) => line.slice(2).trim())
-    .filter(Boolean);
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^(?:[-*+•]|\d{1,2}[.)]|#{1,6})\s+/, '')
+        .trim(),
+    )
+    .filter(
+      (line) =>
+        /[\p{L}\p{N}]/u.test(line) &&
+        !/^\W*that[’']s everything for today\W*$/i.test(line),
+    );
 }
 
-/** "around 2 PM": an hour in the person's clock. */
-export function hourWords(hour: number): string {
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).format(
-    new Date(2000, 0, 1, hour, 0),
-  );
+/** "around 2 PM", or "14:00" on a 24-hour clock (never a bare "14"): an hour in the person's clock. */
+export function hourWords(hour: number, locale?: string): string {
+  const format = new Intl.DateTimeFormat(locale, { hour: 'numeric' });
+  return (
+    format.resolvedOptions().hour12
+      ? format
+      : new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
+  ).format(new Date(2000, 0, 1, hour, 0));
 }
 
 /** "Quiet hours 22:00–07:30" in this device's clock. */

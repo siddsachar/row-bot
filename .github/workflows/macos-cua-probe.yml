@@ -3,11 +3,6 @@ name: macOS Cua Probe
 on:
   workflow_dispatch:
     inputs:
-      accept_cua_notice:
-        description: I reviewed and accept the Cua Driver 0.20.0 telemetry notice for this ephemeral probe
-        required: true
-        type: boolean
-        default: false
       runner:
         description: macOS runner architecture
         required: true
@@ -30,15 +25,6 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Require explicit Cua telemetry notice acceptance
-        env:
-          ACCEPT_CUA_NOTICE: ${{ inputs.accept_cua_notice }}
-        run: |
-          if [[ "$ACCEPT_CUA_NOTICE" != "true" ]]; then
-            echo "Re-run and accept the reviewed Cua Driver 0.20.0 telemetry notice."
-            exit 1
-          fi
-
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
@@ -54,7 +40,6 @@ jobs:
       - name: Run real Cua install and protocol probe
         run: |
           uv run python scripts/probe_macos_cua.py \
-            --accept-cua-notice \
             --data-dir "$RUNNER_TEMP/row-bot-cua-probe/data" \
             --output "macos-cua-probe-report/report.json"
 

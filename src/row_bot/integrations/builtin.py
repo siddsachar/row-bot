@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 MAX_AGE = 60.0  # A snapshot older than this is still served, and refreshed in the background.
 
 # Account id -> (name, the chat tools it powers).
-ACCOUNTS = {"github": ("GitHub account", ()), "google": ("Google account", ("gmail", "calendar")),
+ACCOUNTS = {"github": ("GitHub account", ()), "google": ("Google account", ("gmail", "calendar", "google_drive", "google_docs",
+                                                     "google_sheets", "google_tasks")),
             "x": ("X account", ("x",)), "microsoft": ("Outlook account", ("outlook_mail", "outlook_calendar"))}
 # Key-based tools: tool id -> (name, keychain key names, what it does). Named as in Settings › Tools, where the
 # same switch and key are: "Tavily web search" is Row-Bot's own search with a Tavily key, not Tavily's server.
@@ -35,6 +36,16 @@ _ACCOUNT_STATES = {"connected": None, "saved_unchecked": None, "configured_unche
                    "rate_limited": None, "secondary_limited": None, "offline": None, "not_authenticated": "sign_in_required",
                    "partial": "sign_in_required", "invalid": "expired", "expired": "expired", "invalid_token": "expired",
                    "unavailable": "connection_failed"}
+
+
+# Saved, but the service hasn't been asked: the account's own settings say "Not checked yet" (U32).
+_UNCHECKED = {"saved_unchecked", "configured_unchecked", "offline"}
+
+
+def only_a_sign_in(item_id: str) -> bool:
+    """Whether a way is one of Row-Bot's accounts that brings no chat tools: GitHub's, which skills and Developer use."""
+    account = str(item_id).removeprefix("builtin:account:")
+    return account != item_id and account in ACCOUNTS and not ACCOUNTS[account][1]
 
 
 def _row(ref: str, name: str, *, app_ref: str, lifecycle: str, blockers: list[dict] = (), description: str = "",
@@ -77,7 +88,7 @@ def _accounts(only: str = "") -> list[dict]:
     for account, (name, tools) in ACCOUNTS.items():
         if only and account != only:
             continue
-        unchecked_cli = ""
+        unchecked_cli = signed_in_as = ""
         try:
             if account == "github":
                 from row_bot import github_account
@@ -88,6 +99,15 @@ def _accounts(only: str = "") -> list[dict]:
                     state = "not_configured"
                 elif state == "configured_unchecked" and getattr(status, "source", "") == "github_cli":
                     unchecked_cli = status.message  # "Check GitHub", not a guess either way.
+                if getattr(status, "source", "") == "github_sign_in":
+                    from row_bot import github_sign_in
+                    signed_in_as = github_sign_in.login()
+                elif state == "connected" and getattr(status, "source", "") == "github_cli":
+                    # Not one made in Row-Bot: a first start says where it found it.
+                    from row_bot.hosting import on_server
+                    signed_in_as = f"{getattr(status, 'user', '') or 'the account'}, through the GitHub CLI {on_server()}"
+                elif state == "connected" and getattr(status, "source", "") == "lent":
+                    signed_in_as = f"{getattr(status, 'user', '') or 'the account'}, lent by your own Row-Bot"
             else:
                 auth = read_account_auth(account=account)
                 state = auth["state"]
@@ -105,12 +125,20 @@ def _accounts(only: str = "") -> list[dict]:
             blockers = [facts.blocker(code, unchecked_cli)] if code else []
             on = not tools or any(_tool_on(tool) for tool in tools)
             lifecycle = "installed" if on else "off"
-        found.append(_row("account:" + account, name, app_ref="account:" + account, lifecycle=lifecycle, blockers=blockers,
-                          tools=tools, description={"github": "Lets Row-Bot work with GitHub for skills and Developer.",
-                                                    "google": "Gmail and Calendar through your own Google sign-in.",
-                                                    "x": "Read and post on X through your own app.",
-                                                    "microsoft": "Outlook mail and calendar through your Microsoft "
-                                                                 "sign-in."}[account]))
+        row = _row("account:" + account, name, app_ref="account:" + account, lifecycle=lifecycle, blockers=blockers,
+                   tools=tools, description={"github": "Lets Row-Bot work with GitHub for skills and Developer.",
+                                             "google": "Gmail, Calendar, Drive, Docs, Sheets and Tasks through your own Google sign-in.",
+                                             "x": "Read and post on X through your own app.",
+                                             "microsoft": "Outlook mail and calendar through your Microsoft "
+                                                          "sign-in."}[account])
+        row["account_unchecked"] = state in _UNCHECKED
+        if account == "github":
+            from row_bot import github_sign_in
+            # With Row-Bot's own GitHub app the one step is GitHub's sign-in, so the page says so (GH1).
+            if lifecycle == "available" and github_sign_in.client() is not None:
+                row["next_action"] = {**row["next_action"], "label": "Sign in with GitHub"}
+            row["account_label"] = signed_in_as[:128]
+        found.append(row)
     return found
 
 

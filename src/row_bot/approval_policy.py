@@ -42,6 +42,23 @@ APPROVAL_MODE_LABELS: dict[ApprovalMode, str] = {
     "full": "Hands-off",
 }
 
+# Said after what Ask or Auto does where a code folder is open: Row-Bot's own edits there run without a card at
+# every level but Block (``developer.edits.ordinary_edit_decision``).
+EXCEPT_CODE_FOLDER_EDITS = ", except edits to files in this chat's code folder"
+
+
+def approval_line(mode: str, *, code_folder: bool) -> str:
+    """The chat's level as the model is told it: Block never asks, and with a code folder open, Ask and Auto don't
+    ask about edits there."""
+    line, level = f"Approval level for this chat: {approval_label(mode)}.", normalize_approval_mode(mode)
+    if level == "block":
+        line += " Changes are refused, not asked about."
+    elif code_folder and level in {"approve", "auto"}:
+        line += (" Edits to files in its code folder run without asking at every level but Block, which refuses them; "
+                 "other changes follow the level.")
+    return line
+
+
 # How much each level lets run without the person: a profile or helper may
 # narrow its parent's level, never widen it.
 _APPROVAL_RANKS: dict[ApprovalMode, int] = {"block": 0, "approve": 1, "auto": 2, "full": 3}

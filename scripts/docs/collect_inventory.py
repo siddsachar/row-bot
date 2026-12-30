@@ -493,14 +493,14 @@ def collect_settings_controls() -> list[dict[str, Any]]:
     for row in model["rows"]:
         page = pages[row["leaf"]]
         anchor = str(row["anchor"])
-        app_route = page["app_route"]
-        context = row.get("context")
-        if context in {"skills", "plugins", "mcp"}:
-            kind = {"skills": "skill", "plugins": "plugin", "mcp": "mcp"}[context]
-            discover = anchor in {"public-skills", "plugin-marketplace", "mcp-marketplace"}
-            app_route += "?tab=" + ("discover" if discover else "my") + "&type=" + kind
-            if discover:
-                app_route += "&source=" + {"skills": "clawhub", "plugins": "native", "mcp": "official"}[context]
+        # Where the app's own settings search opens a row (settingsRowHref in model.ts): a row that is
+        # its own page (an app) opens that page; an Apps row opens the Advanced view, where it is.
+        if row.get("href"):
+            app_route = f"{REACT_BASE}{row['href']}"
+        elif row["leaf"] == "apps":
+            app_route = f"{page['app_route']}?view=advanced#{anchor}"
+        else:
+            app_route = f"{page['app_route']}#{anchor}"
         rows.append(
             {
                 "id": f"{page['id']}-{slugify(anchor)}",
@@ -510,8 +510,7 @@ def collect_settings_controls() -> list[dict[str, Any]]:
                 "label": str(row["label"]),
                 "anchor": anchor,
                 "keywords": str(row.get("keywords") or ""),
-                # A row that is its own page (an app) opens that page.
-                "app_route": f"{REACT_BASE}{row['href']}" if row.get("href") else f"{app_route}#{anchor}",
+                "app_route": app_route,
                 "docs_route": page["docs_route"],
                 "source": f"{model['source']}#{anchor}",
             }
@@ -797,11 +796,25 @@ def collect_mcp() -> list[dict[str, Any]]:
         raw = json.loads(_read_text(path))
     except Exception:
         raw = []
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    from row_bot.integrations import apps  # The label's own rule; the module needs only the standard library.
+
+    ways = {way.recipe: way for app in apps.catalog()[0].values() for way in app.ways if way.recipe}
+    signs_in = {"oauth": "OAuth", "api_key": "API key", "none": "None", "mixed": "OAuth or API key"}
+    clients = {"cimd": "Published metadata", "dcr": "Registers itself", "row_bot_app": "Row-Bot's app",
+               "own_app": "Your own app", "admin": "An admin allows it"}
     rows: list[dict[str, Any]] = []
     for entry in raw if isinstance(raw, list) else raw.get("servers", []):
         if not isinstance(entry, dict):
             continue
         install = entry.get("install") if isinstance(entry.get("install"), dict) else {}
+        metadata, way = entry.get("metadata") or {}, ways.get(str(entry.get("id") or ""))
+        refs = ["curated:" + str(entry.get("id") or "").lower(), *apps.recipe_refs(install)]
+        app = apps.match(refs)
+        official = apps.verified(app, refs)
+        auth = (way.auth if way else "") or metadata.get("auth_mode") or (app.auth if app else "")
+        client = (way.client if way else "") or ("own_app" if metadata.get("oauth_client") == "required" else "")
         rows.append(
             {
                 "id": str(entry.get("id") or slugify(entry.get("name") or "mcp")),
@@ -812,8 +825,31 @@ def collect_mcp() -> list[dict[str, Any]]:
                 "transport": str(install.get("transport") or ""),
                 "command": str(install.get("command") or ""),
                 "overlaps_native": entry.get("overlaps_native") or [],
+                "label": "Official" if official else "Reviewed",
+                "auth": signs_in.get(str(auth), "Not stated"),
+                "client": clients.get(client, ""),
+                "tested": "Yes" if metadata.get("tested_with_row_bot") is True else "No",
+                "reviewed": str((way.reviewed if way else "") or entry.get("last_reviewed") or ""),
             }
         )
+    # A vendor's way in the app catalog that names a recipe nobody wrote by hand is one Row-Bot writes itself.
+    known, path = {row["id"] for row in rows}, ROOT / "src" / "row_bot" / "integrations" / "apps.json"
+    for app in json.loads(_read_text(path))["apps"]:
+        for way in app.get("ways", []):
+            if not way.get("recipe") or way["recipe"] in known or way.get("lifecycle") in {"deprecated", "archived"}:
+                continue
+            rows.append(
+                {
+                    "id": way["recipe"],
+                    "title": way.get("name") or app["name"],
+                    "description": way.get("summary") or app["summary"],
+                    "source": repo_path(ROOT, path),
+                    "category": app["category"].replace("_", " ").capitalize(),
+                    "transport": "stdio" if way["kind"] == "local" else way.get("transport") or "streamable_http",
+                    "command": (way.get("command") or [""])[0],
+                    "overlaps_native": [],
+                }
+            )
     return rows
 
 

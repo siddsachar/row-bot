@@ -327,8 +327,8 @@ def gather(arms: Sequence[WorkerArm]) -> tuple[list[Credential], dict[str, Any],
                 continue
             handed = endpoints.setdefault(provider, {})
             handed.update({key: endpoint[key] for key in (
-                "id", "name", "base_url", "profile", "execution_location", "auth_required", "reasoning_mode",
-                "manual_capabilities", "enabled") if key in endpoint})
+                "id", "name", "base_url", "profile", "transport", "key_as_bearer", "execution_location",
+                "auth_required", "reasoning_mode", "manual_capabilities", "enabled") if key in endpoint})
             # The probe Row-Bot's readiness asks for, for this arm's model (several arms can share an endpoint).
             probe = custom.custom_probe_for_model(endpoint, model_id)
             if probe:
@@ -379,7 +379,8 @@ def gather(arms: Sequence[WorkerArm]) -> tuple[list[Credential], dict[str, Any],
 
 def write_back(credential: Credential, refreshed: Mapping[str, Any]) -> str:
     """Save tokens the worker refreshed into the person's own store; nothing when they didn't change,
-    or when the person's sign-in changed meanwhile (it is theirs, newer than ours)."""
+    or when the person's sign-in changed meanwhile (it is theirs, newer than ours). Another setting saved meanwhile
+    doesn't stop it: ChatGPT has used up the refresh token the worker spent, so its new one is the only one left."""
 
     if credential.kind != "codex_oauth":
         return "unchanged"
@@ -389,13 +390,16 @@ def write_back(credential: Credential, refreshed: Mapping[str, Any]) -> str:
     if not merged["access_token"] or all(merged[key] == credential.values.get(key, "") for key in tokens):
         return "unchanged"
     from row_bot.providers import codex
+    from row_bot.providers.auth_store import save_renewed_sign_in
     from row_bot.providers.config import ProviderConfigError
 
+    token_set = codex.CodexTokenSet(
+        access_token=merged["access_token"], refresh_token=merged["refresh_token"], id_token=merged["id_token"],
+        expires_at=merged["expires_at"], account_id=merged["account_id"], plan_type=merged["plan_type"])
     try:
-        codex.save_codex_oauth_tokens(codex.CodexTokenSet(
-            access_token=merged["access_token"], refresh_token=merged["refresh_token"], id_token=merged["id_token"],
-            expires_at=merged["expires_at"], account_id=merged["account_id"], plan_type=merged["plan_type"],
-        ), expected_revision=credential.revision or None)
+        save_renewed_sign_in(
+            "codex", lambda revision: codex.save_codex_oauth_tokens(token_set, expected_revision=revision or None),
+            spent=credential.values.get("refresh_token", ""), revision=credential.revision)
     except ProviderConfigError:
         return "not_written"
     from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
@@ -1103,13 +1107,16 @@ class _TaskGate:
 def _install_gate(gate: _TaskGate) -> None:
     from row_bot.agent import _PREPARED_COMPACTION_KEY as prepared_mark
     from row_bot.learning.evaluation import estimate_tokens
-    from row_bot.learning.spending import is_local_provider
+    from row_bot.learning.spending import is_local_model
     from row_bot.providers import usage_ledger
 
     callback = usage_ledger.UsageLedgerCallback
     original_start = callback.on_chat_model_start
     original_end = callback.on_llm_end
     original_error = callback.on_llm_error
+
+    def is_local(call: Any) -> bool:
+        return is_local_model(str(getattr(call, "provider_id", "") or ""), str(getattr(call, "model_name", "") or ""))
 
     def flatten(messages: Any) -> list[Any]:
         found: list[Any] = []
@@ -1124,7 +1131,7 @@ def _install_gate(gate: _TaskGate) -> None:
             raise RuntimeError("learning evaluation: no compaction is prepared ahead")
         tools = (kwargs.get("invocation_params") or {}).get("tools")
         estimate = estimate_tokens(flatten(messages), tools)
-        gate.admit(run_id, estimate, local=is_local_provider(str(getattr(self, "provider_id", "") or "")))
+        gate.admit(run_id, estimate, local=is_local(self))
         gate.sending(flatten(messages), tools)
         return original_start(self, serialized, messages, run_id=run_id, **kwargs)
 
@@ -1134,7 +1141,7 @@ def _install_gate(gate: _TaskGate) -> None:
             used = int(usage.input_tokens or 0) + int(usage.output_tokens or 0)
         except Exception:  # noqa: BLE001
             used = 0
-        gate.charge(run_id, used, local=is_local_provider(str(getattr(self, "provider_id", "") or "")))
+        gate.charge(run_id, used, local=is_local(self))
         gate.replied(response)
         return original_end(self, response, run_id=run_id, **kwargs)
 
@@ -1213,7 +1220,8 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
     from row_bot.learning.packs import PackTask
     from row_bot.learning.packs.fake_apps import FakeApps
     from row_bot.learning.packs.verify import Outcome, verify, workspace_files
-    from row_bot.learning.spending import is_local_provider
+    from row_bot.learning.spending import is_local_model, is_local_ref
+    from row_bot.providers.stop_reason import is_thinking_limit
     from row_bot.tools import registry
 
     task = PackTask.from_dict(dict(message["task"]))
@@ -1270,8 +1278,8 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
         _forget_task(thread_id)
         unseed()
     tokens = sum(row["input"] + row["output"] for row in rows)
-    local = sum(row["input"] + row["output"] for row in rows if is_local_provider(row["provider"]))
-    if gate.estimated and tokens < gate.spent and is_local_provider(_provider_of(str(arm["model_ref"]))):
+    local = sum(row["input"] + row["output"] for row in rows if is_local_model(row["provider"], row["model"]))
+    if gate.estimated and tokens < gate.spent and is_local_ref(str(arm["model_ref"])):
         tokens = local = gate.spent  # a local runtime that reports no usage: what was sent (estimated)
     status, detail, guarded = "failed", "", False
     if gate.refused == "limit":
@@ -1287,7 +1295,8 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
     elif outcome["status"] == "error" and gate.malformed_call:
         # The runtime refused the model's own malformed tool call: the model wrote it, so it failed (O70).
         status, detail = "failed", MALFORMED_DETAIL
-    elif outcome["status"] == "error" and gate.empty_answer:
+    elif outcome["status"] == "error" and (gate.empty_answer
+                                             or any(map(is_thinking_limit, outcome["errors"]))):
         status, detail = "failed", "the turn ended without an answer"  # counted, as a local model's empty turn is
     elif outcome["status"] == "error":
         status, detail = "error", "the model call failed: " + "; ".join(outcome["errors"])[:200]

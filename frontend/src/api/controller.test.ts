@@ -533,6 +533,35 @@ describe('connection and lifecycle ownership', () => {
       ['', proof, 'terminal-subscription', undefined, true],
     ]);
   });
+  it('sends a stop kept alive only when asked, so a page closing straight after cannot cancel it', async () => {
+    const handshake = recorded<wire.HandshakeView>('F-P06', 'HandshakeView')[0];
+    vi.spyOn(wire, 'handshake').mockResolvedValue(handshake);
+    const transport = new HttpTransport();
+    await transport.connect();
+    const fetches = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ schema_version: 1, items: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    try {
+      await transport.stopWait('a1b2c3d4e5f6');
+      await transport.stopWait('a1b2c3d4e5f6', true);
+      expect(
+        fetches.mock.calls.map(([url, init]) => [
+          String(url),
+          init?.method,
+          init?.keepalive ?? false,
+        ]),
+      ).toEqual([
+        ['/api/v1/waits/a1b2c3d4e5f6/stop', 'POST', false],
+        ['/api/v1/waits/a1b2c3d4e5f6/stop', 'POST', true],
+      ]);
+    } finally {
+      fetches.mockRestore();
+    }
+  });
   it('keeps ordinary subscription release abortable and terminal release bounded to one keepalive request', async () => {
     const releases: { signal?: AbortSignal; keepalive: boolean }[] = [];
     class ReleaseFixture extends FixtureTransport {
@@ -858,6 +887,33 @@ describe('connection and lifecycle ownership', () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(listener).toHaveBeenCalledOnce();
   });
+  it('acknowledges once as a subscription opens, then its updates a second later', async () => {
+    vi.useFakeTimers();
+    const transport = new FixtureTransport();
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const acks = transport.counters.acks;
+    expect(acks).toHaveLength(1);
+    transport.emitTextDelta('first');
+    await flush();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(acks).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acks).toHaveLength(2);
+    // The subscription after a reset starts the same way.
+    transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
+    await flush();
+    expect(transport.counters.subscribes).toBe(2);
+    expect(acks).toHaveLength(3);
+    transport.emitTextDelta('second');
+    await flush();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(acks).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acks).toHaveLength(4);
+  });
   it('drains the issued ACK and cancels trailing cuts before retiring a reset subscription', async () => {
     vi.useFakeTimers();
     const transport = new FixtureTransport();
@@ -878,7 +934,7 @@ describe('connection and lifecycle ownership', () => {
     await flush();
     transport.emitTextDelta('first');
     await flush();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(calls).toBe(2);
     transport.emitTextDelta('trailing');
     transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
@@ -945,7 +1001,7 @@ describe('connection and lifecycle ownership', () => {
     await flush();
     transport.emitTextDelta('first');
     await flush();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     transport.emitTextDelta('trailing');
     transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
     await flush();
@@ -1159,6 +1215,71 @@ describe('connection and lifecycle ownership', () => {
       'conversation-a',
     );
     expect(transport.counters.connects).toBe(connects);
+  });
+  it('shows Reconnecting on Home, with no conversation open, when its own stream loses Row-Bot, and picks up by itself (R12)', async () => {
+    vi.useFakeTimers();
+    class Live extends FixtureTransport {
+      opened = 0;
+      private drop: (() => void) | null = null;
+      observeLive = (signal: AbortSignal) => {
+        this.opened += 1;
+        return this.frames(signal);
+      };
+      // Holds the stream open until Row-Bot stops; it brings no frame.
+      private async *frames(signal: AbortSignal): AsyncGenerator<never> {
+        if (this.scenario === 'disconnected')
+          throw new TypeError('Fixture offline');
+        await new Promise<void>((resolve) => {
+          this.drop = resolve;
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        signal.throwIfAborted();
+        // Row-Bot stopped meanwhile (`stop` set it).
+        if ((this.scenario as string) === 'disconnected')
+          throw new TypeError('Fixture offline');
+        yield* [];
+      }
+      stop(): void {
+        this.disconnect();
+        this.drop?.();
+      }
+    }
+    const transport = new Live();
+    const value = client(transport);
+    await value.start();
+    await flush();
+    expect(transport.opened).toBe(1);
+    expect(value.getSnapshot().status).toBe('ready');
+
+    transport.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    await flush();
+    expect(value.getSnapshot().status).toBe('reconnecting');
+    expect(value.getSnapshot().error?.code).toBe('network_unavailable');
+
+    transport.scenario = 'normal';
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flush();
+    expect(value.getSnapshot().status).toBe('ready');
+  });
+  it('keeps Home connected when its own stream only ends, with Row-Bot still answering (R12)', async () => {
+    vi.useFakeTimers();
+    class Ending extends FixtureTransport {
+      opened = 0;
+      observeLive = () => {
+        this.opened += 1;
+        return (async function* () {
+          yield* [];
+        })();
+      };
+    }
+    const transport = new Ending();
+    const value = client(transport);
+    await value.start();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await flush();
+    expect(transport.opened).toBeGreaterThan(1);
+    expect(value.getSnapshot().status).toBe('ready');
   });
   it('never waits more than 30 s between stream retries (SB9)', () => {
     for (let failures = 1; failures <= 200; failures++)
@@ -2262,6 +2383,35 @@ describe('event order, atomic reset and commands', () => {
     await value.retryCommand('conversation-a', lost, 'lost-key');
     expect(transport.counters.commands).toBe(2);
   });
+  it('sends a command whose answer was lost again when asked, under its id, also from a new session (U37)', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const transport = new FixtureTransport();
+    const value = client(transport);
+    await value.start();
+    const sent = vi
+      .spyOn(transport, 'command')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const identity = '00000000-0000-4000-8000-000000000037';
+    const press = () =>
+      value.intent(null, 'conversation.create', {}, '0', identity);
+    await expect(press()).rejects.toMatchObject({
+      code: 'network_unavailable',
+    });
+    const { handshake } = value.getSnapshot();
+    vi.spyOn(value, 'getSnapshot').mockReturnValue({
+      ...value.getSnapshot(),
+      handshake: { ...handshake!, client_session_id: 'another-session' },
+    });
+
+    await expect(press()).resolves.toMatchObject({ command_id: identity });
+
+    expect(sent).toHaveBeenCalledTimes(2);
+    const ids = sent.mock.calls.map(([, command]) => command.command_id);
+    expect(ids).toEqual([identity, identity]);
+    // Answered now: a press more shares that answer.
+    await press();
+    expect(sent).toHaveBeenCalledTimes(2);
+  });
   it('explicitly reconciles a proven partial task save with its original command only', async () => {
     vi.stubGlobal('crypto', webcrypto);
     const transport = new FixtureTransport();
@@ -2327,7 +2477,12 @@ describe('event order, atomic reset and commands', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
   it('retires settled command claims without blocking a long-lived session', async () => {
-    vi.stubGlobal('crypto', webcrypto);
+    // Hashed in-process, as on a plain-HTTP page: 260 crypto.subtle round trips
+    // through the thread pool outlast the timeout on a busy machine.
+    vi.stubGlobal('crypto', {
+      getRandomValues: (array: Uint8Array<ArrayBuffer>) =>
+        webcrypto.getRandomValues(array),
+    });
     const transport = new FixtureTransport();
     const value = client(transport);
     await value.start();
@@ -2889,4 +3044,355 @@ describe('appearance handshake', () => {
     await value.start();
     expect(value.getSnapshot().handshake?.appearance).toEqual(appearance);
   });
+});
+
+describe('the open chat after a change to it (U21)', () => {
+  /** A server that keeps revisions as Row-Bot does: any change to a chat moves it on. */
+  class RevisionFixture extends FixtureTransport {
+    submitted: string[] = [];
+    pinGate: Promise<void> = Promise.resolve();
+    row = (id: string | null) =>
+      this.conversations.find((item) => item.id === id)!;
+    /** Changed in another window: this one hears of it, or not. */
+    change(id: string, patch: Partial<ConversationView> = {}) {
+      Object.assign(this.row(id), patch, {
+        revision: String(Number(this.row(id).revision) + 1),
+      });
+    }
+    async getConversation(id: string) {
+      return structuredClone(this.row(id));
+    }
+    async workspace(id: string): Promise<wire.ConversationWorkspace> {
+      return {
+        conversation_id: id,
+        revision: this.row(id).revision,
+      } as wire.ConversationWorkspace;
+    }
+    async executeConversationAction(
+      id: string,
+      command: wire.ConversationActionCommand,
+    ): Promise<wire.ConversationActionReceipt> {
+      await this.pinGate;
+      if (command.expected_revision !== this.row(id).revision)
+        throw { code: 'revision_conflict', status: 409 };
+      if (command.type === 'conversation.pin')
+        this.change(id, { pinned: true });
+      return {
+        command_id: command.command_id,
+        action: command.type,
+        status: 'completed',
+      } as wire.ConversationActionReceipt;
+    }
+    async command(
+      target: string | null,
+      command: Command,
+      identity: string,
+    ): Promise<CommandReceipt> {
+      if (command.type !== 'conversation.submit')
+        return super.command(target, command, identity);
+      if (command.expected_revision !== this.row(target).revision)
+        throw { code: 'revision_conflict', status: 409 };
+      this.submitted.push((command.payload as { text: string }).text);
+      return {
+        command_id: command.command_id,
+        conversation_id: target!,
+        status: 'accepted',
+      };
+    }
+  }
+  async function opened() {
+    vi.stubGlobal('crypto', webcrypto);
+    const transport = new RevisionFixture({ conversationCount: 3 });
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    // As the composer sends: after what is still saving, at the revision shown.
+    const send = async (text: string) => {
+      await value.controlsSettled('conversation-a');
+      return value.intent(
+        'conversation-a',
+        'conversation.submit',
+        {
+          submission_id: crypto.randomUUID(),
+          text,
+          attachment_refs: [],
+          model_selection: { provider_id: 'fixture', model_ref: 'fixture' },
+        },
+        value.getSnapshot().conversation!.revision,
+      );
+    };
+    const pin = () => {
+      const revision = transport.row('conversation-a').revision;
+      return value.executeConversationAction(
+        'conversation-a',
+        {
+          command_id: crypto.randomUUID(),
+          type: 'conversation.pin',
+          expected_revision: revision,
+          payload: {
+            pinned: true,
+            checkpoint_revision: 'checkpoint',
+            action_digest: 'a'.repeat(64),
+          },
+        },
+        {
+          conversation_id: 'conversation-a',
+          action: 'conversation.pin',
+          revision,
+          checkpoint_revision: 'checkpoint',
+          action_digest: 'a'.repeat(64),
+          review_id: 'review',
+        },
+      );
+    };
+    return { transport, value, send, pin };
+  }
+
+  it('sends the next message after the person pins it', async () => {
+    const { transport, send, pin } = await opened();
+    await pin();
+    await send('After the pin');
+    expect(transport.submitted).toEqual(['After the pin']);
+  });
+
+  it('holds a message sent while the pin is still saving', async () => {
+    const { transport, send, pin } = await opened();
+    let saved!: () => void;
+    transport.pinGate = new Promise((resolve) => (saved = resolve));
+    const pinning = pin();
+    const sending = send('Quick one');
+    await flush();
+    expect(transport.submitted).toEqual([]);
+    saved();
+    await Promise.all([pinning, sending]);
+    expect(transport.submitted).toEqual(['Quick one']);
+  });
+
+  it('sends the next message after the person moves it to a project', async () => {
+    const { transport, value, send } = await opened();
+    const project = await transport.createProject!({ name: 'Garden' } as never);
+    await value.moveToProject(['conversation-a'], project.id);
+    await send('After the move');
+    expect(transport.submitted).toEqual(['After the move']);
+    expect(value.getSnapshot().conversation?.project_id).toBe(project.id);
+  });
+
+  it('follows a pin made in another window once the list is read', async () => {
+    const { transport, value, send } = await opened();
+    transport.change('conversation-a', { pinned: true });
+    await value.loadMoreConversations(true);
+    await flush();
+    expect(value.getSnapshot().conversation?.pinned).toBe(true);
+    await send('After their pin');
+    expect(transport.submitted).toEqual(['After their pin']);
+  });
+
+  it('sends a message again by itself over a change it has not seen (U113)', async () => {
+    const { transport, value, send } = await opened();
+    transport.change('conversation-a', { title: 'Renamed elsewhere' });
+    await send('Goes all the same');
+    expect(transport.submitted).toEqual(['Goes all the same']);
+    expect(value.getSnapshot().conversation?.title).toBe('Renamed elsewhere');
+  });
+});
+
+describe('a message and the versions it was written at (U113)', () => {
+  /** Refuses as Row-Bot does, and remembers each id it was asked under. */
+  class Versions extends FixtureTransport {
+    revision = '4';
+    level = 'approve';
+    incognito = false;
+    kind: 'artifact' | 'workspace' = 'artifact';
+    scope = 'here';
+    design: { revision: string; available: boolean } | null = {
+      revision: 'v1',
+      available: true,
+    };
+    asked: string[] = [];
+    submitted: string[] = [];
+    moving = () => {};
+    async getConversation(id: string) {
+      const row = this.conversations.find((item) => item.id === id)!;
+      return {
+        ...structuredClone(row),
+        revision: this.revision,
+        incognito: this.incognito,
+      };
+    }
+    async workspace(id: string): Promise<wire.ConversationWorkspace> {
+      return {
+        conversation_id: id,
+        revision: this.revision,
+        controls: { approval_mode: this.level },
+        resources: this.design
+          ? [
+              {
+                binding: {
+                  binding_id: 'binding',
+                  kind: this.kind,
+                  resource_id: 'resource',
+                  role: 'primary',
+                  revision: '1',
+                },
+                title: 'Leaflet',
+                resource_revision: this.design.revision,
+                available: this.design.available,
+                write_scope: this.scope,
+              },
+            ]
+          : [],
+      } as unknown as wire.ConversationWorkspace;
+    }
+    async command(
+      target: string | null,
+      command: Command,
+      identity: string,
+    ): Promise<CommandReceipt> {
+      if (command.type !== 'conversation.submit')
+        return super.command(target, command, identity);
+      this.asked.push(command.command_id);
+      this.moving();
+      const { text, write_targets } = command.payload as {
+        text: string;
+        write_targets: { resource_revision: string }[];
+      };
+      if (command.expected_revision !== this.revision)
+        throw { code: 'revision_conflict', status: 409 };
+      if (!this.design) throw { code: 'resource_binding_revoked', status: 403 };
+      if (!this.design.available)
+        throw { code: 'resource_unavailable', status: 404 };
+      if (write_targets[0].resource_revision !== this.design.revision)
+        throw { code: 'resource_revision_conflict', status: 409 };
+      this.submitted.push(text);
+      return {
+        command_id: command.command_id,
+        conversation_id: target!,
+        status: 'accepted',
+      };
+    }
+  }
+  async function opened(kind: Versions['kind'] = 'artifact') {
+    vi.stubGlobal('crypto', webcrypto);
+    const transport = new Versions({ conversationCount: 1 });
+    transport.kind = kind;
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const send = () =>
+      value.intent(
+        'conversation-a',
+        'conversation.submit',
+        {
+          submission_id: crypto.randomUUID(),
+          text: 'Make it blue',
+          attachment_refs: [],
+          model_selection: { provider_id: 'fixture', model_ref: 'fixture' },
+          write_targets: [
+            {
+              kind,
+              binding_id: 'binding',
+              resource_id: 'resource',
+              binding_revision: '1',
+              resource_revision: 'v1',
+            },
+          ],
+        },
+        '4',
+      );
+    return { transport, value, send };
+  }
+  const sentOnce = (transport: Versions) => {
+    expect(transport.submitted).toEqual(['Make it blue']);
+    expect(transport.asked).toHaveLength(2);
+    expect(new Set(transport.asked).size).toBe(1);
+  };
+
+  it.each(['artifact', 'workspace'] as const)(
+    'goes again under its own id when only its %s has a newer version',
+    async (kind) => {
+      const { transport, send } = await opened(kind);
+      transport.design!.revision = 'v2';
+      expect((await send()).status).toBe('accepted');
+      sentOnce(transport);
+    },
+  );
+
+  it('stays unsent when its code folder now writes somewhere else', async () => {
+    const { transport, send } = await opened('workspace');
+    transport.design!.revision = 'v2';
+    transport.scope = 'elsewhere';
+    await expect(send()).rejects.toMatchObject({
+      code: 'resource_target_changed',
+      message: expect.stringMatching(/^Your message wasn't sent, because/),
+    });
+    expect(transport.asked).toHaveLength(1);
+    expect(transport.submitted).toEqual([]);
+  });
+
+  it('goes again when both the chat and its design have moved on', async () => {
+    const { transport, send } = await opened();
+    transport.revision = '5';
+    transport.design!.revision = 'v2';
+    await send();
+    sentOnce(transport);
+  });
+
+  it('is tried twice at most, and then says it was not sent and why', async () => {
+    const { transport, send } = await opened();
+    let version = 1;
+    transport.moving = () => {
+      transport.design!.revision = `v${++version}`;
+    };
+    await expect(send()).rejects.toMatchObject({
+      code: 'message_behind_resource',
+      message: expect.stringMatching(/^Your message wasn't sent, because/),
+    });
+    expect(transport.asked).toHaveLength(2);
+    expect(transport.submitted).toEqual([]);
+  });
+
+  it.each([
+    ['taken out of the chat', () => null],
+    ['deleted', () => ({ revision: 'v2', available: false })],
+  ])('stays unsent when its design was %s', async (_how, gone) => {
+    const { transport, send } = await opened();
+    transport.revision = '5';
+    transport.design = gone();
+    await expect(send()).rejects.toMatchObject({
+      code: 'message_resource_gone',
+    });
+    expect(transport.asked).toHaveLength(1);
+    expect(transport.submitted).toEqual([]);
+  });
+
+  it.each([
+    [
+      'approval level',
+      (transport: Versions) => {
+        transport.level = 'full';
+      },
+    ],
+    [
+      'incognito',
+      (transport: Versions) => {
+        transport.incognito = true;
+      },
+    ],
+  ])(
+    'never goes by itself into a chat whose %s was changed elsewhere',
+    async (_what, change) => {
+      const { transport, value, send } = await opened();
+      transport.revision = '5';
+      change(transport);
+      await expect(send()).rejects.toMatchObject({
+        code: 'message_chat_changed',
+      });
+      expect(transport.asked).toHaveLength(1);
+      await flush();
+      // The page shows how the chat is now.
+      expect(value.getSnapshot().conversation?.revision).toBe('5');
+    },
+  );
 });

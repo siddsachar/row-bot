@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as Popover from '@radix-ui/react-popover';
-import { ChevronDown, Cloud, HardDrive, RefreshCw } from 'lucide-react';
+import { ChevronDown, RefreshCw } from 'lucide-react';
 import type { ModelPickerOption } from '../../api/types';
 import { Button } from '../../ui/primitives';
 import ModelList, { billingLabel, type ListedModel } from '../shell/ModelList';
 import {
-  isLocalProvider,
+  modelPlaceIcon,
   modelRefName,
   splitModelLabel,
 } from '../shell/model-choices';
@@ -20,6 +20,7 @@ export function pickerModel(option: ModelPickerOption): ListedModel {
     available: option.available,
     unavailable_reason: option.unavailable_reason ?? null,
     billing: option.billing ?? null,
+    execution_location: option.execution_location,
     reason: option.available ? undefined : option.reason,
     // Your starred models first, as in the composer.
     ...(option.favourite_rank != null
@@ -90,15 +91,13 @@ export default function DefaultModelPicker({
   const name = selected
     ? splitModelLabel(selected.label).name
     : modelRefName(current) || 'Choose a model';
-  // A model server on this computer is local too, whatever its provider id.
-  const Glyph =
-    selected &&
-    (selected.billing === 'local' || isLocalProvider(selected.provider_id))
-      ? HardDrive
-      : Cloud;
+  const Glyph = modelPlaceIcon(selected?.execution_location);
   const detail = selected
     ? (selected.detail ??
-      [splitModelLabel(selected.label).provider, billingLabel(selected.billing)]
+      [
+        splitModelLabel(selected.label).provider,
+        billingLabel(selected.billing, selected.execution_location),
+      ]
         .filter(Boolean)
         .join(' · '))
     : '';
@@ -117,7 +116,7 @@ export default function DefaultModelPicker({
           aria-haspopup="dialog"
           disabled={disabled}
         >
-          {current && <Glyph size={14} aria-hidden />}
+          {current && Glyph && <Glyph size={14} aria-hidden />}
           <span className="settings-default-model-name">{name}</span>
           {detail && (
             <span className="settings-default-model-detail">{detail}</span>

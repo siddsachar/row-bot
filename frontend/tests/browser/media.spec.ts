@@ -36,6 +36,285 @@ function digest(bytes: Buffer) {
 test.use({ serviceWorkers: 'allow', nativeNetwork: true });
 test.beforeEach(async ({ context }) => blockFixtureServiceWorkers(context));
 
+for (const width of [1280, 390])
+  test(`a picture and a video take their place in the chat before they arrive (${width} wide)`, async ({
+    browserName,
+    page,
+  }) => {
+    test.skip(
+      browserName !== 'chromium',
+      'Other engines’ test builds may not play this video',
+    );
+    await page.setViewportSize({ width, height: 900 });
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    let address = () => {};
+    const unsigned = new Promise<void>((resolve) => (address = resolve));
+    const hold = (path: string, until: Promise<void>) =>
+      page.route(path, async (route) => {
+        await until;
+        await route.continue();
+      });
+    await hold('**/api/v1/attachments/*/display', held);
+    await hold('**/api/v1/attachments/*/frame', unsigned);
+    await hold('**/api/v1/attachment-frames/**', held);
+    await newConversation(page);
+    await composer(page).fill('rich fixture video');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(
+      page.getByText('Synthetic tools and media are ready.', { exact: true }),
+    ).toBeVisible();
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    // The message with the reply's words, marked: its picture and video come
+    // into it, and once the turn is saved it must be the same element, or the
+    // video in it would start again (Option A, live_row_id).
+    const streamed = log
+      .locator('article')
+      .filter({ hasText: 'Synthetic tools and media are ready.' });
+    await expect(streamed).toHaveCount(1);
+    await streamed.evaluate((each) => each.setAttribute('data-streamed', ''));
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+    const grid = log.locator('.message-media-grid');
+    await expect(
+      grid.getByText('Loading generated result…', { exact: true }),
+    ).toHaveCount(2);
+    const height = async () => (await grid.boundingBox())!.height;
+    const waiting = await height();
+    // The player has its address, and nothing of the video yet.
+    address();
+    const video = grid.getByLabel('Generated video result', { exact: true });
+    await expect(video).toBeVisible();
+    expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    arrive();
+    await expect
+      .poll(() => video.evaluate((each: HTMLVideoElement) => each.videoWidth))
+      .toBeGreaterThan(0);
+    await expect(
+      grid.getByRole('img', { name: 'Generated result', exact: true }),
+    ).toBeVisible();
+    expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    if (width === 1280) {
+      // The chat's outputs list is read after it painted: its details stay
+      // closed, so the column and its media keep their size, and the toggle
+      // says something is new (5.6 K1).
+      await expect(
+        page.getByRole('button', { name: 'Conversation details', exact: true }),
+      ).toHaveAccessibleDescription('Something new');
+      await expect(
+        page.getByRole('complementary', { name: 'Conversation details' }),
+      ).toBeHidden();
+      expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    }
+    const saved = log.locator('article[data-streamed]');
+    await expect(saved).toHaveAttribute(
+      'data-row-id',
+      /^assistant:checkpoint:/,
+    );
+    await expect(saved).toContainText('Synthetic tools and media are ready.');
+    await expect(
+      saved.getByLabel('Generated video result', { exact: true }),
+    ).toBeVisible();
+  });
+
+for (const width of [1280, 390])
+  test(`words said before a tool call stay still while its media arrive and the turn is saved (${width} wide)`, async ({
+    page,
+  }) => {
+    // One model response says a line, then calls a tool that makes a picture
+    // and a video: the line is read while they arrive below it, and the
+    // saved message that replaces the streamed one keeps it where it was.
+    await page.setViewportSize({ width, height: 900 });
+    await newConversation(page);
+    // The line fades in as it arrives, once: read again before its tool runs,
+    // the chat must not draw it anew.
+    await page.evaluate(() => {
+      const fades: string[] = [];
+      Object.assign(window, { __QA_FADES__: fades });
+      document.addEventListener('animationstart', (event) => {
+        const text = (event.target as Element).textContent;
+        if (
+          text === 'Synthetic tools and media are ready.' &&
+          !event.pseudoElement
+        )
+          fades.push(event.animationName);
+      });
+    });
+    await composer(page).fill('rich fixture video');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    const words = log.getByText('Synthetic tools and media are ready.', {
+      exact: true,
+    });
+    await expect(words).toBeVisible();
+    // A new line rises 2px as it fades in: watch it from where it comes to
+    // rest. A fade that started again later would still show below.
+    await words.evaluate((line) =>
+      Promise.all(line.getAnimations().map((each) => each.finished)),
+    );
+    // Where the line sits in the chat, every frame, and every layout shift
+    // that touches its message, until the turn is saved.
+    await page.evaluate(() => {
+      const record = {
+        places: [] as number[],
+        shifts: [] as number[],
+        done: false,
+      };
+      Object.assign(window, { __QA_WORDS__: record });
+      const line = () =>
+        [
+          ...document.querySelectorAll('.transcript-content .message-text p'),
+        ].find(
+          (each) => each.textContent === 'Synthetic tools and media are ready.',
+        );
+      const sample = () => {
+        const element = line();
+        const content = element?.closest('.transcript > .transcript-content');
+        if (element && content)
+          record.places.push(
+            element.getBoundingClientRect().top -
+              content.getBoundingClientRect().top,
+          );
+        if (!record.done) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as unknown as {
+          value: number;
+          sources: { node?: Node | null }[];
+        }[]) {
+          const element = line();
+          if (
+            entry.sources.some(
+              (source) =>
+                element &&
+                source.node &&
+                (source.node.contains(element) ||
+                  element.contains(source.node)),
+            )
+          )
+            record.shifts.push(entry.value);
+        }
+      }).observe({ type: 'layout-shift' });
+    });
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+    const grid = log.locator('.message-media-grid');
+    await expect(
+      grid.getByLabel('Generated video result', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      grid.getByRole('img', { name: 'Generated result', exact: true }),
+    ).toBeVisible();
+    // The media sit below the line, in its message.
+    const article = log
+      .locator('article')
+      .filter({ hasText: 'Synthetic tools and media are ready.' });
+    await expect(article.locator('.message-media-grid')).toHaveCount(1);
+    expect((await grid.boundingBox())!.y).toBeGreaterThan(
+      (await words.boundingBox())!.y,
+    );
+    await expect(article).toHaveAttribute(
+      'data-row-id',
+      /^assistant:checkpoint:/,
+    );
+    await expect(log.getByText("print('local fixture')")).toBeVisible();
+    const record = await page.evaluate(() => {
+      const value = (
+        window as unknown as {
+          __QA_WORDS__: { places: number[]; shifts: number[]; done: boolean };
+        }
+      ).__QA_WORDS__;
+      value.done = true;
+      return value;
+    });
+    expect(record.places.length).toBeGreaterThan(0);
+    expect(
+      Math.max(...record.places) - Math.min(...record.places),
+    ).toBeLessThan(0.5);
+    expect(record.shifts).toEqual([]);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __QA_FADES__: string[] }).__QA_FADES__,
+      ),
+    ).toEqual(['chat-fade-in']);
+  });
+
+for (const width of [1280, 390])
+  test(`a photo you attach keeps its place while its thumbnail shows (${width} wide)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    await page.route('**/api/v1/attachments/*/thumbnail', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await newConversation(page);
+    const photo = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 300;
+      const paint = canvas.getContext('2d')!;
+      paint.fillStyle = '#3a6ea5';
+      paint.fillRect(0, 0, 400, 300);
+      paint.fillStyle = '#f2c14e';
+      paint.fillRect(120, 80, 160, 140);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    await composer(page).fill('Here is the photo');
+    await page
+      .getByRole('button', { name: 'Add files and more', exact: true })
+      .click();
+    const chooser = page.waitForEvent('filechooser');
+    // A narrow window lists it as Files, beside Camera and Photos.
+    await page.getByRole('menuitem', { name: /^(Attach file|Files)$/ }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'harbour.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(photo, 'base64'),
+    });
+    await expect(
+      page.getByRole('button', { name: 'Remove harbour.png', exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    const attached = log.locator('.rich-attachment');
+    await expect(
+      attached.getByText('Loading harbour.png…', { exact: true }),
+    ).toBeVisible();
+    // Every height the message's picture takes from now on: at each layout,
+    // and the moment anything in it changes, before the picture has loaded.
+    await attached.evaluate((figure) => {
+      const seen: number[] = [];
+      (window as unknown as { heights: number[] }).heights = seen;
+      new ResizeObserver(([entry]) =>
+        seen.push(Math.round(entry.borderBoxSize[0].blockSize)),
+      ).observe(figure);
+      new MutationObserver(() =>
+        seen.push(Math.round(figure.getBoundingClientRect().height)),
+      ).observe(figure, { childList: true, subtree: true, attributes: true });
+    });
+    const waiting = Math.round((await attached.boundingBox())!.height);
+    arrive();
+    await expect(
+      attached.getByRole('img', { name: 'harbour.png', exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        attached.evaluate((figure) =>
+          Math.round(figure.getBoundingClientRect().height),
+        ),
+      )
+      .toBe(waiting);
+    const heights = await page.evaluate(
+      () => (window as unknown as { heights: number[] }).heights,
+    );
+    expect(heights.filter((each) => Math.abs(each - waiting) > 1)).toEqual([]);
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+  });
+
 test('Phase 4 generated image and video use the shared authenticated preview with playback and download', async ({
   page,
   browserName,
@@ -43,9 +322,10 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
   await newConversation(page);
   let call: FixtureCall | undefined;
   let primaryFailure: { error: unknown } | undefined;
-  // Each generated result renders once, inline with the answer. The picture is
-  // downloaded once (B22): not again by a folded tool row or Context, whose
-  // Outputs grid reads only its small thumbnail. The video is never read whole:
+  // Each generated result renders once, inline with the answer. The picture's
+  // screen copy is read once (B22): not again by a folded tool row or Context,
+  // whose Outputs grid reads only its small thumbnail. The file itself is read
+  // only to save it. The video is never read whole:
   // its player asks for the parts it plays, at the video's own address.
   const mediaReads = new Map<string, number>();
   const players = new Set<string>();
@@ -114,8 +394,7 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
       .getByRole('log', { name: 'Conversation', exact: true })
       .getByLabel('Generated video result', { exact: true });
     const fallback = page.getByRole('alert').filter({
-      hasText:
-        'This generated result could not be previewed. Download it or retry.',
+      hasText: 'This file could not be previewed. Download it or retry.',
     });
     await expect
       .poll(
@@ -138,8 +417,11 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         // still offer the download.
         browserName === 'chromium' ? /^playback$/ : /^(fallback|playback)$/,
       );
-    // The picture alone is read whole, once, before any explicit retry.
-    expect([...mediaReads.values()]).toEqual([1]);
+    // Before any explicit retry: the picture's copy once, to show it, and the
+    // picture once, to save it. The video never.
+    expect([...mediaReads.values()]).toEqual([1, 1]);
+    const [copy, file] = [...mediaReads.keys()];
+    expect(copy).toBe(`${file}/display`);
     // One address for the video, and in a browser without H.264 one more for
     // its WebM copy (G1).
     expect(players.size).toBeGreaterThanOrEqual(1);
@@ -303,3 +585,40 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
   }
   if (primaryFailure) throw primaryFailure.error;
 });
+
+for (const width of [1280, 390])
+  test(`a picture in the viewer zooms where it is pressed, scrolls, and goes back (${width} wide)`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await newConversation(page);
+    await composer(page).fill('rich fixture video');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(
+      page.getByText('Synthetic tools and media are ready.', { exact: true }),
+    ).toBeVisible();
+    // The fixture makes its picture only once released.
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+    const open = page.getByRole('button', { name: /^View .* full size$/ });
+    await open.first().click();
+    const viewer = page.getByRole('dialog');
+    const picture = viewer.locator('.picture-zoom img:not([hidden])');
+    await expect(picture).toBeVisible();
+    const fits = (await picture.boundingBox())!;
+    const room = (await viewer.locator('.picture-zoom').boundingBox())!;
+    expect(fits.width).toBeLessThanOrEqual(room.width + 1);
+    expect(fits.height).toBeLessThanOrEqual(room.height + 1);
+    await screenshot(page, info, `picture-fits-${width}`);
+
+    await viewer.getByRole('button', { name: 'Zoom in' }).click();
+    await expect
+      .poll(async () => (await picture.boundingBox())!.width)
+      .toBeGreaterThan(fits.width * 1.2);
+    await assertNoOverflow(page);
+    await screenshot(page, info, `picture-zoomed-${width}`);
+    // The picture itself, pressed, does the same.
+    await picture.click({ position: { x: 5, y: 5 } });
+    await expect
+      .poll(async () => (await picture.boundingBox())!.width)
+      .toBeCloseTo(fits.width, 0);
+  });

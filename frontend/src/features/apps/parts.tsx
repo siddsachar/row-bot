@@ -1,11 +1,28 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BadgeCheck } from 'lucide-react';
+import {
+  BadgeCheck,
+  Code,
+  Database,
+  Laptop,
+  ListChecks,
+  Mail,
+  MessagesSquare,
+  Palette,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import { useRuntime } from '../../runtime';
-import type { AppView, IntegrationEntry } from '../../api/types';
+import type {
+  AppView,
+  IntegrationDetail,
+  IntegrationEntry,
+} from '../../api/types';
 import { usePlace, type PlaceWords } from '../../api/place';
+import { usePhone } from '../../ui/on-your-computer';
 import { StatusDot, type Tone } from '../../ui/primitives';
 import './apps.css';
+import './phone-apps.css';
 
 type Controller = ReturnType<typeof useRuntime>['controller'];
 
@@ -194,6 +211,19 @@ export const categories: [AppView['category'] | typeof CHAT_APPS, string][] = [
   ['local_tools', 'Local tools'],
 ];
 
+/** On a phone the categories are icons, and the chosen one says its name. */
+export const categoryIcons: Record<(typeof categories)[number][0], LucideIcon> =
+  {
+    [CHAT_APPS]: MessagesSquare,
+    productivity: ListChecks,
+    developer: Code,
+    data: Database,
+    design: Palette,
+    communication: Mail,
+    finance: Wallet,
+    local_tools: Laptop,
+  };
+
 const readiness: Record<string, [Tone, string]> = {
   ready: ['success', 'Ready'],
   needs_sign_in: ['warning', 'Sign in needed'],
@@ -205,12 +235,27 @@ const readiness: Record<string, [Tone, string]> = {
   attention: ['danger', 'Needs attention'],
 };
 
+/** Row-Bot is getting it going by itself (when it opens, say): nothing for the person to do but wait. */
+export function starting(entry: IntegrationEntry) {
+  return entry.blockers.some((b) =>
+    ['connecting', 'checking_files'].includes(b.code),
+  );
+}
+
 /** One plain status for an installed item, or null when it is only listed. */
 export function statusOf(entry: IntegrationEntry): [Tone, string] | null {
   if (entry.lifecycle === 'available') return null;
   if (entry.lifecycle === 'data_retained') return ['neutral', 'Removed'];
   if (entry.lifecycle === 'off' && entry.readiness === 'ready')
     return ['neutral', 'Off'];
+  // The person stopped it while it was starting: nothing is wrong with it.
+  if (entry.blockers.some((b) => b.code === 'start_stopped'))
+    return ['neutral', 'Stopped'];
+  if (
+    entry.readiness === 'working' &&
+    entry.blockers.some((b) => b.code === 'connecting')
+  )
+    return ['info', 'Connecting…'];
   return readiness[entry.readiness ?? 'ready'] ?? ['neutral', 'Off'];
 }
 
@@ -224,6 +269,45 @@ export function attentionOrder(entry: IntegrationEntry) {
       : tone === 'success'
         ? 2
         : 3;
+}
+
+type Upkeep = NonNullable<IntegrationEntry['upkeep']>;
+
+export const UPKEEP: Record<Upkeep['state'], string> = {
+  archived: 'Archived',
+  deprecated: 'Deprecated',
+  moved: 'Moved',
+  early_access: 'Early access',
+};
+
+/** No longer kept up: never suggested, and added only after a warning. */
+export function ended(entry: IntegrationEntry) {
+  return Boolean(entry.upkeep) && entry.upkeep?.state !== 'early_access';
+}
+
+/** Set up here but not usable, and replaced by its vendor: what replaces it is the way on, not finishing this one. */
+export function outdated({ entry, about }: IntegrationDetail) {
+  return (
+    entry.lifecycle !== 'available' &&
+    ended(entry) &&
+    Boolean(about.successor) &&
+    ['continue_setup', 'fix', 'turn_on'].includes(entry.next_action.kind)
+  );
+}
+
+/** Archived, Deprecated, Moved or Early access; nothing for a server that is kept up. */
+export function UpkeepChip({ entry }: { entry: IntegrationEntry }) {
+  if (!entry.upkeep) return null;
+  const { state, note } = entry.upkeep;
+  return (
+    <span
+      className="app-chip app-upkeep"
+      data-ended={ended(entry) || undefined}
+      title={note || undefined}
+    >
+      {UPKEEP[state]}
+    </span>
+  );
 }
 
 const methods: Record<string, string> = {
@@ -258,6 +342,12 @@ const LABELS: Record<
   },
 };
 
+/** Who made a community server, and the company it is named after that didn't. */
+export const communityLine = (publisher?: string, notMadeBy?: string) =>
+  [LABELS.community.text, publisher, notMadeBy && `Not made by ${notMadeBy}`]
+    .filter(Boolean)
+    .join(' · ');
+
 /**
  * Who stands behind a result, decided by rule on the server: Official (its vendor), Reviewed (by Row-Bot),
  * Built in, or Community with who published it. Never what a listing calls itself.
@@ -277,7 +367,7 @@ export function Publisher({ entry }: { entry: IntegrationEntry }) {
   if (label === 'community')
     return (
       <span className="app-publisher" title={tip(publisher)}>
-        {entry.publisher ? `${text} · ${entry.publisher}` : text}
+        {communityLine(entry.publisher, entry.not_made_by)}
       </span>
     );
   return (
@@ -376,6 +466,7 @@ export function ItemCard({
 }) {
   const status = statusOf(entry);
   const place = usePlace();
+  const phone = usePhone();
   const skill = entry.kind === 'skill';
   const name = placedName((!skill && entry.app?.name) || entry.name, place);
   const chips = [...new Set(ways.map((way) => wayLabel(way, place)))].filter(
@@ -384,14 +475,22 @@ export function ItemCard({
   return (
     <li>
       <Link className="app-card" to={itemHref(entry, revision)}>
-        <AppIcon icon={entry.icon} />
+        <AppIcon icon={entry.icon} size={phone ? 32 : 40} />
         <span className="app-card-text">
-          <strong>{name}</strong>
+          {phone ? (
+            <span className="app-card-name">
+              <strong>{name}</strong>
+              <UpkeepChip entry={entry} />
+            </span>
+          ) : (
+            <strong>{name}</strong>
+          )}
           <span className="app-card-job">
             {(!skill && app?.summary) || entry.description || 'No description.'}
           </span>
           <span className="app-card-meta">
             {ways.length === 1 && <Publisher entry={entry} />}
+            {!phone && <UpkeepChip entry={entry} />}
             {chips.map((label) => (
               <span key={label} className="app-chip">
                 {label}

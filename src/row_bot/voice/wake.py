@@ -166,6 +166,9 @@ class WakeListening:
     def redeem(self, ticket: object) -> RedeemedTicket:
         return self._tickets.redeem(ticket)
 
+    def ticket_seconds_left(self) -> float:
+        return self._tickets.seconds_left()
+
     def model(self) -> WakeModel:
         """The loaded model (once); called off the event loop."""
         with self._lock:

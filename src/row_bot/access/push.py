@@ -58,6 +58,7 @@ GENERIC_BODY = "Row-Bot is waiting for you."
 TITLE_CHARS = 60
 BODY_CHARS = 120
 APP_PATH = "/app-v2/"
+FOR_YOU_PATH = f"{APP_PATH}?tab=overview#for-you"
 # One aes128gcm record (RFC 8188); a notice is far smaller.
 _RECORD_SIZE = 4096
 _MAX_SUBSCRIPTIONS = 64
@@ -84,9 +85,10 @@ def _plain(text: str, limit: int) -> str:
     return words if len(words) <= limit else words[: limit - 1].rstrip() + "…"
 
 
-def notice(title: str, body: str = "", *, conversation_id: str = "") -> Notice:
-    """A bounded notice; tapping it opens *conversation_id*, else Row-Bot's home."""
-    path = f"{APP_PATH}conversations/{quote(conversation_id, safe='')}" if conversation_id else APP_PATH
+def notice(title: str, body: str = "", *, conversation_id: str = "", for_you: bool = False) -> Notice:
+    """A bounded notice; tapping it opens *conversation_id*, else For you on Row-Bot's home, or just home."""
+    path = (f"{APP_PATH}conversations/{quote(conversation_id, safe='')}" if conversation_id
+            else FOR_YOU_PATH if for_you else APP_PATH)
     return Notice(_plain(title, TITLE_CHARS) or GENERIC_TITLE, _plain(body, BODY_CHARS), path)
 
 
@@ -355,17 +357,17 @@ def notify(
     return sent
 
 
-def notify_soon(title: str, body: str = "", *, conversation_id: str = "") -> None:
+def notify_soon(title: str, body: str = "", *, conversation_id: str = "", for_you: bool = False) -> None:
     """Tell subscribed devices in the background; never delays the caller.
 
     *title* (up to 60 characters) and *body* (one line, up to 120) are cut to
     length as plain text, with secrets removed; tapping the notice opens
-    *conversation_id*, or Row-Bot's home without one. With details off the
+    *conversation_id*, or without one For you (*for_you*) or Row-Bot's home. With details off the
     devices show only "Row-Bot is waiting for you".
     """
     if not PushStore().subscriptions_path.exists():
         return
-    item = notice(title, body, conversation_id=conversation_id)
+    item = notice(title, body, conversation_id=conversation_id, for_you=for_you)
     threading.Thread(target=_notify_quietly, args=(item,), name="row-bot-push", daemon=True).start()
 
 

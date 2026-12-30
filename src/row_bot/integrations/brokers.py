@@ -10,11 +10,9 @@ off and its tools that act ask every time (see ``tool_rules``).
 """
 from __future__ import annotations
 
-import json
 from functools import cache
-from pathlib import Path
 
-from row_bot.integrations import catalogs
+from row_bot.integrations import catalogs, pack
 
 COMPOSIO = "composio"
 ENDPOINT = "https://connect.composio.dev/mcp"
@@ -22,8 +20,8 @@ LINKS = (("Composio's terms", "https://composio.dev/terms"), ("Privacy policy", 
          ("Data processing agreement", "https://composio.dev/legal/dpa"))
 DISCLOSURE = ("Composio is a separate company and service, with its own account. Apps you use through it get "
               "Row-Bot's requests from Composio, and their results come back through Composio, which keeps them "
-              "for up to a year by default. Composio's terms and privacy policy apply. Row-Bot still asks before "
-              "anything changes. Turning this off stops Row-Bot offering Composio; a Composio connection you "
+              "for up to a year by default. Composio's terms and privacy policy apply. Changes still "
+              "need approval in Row-Bot. Turning this off stops Row-Bot offering Composio; a Composio connection you "
               "made stays until you turn it off or remove it on its page.")
 # Composio's own tools: remote code starts off (switch it on to be asked each time); acting always asks.
 RUNS_CODE = frozenset({"COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"})
@@ -50,7 +48,7 @@ def opt_in() -> dict:
 @cache
 def app_names() -> tuple[str, ...]:
     """Row-Bot's own list of apps people find Composio by."""
-    raw = json.loads(Path(__file__).with_name("broker_apps.json").read_text(encoding="utf-8"))
+    raw = pack.load("broker_apps.json", {"schema_version": 1, COMPOSIO: []})
     names = raw.get(COMPOSIO) if raw.get("schema_version") == 1 else None
     if not isinstance(names, list) or not all(isinstance(name, str) and 0 < len(name) <= 80 for name in names):
         raise ValueError("invalid_broker_catalog")

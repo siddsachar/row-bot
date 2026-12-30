@@ -27,7 +27,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "IntegrationResolveRequest", "IntegrationSettleRequest",
     "IntegrationAttribution", "IntegrationSourceStatus", "IntegrationSearchRequest",
     "Command", "Event", "Handshake", "Problem", "Outcome", "ResourceBinding",
-    "PreviewContract", "CommandReceipt", "AttachmentView", "SessionProof",
+    "PreviewContract", "CommandReceipt", "AttachmentView", "AttachmentFitRequest", "AttachmentCut", "AttachmentFitView", "SessionProof",
     "ConversationView", "ConversationPage", "ConversationActionSnapshot", "ConversationActionReviewRequest",
     "ConversationActionReview", "ConversationActionCommand", "ConversationActionReceipt",
     "BrowserTab", "BrowserPaneState", "BrowserFrame", "BrowserInputEvent", "BrowserInput", "BrowserInputResult",
@@ -43,11 +43,11 @@ MODELS = {name: getattr(schemas, name) for name in (
     "NativeTerminalOpenRequest", "NativeTerminalExternalRequest", "NativeTerminalView", "NativeTerminalInput",
     "NativeTerminalResize",
     "NativeTerminalFrame", "NativeTerminalOutput", "NativeTerminalChanged", "NativeTerminalClosed",
-    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "GuidePageView", "ResourceChoicePage",
+    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryForgetRequest", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "UsedMemory", "UsedMemoriesView", "UsedMemoryHoldRequest", "UsedMemoryHoldResult", "GuidePageView", "ResourceChoicePage",
     "DelegatedRun", "DelegatedActivityView",
-    "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
+    "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "ModelCheckRequest", "ModelCheckState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
-    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
+    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeEarlierText", "KnowledgeEarlierRequest", "KnowledgeEarlierResult", "KnowledgeUnaskedChanges", "KnowledgeUnaskedRequest", "KnowledgeUnaskedResult", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "DocumentPassage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
     "TaskSettingsFields", "TaskSettingsSnapshot", "ProviderSettingsSnapshot",
     "ProviderCredentialState", "ProviderSettingsReviewRequest", "ProviderSettingsReview", "ProviderSettingsReceipt",
     "ProviderEndpointFields", "ProviderEndpointSnapshot", "ProviderConfigurationPage",
@@ -64,7 +64,9 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DocumentQueuePage", "DocumentControlReviewRequest", "DocumentControlReview", "DocumentControlReceipt",
     "DocumentUploadReviewRequest", "DocumentUploadReview", "DocumentUploadReceipt",
     "DocumentProcessingReviewRequest", "DocumentProcessingReview", "DocumentProcessingReceipt",
-    "WikiStatus", "WikiArticlePage", "WikiArticle", "WikiReviewRequest", "WikiReview", "WikiReceipt", "WikiOpenFolderResult",
+    "DocumentKeepReviewRequest", "DocumentKeepReview", "DocumentKeepReceipt",
+    "WikiStatus", "WikiArticlePage", "WikiArticle", "WikiReviewRequest", "WikiReview", "WikiReceipt", "WikiOpenFolderResult", "WikiCopies",
+    "WikiKeptNoteDeleted",
     "ChannelPage", "ChannelActionRequest", "ChannelActionReview", "ChannelReceipt", "ChannelLink",
     "PluginCatalogPage", "PluginDetail", "PluginReviewRequest", "PluginReview", "PluginReceipt",
     "SkillPage", "SkillDetail", "SkillProposalPage", "SkillReviewRequest", "SkillReview", "SkillReceipt",
@@ -76,7 +78,9 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
     "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
-    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageFreeUp", "StorageOpenResult",
+    "StorageAreaView", "StorageRestoredDamage", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageRemovedCopy", "StorageFreeUp",
+    "StorageRemovedRequest",
+    "StorageHeldRequest", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
     "MemoryImportFileRequest", "MemoryImportFileView", "MemoryImportText", "MemoryImportJob", "MemoryImportBatch",
@@ -87,8 +91,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
-    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoProjectStop", "VideoProjectMake", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "ChatFileRef", "ChatFileDeletePlan", "DeletedChatFile", "ChatFileUndo", "ChatFileDeleteResult", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "KeptKey", "KeptKeys", "KeptKeyRequest", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SearchHealthView", "KnowledgeAtAGlance", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
+    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyReview", "KnowledgeForgetCopyDeleted",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
     "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn",
@@ -118,8 +122,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ParentSteeringView", "ClientQueueView",
-    "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftHandoverRequest", "DraftHandover", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ConversationDocument", "ConversationDocuments", "ConversationDocumentsRequest", "ParentSteeringView", "ClientQueueView",
+    "ConversationLinkPage", "LinkedChatNames", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
 # operation, so they are listed under its ``x-websockets`` extension; the contract
@@ -160,6 +164,7 @@ OPERATIONS = (
     ('post', '/integrations/plans/{plan_id}/sign-in', 'PlanSignInRequest', 'InstallPlan'),
     ('post', '/integrations/items/resolve', 'IntegrationResolveRequest', 'IntegrationEntryPage'),
     ('post', '/integrations/items/settle', 'IntegrationSettleRequest', 'IntegrationDetail'),
+    ('post', '/integrations/items/stop', 'IntegrationSettleRequest', 'IntegrationDetail'),
     ('post', '/integrations/uploads', 'bytes', 'IntegrationEntryPage'),
     ('get', '/settings/mcp/auth/callback', None, 'bytes'),
 
@@ -249,6 +254,8 @@ OPERATIONS = (
     ("get", "/recordings", None, "RecordingPage"),
     ("get", "/recordings/{recording_id}", None, "RecordingView"),
     ("post", "/recordings/{recording_id}/stop", None, "RecordingView"),
+    ("post", "/recordings/{recording_id}/save", None, "RecordingView"),
+    ("post", "/recordings/{recording_id}/reveal", None, "ArtifactExportRevealResult"),
     ("get", "/workspace-folders", None, "WorkspaceFolderPage"),
     ("get", "/conversations/{conversation_id}/sandbox", None, "SandboxStatusView"),
     ("post", "/conversations/{conversation_id}/sandbox/prepare", "SandboxStartPayload", "SandboxJobView"),
@@ -262,7 +269,8 @@ OPERATIONS = (
     ("get", "/video-projects/{project_id}", None, "VideoProjectView"),
     ("put", "/video-projects/{project_id}", "VideoProjectChange", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/restore", "VideoProjectRestore", "VideoProjectView"),
-    ("post", "/video-projects/{project_id}/make", None, "VideoProjectView"),
+    ("post", "/video-projects/{project_id}/stop", "VideoProjectStop", "VideoProjectView"),
+    ("post", "/video-projects/{project_id}/make", "VideoProjectMake", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/export", "VideoProjectExport", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/approve", "VideoSceneApproval", "VideoProjectView"),
     ("get", "/video-projects/{project_id}/scenes/{scene_id}/frame", None, "bytes"),
@@ -324,6 +332,10 @@ OPERATIONS = (
     ("get", "/media", None, "MediaPage"),
     ("put", "/media/tags", "MediaTagsWrite", "MediaTags"),
     ("get", "/outputs", None, "OutputPage"),
+    ("post", "/conversations/{conversation_id}/files/delete-plan", "ChatFileRef", "ChatFileDeletePlan"),
+    ("post", "/conversations/{conversation_id}/files/delete", "ChatFileRef", "ChatFileDeleteResult"),
+    ("post", "/conversations/{conversation_id}/files/undo-delete", "ChatFileUndo", "ChatFileDeleteResult"),
+    ("get", "/deleted-files/{hold_id}", None, "ChatFileDeleteResult"),
     ("get", "/pages/{page_id}", None, "PageView"),
     ("post", "/pages/{page_id}/frame", "PageFrameRequest", "PageFrame"),
     ("put", "/pages/{page_id}/state", "PageStateWrite", "PageView"),
@@ -340,6 +352,7 @@ OPERATIONS = (
     ("post", "/monitor/diagnosis", None, "SystemDiagnosis"),
     ("get", "/monitor/diagnosis", None, "SystemDiagnosis"),
     ("post", "/monitor/diagnosis/settings", "SystemDiagnosisSettings", "SystemDiagnosis"),
+    ("get", "/system/diagnostics", None, "DiagnosticsCopy"),
     ("get", "/system/install-count", None, "InstallCountSnapshot"),
     ("put", "/system/install-count", "InstallCountChoice", "InstallCountSnapshot"),
     ("post", "/system/install-count/delete", None, "InstallCountDeletion"),
@@ -355,9 +368,12 @@ OPERATIONS = (
     ("post", "/accounts/{account}/auth/commands", "AccountAuthCommand", "AccountAuthReceipt"),
     ("get", "/accounts/{account}/auth/commands/{command_id}", None, "AccountAuthReceipt"),
     ("post", "/accounts/{account}/auth/commands/{command_id}/cancel", None, "AccountAuthReceipt"),
+    ("post", "/accounts/{account}/auth/commands/{command_id}/address", "PlanSignInRequest", "AccountAuthReceipt"),
     ("post", "/system/migration/review", "MigrationApplyReviewRequest", "MigrationApplyReview"),
     ("post", "/system/migration/apply", "MigrationApplyCommand", "MigrationApplyReceipt"),
     ("get", "/system/migration/apply/{command_id}", None, "MigrationApplyReceipt"),
+    ("post", "/system/migration/apply/{command_id}/restore-key", "MigrationKeyRestoreRequest", "MigrationApplyReceipt"),
+    ("post", "/system/migration/kept-keys", "KeptKeyRequest", "KeptKeys"),
     ("get", "/setup/onboarding", None, "OnboardingSnapshot"),
     ("post", "/setup/onboarding/commands", "OnboardingCommand", "OnboardingReceipt"),
     ("get", "/setup/local-runtime", None, "LocalRuntimeSnapshot"),
@@ -369,6 +385,8 @@ OPERATIONS = (
     ("post", "/local-runtime/remove", "LocalModelRemoveRequest", "LocalModelRuntimeView"),
     ("post", "/local-runtime/repair", None, "LocalModelRuntimeView"),
     ("get", "/settings/downloads", None, "SettingsDownloadsView"),
+    ("get", "/knowledge/search-health", None, "SearchHealthView"),
+    ("get", "/knowledge/at-a-glance", None, "KnowledgeAtAGlance"),
     ("get", "/voice/speech-models", None, "SpeechModelsView"),
     ("post", "/voice/speech-models/install", "SpeechModelInstallRequest", "SpeechModelsView"),
     ("post", "/voice/speech-models/stop", None, "SpeechModelsView"),
@@ -384,6 +402,10 @@ OPERATIONS = (
     ("post", "/knowledge/maintenance/review", "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview"),
     ("get", "/knowledge/maintenance/commands/{command_id}", None, "KnowledgeMaintenanceReceipt"),
     ("post", "/knowledge/maintenance/commands", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt"),
+    ("post", "/knowledge/maintenance/commands/{command_id}/undo", None, "KnowledgeForgetUndoReceipt"),
+    ("get", "/knowledge/forget-copies", None, "KnowledgeForgetCopies"),
+    ("get", "/knowledge/maintenance/commands/{command_id}/copy", None, "KnowledgeForgetCopyReview"),
+    ("delete", "/knowledge/maintenance/commands/{command_id}/copy", None, "KnowledgeForgetCopyDeleted"),
     ("get", "/knowledge/relations", None, "KnowledgeRelationPage"),
     ("post", "/knowledge/relations/review", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview"),
     ("get", "/knowledge/relations/commands/{command_id}", None, "KnowledgeRelationReceipt"),
@@ -400,10 +422,15 @@ OPERATIONS = (
     ("get", "/documents/uploads/commands/{command_id}", None, "DocumentUploadReceipt"),
     ("post", "/documents/uploads/commands", "bytes", "DocumentUploadReceipt"),
     ("post", "/conversations/{conversation_id}/documents/processing/review", "DocumentProcessingReviewRequest", "DocumentProcessingReview"),
+    ("post", "/conversations/{conversation_id}/documents/keep/review", "DocumentKeepReviewRequest", "DocumentKeepReview"),
+    ("get", "/conversations/{conversation_id}/documents/keep/commands/{command_id}", None, "DocumentKeepReceipt"),
+    ("post", "/conversations/{conversation_id}/documents/keep/commands", "Command", "DocumentKeepReceipt"),
     ("get", "/conversations/{conversation_id}/documents/processing/commands/{command_id}", None, "DocumentProcessingReceipt"),
     ("post", "/conversations/{conversation_id}/documents/processing/commands", "Command", "DocumentProcessingReceipt"),
     ("get", "/settings/wiki", None, "WikiStatus"),
+    ("get", "/settings/wiki/copies", None, "WikiCopies"),
     ("post", "/settings/wiki/open-folder", None, "WikiOpenFolderResult"),
+    ("delete", "/settings/wiki/kept-notes/{note_id}", None, "WikiKeptNoteDeleted"),
     ("get", "/settings/wiki/articles", None, "WikiArticlePage"),
     ("get", "/settings/wiki/articles/{article_id}", None, "WikiArticle"),
     ("post", "/settings/wiki/review", "WikiReviewRequest", "WikiReview"),
@@ -457,8 +484,12 @@ OPERATIONS = (
     ("post", "/storage/downloads/move", "DownloadsMoveRequest", "DownloadsMovePlan"),
     ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
     ("get", "/storage", None, "StorageView"),
+    ("delete", "/storage/restored-damage", None, "StorageView"),
     ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/held/put-back", "StorageHeldRequest", "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/held/delete", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/removed/delete", "StorageRemovedRequest", "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/open", None, "StorageOpenResult"),
     ("post", "/storage/downloads/python/remove", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
@@ -589,9 +620,16 @@ OPERATIONS = (
     ("post", "/tasks/commands", "Command", "CommandReceipt"),
     ("get", "/knowledge/entities", None, "EntitySummaryPage"),
     ("get", "/knowledge/entities/{entity_id}", None, "KnowledgeEntityDetail"),
+    ("get", "/knowledge/entities/{entity_id}/provenance", None, "KnowledgeMemoryProvenance"),
+    ("get", "/knowledge/entities/{entity_id}/earlier", None, "KnowledgeEarlierText"),
+    ("post", "/knowledge/entities/{entity_id}/earlier", "KnowledgeEarlierRequest", "KnowledgeEarlierResult"),
+    ("get", "/knowledge/entities/{entity_id}/unasked", None, "KnowledgeUnaskedChanges"),
+    ("post", "/knowledge/entities/{entity_id}/unasked", "KnowledgeUnaskedRequest", "KnowledgeUnaskedResult"),
     ("get", "/knowledge/recalls", None, "KnowledgeRecallPage"),
     ("get", "/knowledge/change-log", None, "KnowledgeMemoryChangePage"),
     ("get", "/knowledge/documents", None, "DocumentSummaryPage"),
+    ("get", "/knowledge/documents/{document_id}", None, "DocumentDetail"),
+    ("get", "/knowledge/documents/{document_id}/passage", None, "DocumentPassage"),
     ("get", "/settings/tools", None, "ToolCatalogPage"),
     ("get", "/settings/snapshot", None, "SettingsSnapshot"),
     ("post", "/settings/snapshot/review", "SettingsMutationRequest", "SettingsMutationReview"),
@@ -606,6 +644,7 @@ OPERATIONS = (
     ("post", "/settings/models/local-model", "LocalModelSettingsMutation", "LocalModelSettingsView"),
     ("post", "/settings/models/local-model/reload", "LocalModelReloadRequest", "LocalModelSettingsView"),
     ("post", "/settings/models/visibility", "ModelVisibilityMutation", "ModelVisibilityState"),
+    ("post", "/settings/models/check", "ModelCheckRequest", "ModelCheckState"),
     ("get", "/settings/models/agents", None, "AgentRuntimeSettingsState"),
     ("post", "/settings/models/agents", "AgentRuntimeSettingsState", "AgentRuntimeSettingsState"),
     ("post", "/settings/models/agents/reset", None, "AgentRuntimeSettingsState"),
@@ -645,8 +684,14 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/history", None, "TranscriptPage"),
     ("get", "/conversations/{conversation_id}/workspace", None, "ConversationWorkspace"),
     ("post", "/conversations/{conversation_id}/composer/query", "ConversationComposerQuery", "ConversationComposer"),
+    ("post", "/conversations/{conversation_id}/attachments/fit", "AttachmentFitRequest", "AttachmentFitView"),
     ("post", "/conversations/{conversation_id}/composer/command", "SlashCommandRead", "SlashCommandResult"),
     ("post", "/conversations/{conversation_id}/setting-changes/undo", "SettingChangeUndoRequest", "SettingChangeUndoResult"),
+    ("get", "/conversations/{conversation_id}/used-memories", None, "UsedMemoriesView"),
+    ("post", "/conversations/{conversation_id}/used-memories/hold", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
+    ("post", "/conversations/{conversation_id}/used-memories/hold/undo", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
+    ("post", "/conversations/{conversation_id}/saved-memories/undo", "SavedMemoryForgetRequest", "SavedMemoryUndoResult"),
+    ("post", "/conversations/{conversation_id}/saved-memories/redo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
     ("get", "/guides/page", None, "GuidePageView"),
     ("get", "/conversations/{conversation_id}/open", None, "ConversationOpenView"),
     ("get", "/conversations/{conversation_id}/delegated", None, "DelegatedActivityView"),
@@ -655,7 +700,9 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/steering", None, "ParentSteeringView"),
     ("get", "/conversations/{conversation_id}/queue", None, "ClientQueueView"),
     ("get", "/conversations/{conversation_id}/links", None, "ConversationLinkPage"),
+    ("get", "/conversations/{conversation_id}/linked-chats", None, "LinkedChatNames"),
     ("put", "/conversations/{conversation_id}/draft", "DraftSave", "DraftView"),
+    ("post", "/conversations/{conversation_id}/draft/handover", "DraftHandoverRequest", "DraftHandover"),
     ("get", "/conversations/{conversation_id}/answer-state", None, "AnswerStateView"),
     ("put", "/conversations/{conversation_id}/answer-state", "AnswerStateChange", "AnswerStateView"),
     ("get", "/conversations/{conversation_id}/skill-offers", None, "SkillOfferPage"),
@@ -669,6 +716,18 @@ OPERATIONS = (
     ("get", "/boards", None, "BoardView"),
     ("post", "/boards/pins", "BoardPinRequest", "BoardView"),
     ("delete", "/boards/pins/{pin_id}", None, "BoardView"),
+    ("get", "/projects", None, "ProjectList"),
+    ("post", "/projects", "ProjectCreateRequest", "ProjectView"),
+    ("post", "/projects/moves", "ProjectMoveRequest", "ProjectMoveResult"),
+    ("post", "/projects/{project_id}", "ProjectUpdateRequest", "ProjectView"),
+    ("post", "/projects/{project_id}/delete", "ProjectDeleteRequest", "ProjectDeleteResult"),
+    ("post", "/projects/{project_id}/restore", None, "ProjectRestoreResult"),
+    ("get", "/conversations/{conversation_id}/documents", None, "ConversationDocuments"),
+    ("post", "/conversations/{conversation_id}/documents", "ConversationDocumentsRequest", "ConversationDocuments"),
+    ("get", "/projects/{project_id}/documents", None, "ProjectDocumentList"),
+    ("post", "/projects/{project_id}/documents", "ProjectDocumentsAddRequest", "ProjectDocumentList"),
+    ("post", "/projects/{project_id}/documents/{document_id}", "ProjectDocumentUpdateRequest", "ProjectDocumentList"),
+    ("delete", "/projects/{project_id}/documents/{document_id}", None, "ProjectDocumentList"),
     ("post", "/conversations/{conversation_id}/visual-frame", "VisualFrameRequest", "VisualFrame"),
     ("post", "/resources/commands", "Command", "CommandReceipt"),
     ("post", "/resources/folder-selection", None, "FolderGrantView"),
@@ -685,42 +744,45 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets", None, "WorkspaceChangeSetPage"),
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}", None, "WorkspaceChangeSetFiles"),
 )
-# GET reads a person's click opens in place (a sheet, dialog, panel, or the rest of a reply): pace() reads
-# them in the view lane, so they never wait behind background reads, and each route counts them as views.
-# Not a read that then repeats on its own with the same request (a process's output while it runs): a poll.
-OPENED_BY_CLICK = (
-    "/guides/page",
+# The reads the server counts as views: what the person is looking at (a card, a panel, a screen, or what their
+# click opened), read as it shows, so it never waits behind background reads. pace() paces them as views and
+# every other read as a query. The two sides must count alike: a view paced as a query is sent on top of the
+# page's whole view budget, and the server then refuses (429) a read the page thought it had room for.
+# tests/subsystem/client_protocol/test_paced_lanes.py asks the server for the lane of each route.
+VIEW_READS = (
+    # A chat, its cards and its panels.
+    "/conversations/{conversation_id}",
+    "/conversations/{conversation_id}/open",
+    "/conversations/{conversation_id}/workspace",
+    "/conversations/{conversation_id}/delegated",
+    "/conversations/{conversation_id}/answer-state",
+    "/conversations/{conversation_id}/links",
+    "/conversations/{conversation_id}/documents",
+    "/conversations/{conversation_id}/used-memories",
     "/conversations/{conversation_id}/text/{message_id}",
-    "/knowledge/entities/{entity_id}",
-    "/knowledge/entities/editor",
-    "/knowledge/relations",
-    "/knowledge/review/overview",
-    "/knowledge/import/sources",
-    "/conversations/{conversation_id}/artifacts/{binding_id}/preview",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/directory",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/file",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/diff",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}",
-    "/tasks/{task_id}/run-review",
-    "/tasks/{task_id}/runs",
-    "/tasks/{task_id}/editing",
-    "/tasks/{task_id}/settings",
-    "/proactive/moments/{moment_id}",
-    "/workspace-folders",
-    "/settings/models/local-model",
-    "/storage/areas/{area_id}/free-up",
-    "/row-bot-sandboxes/{sandbox_id}/items",
-    # A chat's Outputs and Library's Media.
+    "/conversations/{conversation_id}/products/{product_id}",
+    "/conversations/{conversation_id}/goals",
+    "/conversations/{conversation_id}/goals/items/{goal_id}",
+    "/conversations/{conversation_id}/goals/commands/{command_id}",
+    "/conversations/{conversation_id}/actions",
+    "/conversations/{conversation_id}/actions/commands/{command_id}",
+    "/conversations/{conversation_id}/browser",
+    "/conversations/{conversation_id}/browser/demo",
+    "/conversations/{conversation_id}/browser/local-addresses",
+    "/browser/sites",
+    "/approvals/{approval_id}",
+    "/deliveries/{delivery_id}",
+    "/deleted-files/{hold_id}",
+    "/guides/page",
+    "/pages/{page_id}",
+    "/waits",
     "/outputs",
-    # Settings' own page and the screens that open on it: opening one is the person's click.
-    "/settings/snapshot",
-)
-
-
-# What a design's panel reads as it shows, beside its preview (OPENED_BY_CLICK): its editing state, palette,
-# lifecycle, controls, review, presentation and publication. The server counts each as a view; paced as
-# queries, a design opened again and again sends more than the server's view lane takes (429s).
-ARTIFACT_PANEL_READS = (
+    # A video card reads its project or edit again and again while it is made.
+    "/video-edits",
+    "/video-edits/{edit_id}",
+    "/video-projects/{project_id}",
+    # A design's panel.
+    "/conversations/{conversation_id}/artifacts/{binding_id}/preview",
     "/conversations/{conversation_id}/artifacts/{binding_id}/editing",
     "/conversations/{conversation_id}/artifacts/{binding_id}/palette",
     "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle",
@@ -728,23 +790,88 @@ ARTIFACT_PANEL_READS = (
     "/conversations/{conversation_id}/artifacts/{binding_id}/design-review",
     "/conversations/{conversation_id}/artifacts/{binding_id}/presentation",
     "/conversations/{conversation_id}/artifacts/{binding_id}/publication",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/exports/{export_id}",
+    "/sharing/channels",
+    # A folder's panel.
+    "/conversations/{conversation_id}/workspaces/{binding_id}/directory",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/file",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/diff",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes/recovery",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes/{process_id}/output",
+    "/workspace-folders",
+    # Home, Buddy, Workflows, Knowledge and Apps & Skills.
+    "/boards",
+    "/monitor/scheduled-posts",
+    "/proactive/moments/{moment_id}",
+    "/buddy",
+    "/buddy/packs",
+    "/buddy/packs/{pack_id}",
+    "/conversations/{conversation_id}/buddy",
+    "/conversations/{conversation_id}/buddy/packs",
+    "/conversations/{conversation_id}/buddy/packs/{pack_id}",
+    "/tasks/{task_id}/run-review",
+    "/tasks/{task_id}/runs",
+    "/tasks/{task_id}/editing",
+    "/tasks/{task_id}/settings",
+    "/tasks/{task_id}/webhook-configuration",
+    "/knowledge/entities/{entity_id}",
+    "/knowledge/entities/{entity_id}/provenance",
+    "/knowledge/entities/{entity_id}/earlier",
+    "/knowledge/entities/{entity_id}/unasked",
+    "/knowledge/entities/editor",
+    "/knowledge/at-a-glance",
+    "/knowledge/relations",
+    "/knowledge/review/overview",
+    "/knowledge/import/sources",
+    "/knowledge/documents/{document_id}",
+    "/knowledge/documents/{document_id}/passage",
+    "/knowledge/forget-copies",
+    "/knowledge/maintenance/commands/{command_id}/copy",
+    "/integrations/detail",
+    "/integrations/icons",
+    # Settings and the screens that open on it.
+    "/settings/snapshot",
+    "/settings/models/local-model",
+    "/settings/profiles",
+    "/settings/profiles/items/{profile_id}",
+    "/settings/profiles/items/{profile_id}/instructions",
+    "/settings/profiles/{profile_ref}/receipts/{command_id}",
+    "/storage/areas/{area_id}/free-up",
+    "/row-bot-sandboxes",
+    "/row-bot-sandboxes/{sandbox_id}/items",
+    "/sandbox-standing",
+)
+# Reads sent as a POST, because what they ask about is too long or too private for an address. They change
+# nothing, so the server counts them as reads and pace() never spends the budget for changes on them.
+VIEW_POSTS = (
+    "/conversations/{conversation_id}/surface-data",
+    "/conversations/{conversation_id}/composer/query",
+    "/conversations/{conversation_id}/composer/command",
+    "/conversations/{conversation_id}/attachments/fit",
+    "/conversations/{conversation_id}/files/delete-plan",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/document-import-preview",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/review-draft",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/preset-review",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/sharing-review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/imports/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/imports/commands/{command_id}/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/undo/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/undo/commands/{command_id}/review",
+)
+QUERY_POSTS = (
+    "/approval-rules/dry-run",
+    "/storage/downloads/plan",
+    "/tasks/{task_id}/settings-review",
 )
 
 
-def _paths_pattern(listed: tuple[str, ...]) -> str:
+def paths_pattern(listed: tuple[str, ...]) -> str:
     """One regular expression for these routes, matching a path with or without its query."""
     paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in listed]
     return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
-
-
-def opened_by_click_pattern() -> str:
-    """One regular expression for OPENED_BY_CLICK, matching a path with or without its query."""
-    return _paths_pattern(OPENED_BY_CLICK)
-
-
-def artifact_panel_pattern() -> str:
-    """One regular expression for ARTIFACT_PANEL_READS, matching a path with or without its query."""
-    return _paths_pattern(ARTIFACT_PANEL_READS)
 
 
 # Byte responses that carry synthesized speech for the browser to play.
@@ -779,6 +906,72 @@ def ts_type(schema: dict) -> str:
     return {"string": "string", "boolean": "boolean", "number": "number", "integer": "number", "null": "null"}.get(kind, "unknown")
 
 
+# Lists whose order the validator ignores: kept sorted, so two changes add to different lines.
+UNORDERED = {"anyOf", "enum", "oneOf", "required"}
+
+
+def _settled(schema):
+    """The schema with its unordered lists sorted, for a stable, line-by-line diffable layout."""
+    if isinstance(schema, dict):
+        return {key: (sorted((_settled(item) for item in value), key=lambda item: json.dumps(item, sort_keys=True))
+                      if key in UNORDERED and isinstance(value, list) else _settled(value))
+                for key, value in schema.items()}
+    if isinstance(schema, list):
+        return [_settled(item) for item in schema]
+    return schema
+
+
+def _ts_declaration(name: str, schema: dict) -> str:
+    """One type, one field (or union member) per line in name order: two changes rarely share a line."""
+    if "$ref" not in schema and (schema.get("type") == "object" or "properties" in schema):
+        required = schema.get("required", [])
+        fields = [f"  {json.dumps(field)}{'' if field in required else '?'}: {ts_type(value)};"
+                  for field, value in sorted(schema.get("properties", {}).items())]
+        if schema.get("additionalProperties") is not False:
+            extra = schema.get("additionalProperties")
+            fields.append(f"  [key: string]: {ts_type(extra) if isinstance(extra, dict) else 'unknown'};")
+        return "\n".join([f"export type {name} = {{", *fields, "};"])
+    members = schema.get("oneOf", schema.get("anyOf")) if "$ref" not in schema else None
+    if members:
+        return "\n".join([f"export type {name} =", *sorted(f"  | {ts_type(member)}" for member in members)]) + ";"
+    return f"export type {name} = {ts_type(schema)};"
+
+
+def _compact(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _wire_map(name: str, schemas: dict) -> str:
+    """A sorted map, one schema per block: each property and each union member on its own line."""
+    lines = [f"const {name}: Record<string, any> = {{"]
+    for schema_name, schema in sorted(_settled(schemas).items()):
+        lines.append(f"{json.dumps(schema_name)}: {{")
+        for key, value in sorted(schema.items()):
+            if key == "properties" and isinstance(value, dict):
+                lines.append('"properties": {')
+                lines.extend(f"{json.dumps(field)}: {_compact(item)}," for field, item in sorted(value.items()))
+                lines.append("},")
+            elif key == "discriminator" and isinstance(value, dict):
+                lines.append('"discriminator": {')
+                for part, item in sorted(value.items()):
+                    if part == "mapping" and isinstance(item, dict):
+                        lines.append('"mapping": {')
+                        lines.extend(f"{json.dumps(tag)}: {_compact(target)}," for tag, target in sorted(item.items()))
+                        lines.append("},")
+                    else:
+                        lines.append(f"{json.dumps(part)}: {_compact(item)},")
+                lines.append("},")
+            elif key in {"oneOf", "anyOf"} and isinstance(value, list):
+                lines.append(f"{json.dumps(key)}: [")
+                lines.extend(f"{_compact(item)}," for item in value)
+                lines.append("],")
+            else:
+                lines.append(f"{json.dumps(key)}: {_compact(value)},")
+        lines.append("},")
+    lines.append("};")
+    return "\n".join(lines)
+
+
 def typescript(bundle: dict) -> str:
     definitions = {}
     for schema in bundle.values():
@@ -786,14 +979,23 @@ def typescript(bundle: dict) -> str:
             if name in definitions and definitions[name] != value:
                 raise ValueError(f"Conflicting schema definition: {name}")
             definitions[name] = value
-    lines = ["// Generated by scripts/generate_client_platform_contracts.py. Do not edit."]
+    lines = ["// Generated by scripts/generate_client_platform_contracts.py. Do not edit.",
+             "// A conflict in this file: take main's version and run the generator again."]
     for name, value in sorted(definitions.items()):
-        lines.append(f"export type {name} = {ts_type(value)};")
-    for name, schema in bundle.items():
+        lines.append(_ts_declaration(name, value))
+    for name, schema in sorted(bundle.items()):
         if name not in definitions:
-            lines.append(f"export type {name} = {ts_type(schema)};")
-    lines.append("const wireSchemas: Record<string, any> = " + json.dumps(bundle, sort_keys=True, separators=(",", ":")) + ";")
+            lines.append(_ts_declaration(name, schema))
+    # Each model once, shared by every message that uses it (the generator refuses two that differ).
+    lines.append(_wire_map("wireDefs", definitions))
+    messages = {}
+    for name, schema in bundle.items():
+        body = {key: value for key, value in schema.items() if key != "$defs"}
+        # A message that is also a shared model points at it rather than repeating it.
+        messages[name] = {"$ref": f"#/$defs/{name}"} if definitions.get(name) == body else body
+    lines.append(_wire_map("wireSchemas", messages))
     lines.append(r'''
+const wireRoot = {$defs: wireDefs};
 function matches(schema: any, value: unknown, root: any): boolean {
   if (schema.$ref) return matches(root.$defs[schema.$ref.split('/').pop()], value, root);
   if (schema.const !== undefined && value !== schema.const) return false;
@@ -833,15 +1035,15 @@ function matches(schema: any, value: unknown, root: any): boolean {
   return true;
 }
 export function isEvent(value: unknown): value is Event {
-  if (!matches(wireSchemas.Event, value, wireSchemas.Event)) return false;
+  if (!matches(wireSchemas.Event, value, wireRoot)) return false;
   const event = value as Event;
   return BigInt(event.source_sequence_start) <= BigInt(event.source_sequence_end);
 }
 export function isCommand(value: unknown): value is Command {
-  return matches(wireSchemas.Command, value, wireSchemas.Command);
+  return matches(wireSchemas.Command, value, wireRoot);
 }
 export function validateWire<T>(name: string, value: unknown): T {
-  if (!wireSchemas[name] || !matches(wireSchemas[name], value, wireSchemas[name]))
+  if (!wireSchemas[name] || !matches(wireSchemas[name], value, wireRoot))
     throw new Error('protocol_incompatible');
   if (name === 'Event' && !isEvent(value)) throw new Error('protocol_incompatible');
   if (name === 'EventPage' && !(value as EventPage).events.every(record => isEvent(record.event)))
@@ -855,7 +1057,20 @@ function proofHeaders(proof?: SessionProof): Record<string, string> {
 // budgets. Pending work is bounded and abortable; no mutation is replayed.
 // Kept by session, not by proof: a page that reconnects resumes its session with a new proof, and the server
 // goes on counting where it was.
-type Bucket = {tokens:number; at:number; waiting:number; queue:object[]};
+/**
+ * Where a waiting read stands. `first`: the screen on show can't draw without it. `turn`: first come, first
+ * served. `later`: only a screen that isn't on show wants it; it is not sent, uses no allowance and holds nobody
+ * up until a screen that wants it shows again. Only reads step aside: a write always keeps its turn.
+ */
+export type ReadPlace = 'first' | 'turn' | 'later';
+const places = new WeakMap<AbortSignal, () => ReadPlace>();
+const waitingReads = new Set<() => void>();
+/** Say where the read made with this signal stands; asked again each time the line moves. */
+export function placeRead(signal: AbortSignal, place: () => ReadPlace): void { places.set(signal, place); }
+/** A screen showed or was left: every waiting read looks at its place again. */
+export function readPlacesChanged(): void { [...waitingReads].forEach(look => look()); }
+type Turn = {place: () => ReadPlace};
+type Bucket = {tokens:number; at:number; waiting:number; queue:Turn[]};
 const budgets = new Map<string, Map<string, Bucket>>();
 function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
   let lanes = budgets.get(session);
@@ -870,34 +1085,11 @@ function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
 }
 async function pace(proof: SessionProof | undefined, path: string, method: string, signal?: AbortSignal, body?: unknown): Promise<void> {
   if (!proof) return;
-  // An approval card reads what it asks about, a sent-files card what was
-  // sent and a video edit card its edit (every second while it runs), and a
-  // reply's ticks and sent choices are read as it is shown (and again before
-  // the person's tick is saved), a page card its page's title, the details
-  // card its chat's goal, Home's Review the posts scheduled to go out and
-  // the sidebar's Buddy card its status and look (R9), a proposed or
-  // started conversation's card its state (5.3.1 C) and a video card its
-  // project (every two seconds while it's made): the person is looking
-  // at them, so they never wait behind background reads. (The server counts
-  // each of these as a view read too.)
-  const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
-    || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
-    // A product card's facts and photos (J3), read as the card shows.
-    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}$/.test(path)
-    // The Home Board, read as it is shown.
-    || method === 'GET' && path === '/boards'
-    // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
-    // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && __OPENED_BY_CLICK__.test(path)
-    // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
-    || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
-    || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
-  // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
-  // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
-  // are paced as views, not as commands in the mutation lane.
-  const viewPost = method === 'POST' && /^\/conversations\/[^/]+\/(?:surface-data|composer\/query)$/.test(path);
+  // What the person is looking at never waits behind background reads. The server counts exactly these as
+  // views too (VIEW_READS and VIEW_POSTS in the generator).
+  const view = method === 'GET' && __VIEW_READS__.test(path)
+    || method === 'POST' && __VIEW_POSTS__.test(path);
+  const read = method === 'GET' || method === 'POST' && __QUERY_POSTS__.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
     || method === 'GET' && /^\/conversations\/[^/]+\/computer(?:\/preview)?(?:\?|$)/.test(path);
@@ -911,35 +1103,57 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // Draft autosaves, uploads and ordinary commands consume one server bucket.
   // Stop/approval/cancel and ACK retain their independent admission paths.
   if (control || mcpCleanup || type === 'provider.subscription.cancel' || type === 'buddy.cancel' || /\/settings\/providers\/subscriptions\/(?:starts|probes)\/[^/]+\/cancel$/.test(path) || method === 'DELETE' && path === '/settings/providers/subscriptions/flows' || /^\/subscriptions\/[^/]+\/ack$/.test(path) || /\/voice\/(?:talk|realtime)\/[^/]+\/stop$/.test(path)) return;
-  // The desktop terminal sends each typed key and reads its echo (B248); the Browser pane sends the person's keys.
-  const terminal = method !== 'DELETE' && /^\/native\/terminals\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
+  // The desktop terminal sends each typed key and reads its echo (B248), and so does Claude's sign-in; the
+  // Browser pane sends the person's keys.
+  const terminal = method !== 'DELETE' && /^\/(?:native\/terminals|settings\/providers\/claude-plan\/sign-in)\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
     || method === 'POST' && /^\/conversations\/[^/]+\/browser\/input$/.test(path);
   // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
   // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
   // them in the same lane, so what the client lets through it also answers.
   const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|display))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path)
     || method === 'POST' && /^\/attachments\/[^/?]+\/frame(?:\?|$)/.test(path);
-  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : view ? 'view' : read ? 'query' : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
-  // First come, first served: a request that is waiting is never overtaken by
+  // The chat the person is opening is what they wait for: it goes before the reads its panels and cards
+  // make, and may use a little of the headroom left under the server's view budget (50 of its 60), so
+  // flicking between chats never leaves the chat queued behind its own side reads.
+  const opening = method === 'GET' && /^\/conversations\/[^/?]+\/open(?:\?|$)/.test(path);
+  // So does what the screen on show can't draw without (`placeRead`), such as the chat list or Home: in the
+  // query lane too, a little of the headroom under the server's budget (20 of its 30).
+  // Otherwise first come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
-  const turn = {};
-  bucket.queue.push(turn);
+  const said = method === 'GET' && signal ? places.get(signal) : undefined;
+  const turn: Turn = {place: () => opening ? 'first' : said?.() ?? 'turn'};
+  if (opening) bucket.queue.unshift(turn); else bucket.queue.push(turn);
   bucket.waiting++;
   try {
     while (true) {
       signal?.throwIfAborted();
       refilled(proof.client_session_id, lane);
-      const ahead = bucket.queue.indexOf(turn);
-      if (ahead === 0 && bucket.tokens >= 1) { bucket.tokens--; return; }
+      const place = turn.place();
+      const floor = place === 'first' ? -4 : 1;
+      const index = bucket.queue.indexOf(turn);
+      const ahead = bucket.queue.filter((other, at) => {
+        const its = other.place();
+        return its !== 'later' && (its === place ? at < index : its === 'first');
+      }).length;
+      if (place !== 'later' && ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
-        const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled','AbortError')); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+1-bucket.tokens)*1000/rate)));
+        const done = () => { clearTimeout(timer); waitingReads.delete(look); signal?.removeEventListener('abort',abort); };
+        const abort = () => { done(); reject(new DOMException('Cancelled','AbortError')); };
+        const look = () => { done(); resolve(); };
+        // One whose screen was left waits for `readPlacesChanged`, not for a turn.
+        const timer = place === 'later' ? undefined : setTimeout(look, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
+        waitingReads.add(look);
         signal?.addEventListener('abort',abort,{once:true});
       });
     }
-  } finally { bucket.waiting--; bucket.queue.splice(bucket.queue.indexOf(turn), 1); }
+  } finally {
+    bucket.waiting--; bucket.queue.splice(bucket.queue.indexOf(turn), 1);
+    // One called off gives its place to those behind it now, not when their old wait ends.
+    if (signal?.aborted) readPlacesChanged();
+  }
 }
 async function jsonRequest<T>(baseUrl: string, path: string, schema: string,
   proof?: SessionProof, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, keepalive = false): Promise<T> {
@@ -967,8 +1181,8 @@ export async function handshake(baseUrl: string, body: Handshake, signal?: Abort
   refilled(view.client_session_id, 'query').bucket.tokens--;
   return view;
 }
-export const listConversations = (base: string, proof: SessionProof, limit = 50, cursor?: string, signal?: AbortSignal, group = 'all'): Promise<ConversationPage> =>
-  jsonRequest(base, '/conversations' + query({limit,cursor,group:group === 'all' ? undefined : group}), 'ConversationPage', proof, 'GET', undefined, undefined, signal);
+export const listConversations = (base: string, proof: SessionProof, limit = 50, cursor?: string, signal?: AbortSignal, group = 'all', project = ''): Promise<ConversationPage> =>
+  jsonRequest(base, '/conversations' + query({limit,cursor,group:group === 'all' ? undefined : group,project:project || undefined}), 'ConversationPage', proof, 'GET', undefined, undefined, signal);
 export const getConversation = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationView> =>
   jsonRequest(base, `/conversations/${id(conversation)}`, 'ConversationView', proof, 'GET', undefined, undefined, signal);
 export const getTranscript = (base: string, proof: SessionProof, conversation: string, limit = 100, cursor?: string, signal?: AbortSignal): Promise<TranscriptPage> =>
@@ -977,18 +1191,31 @@ export const getMessageText = (base: string, proof: SessionProof, conversation: 
   jsonRequest(base, `/conversations/${id(conversation)}/text/${id(message)}` + query({cursor}), 'LazyContent', proof, 'GET', undefined, undefined, signal);
 export const getChoices = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<Choices> =>
   jsonRequest(base, '/choices', 'Choices', proof, 'GET', undefined, undefined, signal);
-export const searchLibrary = (base: string, proof: SessionProof, text: string, conversation_id?: string, cursor?: string, signal?: AbortSignal): Promise<SearchPage> =>
-  jsonRequest(base, '/search' + query({query:text,conversation_id,cursor}), 'SearchPage', proof, 'GET', undefined, undefined, signal);
+export const searchLibrary = (base: string, proof: SessionProof, text: string, conversation_id?: string, cursor?: string, project?: string, signal?: AbortSignal): Promise<SearchPage> =>
+  jsonRequest(base, '/search' + query({query:text,conversation_id,cursor,project}), 'SearchPage', proof, 'GET', undefined, undefined, signal);
 export const getHistory = (base: string, proof: SessionProof, conversation: string, message_id?: string, cursor?: string, signal?: AbortSignal): Promise<TranscriptPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/history` + query({message_id,cursor}), 'TranscriptPage', proof, 'GET', undefined, undefined, signal);
 export const getWorkspace = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationWorkspace> =>
   jsonRequest(base, `/conversations/${id(conversation)}/workspace`, 'ConversationWorkspace', proof, 'GET', undefined, undefined, signal);
 export const queryComposer = (base: string, proof: SessionProof, conversation: string, body: ConversationComposerQuery, signal?: AbortSignal): Promise<ConversationComposer> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/query`, 'ConversationComposer', proof, 'POST', body, undefined, signal);
+/** How much of each draft file the chat's model would see (H1): read only, nothing is sent. */
+export const fitAttachments = (base: string, proof: SessionProof, conversation: string, body: AttachmentFitRequest, signal?: AbortSignal): Promise<AttachmentFitView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/attachments/fit`, 'AttachmentFitView', proof, 'POST', body, undefined, signal);
 export const readComposerCommand = (base: string, proof: SessionProof, conversation: string, body: SlashCommandRead, signal?: AbortSignal): Promise<SlashCommandResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/setting-changes/undo`, 'SettingChangeUndoResult', proof, 'POST', validateWire<SettingChangeUndoRequest>('SettingChangeUndoRequest', body), undefined, signal);
+export const getUsedMemories = (base: string, proof: SessionProof, conversation: string, message_id: string, signal?: AbortSignal): Promise<UsedMemoriesView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories` + query({message_id}), 'UsedMemoriesView', proof, 'GET', undefined, undefined, signal);
+export const holdUsedMemoryForReview = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
+export const undoHoldUsedMemory = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold/undo`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
+export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryForgetRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryForgetRequest>('SavedMemoryForgetRequest', body), undefined, signal);
+export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/redo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>
   jsonRequest(base, '/guides/page' + query({route}), 'GuidePageView', proof, 'GET', undefined, undefined, signal);
 export const openConversation = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationOpenView> =>
@@ -1004,6 +1231,9 @@ export const getQueue = (base: string, proof: SessionProof, conversation: string
 /** The conversations this one started or proposed, with their state (5.3.1 C). */
 export const getConversationLinks = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationLinkPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/links`, 'ConversationLinkPage', proof, 'GET', undefined, undefined, signal);
+/** The names of the chats an answer in this one links to. */
+export const getLinkedChats = (base: string, proof: SessionProof, conversation: string, ids: string[], signal?: AbortSignal): Promise<LinkedChatNames> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/linked-chats` + query({ids: ids.join(',')}), 'LinkedChatNames', proof, 'GET', undefined, undefined, signal);
 /** Messages that have not been sent or discarded yet, oldest first, in one page. */
 export const getWaitingMessages = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ClientQueueView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/queue` + query({waiting:'true',limit:256}), 'ClientQueueView', proof, 'GET', undefined, undefined, signal);
@@ -1011,6 +1241,9 @@ export const getSteering = (base: string, proof: SessionProof, conversation: str
   jsonRequest(base, `/conversations/${id(conversation)}/steering` + query({generation_id,cursor}), 'ParentSteeringView', proof, 'GET', undefined, undefined, signal);
 export const saveDraft = (base: string, proof: SessionProof, conversation: string, body: DraftSave, signal?: AbortSignal): Promise<DraftView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/draft`, 'DraftView', proof, 'PUT', body, undefined, signal);
+/** An incognito chat's text from before it stayed in its window: one window takes it, once. */
+export const handOverDraft = (base: string, proof: SessionProof, conversation: string, body: DraftHandoverRequest, signal?: AbortSignal): Promise<DraftHandover> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/draft/handover`, 'DraftHandover', proof, 'POST', body, undefined, signal);
 /** The person's ticks and sent choices on a chat's answer components (F3). */
 export const getAnswerState = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<AnswerStateView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/answer-state`, 'AnswerStateView', proof, 'GET', undefined, undefined, signal);
@@ -1038,6 +1271,32 @@ export const pinToBoard = (base: string, proof: SessionProof, body: BoardPinRequ
   jsonRequest(base, `/boards/pins`, 'BoardView', proof, 'POST', body, undefined, signal);
 export const unpinFromBoard = (base: string, proof: SessionProof, pin: string, signal?: AbortSignal): Promise<BoardView> =>
   jsonRequest(base, `/boards/pins/${id(pin)}`, 'BoardView', proof, 'DELETE', undefined, undefined, signal);
+/** Projects (5.6): list, make, edit (or archive), move chats in and out, delete with Undo, and Undo. */
+export const listProjects = (base: string, proof: SessionProof, archived = false, signal?: AbortSignal): Promise<ProjectList> =>
+  jsonRequest(base, '/projects' + (archived ? '?archived=true' : ''), 'ProjectList', proof, 'GET', undefined, undefined, signal);
+export const createProject = (base: string, proof: SessionProof, body: ProjectCreateRequest, signal?: AbortSignal): Promise<ProjectView> =>
+  jsonRequest(base, '/projects', 'ProjectView', proof, 'POST', body, undefined, signal);
+export const moveToProject = (base: string, proof: SessionProof, body: ProjectMoveRequest, signal?: AbortSignal): Promise<ProjectMoveResult> =>
+  jsonRequest(base, '/projects/moves', 'ProjectMoveResult', proof, 'POST', body, undefined, signal);
+export const updateProject = (base: string, proof: SessionProof, project: string, body: ProjectUpdateRequest, signal?: AbortSignal): Promise<ProjectView> =>
+  jsonRequest(base, `/projects/${id(project)}`, 'ProjectView', proof, 'POST', body, undefined, signal);
+export const deleteProject = (base: string, proof: SessionProof, project: string, body: ProjectDeleteRequest, signal?: AbortSignal): Promise<ProjectDeleteResult> =>
+  jsonRequest(base, `/projects/${id(project)}/delete`, 'ProjectDeleteResult', proof, 'POST', body, undefined, signal);
+export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
+  jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
+/** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
+export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
+export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'POST', body, undefined, signal);
+export const updateProjectDocument = (base: string, proof: SessionProof, project: string, document: string, body: ProjectDocumentUpdateRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents/${id(document)}`, 'ProjectDocumentList', proof, 'POST', body, undefined, signal);
+export const removeProjectDocument = (base: string, proof: SessionProof, project: string, document: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents/${id(document)}`, 'ProjectDocumentList', proof, 'DELETE', undefined, undefined, signal);
 /** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
 export const createVisualFrame = (base: string, proof: SessionProof, conversation: string, body: VisualFrameRequest, signal?: AbortSignal): Promise<VisualFrame> =>
   jsonRequest(base, `/conversations/${id(conversation)}/visual-frame`, 'VisualFrame', proof, 'POST', body, undefined, signal);
@@ -1074,10 +1333,10 @@ export const resizeClaudeSignIn = (base: string, proof: SessionProof, signIn: st
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}/resize`, 'NativeTerminalChanged', proof, 'POST', body, undefined, signal);
 export const closeClaudeSignIn = (base: string, proof: SessionProof, signIn: string, signal?: AbortSignal): Promise<NativeTerminalClosed> =>
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}`, 'NativeTerminalClosed', proof, 'DELETE', undefined, undefined, signal);
-export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal): Promise<EntitySummaryPage> =>
-  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
-export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal): Promise<KnowledgeGraphSnapshot> =>
-  jsonRequest(base, '/knowledge/graph' + query({limit}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
+export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal, project = ''): Promise<EntitySummaryPage> =>
+  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor, project: project || undefined}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal, project = ''): Promise<KnowledgeGraphSnapshot> =>
+  jsonRequest(base, '/knowledge/graph' + query({limit, project: project || undefined}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
 export const getMonitorSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<MonitorSnapshot> =>
   jsonRequest(base, '/monitor', 'MonitorSnapshot', proof, 'GET', undefined, undefined, signal);
 /** Every background process (F1, F6), or one conversation's: running ones first. */
@@ -1098,6 +1357,12 @@ export const getRecording = (base: string, proof: SessionProof, recording: strin
 /** Stop a recording; its video is saved to its conversation's files. It needs no approval. */
 export const stopRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
   jsonRequest(base, `/recordings/${id(recording)}/stop`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+export const saveRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
+  jsonRequest(base, `/recordings/${id(recording)}/save`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Show a kept recording in its folder, on Row-Bot's own computer only. */
+export const revealRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<ArtifactExportRevealResult> =>
+  jsonRequest(base, `/recordings/${id(recording)}/reveal`, 'ArtifactExportRevealResult', proof, 'POST', undefined, undefined, signal);
 /** The folders in one folder of the Developer workspace root (F19): folders only, checked against the root. */
 export const getWorkspaceFolders = (base: string, proof: SessionProof, path = '', signal?: AbortSignal): Promise<WorkspaceFolderPage> =>
   jsonRequest(base, '/workspace-folders' + query({path: path || undefined}), 'WorkspaceFolderPage', proof, 'GET', undefined, undefined, signal);
@@ -1135,11 +1400,14 @@ export const changeVideoProject = (base: string, proof: SessionProof, project: s
 /** Back to an earlier version, as a new version. */
 export const restoreVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectRestore, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/restore`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectRestore', body), undefined, signal);
+export const stopVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectStop, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/stop`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectStop', body), undefined, signal);
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
-export const stopWait = (base: string, proof: SessionProof, wait: string, signal?: AbortSignal): Promise<WaitPage> =>
-  jsonRequest(base, `/waits/${id(wait)}/stop`, 'WaitPage', proof, 'POST', undefined, undefined, signal);
+/** *keepalive*: it still reaches the server when the page goes away (a watch put away as its workflow is saved). */
+export const stopWait = (base: string, proof: SessionProof, wait: string, signal?: AbortSignal, keepalive = false): Promise<WaitPage> =>
+  jsonRequest(base, `/waits/${id(wait)}/stop`, 'WaitPage', proof, 'POST', undefined, undefined, signal, keepalive);
 /** The watch card's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
 export const controlWatch = (base: string, proof: SessionProof, wait: string, body: WatchControl, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, `/waits/${id(wait)}/control`, 'WaitPage', proof, 'POST', validateWire('WatchControl', body), undefined, signal);
@@ -1222,7 +1490,7 @@ export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: A
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
 /** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart' | 'stop-use', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart' | 'stop-use' | 'lend-github' | 'stop-github', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
 /** Copy diagnostics (X8): its logs and settings without a key, and what that is. */
 export const rowBotSandboxDiagnostics = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxDiagnostics> =>
@@ -1255,8 +1523,8 @@ export const saveAppearance = (base: string, proof: SessionProof, body: Appearan
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
 /** Make the latest version's video again. */
-export const makeVideoProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<VideoProjectView> =>
-  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
+export const makeVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectMake, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectMake', body), undefined, signal);
 export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
 /** A product Row-Bot read in this chat (J3), for its card. */
@@ -1302,6 +1570,17 @@ export const setMediaTags = (base: string, proof: SessionProof, body: MediaTagsW
 /** The outputs list (W3): one chat's (its Outputs pane) or every chat's (Library › Media, the phone's Files), newest first. */
 export const getOutputs = (base: string, proof: SessionProof, filter: {conversation_id?: string; show?: 'made' | 'uploads' | 'working'; query?: string; kind?: string; before?: string} = {}, signal?: AbortSignal): Promise<OutputPage> =>
   jsonRequest(base, '/outputs' + query(filter), 'OutputPage', proof, 'GET', undefined, undefined, signal);
+/** What Delete on one tile of a chat's Files takes, or what uses it. */
+export const planChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeletePlan> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete-plan`, 'ChatFileDeletePlan', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+/** Delete it: gone in ten minutes, Undo until then. */
+export const deleteChatFile = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+export const undoChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileUndo, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/undo-delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileUndo>('ChatFileUndo', body), undefined, signal);
+/** What a step deleted, for its card: no item once Undo is over. */
+export const getDeletedFile = (base: string, proof: SessionProof, hold: string, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/deleted-files/${id(hold)}`, 'ChatFileDeleteResult', proof, 'GET', undefined, undefined, signal);
 /** Pages the agent made (N5), or one conversation's: most recently changed first. */
 export const getPages = (base: string, proof: SessionProof, conversation_id?: string, signal?: AbortSignal): Promise<PagePage> =>
   jsonRequest(base, '/pages' + query({conversation_id}), 'PagePage', proof, 'GET', undefined, undefined, signal);
@@ -1342,6 +1621,8 @@ export const getSystemDiagnosis = (base: string, proof: SessionProof, signal?: A
   jsonRequest(base, '/monitor/diagnosis', 'SystemDiagnosis', proof, 'GET', undefined, undefined, signal);
 export const saveSystemDiagnosisSettings = (base: string, proof: SessionProof, body: SystemDiagnosisSettings, signal?: AbortSignal): Promise<SystemDiagnosis> =>
   jsonRequest(base, '/monitor/diagnosis/settings', 'SystemDiagnosis', proof, 'POST', validateWire('SystemDiagnosisSettings', body), undefined, signal);
+export const getDiagnosticsCopy = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DiagnosticsCopy> =>
+  jsonRequest(base, '/system/diagnostics', 'DiagnosticsCopy', proof, 'GET', undefined, undefined, signal);
 export const getInstallCount = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<InstallCountSnapshot> =>
   jsonRequest(base, '/system/install-count', 'InstallCountSnapshot', proof, 'GET', undefined, undefined, signal);
 export const chooseInstallCount = (base: string, proof: SessionProof, body: InstallCountChoice, signal?: AbortSignal): Promise<InstallCountSnapshot> =>
@@ -1370,12 +1651,18 @@ export const getAccountAuthReceipt = (base: string, proof: SessionProof, account
   jsonRequest(base, `/accounts/${id(account)}/auth/commands/${id(command)}`, 'AccountAuthReceipt', proof, 'GET', undefined, undefined, signal);
 export const cancelAccountAuth = (base: string, proof: SessionProof, account: string, command: string, signal?: AbortSignal): Promise<AccountAuthReceipt> =>
   jsonRequest(base, `/accounts/${id(account)}/auth/commands/${id(command)}/cancel`, 'AccountAuthReceipt', proof, 'POST', undefined, undefined, signal);
+export const finishAccountAuthSignIn = (base: string, proof: SessionProof, account: string, command: string, body: PlanSignInRequest, signal?: AbortSignal): Promise<AccountAuthReceipt> =>
+  jsonRequest(base, `/accounts/${id(account)}/auth/commands/${id(command)}/address`, 'AccountAuthReceipt', proof, 'POST', validateWire('PlanSignInRequest', body), undefined, signal);
 export const reviewMigration = (base: string, proof: SessionProof, body: MigrationApplyReviewRequest, signal?: AbortSignal): Promise<MigrationApplyReview> =>
   jsonRequest(base, '/system/migration/review', 'MigrationApplyReview', proof, 'POST', validateWire('MigrationApplyReviewRequest', body), undefined, signal);
 export const applyMigration = (base: string, proof: SessionProof, body: MigrationApplyCommand, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
   jsonRequest(base, '/system/migration/apply', 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationApplyCommand', body), body.command_id, signal);
 export const getMigrationReceipt = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
   jsonRequest(base, `/system/migration/apply/${id(command)}`, 'MigrationApplyReceipt', proof, 'GET', undefined, undefined, signal);
+export const restoreMigrationKey = (base: string, proof: SessionProof, command: string, body: MigrationKeyRestoreRequest, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
+  jsonRequest(base, `/system/migration/apply/${id(command)}/restore-key`, 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationKeyRestoreRequest', body), undefined, signal);
+export const changeKeptKey = (base: string, proof: SessionProof, body: KeptKeyRequest, signal?: AbortSignal): Promise<KeptKeys> =>
+  jsonRequest(base, '/system/migration/kept-keys', 'KeptKeys', proof, 'POST', validateWire('KeptKeyRequest', body), undefined, signal);
 export const getOnboarding = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<OnboardingSnapshot> =>
   jsonRequest(base, '/setup/onboarding', 'OnboardingSnapshot', proof, 'GET', undefined, undefined, signal);
 export const sendOnboardingCommand = (base: string, proof: SessionProof, command: OnboardingCommand, signal?: AbortSignal): Promise<OnboardingReceipt> =>
@@ -1396,6 +1683,11 @@ export const removeLocalModelRuntime = (base: string, proof: SessionProof, body:
   jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
 export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
   jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+/** How much Knowledge holds and whether its search needs the person, in one read (a phone's Home). */
+export const getKnowledgeAtAGlance = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeAtAGlance> =>
+  jsonRequest(base, '/knowledge/at-a-glance', 'KnowledgeAtAGlance', proof, 'GET', undefined, undefined, signal);
+export const getSearchHealth = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SearchHealthView> =>
+  jsonRequest(base, '/knowledge/search-health', 'SearchHealthView', proof, 'GET', undefined, undefined, signal);
 export const getSettingsDownloads = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsDownloadsView> =>
   jsonRequest(base, '/settings/downloads', 'SettingsDownloadsView', proof, 'GET', undefined, undefined, signal);
 export const getSpeechModels = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SpeechModelsView> =>
@@ -1418,12 +1710,26 @@ export const sendDreamRun = (base: string, proof: SessionProof, command: DreamRu
   jsonRequest(base, '/monitor/dream/commands', 'DreamRunReceipt', proof, 'POST', validateWire('DreamRunCommand', command), command.command_id, signal);
 export const getSavedEntityDetail = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeEntityDetail> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}`, 'KnowledgeEntityDetail', proof, 'GET', undefined, undefined, signal);
+export const getSavedEntityProvenance = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeMemoryProvenance> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/provenance`, 'KnowledgeMemoryProvenance', proof, 'GET', undefined, undefined, signal);
+export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeEarlierText> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
+export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
+export const getUnaskedMemoryChanges = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeUnaskedChanges> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedChanges', proof, 'GET', undefined, undefined, signal);
+export const putBackMemoryChange = (base: string, proof: SessionProof, entity: string, body: KnowledgeUnaskedRequest, signal?: AbortSignal): Promise<KnowledgeUnaskedResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedResult', proof, 'POST', validateWire<KnowledgeUnaskedRequest>('KnowledgeUnaskedRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
   jsonRequest(base, '/knowledge/change-log', 'KnowledgeMemoryChangePage', proof, 'GET', undefined, undefined, signal);
-export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal): Promise<DocumentSummaryPage> =>
-  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal, project = ''): Promise<DocumentSummaryPage> =>
+  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor, project: project || undefined}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getDocumentDetail = (base: string, proof: SessionProof, document: string, sectionsCursor?: string, factsCursor?: string, signal?: AbortSignal): Promise<DocumentDetail> =>
+  jsonRequest(base, `/knowledge/documents/${id(document)}` + query({sections_cursor:sectionsCursor, facts_cursor:factsCursor}), 'DocumentDetail', proof, 'GET', undefined, undefined, signal);
+export const getDocumentPassage = (base: string, proof: SessionProof, document: string, at: {page?: number; part?: number}, signal?: AbortSignal): Promise<DocumentPassage> =>
+  jsonRequest(base, `/knowledge/documents/${id(document)}/passage` + query({page:at.page?.toString(), part:at.part?.toString()}), 'DocumentPassage', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>
   jsonRequest(base, '/settings/tools' + query({source, query:search, cursor}), 'ToolCatalogPage', proof, 'GET', undefined, undefined, signal);
 export const getSettingsSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsSnapshot> =>
@@ -1533,6 +1839,8 @@ export const reloadLocalModelInLmStudio = (base: string, proof: SessionProof, bo
   jsonRequest(base, '/settings/models/local-model/reload', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
 export const updateModelVisibility = (base: string, proof: SessionProof, body: ModelVisibilityMutation, signal?: AbortSignal): Promise<ModelVisibilityState> =>
   jsonRequest(base, '/settings/models/visibility', 'ModelVisibilityState', proof, 'POST', body, undefined, signal);
+export const checkModel = (base: string, proof: SessionProof, body: ModelCheckRequest, signal?: AbortSignal): Promise<ModelCheckState> =>
+  jsonRequest(base, '/settings/models/check', 'ModelCheckState', proof, 'POST', body, undefined, signal);
 export const getAgentRuntimeSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
   jsonRequest(base, '/settings/models/agents', 'AgentRuntimeSettingsState', proof, 'GET', undefined, undefined, signal);
 export const saveAgentRuntimeSettings = (base: string, proof: SessionProof, body: AgentRuntimeSettingsState, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
@@ -1553,8 +1861,12 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
+export const deleteWikiKeptNote = (base: string, proof: SessionProof, note: string, signal?: AbortSignal): Promise<WikiKeptNoteDeleted> =>
+  jsonRequest(base, `/settings/wiki/kept-notes/${id(note)}`, 'WikiKeptNoteDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>
   jsonRequest(base, '/settings/wiki/articles' + query({folder_grant,cursor}), 'WikiArticlePage', proof, 'GET', undefined, undefined, signal);
 export const getWikiArticle = (base: string, proof: SessionProof, folder_grant: string, article: string, signal?: AbortSignal): Promise<WikiArticle> =>
@@ -1647,10 +1959,19 @@ export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+/** The person read what an earlier restore damaged (U108): it stays away until another restore does. */
+export const dismissRestoredDamage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage/restored-damage', 'StorageView', proof, 'DELETE', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
 export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const putBackStorageHeld = (base: string, proof: SessionProof, area: string, body: StorageHeldRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/held/put-back`, 'StorageFreeUp', proof, 'POST', validateWire('StorageHeldRequest', body), undefined, signal);
+export const deleteStorageHeld = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/held/delete`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const deleteStorageRemoved = (base: string, proof: SessionProof, area: string, body: StorageRemovedRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/removed/delete`, 'StorageFreeUp', proof, 'POST', validateWire('StorageRemovedRequest', body), undefined, signal);
 export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
   jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
 export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
@@ -1968,6 +2289,14 @@ export const getKnowledgeMaintenanceReceipt = (base: string, proof: SessionProof
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}`, 'KnowledgeMaintenanceReceipt', proof, 'GET', undefined, undefined, signal);
 export const sendKnowledgeMaintenance = (base: string, proof: SessionProof, command: KnowledgeMaintenanceCommand, signal?: AbortSignal): Promise<KnowledgeMaintenanceReceipt> =>
   jsonRequest(base, '/knowledge/maintenance/commands', 'KnowledgeMaintenanceReceipt', proof, 'POST', validateWire('KnowledgeMaintenanceCommand', command), command.command_id, signal);
+export const undoKnowledgeForget = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetUndoReceipt> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
+export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
+  jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
+export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
   jsonRequest(base, '/knowledge/relations' + query({entity_id:entity, cursor}), 'KnowledgeRelationPage', proof, 'GET', undefined, undefined, signal);
 export const reviewKnowledgeRelation = (base: string, proof: SessionProof, body: KnowledgeRelationReviewRequest, signal?: AbortSignal): Promise<KnowledgeRelationReview> =>
@@ -1990,6 +2319,12 @@ export const executeDocumentProcessing = (base: string, proof: SessionProof, con
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands`, 'DocumentProcessingReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
 export const getDocumentProcessingReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentProcessingReceipt> =>
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands/${id(command)}`, 'DocumentProcessingReceipt', proof, 'GET', undefined, undefined, signal);
+export const reviewDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: DocumentKeepReviewRequest, signal?: AbortSignal): Promise<DocumentKeepReview> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/review`, 'DocumentKeepReview', proof, 'POST', validateWire('DocumentKeepReviewRequest', body), undefined, signal);
+export const executeDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: Command, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands`, 'DocumentKeepReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
+export const getDocumentKeepReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands/${id(command)}`, 'DocumentKeepReceipt', proof, 'GET', undefined, undefined, signal);
 export async function uploadDocuments(base: string, proof: SessionProof, command: Command, files: readonly File[], signal?: AbortSignal): Promise<DocumentUploadReceipt> {
   validateWire('Command', command);
   if (command.type !== 'document.upload') throw new Error('invalid_command');
@@ -2068,6 +2403,8 @@ export const resolveIntegrationReference = (base: string, proof: SessionProof, b
   jsonRequest(base, '/integrations/items/resolve', 'IntegrationEntryPage', proof, 'POST', validateWire('IntegrationResolveRequest', body), undefined, signal);
 export const settleIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
   jsonRequest(base, '/integrations/items/settle', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
+export const stopIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
+  jsonRequest(base, '/integrations/items/stop', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
 export async function uploadIntegrationFile(base: string, proof: SessionProof, file: Blob, name: string, signal?: AbortSignal): Promise<IntegrationEntryPage> {
   const response = await fetch(`${base}/api/v1/integrations/uploads`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', signal, body: file,
@@ -2221,8 +2558,8 @@ export const reviewProviderSettings = (base: string, proof: SessionProof, provid
   jsonRequest(base, `/settings/providers/${id(provider)}/credential-review`, 'ProviderSettingsReview', proof, 'POST', body, undefined, signal);
 export const getProviderSettingsReceipt = (base: string, proof: SessionProof, provider: string, command: string, signal?: AbortSignal): Promise<ProviderSettingsReceipt> =>
   jsonRequest(base, `/settings/providers/${id(provider)}/receipts/${id(command)}`, 'ProviderSettingsReceipt', proof, 'GET', undefined, undefined, signal);
-export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal): Promise<ApprovalView> =>
-  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
+export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal, whole = false): Promise<ApprovalView> =>
+  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
 export const getResource = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ResourceView> =>
   jsonRequest(base, `/resources/${id(reference)}`, 'ResourceView', proof, 'GET', undefined, undefined, signal);
 export const subscribe = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SubscriptionView> =>
@@ -2532,8 +2869,9 @@ export async function sendApprovalCommand(base: string, approval: string, comman
   if (!isCommand(command) || command.type !== 'approval.resolve') throw new Error('invalid_command');
   return jsonRequest(base, `/approvals/${id(approval)}/commands`, 'CommandReceipt', proof, 'POST', command, key, signal);
 }
-'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern())
-          .replace("__ARTIFACT_PANEL_READS__", artifact_panel_pattern()))
+'''.strip().replace("__VIEW_READS__", paths_pattern(VIEW_READS))
+          .replace("__VIEW_POSTS__", paths_pattern(VIEW_POSTS))
+          .replace("__QUERY_POSTS__", paths_pattern(QUERY_POSTS)))
     return "\n".join(lines) + "\n"
 
 
@@ -2607,13 +2945,17 @@ def outputs() -> dict[Path, str]:
                     ("status", False, {"type": "string", "enum": ["active", "needs_review", "superseded", "archived"]}),
                     ("source", False, {"type": "string", "enum": ["manual", "extraction", "document", "wiki", "import", "other"]}),
                     ("tier", False, {"type": "string", "enum": ["core", "semantic", "episodic", "resource"]}),
+                    ("project", False, {"type": "string", "maxLength": 64}),
                 ]
         elif suffix == "/knowledge/review/overview":
             query_parameters = [("import_batch", False, {"type": "string", "pattern": "^[0-9a-f]{32}$"})]
         elif suffix == "/knowledge/graph":
-            query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 5000})]
+            query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 5000}),
+                                ("project", False, {"type": "string", "maxLength": 64})]
         elif suffix == "/monitor/logs":
             query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 200})]
+        elif suffix.endswith("/linked-chats"):
+            query_parameters = [("ids", True, {"type": "string", "minLength": 1, "maxLength": 2579})]
         elif suffix == "/guides/page":
             query_parameters = [("route", True, {"type": "string", "minLength": 1, "maxLength": 256})]
         elif "/content/" in suffix:

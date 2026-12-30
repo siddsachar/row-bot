@@ -1,12 +1,17 @@
+import { lineUp } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
+import { isOver } from './earlier-request';
 import type {
   ArtifactEditPayload,
   Command,
   CommandReceipt,
 } from '../../api/types';
 
-/** One mounted panel retains one uncertain identity; retry never invents a write. */
+/**
+ * One mounted panel retains one uncertain identity; retry never invents a write.
+ * Another edit goes once that one is over.
+ */
 export function artifactEdits(
   controller: ClientController,
   conversation: string,
@@ -22,6 +27,9 @@ export function artifactEdits(
     resourceRevision: string,
   ): Promise<CommandReceipt> => {
     const state = controller.getSnapshot();
+    // The line is down or its chat opens again: nothing about the design changed.
+    if (!state.handshake || !lineUp(state) || state.loadingConversation)
+      throw clientError({ code: 'network_unavailable' });
     const workspace = state.workspace;
     const resource = workspace?.resources.find(
       (item) => item.binding.binding_id === bindingId,
@@ -30,8 +38,7 @@ export function artifactEdits(
       state.selectedConversationId !== conversation ||
       workspace?.conversation_id !== conversation ||
       !resource?.available ||
-      resource.binding.kind !== 'artifact' ||
-      !state.handshake
+      resource.binding.kind !== 'artifact'
     )
       throw clientError({ code: 'resource_binding_revoked' });
     const signature = JSON.stringify([
@@ -39,8 +46,16 @@ export function artifactEdits(
       resourceRevision,
       payload,
     ]);
-    if (pending && pending.signature !== signature)
-      throw clientError({ code: 'operation_uncertain' });
+    const earlier = pending;
+    if (earlier && earlier.signature !== signature) {
+      if (
+        earlier.result ||
+        !(await isOver(controller, earlier.command.command_id)) ||
+        pending !== earlier
+      )
+        throw clientError({ code: 'operation_uncertain' });
+      pending = null;
+    }
     if (pending?.result) return pending.result;
     const retry = !!pending;
     const attempt = pending ?? {
@@ -62,6 +77,8 @@ export function artifactEdits(
         },
       } as Command,
     };
+    // A connection made again can have a session of its own.
+    attempt.command.client_session_id = state.handshake.client_session_id;
     pending = attempt;
     const perform = async () => {
       let receipt: CommandReceipt | null = null;
@@ -111,6 +128,8 @@ export function artifactEdits(
       .finally(() => {
         attempt.result = undefined;
       });
+    // A message sent now goes after this edit, at the version it makes (U113).
+    controller.holdSends(conversation, attempt.result);
     return attempt.result;
   };
 }

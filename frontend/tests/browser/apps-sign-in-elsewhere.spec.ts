@@ -111,7 +111,11 @@ async function connect(page: Page, app: string) {
   await page
     .getByRole('searchbox', { name: 'Search apps' })
     .fill(app.toLowerCase());
-  await page.getByRole('link', { name: new RegExp(`^${app}`) }).click();
+  // The search's own result: the list shown before it goes as the results come, and a press on it with it.
+  await page
+    .getByRole('region', { name: 'Best match' })
+    .getByRole('link', { name: new RegExp(`^${app}`) })
+    .click();
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   const consent = page.getByRole('dialog');
   await expect(consent).toHaveAccessibleName(`Connect ${app}`);
@@ -174,10 +178,10 @@ test('another device pastes back the address its browser ends on', async ({
 
   const finish = page.getByRole('button', { name: 'Finish' });
   const alert = page.getByRole('alert');
-  // Not the address: plain words beside the field, and it stays to be fixed.
+  // Not the address: Finish waits, and plain words beside the field say why.
   await field.fill('https://linear.app/settings');
-  await finish.click();
-  await expect(alert).toHaveText(/That doesn't look like the address\./);
+  await expect(finish).toBeDisabled();
+  await expect(page.getByText(/That isn't the address yet\./)).toBeVisible();
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   await shoot(page, info, 'sign-in-elsewhere-error-invalid');
 

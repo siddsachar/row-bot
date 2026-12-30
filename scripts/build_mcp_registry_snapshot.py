@@ -21,6 +21,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+from row_bot.integrations import pack  # noqa: E402
 from row_bot.mcp_client import registry_snapshot  # noqa: E402
 from row_bot.mcp_client.marketplace import registry_entries  # noqa: E402
 
@@ -54,9 +55,11 @@ def main() -> None:
     mode.add_argument("--input", type=Path)
     parser.add_argument("--since", type=Path, help="an existing snapshot to update incrementally")
     parser.add_argument("--captured-at", default="", help="UTC ISO time of an --input capture")
-    parser.add_argument("--output", type=Path, default=registry_snapshot.SHIPPED)
+    parser.add_argument("--output", type=Path, default=pack.shipped("registry_snapshot.jsonl.xz"))
     parser.add_argument("--pause", type=float, default=0.5, help="seconds between Registry pages")
     parser.add_argument("--save-capture", type=Path, help="with --sync, save the records read to this file")
+    parser.add_argument("--no-capture", action="store_true",
+                        help="with --sync, fail when the Registry can't be read instead of using a saved capture (releases)")
     args = parser.parse_args()
     if args.input:
         entries, captured_at, watermark, complete = _from_capture(args.input, args.captured_at)
@@ -72,7 +75,7 @@ def main() -> None:
             result = registry_snapshot.sync(since=base["watermark"] if base else "", pause=args.pause,
                                             deadline=3600, max_pages=2000, get=get)
         except Exception as exc:  # The network is unavailable: build from the saved capture instead.
-            if not CAPTURE.exists():
+            if args.no_capture or not CAPTURE.exists():
                 raise
             print(f"Registry sync failed ({type(exc).__name__}: {exc}); using {CAPTURE}", file=sys.stderr)
             entries, captured_at, watermark, complete = _from_capture(CAPTURE, args.captured_at)

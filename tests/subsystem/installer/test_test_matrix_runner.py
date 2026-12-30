@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +9,12 @@ import scripts.run_test_matrix as matrix
 
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.installer]
+
+
+@pytest.fixture(autouse=True)
+def _no_shard_of_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests run in one of CI's Python shards, whose number must not reach the tiers they ask for."""
+    monkeypatch.delenv("ROW_BOT_TEST_SHARD", raising=False)
 
 
 def test_the_pr_lane_runs_every_app_test_once() -> None:
@@ -32,6 +39,22 @@ def test_shards_split_the_test_files_without_dropping_any() -> None:
         shard_files(files, "4/3")
 
 
+def test_shards_take_the_heavy_files_apart_so_they_finish_together() -> None:
+    from tests.conftest import shard_files
+
+    weights = {"tests/a/test_big.py": 300.0, "tests/a/test_big2.py": 290.0, "tests/b/test_mid.py": 150.0}
+    weights |= {f"tests/c/test_{number}.py": 10.0 for number in range(30)}
+    files = set(weights) | {"tests/d/test_new.py"}
+
+    shards = [shard_files(files, f"{index}/3", weights) for index in (1, 2, 3)]
+    loads = [sum(weights.get(path, 10.0) for path in shard) for shard in shards]
+
+    assert set().union(*shards) == files
+    assert sum(len(shard) for shard in shards) == len(files)
+    assert all(len({"tests/a/test_big.py", "tests/a/test_big2.py"} & shard) <= 1 for shard in shards)
+    assert max(loads) - min(loads) <= 10.0
+
+
 def test_browser_smoke_shards_run_every_spec_once(monkeypatch) -> None:
     def shard_specs(shard: str) -> list[str]:
         monkeypatch.setenv("ROW_BOT_TEST_SHARD", shard)
@@ -44,9 +67,40 @@ def test_browser_smoke_shards_run_every_spec_once(monkeypatch) -> None:
 
     assert sorted(first + second) == sorted(arg for arg in whole.argv if arg.endswith(r"\.spec\.ts"))
     assert not set(first) & set(second)
-    assert abs(len(first) - len(second)) <= 1
     with pytest.raises(ValueError):
         shard_specs("3/2")
+
+
+def test_browser_smoke_shards_finish_together_and_a_new_spec_moves_no_other() -> None:
+    weights = {"long": 200.0, "longer": 210.0, "middle": 120.0} | {f"short-{number}": 10.0 for number in range(20)}
+    specs = tuple(sorted(weights))
+
+    def shards(names: tuple[str, ...]) -> list[set[str]]:
+        return [set(matrix.smoke_shard(f"{index}/3", names, weights)) for index in (1, 2, 3)]
+
+    before, after = shards(specs), shards(("brand-new", *specs))
+    loads = [sum(weights[spec] for spec in shard) for shard in before]
+
+    assert max(loads) - min(loads) <= 10.0
+    assert [shard - {"brand-new"} for shard in after] == before
+    assert sum("brand-new" in shard for shard in after) == 1
+
+
+def test_the_browser_times_come_from_the_jobs_logs() -> None:
+    from scripts.shard_weights import browser_weights
+
+    def log(seconds: float) -> str:
+        return "\n".join([
+            "2026-12-28T00:00:00.0000000Z   start [chromium-desktop] › tests/browser/shell.spec.ts:5 › opens",
+            "2026-12-28T00:00:01.0000000Z \x1b[32m  ✓  1 \x1b[39m[chromium-desktop] › tests/browser/shell.spec.ts:5:1"
+            f" › opens (twice) \x1b[2m({seconds}s)\x1b[22m",
+            "2026-12-28T00:00:02.0000000Z   ✓  2 [chromium-desktop] › tests/browser/shell.spec.ts:9:1 › closes (500ms)",
+            "2026-12-28T00:01:02.0000000Z   ✓  3 [chromium-desktop] › tests/browser/learning.spec.ts:9:1 › on (1.5m)",
+            "2026-12-28T00:01:02.0000000Z   ✓  4 [chromium-phone] › tests/browser/learning.spec.ts:9:1 › on (20.0s)",
+        ])
+
+    # The middle of three runs: one slow runner doesn't count.
+    assert browser_weights([log(3), log(4), log(30)]) == {"learning": 90.0, "shell": 4.5}
 
 
 @pytest.mark.parametrize("engine", ["firefox", "webkit"])
@@ -68,6 +122,24 @@ def test_the_weekly_engines_run_every_spec_once_in_their_shards(monkeypatch, eng
     assert all(shards)
 
 
+def test_a_browser_tier_refuses_a_spec_that_no_set_runs(tmp_path, monkeypatch, capsys) -> None:
+    ran: list[str] = []
+    monkeypatch.setattr(matrix, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(matrix, "run_commands", lambda commands, **_: ran.extend(spec.name for spec in commands) or 0)
+    specs = tmp_path / "frontend/tests/browser"
+    specs.mkdir(parents=True)
+    for name in ("shell", "compact", "brand-new"):  # in the smoke, in a window of its own, in no set
+        (specs / f"{name}.spec.ts").touch()
+
+    assert matrix.main(["browser-smoke"]) != 0 and ran == []
+    refusal = capsys.readouterr().err
+    assert "brand-new" in refusal and "shell" not in refusal and "compact" not in refusal
+
+    assert matrix.main(["contracts"]) == 0, "other tiers don't run browser specs"
+    (specs / "brand-new.spec.ts").unlink()
+    assert matrix.main(["browser-smoke"]) == 0 and "browser-smoke" in ran
+
+
 def test_changed_tier_selects_tests_by_convention(tmp_path) -> None:
     for folder in ("tests/subsystem/providers", "tests/integration/providers"):
         (tmp_path / folder).mkdir(parents=True)
@@ -84,7 +156,30 @@ def test_changed_tier_selects_tests_by_convention(tmp_path) -> None:
                      "tests/subsystem/workflows/test_tasks_recovery.py", "tests/test_goal_mode.py"]
 
 
-def test_client_checks_never_install_and_fail_fast(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(("changed", "commands", "tests"), [
+    ("tests/subsystem/plugins/test_new.py", ["ruff-safety"], ["test_platform_marker.py"]),
+    ("tests\\helpers\\fakes.py", ["ruff-safety"], ["test_platform_marker.py"]),
+    ("src/row_bot/secret_store.py", ["ruff-safety", "ruff-deserialization", "client-platform-boundaries"],
+     ["test_platform_marker.py", "test_backend_text_encoding.py"]),
+    ("src/row_bot/api/v1/schemas.py",
+     ["ruff-safety", "ruff-deserialization", "client-platform-boundaries", "client-platform-contracts"],
+     ["test_platform_marker.py", "test_backend_text_encoding.py"]),
+    ("uv.lock", ["lock-check", "requirements-check", "dependency-requirements"], []),
+    (".github/workflows/ci.yml", [], ["installers", "test_test_matrix_runner.py"]),
+    ("README.md", [], []),
+])
+def test_changed_tier_runs_the_quick_checks_a_change_can_fail_anywhere(changed, commands, tests) -> None:
+    """A test file that newly used the secret store passed `changed`, and only CI said its marker was missing."""
+    specs = matrix.commands_for_tier("changed", [changed])
+    paths = [arg for spec in specs if spec.name == "changed-tests" for arg in spec.argv]
+
+    assert [spec.name for spec in specs if spec.name != "changed-tests"] == commands
+    whole_tree = [Path(test).name for _, group in matrix.WHOLE_TREE_TESTS for test in group]
+    assert [Path(path).name for path in paths if Path(path).name in whole_tree] == tests
+
+
+def _fake_client_checks(tmp_path, monkeypatch, returncode: int):
+    """The client checks with every command answered *returncode*, and the calls they make."""
     import scripts.run_client_checks as client
 
     frontend = tmp_path / "frontend"
@@ -93,15 +188,31 @@ def test_client_checks_never_install_and_fail_fast(tmp_path, monkeypatch) -> Non
     compiler.touch()
     monkeypatch.setattr(client, "FRONTEND", frontend)
     monkeypatch.setattr(client.shutil, "which", lambda _name: "fixture-node")
-    monkeypatch.setenv("VITE_ENABLE_FIXTURES", "1")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://invalid.example")
     calls = []
 
     def run(argv, **kwargs):
         calls.append((argv, kwargs))
-        return subprocess.CompletedProcess(argv, 7)
+        return subprocess.CompletedProcess(argv, returncode)
 
     monkeypatch.setattr(client.subprocess, "run", run)
+    return client, calls
+
+
+def test_the_nightly_runs_the_clients_unit_tests_a_week_and_two_months_ahead(tmp_path, monkeypatch) -> None:
+    client, calls = _fake_client_checks(tmp_path, monkeypatch, 0)
+    specs = matrix.commands_for_tier("client-ahead")
+
+    assert [client.main(list(spec.argv[2:])) for spec in specs] == [0, 0]
+    assert [kwargs["env"]["SHIFT_DAYS"] for _argv, kwargs in calls] == ["60", "7"]
+    assert all("node_modules/vitest/vitest.mjs" in argv for argv, _kwargs in calls)  # The unit tests alone.
+    # A pull request keeps today's clock.
+    assert not any(spec in matrix.commands_for_tier("pr") for spec in specs)
+
+
+def test_client_checks_never_install_and_fail_fast(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("VITE_ENABLE_FIXTURES", "1")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://invalid.example")
+    client, calls = _fake_client_checks(tmp_path, monkeypatch, 7)
     assert client.main([]) == 7
     assert len(calls) == 1
     assert "VITE_ENABLE_FIXTURES" not in calls[0][1]["env"]

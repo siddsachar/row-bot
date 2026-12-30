@@ -9,6 +9,8 @@ fake process and an in-memory keychain; one slow test starts a real sandbox.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import importlib
 import json
 import os
@@ -16,6 +18,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -28,6 +31,7 @@ from row_bot.access.routes import register_access_routes
 from row_bot.access.service import AccessService
 from row_bot.access.store import AccessStore
 from row_bot.providers import claude_subscription
+from tests.helpers.data_folder import read_every_file
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 
@@ -41,8 +45,16 @@ _READY = claude_subscription.ClaudePlanStatus("ready", version="2.1.300", plan="
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A data folder of its own, outside any sandbox, with no Claude plan set up (``claude`` never runs)."""
+    """A data folder of its own, outside any sandbox, signed in to nothing, with no Claude plan set up (``claude``
+    never runs)."""
+    from row_bot import github_account, sandbox_lending, sandbox_places
+    from row_bot.providers import config
+
+    monkeypatch.setattr(sandbox_places, "_person_git", lambda: [])
+    monkeypatch.setattr(github_account, "resolve_github_token", lambda **_kwargs: github_account.GitHubToken())
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "data" / "providers.json")  # Fixed when it was imported.
+    monkeypatch.setattr(sandbox_lending, "_TROUBLE", {})
     monkeypatch.delenv(sandboxes.SANDBOX_ENV, raising=False)
     monkeypatch.delenv(sandboxes.SANDBOX_OF_ENV, raising=False)
     monkeypatch.delenv(claude_subscription.NOT_OFFERED_ENV, raising=False)
@@ -81,6 +93,13 @@ def fake_process(home, monkeypatch):
     sandboxes._LENDS.clear()
 
 
+def _all_it_wrote(sandbox_id: str) -> str:
+    """Every file in a started sandbox's folder. Its start-up thread saves "running" last, through a ``.part`` file
+    that then becomes sandbox.json: read only once that is done, so no file goes while it's read."""
+    assert sandboxes.wait_running(sandbox_id, 10).status == "running"
+    return "".join(data.decode("utf-8", "ignore") for data in read_every_file(sandboxes._folder(sandbox_id)).values())
+
+
 def test_a_sandbox_is_saved_while_windows_briefly_holds_its_file_open(home, monkeypatch):
     """Windows refuses replacing sandbox.json while another thread reads it (Access is denied):
     the save waits a moment and tries again instead of failing the sandbox."""
@@ -101,8 +120,65 @@ def test_a_sandbox_is_saved_while_windows_briefly_holds_its_file_open(home, monk
     assert not list(sandboxes.sandboxes_root().glob("*/*.part"))
 
 
-@pytest.mark.parametrize("winerror", [5, 32])
-def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, monkeypatch, winerror):
+@contextlib.contextmanager
+def _held_by_another_handle(path: Path):
+    """*path* open elsewhere, shared with no one, as while Windows replaces it; yields what lets it go."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                   wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)  # GENERIC_READ, OPEN_EXISTING.
+    assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+    open_now = [handle]
+
+    def let_go() -> None:
+        if open_now:
+            kernel.CloseHandle(open_now.pop())
+
+    try:
+        yield let_go
+    finally:
+        let_go()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses opening a file held elsewhere")
+def test_a_sandbox_whose_file_another_handle_holds_is_read_once_it_lets_go(home, monkeypatch, caplog):
+    """With the file really held (CI, 28 Dec: a start's wait met a save): what Windows raises on an open carries no
+    ``winerror``, and the read still tries again. Held past its tries, it is an error."""
+    made = sandboxes.create("Shop", "shop")
+    path = sandboxes._folder(made.sandbox_id) / "sandbox.json"
+    waits: list[float] = []
+    with _held_by_another_handle(path) as let_go:
+        with pytest.raises(PermissionError) as refused:
+            path.read_text(encoding="utf-8")
+        assert (refused.value.errno, refused.value.winerror) == (errno.EACCES, None)
+
+        def wait(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == 2:
+                let_go()
+
+        monkeypatch.setattr(sandboxes.time, "sleep", wait)
+        assert sandboxes.get(made.sandbox_id).name == "Shop"
+    assert len(waits) == 2
+
+    monkeypatch.setattr(sandboxes.time, "sleep", waits.append)
+    with _held_by_another_handle(path), pytest.raises(PermissionError):
+        sandboxes.get(made.sandbox_id)
+    assert sum(waits[2:]) == pytest.approx(0.5)
+    assert f"Couldn't read sandbox {made.sandbox_id} (errno 13, winerror None)" in caplog.text
+
+
+def _refused_open() -> PermissionError:
+    """What Python raises when Windows refuses to open a file: an errno, and no ``winerror``."""
+    return PermissionError(errno.EACCES, "Permission denied")
+
+
+def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, monkeypatch):
     """Windows refuses opening sandbox.json while a save replaces it (CI, 14 Dec: a starting sandbox's wait read
     it as gone): the read tries again, so the sandbox is found and a change made then is kept."""
     made = sandboxes.create("Shop", "shop")
@@ -111,11 +187,10 @@ def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, mo
     def held(self, *args, **kwargs):
         if self.name == "sandbox.json" and len(refused) < 2:
             refused.append(self)
-            denied = PermissionError(13, "Access is denied")
-            denied.winerror = winerror
-            raise denied
+            raise _refused_open()
         return real_read(self, *args, **kwargs)
 
+    monkeypatch.setattr(sandboxes, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(Path, "read_text", held)
     assert sandboxes.get(made.sandbox_id).name == "Shop"
     refused.clear()
@@ -127,22 +202,26 @@ def test_a_sandbox_windows_keeps_refusing_to_read_is_an_error_not_gone(home, mon
     """Past its tries, a read Windows still refuses fails loudly: the sandbox isn't taken for missing, and a status
     change made then raises instead of being dropped; a sandbox that isn't there is still None."""
     made = sandboxes.create("Shop", "shop")
-    real_read = Path.read_text
+    real_read, tries = Path.read_text, []
 
     def held(self, *args, **kwargs):
         if self.name == "sandbox.json":
-            denied = PermissionError(13, "The process cannot access the file")
-            denied.winerror = 32
-            raise denied
+            tries.append(self)
+            raise _refused_open()
         return real_read(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", held)
+    monkeypatch.setattr(sandboxes, "sys", SimpleNamespace(platform="linux"))
+    with pytest.raises(PermissionError):
+        sandboxes.get(made.sandbox_id)
+    assert len(tries) == 1, "elsewhere a refusal is no passing hold: it is raised at once"
+    monkeypatch.setattr(sandboxes, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(sandboxes.time, "sleep", lambda _seconds: None)
     with pytest.raises(PermissionError):
         sandboxes.get(made.sandbox_id)
     with pytest.raises(PermissionError):
         sandboxes._set(made.sandbox_id, status="running")
-    assert f"Couldn't read sandbox {made.sandbox_id} (winerror 32)" in caplog.text
+    assert f"Couldn't read sandbox {made.sandbox_id} (errno 13, winerror None)" in caplog.text
     monkeypatch.setattr(Path, "read_text", real_read)
     assert sandboxes.get(made.sandbox_id).status == "stopped", "the refused change wasn't half-made"
     assert sandboxes.get("box-00000000") is None, "one that is not there is still none"
@@ -383,6 +462,19 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_onl
     assert "starts no sandboxes" in browser_tool.sandbox("list")
 
 
+def test_a_name_where_the_id_goes_is_told_the_field_and_the_id(fake_process, home):
+    """5.6: qwen gave the sandbox's name for its id, twice, and "isn't a sandbox here" didn't say what to change."""
+    from row_bot.tools import browser_tool
+
+    assert "no sandboxes yet" in browser_tool.sandbox("send", sandbox="Trial", message="Hello")
+    trial, other = sandboxes.create("Trial"), sandboxes.create("Other")
+    wanted = f'Put the id in the sandbox field: sandbox="{trial.sandbox_id}" for "Trial".'
+    assert browser_tool.sandbox("send", sandbox="trial", message="Hello").endswith(wanted)
+    assert browser_tool.sandbox("send", name="Trial", message="Hello").endswith(wanted), "given as name"
+    both = browser_tool.sandbox("send", message="Hello")
+    assert trial.sandbox_id in both and other.sandbox_id in both
+
+
 def test_help_says_how_each_action_works_and_makes_or_starts_nothing(fake_process, home):
     """The tool's short description sends the model to help for how each action works (5.4.1 steering)."""
     from row_bot.tools import browser_tool
@@ -570,6 +662,20 @@ def test_an_unnamed_sandbox_is_the_sandbox_never_the_sandbox_sandbox(fake_proces
         "Sandbox", "Test sandbox", "Invoice trial sandbox"]
 
 
+def test_each_unnamed_sandbox_gets_a_name_of_its_own_and_a_typed_name_stays(fake_process, home):
+    """A second unnamed one isn't a second "Sandbox": it is "Sandbox 2", and one from a pack is numbered the same
+    way. A name the person typed is kept as typed, even one another sandbox has."""
+    from row_bot.sandbox_packs import PACKS
+
+    pack = next(key for key in PACKS if key != "empty")
+    names = [sandboxes.create("").name, sandboxes.create("  ").name, sandboxes.create("").name]
+    assert names == ["Sandbox", "Sandbox 2", "Sandbox 3"]
+    assert [sandboxes.create("", pack).name, sandboxes.create("", pack).name] == [PACKS[pack], f"{PACKS[pack]} 2"]
+    assert sandboxes.create("sandbox").name == "sandbox"
+    assert sandboxes.create("").name == "Sandbox 4"
+    assert sorted(item.name for item in sandboxes.list_sandboxes()).count("Sandbox 2") == 1
+
+
 def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_process, home, monkeypatch):
     """What a backup leaves out (keys, channel and app sign-ins, the browser's cookies) is never in it; a drive
     without room refuses before anything stops."""
@@ -582,6 +688,8 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
     (data / "gmail").mkdir()
     (data / "gmail" / "token.json").write_text("{}", encoding="utf-8")
     (data / "threads.db").write_bytes(b"chats")
+    (data / "mobile.db").write_bytes(b"devices")
+    (data / "mobile.db-journal").write_bytes(b"a write of then")  # Goes where its database goes (U108).
     sandboxes.save_starting_point(box)
     point = home / "data" / "sandboxes" / box / "starting-point" / "data"
     assert sorted(path.name for path in point.iterdir()) == ["threads.db"]
@@ -595,8 +703,11 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
 
     # A reset keeps the keys and tokens it has then, as it keeps its sign-in: a starting point never takes them.
     (data / "plugin_secrets.json").write_text('{"mailer": "set since"}', encoding="utf-8")
+    (data / "mobile.db-journal").write_bytes(b"a write of now")
     sandboxes.reset(box)
     assert (data / "plugin_secrets.json").read_text(encoding="utf-8") == '{"mailer": "set since"}'
+    assert (data / "mobile.db").read_bytes() == b"devices"
+    assert (data / "mobile.db-journal").read_bytes() == b"a write of now"
     assert (data / "gmail" / "token.json").is_file() and (data / "threads.db").read_bytes() == b"chats"
     sandboxes.reset(box, to_pack=True)
     assert (data / "plugin_secrets.json").is_file() and not (data / "threads.db").exists()
@@ -614,12 +725,17 @@ def test_a_save_waits_out_a_file_held_for_a_moment(fake_process, home, monkeypat
         if os.path.basename(dst) == "starting-point" and len(refused) < 2:
             refused.append(dst)
             raise PermissionError(13, "Access is denied")
-        rename(src, dst)
+        try:
+            rename(src, dst)
+        except PermissionError:
+            # This machine's own scanner held it too: one more refusal to wait out, as for the made-up two.
+            refused.append(dst)
+            raise
 
     monkeypatch.setattr(os, "replace", held)
     monkeypatch.setattr(sandboxes, "_pause", paused.append)
     sandboxes.save_starting_point(box)
-    assert len(refused) == 2 and paused == [0.1, 0.2]
+    assert len(refused) >= 2 and paused == [0.1 * (wait + 1) for wait in range(len(refused))], "a longer wait each time"
     point = home / "data" / "sandboxes" / box / "starting-point" / "data" / "threads.db"
     assert point.read_bytes() == b"chats" and sandboxes.get(box).saved_at
 
@@ -828,8 +944,7 @@ def test_the_claude_plan_is_offered_while_ready_and_runs_the_persons_own_claude_
     for name in ("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PATH"):
         assert env[name] == _CLAUDE_BASE[name], f"{name}: where its own Claude app keeps its sign-in"
     assert claude_subscription.NOT_OFFERED_ENV not in env and claude_subscription.claude_plan_offered(env)
-    passed = json.dumps(env) + "".join(path.read_text(encoding="utf-8", errors="ignore")
-                                       for path in sandboxes._folder(box.sandbox_id).rglob("*") if path.is_file())
+    passed = json.dumps(env) + _all_it_wrote(box.sandbox_id)
     for secret in ("sk-ant-oat-synthetic", "sk-ant-api-synthetic", "synthetic-auth"):
         assert secret not in passed, "no Claude credential is ever passed or copied"
 
@@ -885,24 +1000,36 @@ def test_a_sandbox_made_through_the_api_without_naming_sign_ins_is_lent_none(ser
         box = made.json()["sandbox_id"]
         assert client.post(f"/api/v1/row-bot-sandboxes/{box}/start", headers=headers).status_code == 200
 
-    # Its start-up thread saves "running" last: read its folder only once that write is done.
-    assert sandboxes.wait_running(box, 10).status == "running"
+    written = _all_it_wrote(box)
     [sandbox] = sandboxes.list_sandboxes()
     assert sandbox.sign_ins == ()
     for env_var in ("OPENAI_API_KEY", "OPENROUTER_API_KEY"):
         assert _sandbox_key(lent, box, env_var) is None, "no key copied in"
     [process] = fake_process
-    assert LENT_ENV not in process.env and box not in sandboxes._LENDS, "nothing lent"
+    assert json.loads(process.env[LENT_ENV])["providers"] == [], "nothing lent"
+    with pytest.raises(sandboxes.SandboxError):
+        sandboxes.lend(sandboxes._LENDS[box], "codex")
     assert process.env[claude_subscription.NOT_OFFERED_ENV] == "1", "nor the Claude plan"
     assert sandboxes.model(box) == "", "it starts with no model until the person signs in inside it"
-    written = json.dumps(process.env) + "".join(
-        path.read_text(encoding="utf-8", errors="ignore")
-        for path in sandboxes._folder(box).rglob("*") if path.is_file())
     for secret in ("sk-proj-host", "sk-or-v1-host", "at-host", "rt-host"):
-        assert secret not in written
+        assert secret not in written and secret not in json.dumps(process.env)
 
 
 # ── SB4: ChatGPT and Grok are lent while a sandbox runs, never copied ────────
+
+
+def _signed_in_to_chatgpt(home, monkeypatch, fingerprint: str = "first") -> None:
+    """This Row-Bot's provider settings say it's signed in to ChatGPT, with the sign-in *fingerprint* names."""
+    from row_bot import sandbox_lending
+    from row_bot.providers import config
+
+    path = home / "data" / "providers.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(config, "CONFIG_PATH", path)
+    monkeypatch.setattr(sandbox_lending, "_TROUBLE", {}) if fingerprint == "first" else None
+    config.save_provider_config({"providers": {"codex": {
+        "provider_id": "codex", "configured": True, "source": "oauth_device", "auth_method": "oauth_device",
+        "fingerprint": fingerprint}}})
 
 
 @pytest.fixture
@@ -921,6 +1048,7 @@ def chatgpt(home, monkeypatch):
                                    account_id="acct-host", plan_type="plus")
 
     monkeypatch.setattr(codex, "codex_runtime_credentials", host)
+    _signed_in_to_chatgpt(home, monkeypatch)
     return renewals, inside
 
 
@@ -965,8 +1093,7 @@ def test_a_chatgpt_sign_in_is_lent_never_copied_and_only_this_row_bot_renews(fak
     sandboxes.start(box.sandbox_id)
     [process] = fake_process
 
-    written = "".join(path.read_text(encoding="utf-8", errors="ignore")
-                      for path in sandboxes._folder(box.sandbox_id).rglob("*") if path.is_file())
+    written = _all_it_wrote(box.sandbox_id)
     for secret in ("at-host", "rt-host", "id-host"):
         assert secret not in written and secret not in json.dumps(process.env), "no token is ever copied"
     assert sandboxes.model(box.sandbox_id) == "model:codex:gpt-5.5", "it answers with the chat's model at once"
@@ -1010,6 +1137,199 @@ def test_a_stopped_or_deleted_sandboxs_lending_token_is_refused(fake_process, ch
         inside(refresh_if_needed=True)
 
 
+def _chatgpt_problem(why: str) -> list[dict]:
+    return [{"provider_id": "codex", "name": "ChatGPT / Codex", "why": why}]
+
+
+def _lending_lines(caplog) -> list:
+    return [record for record in caplog.records if record.name == "row_bot.sandbox_lending"]
+
+
+def test_showing_what_could_be_lent_opens_no_saved_sign_in(fake_process, chatgpt, caplog):
+    """Found in a real log: every read of the sandboxes (Settings, the menu, a chat's sandbox card) opened both saved
+    sign-ins, with nothing lent, and a keychain that couldn't be read logged a traceback each time."""
+    reads, _inside_loader = chatgpt
+    sandboxes.create("Demo", "shop")
+    for _ in range(3):
+        assert "codex" in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+        [sandboxes.view(item) for item in sandboxes.list_sandboxes()]
+    assert reads == [] and _lending_lines(caplog) == []
+
+
+def test_an_ended_sign_in_is_asked_for_once_said_once_and_shown_where_it_was_lent(
+        home, fake_process, chatgpt, lender, monkeypatch, caplog):
+    from row_bot.providers import codex, lent_sign_ins
+
+    caplog.set_level("INFO")
+    renewals: list[bool] = []
+
+    def ended(*, refresh_if_needed=True, **_kwargs):
+        renewals.append(refresh_if_needed)
+        raise codex.CodexRenewalError("Codex token refresh failed with HTTP 401: for acct-host", ended=True)
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    assert sandboxes.view(box)["sign_in_problems"] == []
+    signed_in = codex.codex_runtime_credentials
+    monkeypatch.setattr(codex, "codex_runtime_credentials", ended)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    answers = [lender(token) for _ in range(4)]
+
+    assert {(answer.status_code, answer.json()["error"]) for answer in answers} == {(409, "sign_in_ended")}
+    assert renewals == [True], "OpenAI isn't asked again about a sign-in it refused"
+    [line] = _lending_lines(caplog)
+    assert line.levelname == "INFO" and not line.exc_info
+    assert "ChatGPT" in line.getMessage() and "acct-host" not in line.getMessage()
+    assert sandboxes.view(box)["sign_in_problems"] == _chatgpt_problem("ended")
+    assert "codex" not in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+
+    # Signed in again: lent at once, with nothing to clear.
+    _signed_in_to_chatgpt(home, monkeypatch, "second")
+    monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
+    assert sandboxes.view(box)["sign_in_problems"] == []
+    assert lender(token).status_code == 200
+
+
+def test_a_sandbox_is_told_to_have_the_sign_in_renewed_not_to_start_again(fake_process, chatgpt, lender, monkeypatch):
+    from row_bot.providers import codex, lent_sign_ins
+
+    def ended(**_kwargs):
+        raise codex.CodexRenewalError("refused", ended=True)
+
+    _reads, inside = chatgpt
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    monkeypatch.setattr(codex, "codex_runtime_credentials", ended)
+    _inside(monkeypatch, box, fake_process[-1].env)
+    with pytest.raises(lent_sign_ins.SignInUnavailable, match="needs signing in again"):
+        inside(refresh_if_needed=True)
+
+
+@pytest.mark.parametrize(("status", "error", "says"), [
+    (409, "sign_in_ended", "needs signing in again"), (409, "sign_in_unavailable", "Start the sandbox again"),
+    (403, "forbidden", "Start the sandbox again")])
+def test_a_sandbox_reads_why_from_the_lenders_answer(monkeypatch, status, error, says):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    from row_bot.providers import lent_sign_ins
+
+    class Lender(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.dumps({"ok": False, "error": error}).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Lender)
+    Thread(target=server.handle_request, daemon=True).start()
+    try:
+        monkeypatch.setattr(lent_sign_ins, "_BORROWED", {})
+        monkeypatch.setenv(lent_sign_ins.LENT_ENV, json.dumps(
+            {"url": f"http://127.0.0.1:{server.server_port}/", "token": "t", "providers": ["codex"]}))
+        with pytest.raises(lent_sign_ins.SignInUnavailable, match=says):
+            lent_sign_ins.borrow("codex")
+    finally:
+        server.server_close()
+
+
+def test_being_offline_is_not_an_ended_sign_in(fake_process, chatgpt, lender, monkeypatch, caplog):
+    import httpx
+
+    from row_bot.providers import codex, lent_sign_ins
+
+    caplog.set_level("INFO")
+
+    def offline(**_kwargs):
+        raise httpx.ConnectError("no network")
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    signed_in = codex.codex_runtime_credentials
+    monkeypatch.setattr(codex, "codex_runtime_credentials", offline)
+    assert [lender(token).json()["error"] for _ in range(3)] == ["sign_in_unavailable"] * 3
+    [line] = _lending_lines(caplog)
+    assert line.levelname == "INFO" and not line.exc_info
+    assert sandboxes.view(box)["sign_in_problems"] == []
+    monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
+    assert lender(token).status_code == 200, "the next ask tries again"
+
+
+def test_secret_storage_that_cant_be_read_is_logged_in_full_once_for_each_cause(
+        fake_process, chatgpt, lender, monkeypatch, caplog):
+    from row_bot.providers import codex, lent_sign_ins
+    from row_bot.secret_store import SecretStoreError
+
+    causes = iter(["The keychain is locked"] * 3 + ["A saved part is missing"] * 2)
+
+    def broken(**_kwargs):
+        raise SecretStoreError(next(causes))
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    signed_in = codex.codex_runtime_credentials
+    monkeypatch.setattr(codex, "codex_runtime_credentials", broken)
+    assert {lender(token).status_code for _ in range(5)} == {409}
+
+    lines = _lending_lines(caplog)
+    assert [(line.levelname, str(line.exc_info[1])) for line in lines] == [
+        ("WARNING", "The keychain is locked"), ("WARNING", "A saved part is missing")]
+    assert sandboxes.view(box)["sign_in_problems"] == _chatgpt_problem("unread")
+    monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
+    assert lender(token).status_code == 200, "a fault that passed clears itself"
+    assert sandboxes.view(box)["sign_in_problems"] == []
+
+
+def test_a_moments_fault_never_holds_the_sign_in_back_or_asks_for_a_new_one(
+        fake_process, chatgpt, lender, monkeypatch):
+    """The keychain locked for a moment while a sandbox borrowed, and that sandbox was then stopped: nobody asks again,
+    yet the sign-in is still offered, and the row stops saying it a few minutes later."""
+
+    from row_bot import sandbox_lending
+    from row_bot.providers import codex, lent_sign_ins
+    from row_bot.secret_store import SecretStoreError
+
+    now = [1000.0]
+    monkeypatch.setattr(sandbox_lending, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def locked(**_kwargs):
+        raise SecretStoreError("The keychain is locked")
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    monkeypatch.setattr(codex, "codex_runtime_credentials", locked)
+    assert lender(token).json()["error"] == "sign_in_unavailable"
+    sandboxes.stop(box.sandbox_id)
+
+    assert sandboxes.view(box)["sign_in_problems"] == _chatgpt_problem("unread")
+    assert "codex" in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+    assert sandboxes.create("Next", "shop", sign_ins=["codex"]).sign_ins == ("codex",)
+    now[0] += 6 * 60
+    assert sandboxes.view(box)["sign_in_problems"] == []
+
+
+def test_a_sandbox_saying_what_it_is_connected_to_borrows_nothing(fake_process, chatgpt, monkeypatch):
+    """Its Row-Bot asks it that before using it: each ask used to borrow the sign-in, and log a traceback when it
+    wasn't lent."""
+    from row_bot import sandbox_use
+    from row_bot.providers import lent_sign_ins
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    _inside(monkeypatch, box, fake_process[-1].env)
+    monkeypatch.setattr(lent_sign_ins, "_fetch", lambda *_args: pytest.fail("the sign-in was borrowed"))
+    monkeypatch.setattr(sandbox_use, "_models", None)
+    assert ("model:codex", "ChatGPT / Codex") in sandbox_use._model_sign_ins()
+
+
 def test_a_sandbox_step_shows_that_sandboxs_card_and_a_list_or_another_tool_shows_none():
     """§5: a step that made, started, stopped or reset one sandbox shows its card (its row in Settings), re-read by
     id; a list of them, or another tool quoting the line, shows none."""
@@ -1039,12 +1359,14 @@ class _Talk:
         self.waits = [Waiting("appr-1", "approval", "Send an email", "To customer@example.test", "chat-1")]
         self.connections = {"model:ollama": "Ollama"}
         self.payment = False
+        self.level, self.levels = "approve", []  # The loosest there, and what each message or answer came with.
         self.view = view or {"revision": "4", "question": "", "action_label": "Send an email",
                              "reason": "To customer@example.test", "questions": []}
         self._exchange, self._waiting = Exchange, Waiting
 
-    def send(self, text, model, chat=""):
+    def send(self, text, model, chat="", *, level=""):
         self.sent.append((text, model, chat))
+        self.levels.append(level)
         return self._exchange("chat-1", self.reply, list(self.waits))
 
     def follow(self, chat, seconds=0):
@@ -1059,13 +1381,15 @@ class _Talk:
 
     def standing(self):
         return {"connections": [{"id": key, "name": name} for key, name in self.connections.items()],
-                "waiting": [{"id": wait.approval_id, "what": wait.what} for wait in self.waits], "payment": self.payment}
+                "waiting": [{"id": wait.approval_id, "what": wait.what} for wait in self.waits], "payment": self.payment,
+                "level": self.level}
 
     def approval(self, approval_id):
         return {**self.view, "nonce": uuid.uuid4().hex}  # New on every read, as its real route gives it.
 
-    def resolve(self, approval_id, view, *, approve, answers=None):
+    def resolve(self, approval_id, view, *, approve, answers=None, level=""):
         self.resolved.append((approval_id, approve, answers))
+        self.levels.append(level)
 
 
 @pytest.fixture
@@ -1152,10 +1476,10 @@ def test_send_goes_on_in_the_chat_it_last_used_there_unless_told_to_start_anothe
 
     sent = talk.send
 
-    def reset_cleared_its_chats(text, model, chat=""):
+    def reset_cleared_its_chats(text, model, chat="", *, level=""):
         if chat:
             raise sandbox_chat.NoSuchChat("The sandbox has no such chat or approval (any more).")
-        return sent(text, model, chat)
+        return sent(text, model, chat, level=level)
 
     talk.send = reset_cleared_its_chats
     said = browser_tool.sandbox("send", sandbox=box, message="Hello again.")
@@ -1339,6 +1663,33 @@ def test_create_with_bring_brings_them_in_once_it_runs(fake_process, home, monke
     said = browser_tool.sandbox("create", name="Shop", pack="shop", bring=["workflow:Email replies"])
     assert brought == [["workflow:Email replies"]]
     assert said.startswith("Sandbox box-") and said.endswith("Brought workflow:Email replies.")
+
+
+def test_start_brings_what_it_is_asked_to_and_keeps_field_starts_nothing(talking, monkeypatch):
+    """qwen asked start to bring a changed skill, and create to bring one in keep's field: both started a sandbox
+    without it and said nothing, so its test ran the old skill or none (flow 4, 22 Dec)."""
+    from row_bot import sandbox_items
+    from row_bot.tools import browser_tool
+
+    box, _talk = talking
+    brought: list = []
+    monkeypatch.setattr(sandbox_items, "bring", lambda sandbox_id, refs, signed_in: brought.append(refs) or [
+        f"Brought {ref}." for ref in refs])
+    sandboxes.stop(box)
+    said = browser_tool.sandbox("start", sandbox=box, bring=["skill:Linen replies"])
+    assert sandboxes.get(box).status == "running" and brought == [["skill:Linen replies"]]
+    assert said.endswith("Brought skill:Linen replies.")
+    assert browser_tool.sandbox("start", sandbox=box, bring=["skill:Linen replies"]).endswith(
+        "Brought skill:Linen replies."), "an already running one brings them too"
+
+    before = {item.sandbox_id for item in sandboxes.list_sandboxes()}
+    told = browser_tool.sandbox("create", name="Linen test", item="skill:Linen replies")
+    assert told == ('Nothing was done. Say what to bring in bring, e.g. bring=["skill:<name>"]: workflow:, skill:, '
+                    'agent: or mcp:<name>, or file:<workspace path>. item is only for keep.')
+    assert {item.sandbox_id for item in sandboxes.list_sandboxes()} == before
+    sandboxes.stop(box)
+    assert browser_tool.sandbox("start", sandbox=box, item="skill:Linen replies") == told
+    assert sandboxes.get(box).status == "stopped" and len(brought) == 2
 
 
 def test_its_question_is_asked_here_with_its_own_options_and_the_answer_passed_on(talking, monkeypatch):

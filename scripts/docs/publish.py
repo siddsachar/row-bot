@@ -59,7 +59,8 @@ def main() -> int:
     if not (site / "node_modules").is_dir():
         _run("Install the docs site's packages", [npm, "ci", "--no-audit", "--no-fund"], cwd=site, env=env)
     _run("Clear the docs build cache", [npx, "docusaurus", "clear"], cwd=site, env=env)
-    _run("Build the docs site", [npm, "run", "build:ci"], cwd=site, env=env)
+    # Strict: a link to an anchor that doesn't exist stops the publish.
+    _run("Build the docs site", [npm, "run", "build:ci"], cwd=site, env={**env, "ROW_BOT_DOCS_STRICT": "1"})
     if not (site / "build" / "pagefind").is_dir():
         raise SystemExit("The build made no search index (docs-site/build/pagefind): is pagefind blocked here?")
     _run("Sync the site into docs/", [python, "scripts/docs/sync_github_pages.py"], env=env)

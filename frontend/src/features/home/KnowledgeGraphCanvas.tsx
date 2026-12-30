@@ -115,6 +115,45 @@ const NODE_VALUES = 10;
 // A graph this small labels every memory; a larger one labels by room and on focus (F9).
 const LABEL_EVERY = 25;
 
+type LabelBox = { x: number; y: number; width: number; height: number };
+/**
+ * Where a node's name goes so that it covers no name drawn before it: at the
+ * node's right, its left, under it or above it, on the canvas if it can. Null
+ * when every place is taken.
+ */
+export function placeLabel(
+  node: { x: number; y: number; size: number },
+  text: { width: number; height: number },
+  drawn: readonly LabelBox[],
+  canvasWidth: number,
+): LabelBox | null {
+  const gap = node.size + 4;
+  // The text's own height, from its baseline a third under the node's middle.
+  const beside = node.y - (text.height * 2) / 3;
+  const centred = node.x - text.width / 2;
+  const free = [
+    { x: node.x + gap, y: beside },
+    { x: node.x - gap - text.width, y: beside },
+    { x: centred, y: node.y + gap },
+    { x: centred, y: node.y - gap - text.height },
+  ]
+    .map((place) => ({ ...place, ...text }))
+    .filter((box) =>
+      drawn.every(
+        (other) =>
+          box.x + box.width <= other.x ||
+          other.x + other.width <= box.x ||
+          box.y + box.height <= other.y ||
+          other.y + other.height <= box.y,
+      ),
+    );
+  return (
+    free.find((box) => box.x >= 0 && box.x + box.width <= canvasWidth) ??
+    free[0] ??
+    null
+  );
+}
+
 /** The x, y pairs of a ForceAtlas2 node matrix. */
 function positions(matrix: Float32Array) {
   const pairs = new Float64Array((matrix.length / NODE_VALUES) * 2);
@@ -485,6 +524,23 @@ const KnowledgeGraphCanvas = forwardRef<
           link(edge.target_id, edge.source_id);
         }
         neighbours.current = links;
+        // One that joins memories already at rest (a phone's graph grows as
+        // it is explored) starts beside the one it links to.
+        const beside = new Set<string>();
+        for (const node of nodes) {
+          if (restingPlaces.has(node.id)) continue;
+          const peer = [...(links.get(node.id) ?? [])].find((id) =>
+            restingPlaces.has(id),
+          );
+          const place = peer && restingPlaces.get(peer);
+          if (!place) continue;
+          const { x, y } = graph.getNodeAttributes(node.id);
+          graph.mergeNodeAttributes(node.id, {
+            x: place.x + x * 0.02,
+            y: place.y + y * 0.02,
+          });
+          beside.add(node.id);
+        }
         const rest = (laidOut: boolean) => {
           if (laidOut)
             graph.forEachNode((key, { x, y }) =>
@@ -515,7 +571,7 @@ const KnowledgeGraphCanvas = forwardRef<
         } else
           graph.updateEachNodeAttributes(
             (key, attributes) =>
-              restingPlaces.has(key)
+              restingPlaces.has(key) || beside.has(key)
                 ? attributes
                 : {
                     ...attributes,
@@ -526,6 +582,7 @@ const KnowledgeGraphCanvas = forwardRef<
           );
         themeRef.current = readGraphTheme();
         const theme = () => themeRef.current ?? readGraphTheme();
+        const labelsDrawn: LabelBox[] = [];
         instance = new Sigma(graph, element, {
           allowInvalidContainer: true,
           renderEdgeLabels: false,
@@ -544,14 +601,23 @@ const KnowledgeGraphCanvas = forwardRef<
           // Clears the toolbar, count chip and zoom controls that float over the canvas (B326).
           stagePadding: 64,
           // Labels sit on a canvas-coloured halo so crossing edges never
-          // run through the text.
+          // run through the text. One that would cover another moves to its
+          // node's other side, or waits until the person zooms in (U83).
           defaultDrawNodeLabel: (context, data, settings) => {
             if (!data.label) return;
             const colors = theme();
             const size = settings.labelSize;
             context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
-            const x = data.x + data.size + 4;
-            const y = data.y + size / 3;
+            const place = placeLabel(
+              data,
+              { width: context.measureText(data.label).width, height: size },
+              labelsDrawn,
+              element.clientWidth,
+            );
+            if (!place) return;
+            labelsDrawn.push(place);
+            const { x } = place;
+            const y = place.y + size;
             context.lineJoin = 'round';
             context.lineWidth = 4;
             context.strokeStyle = colors.canvas;
@@ -638,6 +704,9 @@ const KnowledgeGraphCanvas = forwardRef<
           },
         } as ConstructorParameters<typeof Sigma>[2]) as unknown as SigmaLike;
         sigma.current = instance;
+        instance.on('beforeRender', () => {
+          labelsDrawn.length = 0;
+        });
         instance.on('clickNode', ({ node }) => {
           if (node) selectCallback.current(node);
         });

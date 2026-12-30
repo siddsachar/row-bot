@@ -502,10 +502,13 @@ def _context() -> str:
     except Exception:
         logger.debug("Learning couldn't list the skills for a diagnosis", exc_info=True)
     try:
-        from row_bot import knowledge_graph
+        from row_bot import knowledge_graph, memory_switch
 
-        rows = knowledge_graph.list_entity_summaries("self_knowledge", limit=20, description_chars=0)
-        titles = [_clip(str(row.get("subject") or ""), 120) for row in rows if row.get("subject")]
+        rows = (knowledge_graph.list_entity_summaries("self_knowledge", limit=20, description_chars=0)
+                if memory_switch.memory_on() else [])
+        held = {memory["id"] for memory in knowledge_graph.held_for_review("self_knowledge")} if rows else set()
+        titles = [_clip(str(row.get("subject") or ""), 120) for row in rows
+                  if row.get("subject") and row.get("id") not in held]
         if titles:
             lines.append("Lessons Row-Bot already holds:")
             lines += [f"- {title}" for title in titles]

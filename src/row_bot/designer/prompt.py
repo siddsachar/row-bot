@@ -6,6 +6,9 @@ when a designer project is active.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
+
 from row_bot.brand import APP_BRAND_ACCENT
 from row_bot.designer.components import list_components
 from row_bot.designer.setup_flow import is_placeholder_project_name
@@ -39,7 +42,7 @@ _INTERACTIVE_RUNTIME_RULE = (
 )
 
 _INTERACTIVE_TOOL_LINES = (
-    "- designer_add_screen: Add a new screen/route (landing or app_mockup modes).\n"
+    "- designer_add_screen: Add a new screen/route.\n"
     "- designer_link_screens: Wire a click on one element to navigate to another route.\n"
     "- designer_set_interaction: Generic — attach navigate/toggle_state/play_media to any selector.\n"
     "- designer_preview_screen: Switch the editor's active route to a specific route_id.\n"
@@ -282,8 +285,13 @@ def _mode_header(mode: str) -> str:
     return labels.get(m, "slide deck")
 
 
-def build_designer_guide(mode: str) -> str:
+_TOOL_LINE = re.compile(r"^- (designer_\w+): .*\n", re.MULTILINE)
+
+
+def build_designer_guide(mode: str, offered: Callable[[str], bool] = lambda _name: True) -> str:
     """The stable part of the designer prompt: tools, HTML requirements and guidelines for *mode*.
+
+    Its list names only the tools that are *offered*: a chat on Block has none that deletes a page.
 
     It depends only on the project's mode, so it stays in the system prompt for the whole
     conversation. The project's current values (name, canvas, brand, pages, ...) change as the
@@ -298,7 +306,7 @@ def build_designer_guide(mode: str) -> str:
     ]
     components_block = "AVAILABLE CURATED BLOCKS:\n" + "\n".join(component_lines)
 
-    return (
+    guide = (
         f"[DESIGNER MODE]\n"
         f"You are helping the user with a design project. Its current state (name, project type, canvas, "
         f"brand and CSS variables, brief, references, pages, recent manual edits) is in the "
@@ -310,7 +318,7 @@ def build_designer_guide(mode: str) -> str:
         f"- designer_update_page: Update ONE page. Use for edits to specific pages.\n"
         f"- designer_add_page: Insert a new page. Use index=-1 to append.\n"
         f"- designer_delete_page: Remove a page.\n"
-        f"- designer_move_page: Reorder pages.\n"
+        f"{'' if interactive_tool_lines else '- designer_move_page: Reorder pages.' + chr(10)}"
         f"- designer_get_project: Read current project state, including page summaries and asset IDs.\n"
         f"- designer_get_page_html: Read the full stored HTML for one page before a full-page rewrite.\n"
         f"- designer_get_reference: Read the stored details for one project reference by id or filename.\n"
@@ -321,8 +329,8 @@ def build_designer_guide(mode: str) -> str:
         f"- designer_set_brand: Update brand colors/fonts.\n"
         f"- designer_rename_project: Name the design; the name shows in its panel and the conversation.\n"
         f"- designer_resize_project: Resize the canvas for presentation, social, or document presets.\n"
-        f"- designer_export: Export as PDF/HTML/PNG/PPTX.\n"
-        f"- designer_publish_link: Publish a self-contained HTML deck link through Row-Bot.\n"
+        f"- designer_export: Export as a file: PDF, HTML (a web page), PNG or PPTX.\n"
+        f"- designer_publish_link: Publish as a page at a link, when the user asks for a link or to publish it.\n"
         f"- designer_generate_image: Generate an AI image from a text prompt and embed it.\n"
         f"- designer_insert_image: Insert an attached, pasted, generated, or local image into a page.\n"
         f"- designer_move_image: Move an existing inserted image or chart using its asset ID or label.\n"
@@ -376,15 +384,15 @@ def build_designer_guide(mode: str) -> str:
         f"- If brand colors aren't set, suggest professional defaults.\n"
         f"{mode_guidelines}"
     )
+    return _TOOL_LINE.sub(lambda line: line.group(0) if offered(line.group(1)) else "", guide)
 
 
 def build_designer_state_parts(project: DesignerProject) -> dict[str, str]:
     """The project's current values, in three parts that change at different rates.
 
     ``project`` (name, type, canvas size, link, brand, CSS variables, brief, references),
-    ``pages`` (the page list, active page and the user's manual edits since the last turn) and
-    ``canvas`` (the canvas rules for the project's mode and size). The manual-edits log is
-    cleared once included: the model only needs to see it once.
+    ``pages`` (the page list, the active page and which pages someone else changed since this chat read
+    them) and ``canvas`` (the canvas rules for the project's mode and size).
     """
     brand = project.brand
     if brand:
@@ -458,25 +466,23 @@ def build_designer_state_parts(project: DesignerProject) -> dict[str, str]:
         references_block = "AVAILABLE REFERENCES: none saved yet"
 
     # Page list
+    from row_bot.designer.session import changed_by_words, unread_pages
+
+    unread = unread_pages(project)
     page_lines = []
     for i, page in enumerate(project.pages):
         marker = " ← active" if i == project.active_page else ""
         notes_marker = " · notes" if page.notes.strip() else ""
-        page_lines.append(f"  {i}: \"{page.title}\"{notes_marker}{marker}")
-    pages_str = "\n".join(page_lines)
-
-    # Manual edits log — actions the user took via the UI since the last turn
-    edits = project.manual_edits
-    if edits:
-        edits_str = "\n".join(f"  • {e}" for e in edits)
-        edits_block = (
-            f"\nRECENT MANUAL EDITS (user changed the project via the UI):\n"
-            f"{edits_str}"
+        changed_marker = (
+            f" · changed {changed_by_words(project, page.route_id)} since you last read it"
+            if page.route_id in unread else ""
         )
-        # Clear after including — the LLM only needs to see them once
-        project.manual_edits = []
-    else:
-        edits_block = ""
+        page_lines.append(f"  {i}: \"{page.title}\"{notes_marker}{marker}{changed_marker}")
+    pages_str = "\n".join(page_lines)
+    edits_block = (
+        "\nRead a changed page with designer_get_page_html before you rewrite it, and keep what was changed."
+        if unread else ""
+    )
 
     logo_instruction = ""
     if brand and bool((brand.logo_asset_id or "").strip() or brand.logo_b64):

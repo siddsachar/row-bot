@@ -164,6 +164,30 @@ for (const phone of PHONES)
       await expect(page).toHaveURL(/\/app-v2\/$/);
     });
 
+    test('a long press on a busy page still opens the message’s sheet', async ({
+      page,
+    }) => {
+      await fixture(page, '/__b1_fixture/seed');
+      await startAt(page, CHAT, replies(page).first());
+      await expect(replies(page)).toHaveCount(3);
+      // Busy from just after the finger lands until after it has gone.
+      await page.evaluate(() =>
+        document.addEventListener(
+          'touchstart',
+          () =>
+            window.setTimeout(() => {
+              const until = performance.now() + 1_000;
+              while (performance.now() < until);
+            }, 20),
+          { once: true },
+        ),
+      );
+      await longPress(page, replies(page).first());
+      const sheet = page.getByRole('menu');
+      await expect(sheet.getByRole('menuitem').first()).toBeVisible();
+      await backCloses(page, sheet);
+    });
+
     test('Always allow over an approval’s sheet closes one level per Back, and Back stays on Home', async ({
       page,
     }, info) => {
@@ -236,7 +260,9 @@ for (const phone of PHONES)
     test('a Chats long-press menu and Search close on Back', async ({
       page,
     }) => {
-      const title = `Back press ${width} ${test.info().project.name} ${test.info().retry}`;
+      // Its own chat on every run, a retry or a repeat: the library lists them all.
+      const { project, retry, repeatEachIndex } = test.info();
+      const title = `Back press ${width} ${project.name} ${retry} ${repeatEachIndex}`;
       await fixture(
         page,
         `/__p3_fixture/named-conversation/${encodeURIComponent(title)}`,
@@ -246,7 +272,9 @@ for (const phone of PHONES)
         exact: true,
       });
       await startAt(page, '/app-v2/library', library);
-      const row = library.getByRole('link', { name: new RegExp(`^${title}`) });
+      const row = library.getByRole('link', {
+        name: new RegExp(`^${title}\\b`),
+      });
       await longPress(page, row);
       const menu = page.getByRole('menu');
       await expect(menu.getByRole('menuitem', { name: /Pin/ })).toBeVisible();

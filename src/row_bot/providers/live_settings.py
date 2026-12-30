@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from row_bot.docs_capture import docs_capture_fake_provider_status, docs_capture_provider_cards
 from row_bot.providers.status import provider_status_cards
-from row_bot.providers.catalog import provider_billing
+from row_bot.providers.catalog import is_own_model_server, provider_billing
 
 
 def read_live_provider_cards() -> dict:
@@ -23,6 +23,12 @@ def read_live_provider_cards() -> dict:
         probe = card.get("last_runtime_probe") or {}
         if not isinstance(probe, dict):
             probe = {}
+        if str(card["provider_id"]).startswith("custom_openai_"):
+            from row_bot.providers.custom import get_custom_endpoint
+
+            # A server of the person's: as Your servers says, from its last check.
+            found = str(((get_custom_endpoint(card["provider_id"]) or {}).get("last_probe") or {}).get("classification") or "")
+            probe = {"ok": found != "unavailable"} if found else {}
         cards.append({
             "provider_id": card["provider_id"],
             "display_name": card["display_name"],
@@ -52,6 +58,7 @@ def read_live_provider_cards() -> dict:
             "risk_label": card.get("risk_label") or "api_key",
             "last_runtime_probe_ok": bool(probe.get("ok")) if probe else None,
             "billing": provider_billing(card["provider_id"]),
+            "server_name": _server_name(card["provider_id"]),
             "claude_plan": card.get("claude_plan") if card["provider_id"] == "claude_subscription" else None,
         })
     _list_claude_models_once_ready(cards)
@@ -73,3 +80,12 @@ def _list_claude_models_once_ready(cards: list[dict]) -> None:
         import logging
 
         logging.getLogger(__name__).debug("Could not start listing Claude's models", exc_info=True)
+
+
+def _server_name(provider_id: str) -> str:
+    """What to call a server of the person's own on another computer; "" for one on this computer."""
+    from row_bot.providers.resolution import where_a_model_runs
+    from row_bot.providers.selection import model_ref
+
+    # Any model of it: only Ollama's cloud models run elsewhere, and this names the server.
+    return where_a_model_runs(model_ref(provider_id, "model"))[1] if is_own_model_server(provider_id) else ""

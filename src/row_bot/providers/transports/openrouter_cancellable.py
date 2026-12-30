@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+import httpx
 from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openrouter import ChatOpenRouter
@@ -27,6 +28,7 @@ from row_bot.providers.transports.openrouter_errors import described_failure, ov
 from row_bot.providers.transports.cancellable_http import (
     cancellable_async_http_client,
     cancellable_http_client,
+    stop_ends_retry_waits,
 )
 
 # OpenRouter credits usage, in its public app rankings, to the app these name:
@@ -35,6 +37,9 @@ from row_bot.providers.transports.cancellable_http import (
 # Every OpenRouter SDK client Row-Bot builds passes them; ChatOpenRouter's own
 # app_url/app_title defaults would credit LangChain instead.
 OPENROUTER_APP_ATTRIBUTION = {"http_referer": APP_WEBSITE_URL, "x_open_router_title": APP_DISPLAY_NAME}
+# How long OpenRouter may send nothing, as the OpenAI and Anthropic SDKs allow. This SDK sets no limit of its own, so
+# httpx's 5 seconds held: a model still thinking was cut off, and the request sent, and paid for, again and again.
+OPENROUTER_TIMEOUT = httpx.Timeout(600, connect=5.0)
 
 
 class CancellableChatOpenRouter(ChatOpenRouter):
@@ -183,7 +188,9 @@ class CancellableChatOpenRouter(ChatOpenRouter):
 
     def _build_client(self) -> Any:
         import openrouter
-        from openrouter.utils import BackoffStrategy, RetryConfig
+        from openrouter.utils import BackoffStrategy, RetryConfig, retries
+
+        stop_ends_retry_waits(retries)
 
         client_kwargs: dict[str, Any] = {
             "api_key": self.openrouter_api_key.get_secret_value(),  # type: ignore[union-attr]
@@ -192,8 +199,9 @@ class CancellableChatOpenRouter(ChatOpenRouter):
         if self.openrouter_api_base:
             client_kwargs["server_url"] = self.openrouter_api_base
 
-        client_kwargs["client"] = cancellable_http_client(follow_redirects=True)
-        client_kwargs["async_client"] = cancellable_async_http_client(follow_redirects=True)
+        client_kwargs["client"] = cancellable_http_client(follow_redirects=True, timeout=OPENROUTER_TIMEOUT)
+        client_kwargs["async_client"] = cancellable_async_http_client(
+            follow_redirects=True, timeout=OPENROUTER_TIMEOUT)
 
         if self.request_timeout is not None:
             client_kwargs["timeout_ms"] = self.request_timeout

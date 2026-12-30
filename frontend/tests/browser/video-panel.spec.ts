@@ -10,6 +10,8 @@ import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 900 };
+/** How far, in pixels, a field may be from where it was once its panel is made anew. */
+const PLACE_KEPT = 40;
 
 async function views(page: Page, info: TestInfo, name: string, focus: Locator) {
   await expect(page.getByText('Buddy is loading…')).toHaveCount(0);
@@ -242,6 +244,9 @@ test('each scene takes a shot and the video its music, chosen on the storyboard 
   await centred(shot);
   await views(page, info, 'v15-shot', shot);
   await views(page, info, 'v12-music', music);
+  // Without any sound: its music is kept, not heard.
+  await music.getByRole('switch', { name: 'No sound' }).click();
+  await expect(music.getByLabel('Music for this video')).toBeDisabled();
   await page.setViewportSize(PHONE);
   const phoneShot = panel.getByLabel('Scene 1 shot');
   await phoneShot.selectOption({ label: 'Close' });
@@ -307,6 +312,286 @@ test('a title card scene needs no video: it says how long it shows, with no spee
   await views(page, info, 'video-panel-title-card', scenes);
   await page.setViewportSize(PHONE);
   await views(page, info, 'video-panel-title-card-phone', scenes);
+});
+
+/** Once the panel, made anew at another size, has its whole width. */
+async function slidOpen(panel: Locator) {
+  await expect
+    .poll(() =>
+      panel.evaluate(async (it) => {
+        const width = it.clientWidth;
+        const moving = document
+          .getAnimations()
+          .filter(
+            ({ effect }) =>
+              (effect as KeyframeEffect).target?.contains(it) &&
+              effect!.getComputedTiming().endTime !== Infinity,
+          );
+        await Promise.all(moving.map((motion) => motion.finished));
+        await new Promise((next) => requestAnimationFrame(next));
+        return it.clientWidth === width;
+      }),
+    )
+    .toBe(true);
+}
+
+/** The storyboard of a new conversation, open beside its chat. */
+async function openStoryboard(page: Page) {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('c1 storyboard fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'First snow · video' })
+    .last()
+    .getByRole('button', { name: 'Open' })
+    .click();
+  return page.getByRole('region', { name: 'First snow video' });
+}
+
+test('Save and Discard from the keyboard leave it at the scene, and the chat’s card follows (U66, U74)', async ({
+  page,
+}) => {
+  const panel = await openStoryboard(page);
+  const card = page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'First snow · video' })
+    .last();
+  await expect(card).toContainText('Storyboard');
+  const line = panel.getByLabel('Scene 1 line', { exact: true });
+  for (const [button, versions] of [
+    ['Discard', 'Version 1 of 1'],
+    ['Save', 'Version 2 of 2'],
+  ] as const) {
+    await line.fill(`Snow, at last. ${button}`);
+    await panel.getByRole('button', { name: button, exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      panel.getByRole('group', { name: 'Unsaved changes' }),
+    ).toHaveCount(0);
+    await expect(line).toBeFocused();
+    await expect(line).toBeInViewport();
+    await expect(card).toContainText(versions);
+  }
+});
+
+test('why Make video did nothing stands beside the button, in view, on a computer and a phone', async ({
+  page,
+}, info) => {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 2,
+      owner: 'video panel',
+      fixture: 'no ffmpeg',
+    }),
+  });
+  const panel = await openStoryboard(page);
+  // Without the shot Row-Bot would make first, the panel makes it itself; the fixture has no ffmpeg.
+  await panel.getByRole('button', { name: 'Remove scene 2' }).click();
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    panel.getByRole('group', { name: 'Unsaved changes' }),
+  ).toHaveCount(0);
+  const bar = panel.getByRole('region', { name: 'Storyboard' });
+  for (const [name, size] of [
+    ['desktop', DESKTOP],
+    ['phone', PHONE],
+  ] as const) {
+    await page.setViewportSize(size);
+    await slidOpen(panel);
+    const make = bar.getByRole('button', { name: 'Make video' });
+    await make.click();
+    await expect(make).toBeEnabled();
+    const why = bar.getByRole('alert');
+    await expect(why).toContainText('needs ffmpeg');
+    await expect(why).toBeInViewport({ ratio: 1 });
+    const [at, button] = [await why.boundingBox(), await make.boundingBox()];
+    // Under it, in the same card, nearer than another button would be.
+    expect(at!.y - button!.y - button!.height).toBeLessThan(44);
+    await assertNoOverflow(page);
+    await screenshot(page, info, `video-make-refused-${name}`);
+  }
+});
+
+test('the chat’s card follows a video made in the panel, without a step of the chat (U74)', async ({
+  page,
+}) => {
+  // The fixture has no ffmpeg: its finished video stands as a storyboard until Make, answered here.
+  let now = 'draft';
+  await page.route(
+    /\/api\/v1\/video-projects\/vid-[^/?]+(\/make|\?.*)?$/,
+    async (route) => {
+      const making = route.request().method() === 'POST';
+      if (making) now = 'rendering';
+      const url = route
+        .request()
+        .url()
+        .replace(/\/make$/, '');
+      const made = await (await route.fetch({ url, method: 'GET' })).json();
+      await route.fulfill({
+        status: 200,
+        json: now === 'made' ? made : { ...made, status: now, edit: null },
+      });
+    },
+  );
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' });
+  await expect(card).toContainText('Storyboard');
+  await card.getByRole('button', { name: 'Open' }).click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  await panel.getByRole('button', { name: 'Make video' }).click();
+  await expect(card).toContainText('Making');
+  now = 'made';
+  await expect(panel.getByLabel('Launch demo, version 2')).toBeVisible();
+  await expect(card).toContainText('Made');
+  await expect(card.locator('video')).toBeVisible();
+});
+
+test('a storyboard’s field stays where it is while it is typed in, and when its changes are discarded', async ({
+  page,
+}) => {
+  const panel = await openStoryboard(page);
+  await panel.getByRole('button', { name: 'Approve scene 1' }).click();
+  await expect(
+    panel.getByRole('button', { name: 'Scene 1 approved' }),
+  ).toBeEnabled();
+  for (const size of [DESKTOP, PHONE]) {
+    await page.setViewportSize(size);
+    await expect(page.getByLabel('Compact panel')).toHaveCount(
+      size === PHONE ? 1 : 0,
+    );
+    await slidOpen(panel);
+    for (const name of ['Scene 1 line', 'Scene 4 line']) {
+      const field = panel.getByLabel(name, { exact: true });
+      await field.evaluate((it) => it.scrollIntoView({ block: 'center' }));
+      await field.click();
+      const top = async () => (await field.boundingBox())!.y;
+      const before = await top();
+      await field.pressSequentially('S');
+      const discard = panel.getByRole('button', { name: 'Discard' });
+      await expect(discard).toBeVisible();
+      expect(Math.abs((await top()) - before)).toBeLessThan(1);
+      await discard.click();
+      await expect(discard).toHaveCount(0);
+      expect(Math.abs((await top()) - before)).toBeLessThan(1);
+    }
+    // At the panel's very foot, where Save comes: just above it, not under it.
+    const field = panel.getByLabel('Scene 2 line', { exact: true });
+    await field.evaluate((it) => it.scrollIntoView({ block: 'end' }));
+    await field.click();
+    await field.pressSequentially('S');
+    const save = panel.getByRole('group', { name: 'Unsaved changes' });
+    await expect
+      .poll(async () => {
+        const at = (await field.boundingBox())!;
+        return (await save.boundingBox())!.y - at.y - at.height;
+      })
+      .toBeGreaterThanOrEqual(0);
+    await panel.getByRole('button', { name: 'Discard' }).click();
+  }
+});
+
+test('a phone turned, or a window made narrower, while a line is typed keeps the text, the cursor and the place', async ({
+  page,
+}) => {
+  const panel = await openStoryboard(page);
+  const full = page.getByLabel('Compact panel');
+  const field = panel.getByLabel('Scene 3 line', { exact: true });
+  await field.evaluate((it) => it.scrollIntoView({ block: 'center' }));
+  await field.fill('The harbour');
+  const at = () =>
+    field.evaluate(
+      (it) =>
+        it.getBoundingClientRect().top -
+        it.closest('.video-panel')!.getBoundingClientRect().top,
+    );
+  let words = 'The harbour';
+  // Beside the chat, full screen, and back: each time the panel is made anew.
+  for (const size of [PHONE, DESKTOP, PHONE]) {
+    const before = await at();
+    await page.setViewportSize(size);
+    // Typed on at once, not once it has settled.
+    await page.keyboard.type(' went');
+    words += ' went';
+    await expect(full).toHaveCount(size === PHONE ? 1 : 0);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(words);
+    // Once it has slid open.
+    await expect
+      .poll(async () => Math.abs((await at()) - before))
+      .toBeLessThan(PLACE_KEPT);
+    await expect(
+      panel.getByRole('group', { name: 'Unsaved changes' }),
+    ).toBeVisible();
+  }
+  await panel.getByRole('button', { name: 'Discard' }).click();
+  // Nothing typed in: what was at the top of the panel still is.
+  const card = panel
+    .getByRole('list', { name: 'Storyboard' })
+    .getByRole('listitem')
+    .nth(1);
+  const under = () =>
+    card.evaluate(
+      (it) =>
+        it.getBoundingClientRect().top -
+        it.closest('.video-panel')!.getBoundingClientRect().top,
+    );
+  await field.blur();
+  for (const size of [DESKTOP, PHONE]) {
+    await slidOpen(panel);
+    // Scrolled, and seen so, before the window changes.
+    await card.evaluate(async (it) => {
+      it.scrollIntoView({ block: 'start' });
+      for (let frame = 0; frame < 2; frame += 1)
+        await new Promise((next) => requestAnimationFrame(next));
+    });
+    await expect.poll(async () => Math.abs(await under())).toBeLessThan(80);
+    await page.setViewportSize(size);
+    await expect(full).toHaveCount(size === PHONE ? 1 : 0);
+    await expect.poll(async () => Math.abs(await under())).toBeLessThan(80);
+  }
+});
+
+test('a notice never covers Save and Discard: it sits above them', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  await page.setViewportSize(PHONE);
+  await expect(page.getByLabel('Compact panel')).toBeVisible();
+  await panel.getByRole('button', { name: 'Download', exact: true }).click();
+  const notice = page.locator('.toast').first();
+  await expect(notice).toBeVisible();
+  await panel.getByLabel('Scene 1 line', { exact: true }).fill('Sign up.');
+  const save = panel.getByRole('group', { name: 'Unsaved changes' });
+  await expect(save).toBeVisible();
+  const between = async () => {
+    const above = (await notice.boundingBox())!;
+    return (await save.boundingBox())!.y - above.y - above.height;
+  };
+  await expect.poll(between).toBeGreaterThanOrEqual(0);
+  // Also at the panel's very end.
+  await panel.evaluate((it) => it.scrollTo(0, it.scrollHeight));
+  await expect.poll(between).toBeGreaterThanOrEqual(0);
+  await panel.getByRole('button', { name: 'Discard' }).click();
+  await expect(save).toHaveCount(0);
 });
 
 test('a new video is a storyboard first: cards to approve and comment on, made on approval, then made again only where it changed', async ({
@@ -430,6 +715,12 @@ test('the cards under the player stay where they are when its video arrives', as
   await page.setViewportSize(DESKTOP);
   let arrive = () => {};
   const held = new Promise<void>((resolve) => (arrive = resolve));
+  let address = () => {};
+  const unsigned = new Promise<void>((resolve) => (address = resolve));
+  await page.route('**/api/v1/attachments/*/frame', async (route) => {
+    await unsigned;
+    await route.continue();
+  });
   await page.route('**/api/v1/attachment-frames/**', async (route) => {
     await held;
     await route.continue();
@@ -441,17 +732,205 @@ test('the cards under the player stay where they are when its video arrives', as
   const card = log.getByRole('group', { name: 'Launch demo · video' }).last();
   await card.getByRole('button', { name: 'Open' }).click();
   const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const cards = panel.locator('.video-scenes-head');
+  await expect(cards).toBeVisible();
+  const top = () => cards.evaluate((head) => head.getBoundingClientRect().top);
+  // Its address not known yet: the player's tools hold their place, not usable yet.
+  const waiting = await top();
+  await expect(
+    panel.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeDisabled();
+  address();
   const player = panel.getByLabel('Launch demo, version 2');
   await expect(player).toHaveAttribute('src', /attachment-frames/);
-  const height = () =>
-    player.evaluate((video) => video.getBoundingClientRect().height);
-  const before = await height();
+  expect(Math.abs((await top()) - waiting)).toBeLessThan(1);
   arrive();
   await expect
     .poll(() => player.evaluate((video: HTMLVideoElement) => video.videoWidth))
     .toBeGreaterThan(0);
-  expect(Math.abs((await height()) - before)).toBeLessThan(1);
+  await expect(
+    panel.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeEnabled();
+  expect(Math.abs((await top()) - waiting)).toBeLessThan(1);
 });
+
+test('what the person is about to press stays where it is when the video arrives', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route('**/api/v1/attachments/*/frame', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  // Near the panel's end: had the player's place gone for a moment, there'd be less to scroll.
+  const make = panel
+    .getByRole('listitem')
+    .filter({ hasText: 'Tall 9:16' })
+    .getByRole('button', { name: 'Make' });
+  await make.scrollIntoViewIfNeeded();
+  const top = () => make.evaluate((it) => it.getBoundingClientRect().top);
+  const before = await top();
+  arrive();
+  await expect(panel.getByLabel('Launch demo, version 2')).toHaveAttribute(
+    'src',
+    /attachment-frames/,
+  );
+  expect(Math.abs((await top()) - before)).toBeLessThan(1);
+});
+
+test('a tall video has the panel’s whole width, as a wide one', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await page.route(/\/api\/v1\/video-projects\/vid-[^/]+$/, async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.edit = { ...view.edit, width: 1080, height: 1920 };
+    await route.fulfill({ response, json: view });
+  });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const video = panel.getByLabel('Launch demo, version 2');
+  await expect(video).toHaveAttribute('src', /attachment-frames/);
+  const width = async (it: Locator) => (await it.boundingBox())!.width;
+  expect(await width(video)).toBeCloseTo(
+    await width(panel.getByRole('list', { name: 'Storyboard' })),
+    0,
+  );
+});
+
+for (const [name, width, height] of [
+  ['wide', 1920, 1080],
+  ['tall', 1080, 1920],
+  ['square', 1080, 1080],
+] as const)
+  test(`a ${name} video keeps its shape while it is edited and made again, and nothing below moves`, async ({
+    page,
+  }) => {
+    // Its next version, once saved: being made, with no size of its own yet, then made. Its scenes look as before.
+    await page.route(/\/frame\?version=3$/, (route) =>
+      route.continue({ url: route.request().url().replace(/\?.*/, '') }),
+    );
+    let next = '';
+    let made: { versions: object[]; edit?: object } = { versions: [] };
+    await page.route(
+      /\/api\/v1\/video-projects\/vid-[^/?]+(\?.*)?$/,
+      async (route) => {
+        // Save is answered here: nothing is voiced or made.
+        if (route.request().method() === 'GET')
+          made = await (await route.fetch()).json();
+        else next = 'rendering';
+        const edit = { ...made.edit, width, height };
+        const making = { status: 'editing', progress: 0.4, media_ref: null };
+        const view = !next
+          ? { ...made, edit }
+          : {
+              ...made,
+              versions: [{ ...made.versions[0], number: 3 }, ...made.versions],
+              number: 3,
+              latest: 3,
+              status: next,
+              edit:
+                next === 'rendering'
+                  ? { ...edit, ...making, width: null, height: null }
+                  : edit,
+            };
+        await route.fulfill({ status: 200, json: view });
+      },
+    );
+    await page.setViewportSize(DESKTOP);
+    await newConversation(page);
+    await composer(page).fill('b3 video fixture');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page
+      .getByRole('log', { name: 'Conversation' })
+      .getByRole('group', { name: 'Launch demo · video' })
+      .getByRole('button', { name: 'Open' })
+      .click();
+    const panel = page.getByRole('region', { name: 'Launch demo video' });
+    const player = panel.getByLabel('Launch demo, version 2');
+    await expect(player).toHaveAttribute('src', /attachment-frames/);
+    for (const size of [PHONE, DESKTOP]) {
+      await page.setViewportSize(size);
+      // Between the side and a phone's full screen the panel is drawn anew.
+      await expect
+        .poll(async () => {
+          const at = await player
+            .boundingBox({ timeout: 1000 })
+            .catch(() => null);
+          if (!at || at.width < 300) return 'on its way';
+          return at.x < 100 ? 'full screen' : 'side';
+        })
+        .toBe(size === PHONE ? 'full screen' : 'side');
+      await expect(player).toHaveAttribute('src', /attachment-frames/);
+      const below = () =>
+        panel.evaluate(
+          (it) =>
+            it.querySelector('.video-scenes-head')!.getBoundingClientRect()
+              .top -
+            it.querySelector('.video-player')!.getBoundingClientRect().top,
+        );
+      const before = await below();
+      await panel.getByLabel('Captions', { exact: true }).check();
+      const line = panel.getByLabel('Scene 1 line');
+      await line.fill('First, sign up in a minute.');
+      const frame = panel.locator('.video-preview-stage');
+      const caption = frame.getByText('First, sign up in a minute.');
+      await expect(caption).toBeVisible();
+      expect(Math.abs((await below()) - before)).toBeLessThan(1);
+      // The preview's picture has the video's shape, and its words sit on it.
+      const picture = (await frame.boundingBox())!;
+      expect(picture.width / picture.height).toBeCloseTo(width / height, 1);
+      const card = frame.locator('.video-preview-card');
+      expect(
+        (await caption.boundingBox())!.y - (await card.boundingBox())!.y,
+      ).toBeGreaterThanOrEqual((await card.boundingBox())!.height);
+      for (const words of [caption, card]) {
+        const box = (await words.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(picture.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(
+          picture.x + picture.width,
+        );
+        expect(box.y + box.height).toBeLessThanOrEqual(
+          picture.y + picture.height,
+        );
+      }
+      if (size === PHONE) {
+        await panel.getByRole('button', { name: 'Discard' }).click();
+        await expect(frame).toHaveCount(0);
+        expect(Math.abs((await below()) - before)).toBeLessThan(1);
+        continue;
+      }
+      await panel.getByRole('button', { name: 'Save and make' }).click();
+      await expect(panel.getByLabel('Making the video')).toBeVisible();
+      expect(Math.abs((await below()) - before)).toBeLessThan(1);
+      next = 'made';
+      await expect(panel.getByLabel('Launch demo, version 3')).toHaveAttribute(
+        'src',
+        /attachment-frames/,
+        { timeout: 15_000 },
+      );
+      expect(Math.abs((await below()) - before)).toBeLessThan(1);
+    }
+  });
 
 test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
   page,
@@ -528,4 +1007,109 @@ test('another shape says why it couldn’t be made, shows Making at once, also a
     tall.getByRole('button', { name: 'Download Tall 9:16' }),
   ).toBeVisible();
   await views(page, info, 'video-panel-made', tall);
+});
+
+test('before a video is made its preview shows each scene’s own picture for as long as the scene lasts', async ({
+  page,
+}, info) => {
+  const panel = await openStoryboard(page);
+  const preview = panel.getByLabel('Preview of the storyboard');
+  for (const size of [DESKTOP, PHONE]) {
+    await page.setViewportSize(size);
+    await expect(page.getByLabel('Compact panel')).toHaveCount(
+      size === PHONE ? 1 : 0,
+    );
+    await slidOpen(panel);
+    await preview.getByRole('button', { name: 'Play the preview' }).click();
+    // The title card's 3 seconds, the shot's 4, then the harbour picture.
+    for (const scene of [2, 3]) {
+      const picture = preview.getByAltText(`Scene ${scene}`);
+      await expect(picture).toBeVisible();
+      await expect
+        .poll(() =>
+          picture.evaluate((it) => (it as HTMLImageElement).naturalWidth),
+        )
+        .toBeGreaterThan(0);
+      await screenshot(
+        page,
+        info,
+        `video-preview-scene-${scene}${size === PHONE ? '-phone' : ''}`,
+      );
+    }
+    await preview.getByRole('button', { name: 'Pause the preview' }).click();
+  }
+});
+
+test('unsaved changes are kept through closing, a reload and a new version from the chat, with Save in sight', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const panel = await openStoryboard(page);
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const open = () =>
+    log
+      .getByRole('group', { name: 'First snow · video' })
+      .last()
+      .getByRole('button', { name: 'Open' })
+      .click();
+  await page.setViewportSize(PHONE);
+  await expect(page.getByLabel('Compact panel')).toBeVisible();
+  await slidOpen(panel);
+  const title = panel.getByLabel('Scene 1 card', { exact: true });
+  await title.fill('First snow, at last');
+  const bar = panel.getByRole('group', { name: 'Unsaved changes' });
+  for (const [place, top] of [
+    ['top', 0],
+    ['end', 1e6],
+  ] as const) {
+    await panel.evaluate((it, to) => it.scrollTo(0, to), top);
+    await expect(bar.getByRole('button', { name: 'Save' })).toBeInViewport({
+      ratio: 1,
+    });
+    await screenshot(page, info, `video-unsaved-${place}-phone`);
+  }
+
+  await page.getByRole('button', { name: 'Close panel' }).click();
+  await expect(panel).toHaveCount(0);
+  await open();
+  await expect(title).toHaveValue('First snow, at last');
+  await page.reload();
+  // On a phone the panel comes back over the chat.
+  await slidOpen(panel);
+  await expect(title).toHaveValue('First snow, at last');
+  await expect(bar).toBeVisible();
+
+  // Row-Bot changes scene 2 meanwhile, as asked: a newer version, and the person's change stays.
+  await page.setViewportSize(DESKTOP);
+  await slidOpen(panel);
+  await panel.getByRole('button', { name: 'Comment on scene 2' }).click();
+  const comment = panel.getByLabel('What to change in scene 2');
+  await comment.fill('make this one moodier');
+  await comment.press('Enter');
+  const choose = bar.getByRole('button', { name: 'Choose which to keep' });
+  await expect(choose).toBeVisible();
+  await expect(title).toHaveValue('First snow, at last');
+  for (const size of [DESKTOP, PHONE]) {
+    const tail = size === PHONE ? '-phone' : '';
+    await page.setViewportSize(size);
+    await slidOpen(panel);
+    await dismissNotices(page);
+    await screenshot(page, info, `video-newer-version${tail}`);
+    await choose.click();
+    const question = page.getByRole('dialog', {
+      name: 'Which do you want to keep?',
+    });
+    await expect(question).toContainText('Version 2 · Row-Bot');
+    await assertNoOverflow(page);
+    await screenshot(page, info, `video-which-to-keep${tail}`);
+    await page.keyboard.press('Escape');
+    await expect(question).toHaveCount(0);
+  }
+  await choose.click();
+  await page.getByRole('button', { name: 'Keep version 2' }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(title).toHaveValue('First snow');
+  await expect(panel.getByLabel('Scene 2 line', { exact: true })).toHaveValue(
+    'The fox knew first, and kept moving.',
+  );
 });

@@ -103,7 +103,8 @@ def no_account(status: GitHubAccountStatus) -> bool:
 
 
 def resolve_github_token(*, include_cli: bool = True, use_cache: bool = True) -> GitHubToken:
-    """Return the best available GitHub token without logging or exposing it."""
+    """Return the best available GitHub token without logging or exposing it. In a sandbox: one saved in it, else the
+    one the person lends it, never the GitHub CLI's on this computer."""
     now = time.time()
     if use_cache:
         cached = _token_cache.get(include_cli)
@@ -113,11 +114,19 @@ def resolve_github_token(*, include_cli: bool = True, use_cache: bool = True) ->
         if include_cli and other is not None and now - other[0] < _TOKEN_CACHE_TTL_SECONDS and other[1].configured:
             return other[1]  # A saved token comes before the CLI's anyway.
 
+    from row_bot import github_sign_in, sandbox_places, sandboxes
+
+    inside = sandboxes.is_sandbox()
     env_value = os.environ.get(GITHUB_TOKEN_ENV) or os.environ.get(GH_TOKEN_ENV) or ""
-    if env_value:
+    if env_value and env_value != sandbox_places.NOT_LENT:
         token = GitHubToken(env_value, "environment", secret_store.fingerprint(env_value))
+    elif signed_in := github_sign_in.saved_token():  # Sign in with GitHub (GH1): the person's latest choice.
+        token = GitHubToken(signed_in, "github_sign_in", secret_store.fingerprint(signed_in))
     elif saved := api_keys.get_key(GITHUB_TOKEN_ENV):
         token = GitHubToken(saved, "keyring", secret_store.fingerprint(saved))
+    elif inside:  # Asked for again each time: the person may lend it, or take it back, while it runs.
+        lent = sandbox_places.lent_github()
+        return GitHubToken(lent, "lent", secret_store.fingerprint(lent)) if lent else GitHubToken()
     elif include_cli and (gh_token := _github_cli_token()):
         token = GitHubToken(gh_token, "github_cli", secret_store.fingerprint(gh_token))
     else:
@@ -258,7 +267,10 @@ def shared_github_status() -> GitHubAccountStatus:
             settings_message=message,
         )
     if token.configured:
-        message = f"GitHub credential found via {token.source.replace('_', ' ')}. Check GitHub to verify access."
+        found = ("Signed in with GitHub" if token.source == "github_sign_in"
+                 else "Lent by your own Row-Bot" if token.source == "lent"
+                 else f"GitHub credential found via {token.source.replace('_', ' ')}")
+        message = f"{found}. Check GitHub to verify access."
         return GitHubAccountStatus(
             connected=False,
             source=token.source,
@@ -268,7 +280,10 @@ def shared_github_status() -> GitHubAccountStatus:
             action_label="Check GitHub",
             settings_message=message,
         )
-    message = "Not connected. Use GitHub CLI login or save a token."
+    from row_bot import sandbox_places, sandboxes
+
+    message = (sandbox_places.HOW_TO_LEND if sandboxes.is_sandbox()
+               else "Not connected. Use GitHub CLI login or save a token.")
     return GitHubAccountStatus(
         connected=False,
         message=message,
@@ -276,6 +291,23 @@ def shared_github_status() -> GitHubAccountStatus:
         action_label="Connect GitHub",
         settings_message=message,
     )
+
+
+def remember_sign_in(login: str) -> None:
+    """GitHub has just issued the signed-in token and said who it belongs to (Sign in with GitHub): Settings and
+    Apps show it connected, as a check would, without asking GitHub again."""
+    global _last_verified
+    clear_github_caches()
+    token = resolve_github_token(include_cli=False, use_cache=False)
+    if token.source != "github_sign_in":
+        return  # A token from the environment still comes first; its own check says how it is.
+    message = "GitHub API access OK."
+    _last_verified = (_token_key(token), GitHubAccountStatus(
+        connected=True, source=token.source, user=login, message=message, fingerprint=token.fingerprint,
+        state=GITHUB_STATE_CONNECTED, authenticated=True, token_valid=True, last_checked=time.time(),
+        action_label="Connected", settings_message=message))
+    from row_bot.integrations import builtin
+    builtin.changed()
 
 
 def get_passive_github_account_status() -> GitHubAccountStatus:
@@ -357,9 +389,9 @@ def check_github_token_access(token: GitHubToken | str, source: str = "", timeou
         body = _safe_error_body(exc)
         rate = rate_limit_from_headers(exc.headers, status_code=exc.code, body=body)
         if exc.code == 401:
-            message = "GitHub token is invalid or expired. Reconnect GitHub."
+            message = "GitHub token is invalid or expired. Sign in again to GitHub."
             state = GITHUB_STATE_INVALID_TOKEN
-            action = "Reconnect GitHub"
+            action = "Sign in again to GitHub"
             token_valid = False
             token_limited = False
         elif rate.limited:
@@ -609,8 +641,11 @@ def _with_anonymous_fallback(
 
 def _github_cli_status():
     try:
-        from row_bot.developer.github import get_gh_status
+        from row_bot import sandboxes
+        from row_bot.developer.github import GhStatus, get_gh_status
 
+        if sandboxes.is_sandbox():  # Its sign-in is the person's, not the sandbox's.
+            return GhStatus(False, False, message="")
         return get_gh_status(timeout=4)
     except Exception:
         try:
@@ -631,7 +666,11 @@ def _github_cli_status():
 
 
 def _github_cli_installed() -> bool:
-    """Whether the GitHub CLI is on this computer: a path lookup, never a process."""
+    """Whether the GitHub CLI, and so its sign-in, is here to use: a path lookup, never a process. Never in a sandbox."""
+    from row_bot import sandboxes
+
+    if sandboxes.is_sandbox():
+        return False
     try:
         from row_bot.developer.executables import resolve_github_cli
 

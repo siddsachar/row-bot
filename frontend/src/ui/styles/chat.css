@@ -101,7 +101,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-15);
-  line-height: 22px;
+  line-height: calc(22 * var(--text-px));
   font-weight: var(--weight-semibold);
   letter-spacing: -0.005em;
 }
@@ -140,7 +140,8 @@
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text-primary);
-  font: var(--weight-semibold) var(--text-15) / 22px var(--font-sans);
+  font: var(--weight-semibold) var(--text-15) / calc(22 * var(--text-px))
+    var(--font-sans);
   outline: none;
 }
 .conversation-model-chip,
@@ -270,6 +271,22 @@ button.conversation-waiting-chip:hover {
   font-size: var(--type-size-reading);
   line-height: var(--type-line-reading);
   container: transcript / inline-size;
+}
+/* An empty chat taller than its space fades where it hides more (Conversation). */
+.transcript[data-clipped='end'] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.transcript[data-clipped='start'] {
+  mask-image: linear-gradient(to bottom, transparent, #000 40px);
+}
+.transcript[data-clipped='both'] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 40px,
+    #000 calc(100% - 40px),
+    transparent
+  );
 }
 .transcript:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -504,12 +521,14 @@ button.conversation-waiting-chip:hover {
 .message-user + .message-assistant {
   margin-top: 16px;
 }
-.transcript-earlier + .message,
-.transcript-earlier .message + .message {
+.transcript-earlier + .message {
   margin-top: 20px;
 }
 .transcript-earlier + .message-assistant {
   margin-top: 8px;
+}
+.transcript-earlier:has(> .message-user:last-child) + .message-assistant {
+  margin-top: 16px;
 }
 .message > .transcript-content {
   min-width: 0;
@@ -593,7 +612,7 @@ button.conversation-waiting-chip:hover {
 }
 /* A paged slice of a large message is shown exactly as sent. */
 .message-text[data-paged] {
-  font: var(--text-14) / 22px var(--font-mono);
+  font: var(--text-14) / calc(22 * var(--text-px)) var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -789,7 +808,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   text-align: end;
 }
 .message-edit-actions {
@@ -877,7 +896,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
   color: var(--text-muted);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   list-style: none;
   cursor: pointer;
   user-select: none;
@@ -948,7 +967,7 @@ button.conversation-waiting-chip:hover {
 .activity-step-duration {
   flex: none;
   color: var(--text-muted);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / calc(18 * var(--text-px)) var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .activity-chevron {
@@ -1103,14 +1122,14 @@ button.conversation-waiting-chip:hover {
   color: var(--text-primary);
   font-size: var(--text-13);
   font-weight: var(--weight-medium);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .activity-step[data-trace-status='failed'] .activity-step-verb,
-.activity-step[data-trace-status='blocked'] .activity-step-verb,
 .activity-step[data-trace-status='uncertain'] .activity-step-verb {
   color: var(--status-danger-text);
 }
 /* Denied or stopped: it never ran or finished, and it is no failure (B234). */
+.activity-step[data-trace-status='blocked'] .activity-step-verb,
 .activity-step[data-trace-status='cancelled'] .activity-step-verb {
   color: var(--text-secondary);
 }
@@ -1122,7 +1141,7 @@ button.conversation-waiting-chip:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
   font-weight: var(--weight-regular);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 /* Approval apart from the result, the wait apart from the run (B235). */
 .activity-step-approval {
@@ -1143,7 +1162,7 @@ button.conversation-waiting-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / calc(18 * var(--text-px)) var(--font-mono);
 }
 .activity-step-preview {
   font-family: var(--font-sans);
@@ -1157,7 +1176,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 10px;
   background: var(--surface);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .activity-step-tool {
   display: flex;
@@ -1289,7 +1308,7 @@ button.conversation-waiting-chip:hover {
   gap: 2px;
   min-width: 0;
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: var(--leading-13);
 }
 .approval-card-context strong,
 .turn-notice-text strong {
@@ -1302,10 +1321,18 @@ button.conversation-waiting-chip:hover {
   color: var(--text-secondary);
 }
 /* An app tool's labelled fields (B332), and any reason written in lines (a proposed skill's instructions), keep
-   their own line breaks. Of a long one the card shows the first lines and says so; Details has the rest. */
+   their own line breaks. Of a long one the card shows the first lines and says so; Review has the rest. */
 .approval-card-reason[data-fields] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A field's label is muted, its value reads as the card's text. */
+.approval-card-reason:has(.approval-card-field-label) {
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
+}
+.approval-card-field-label {
+  color: var(--text-muted);
 }
 .approval-card-reason[data-long] {
   display: -webkit-box;
@@ -1314,7 +1341,7 @@ button.conversation-waiting-chip:hover {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 8;
 }
-/* Several actions one yes covers: each on its own line, none left out; a long one ends in "…", Details has it all. */
+/* Several actions one yes covers: each on its own line, none left out; a long one ends in "…", Review has it all. */
 .approval-card-actions-list {
   display: grid;
   gap: 4px;
@@ -1335,8 +1362,50 @@ button.conversation-waiting-chip:hover {
 .approval-card-actions-list li::marker {
   color: var(--text-muted);
 }
+/* A file's change: what happens to the file, then its difference as code. */
+.file-change strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.file-change code {
+  font: var(--text-12) / var(--leading-12) var(--font-mono);
+}
+.file-change code[data-line='added'] {
+  background: var(--diff-add-background);
+  color: var(--diff-add-text);
+}
+.file-change code[data-line='removed'] {
+  background: var(--diff-remove-background);
+  color: var(--diff-remove-text);
+}
+.file-change code[data-line='place'] {
+  color: var(--text-muted);
+}
+.x-post-text[data-whole] {
+  max-height: none;
+}
+/* In Review: what a file would change, to its end. */
+.approval-card-changes {
+  display: grid;
+  gap: var(--space-3);
+  margin-block: var(--space-2);
+}
+.approval-card-file {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-card-actions-list [data-long] .file-change,
+.approval-card-reason[data-long]:has(.file-change) {
+  -webkit-line-clamp: 10;
+}
 .approval-detail .approval-card-actions-list [data-long] span {
-  -webkit-line-clamp: none;
+  display: block;
 }
 .approval-card-changed {
   display: flex;
@@ -1353,12 +1422,11 @@ button.conversation-waiting-chip:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* What will run, whole: it is what Approve says yes to. */
 .approval-card-argument {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / var(--leading-12) var(--font-mono);
 }
 .approval-card-meta {
   color: var(--text-muted);
@@ -1414,7 +1482,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
   color: var(--text-primary);
   font-size: var(--text-14);
-  line-height: 21px;
+  line-height: calc(21 * var(--text-px));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1451,7 +1519,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .x-post-media-name {
   color: var(--text-primary);
@@ -1517,7 +1585,7 @@ button.conversation-waiting-chip:hover {
   max-height: 20rem;
   resize: vertical;
   font-size: var(--text-14);
-  line-height: 21px;
+  line-height: calc(21 * var(--text-px));
 }
 .x-post-edit-count {
   color: var(--text-muted);
@@ -1738,7 +1806,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .question-card-chip[data-state='current'] {
   border-color: color-mix(in srgb, var(--accent-solid) 45%, transparent);
@@ -1763,7 +1831,7 @@ button.conversation-waiting-chip:hover {
   color: var(--text-primary);
   font-size: var(--text-14);
   font-weight: var(--weight-semibold);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   overflow-wrap: anywhere;
 }
 .question-option {
@@ -1810,7 +1878,7 @@ button.conversation-waiting-chip:hover {
   gap: 4px 8px;
   color: var(--text-primary);
   font-size: var(--text-14);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   overflow-wrap: anywhere;
 }
 .question-option-tag {
@@ -1820,12 +1888,12 @@ button.conversation-waiting-chip:hover {
   color: var(--accent-solid);
   font-size: var(--text-12);
   font-weight: var(--weight-medium);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .question-option-description {
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .question-option-key {
   display: inline-grid;
@@ -2095,6 +2163,10 @@ button.conversation-waiting-chip:hover {
   gap: 8px;
   margin-top: 12px;
 }
+/* An updated memory with nothing to say of it draws no card. */
+.transcript-cards:empty {
+  display: none;
+}
 /* What a reply made on the way (finals first): one quiet row under its steps,
    "12 working files", opened on demand. */
 .transcript-working-files {
@@ -2120,6 +2192,67 @@ button.conversation-waiting-chip:hover {
 }
 .transcript-working-files .transcript-cards {
   margin-top: 4px;
+}
+/* One quiet line under the reply (G2): one quiet line under the reply, opened on demand;
+   each memory with Hold for review and Open. */
+.used-memories {
+  margin-top: 8px;
+}
+.used-memories > .disclosure-summary {
+  width: fit-content;
+  min-height: 28px;
+  padding-inline-end: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories > .disclosure-summary:hover {
+  color: var(--text-secondary);
+}
+.used-memories-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.used-memories-note {
+  margin: 4px 0;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories-list {
+  display: grid;
+  gap: 4px;
+  max-width: 560px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.used-memories-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.used-memories-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  overflow-wrap: anywhere;
+}
+.used-memories-list small {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories-list li[data-state='deleted'] {
+  background: none;
+}
+.used-memories-list li[data-state='deleted'] .used-memories-subject {
+  color: var(--text-muted);
 }
 .working-media-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
@@ -2161,7 +2294,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-14);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .transcript-card-text strong {
   color: var(--text-primary);
@@ -2180,8 +2313,31 @@ button.conversation-waiting-chip:hover {
 .transcript-card[data-state='removed'] {
   background: none;
 }
+/* A started conversation's card is itself the way there (5.6 P9). */
+.transcript-card.linked-conversation-link {
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
+  color: inherit;
+  text-decoration: none;
+}
+.transcript-card.linked-conversation-link:hover {
+  background: var(--surface-hover);
+}
+.transcript-card.linked-conversation-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.linked-conversation-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
 .transcript-card[data-state='removed'] .transcript-card-icon {
   color: var(--text-muted);
+}
+.transcript-card.deleted-file small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-12);
 }
 .transcript-card-error {
   grid-column: 2 / -1;
@@ -2197,6 +2353,21 @@ button.conversation-waiting-chip:hover {
     grid-column: 2 / -1;
     justify-content: flex-start;
   }
+  /* The Remembered chip has one or two icons: they stay on its line. */
+  .transcript-card:is(.memory-saved, .deleted-file) {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  .transcript-card:is(.memory-saved, .deleted-file) .transcript-card-actions {
+    grid-column: auto;
+    justify-content: flex-end;
+  }
+}
+/* A memory Undo forgot (G1): quiet, as a removed card is. */
+.transcript-card.memory-saved[data-state='forgotten'] {
+  background: none;
+}
+.transcript-card.memory-saved[data-state='forgotten'] .transcript-card-icon {
+  color: var(--text-muted);
 }
 
 /* A background process a step left running (F1, F6): what runs, its state
@@ -2249,6 +2420,11 @@ button.conversation-waiting-chip:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.recording-card-kept {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
 .recording-card[data-state='recording'] .transcript-card-icon {
   color: var(--status-warning-text);
 }
@@ -2286,7 +2462,7 @@ button.conversation-waiting-chip:hover {
 .sandbox-offer-advice {
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .sandbox-job-progress {
   display: block;
@@ -2384,7 +2560,7 @@ button.conversation-waiting-chip:hover {
 .delivery-advice {
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .delivery-files {
   display: grid;
@@ -2405,7 +2581,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
 }
 /* A file sent to the devices is the chat's own: it plays in the card. */
-.delivery-file-preview .media-preview {
+.delivery-file-preview :is(.media-preview, .media-preview-status) {
   max-width: 520px;
 }
 .delivery-file:not([data-sent]) .media-file-text strong {
@@ -2521,7 +2697,7 @@ button.conversation-waiting-chip:hover {
   color: var(--code-text);
   font-family: var(--font-mono);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2550,12 +2726,12 @@ button.conversation-waiting-chip:hover {
 }
 .computer-step-window {
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .computer-step-hint {
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .computer-step[data-setup] {
   flex-wrap: wrap;
@@ -2567,7 +2743,7 @@ button.conversation-waiting-chip:hover {
 .computer-step-fix {
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .computer-step-error {
   color: var(--status-danger-text);
@@ -2591,7 +2767,7 @@ button.conversation-waiting-chip:hover {
   margin: 12px 0;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .transcript-note svg {
   width: 14px;
@@ -2599,9 +2775,10 @@ button.conversation-waiting-chip:hover {
   flex: none;
 }
 
+/* With large text the names wrap before the values lose their room. */
 .approval-detail dl {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, max-content) minmax(6em, 1fr);
   gap: 0.4rem 0.75rem;
 }
 .approval-detail dd {
@@ -2656,7 +2833,7 @@ button.conversation-waiting-chip:hover {
   );
   color: var(--text-primary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .chat-error > svg {
   flex: none;
@@ -2763,7 +2940,8 @@ button.conversation-waiting-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-primary);
-  font: var(--weight-semibold) var(--text-13) / 18px var(--font-sans);
+  font: var(--weight-semibold) var(--text-13) / calc(18 * var(--text-px))
+    var(--font-sans);
 }
 .rich-block-tools {
   display: flex;
@@ -2779,7 +2957,7 @@ button.conversation-waiting-chip:hover {
   padding: 4px 12px 10px;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .rich-chart-plot {
   width: 100%;
@@ -2900,6 +3078,18 @@ button.conversation-waiting-chip:hover {
 .rich-attachment-caption strong {
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
+}
+.rich-attachment-caption .icon-action {
+  align-self: center;
+}
+/* A file card with Keep in Knowledge beside it (H2). */
+.rich-attachment[data-keep] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rich-attachment[data-keep] > .media-preview {
+  min-width: 0;
 }
 .message-user .rich-attachment {
   margin: 8px 0 0;
@@ -3026,7 +3216,7 @@ button.conversation-waiting-chip:hover {
   background: linear-gradient(transparent, rgb(0 0 0 / 0.72));
   color: #fff;
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-popover) var(--ease-out);
@@ -3068,6 +3258,16 @@ button.conversation-waiting-chip:hover {
 .media-image-tools .media-preview-download {
   justify-content: center;
 }
+@media (pointer: coarse) {
+  .media-image-tools .icon-action,
+  .media-image-tools .media-preview-download {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    border-radius: 10px;
+  }
+}
 .media-image-tools .media-preview-download-text {
   display: none;
 }
@@ -3103,6 +3303,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 12px;
 }
 .media-preview video {
+  height: auto;
   background: #000;
 }
 .media-pdf {
@@ -3121,6 +3322,18 @@ button.conversation-waiting-chip:hover {
   border: 1px solid var(--border-hairline);
   border-radius: 12px;
   background: var(--surface);
+}
+/* A text file's card opens it. */
+button.media-file-card {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+button.media-file-card:hover {
+  border-color: var(--border-control);
+  background: var(--surface-hover);
 }
 .media-file-icon {
   display: grid;
@@ -3163,9 +3376,54 @@ button.conversation-waiting-chip:hover {
   border-radius: 12px;
   background: var(--surface-raised);
 }
+/* A file that was deleted, where it was shown. */
+.media-preview-gone {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+/* A long recording's parts in the viewer: which one, and the way to the next. */
+.media-parts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.media-parts-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
 .media-preview-status[data-thumbnail] {
   width: 160px;
   min-height: 120px;
+}
+/* Its size is known: it takes the place it will have, so nothing moves. */
+.media-preview-status[data-sized] {
+  width: 100%;
+  min-height: 0;
+  max-height: 520px;
+  padding: 0;
+  overflow: hidden;
+}
+/* A video's download comes under it: 28px and the gap above it. */
+.media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 34px;
+}
+.media-preview > .media-preview-status[data-sized][data-kind='video'] {
+  margin-bottom: 0;
+}
+.message-final .media-preview-status[data-sized] {
+  max-height: min(70vh, 720px);
 }
 .media-preview-error {
   display: flex;
@@ -3194,7 +3452,7 @@ button.conversation-waiting-chip:hover {
 .media-lightbox .dialog-title {
   overflow: hidden;
   font-size: var(--text-15);
-  line-height: 22px;
+  line-height: calc(22 * var(--text-px));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3244,6 +3502,43 @@ button.conversation-waiting-chip:hover {
   width: 100%;
   background: #000;
 }
+/* A picture fills the room it has; zoomed in, it scrolls in it. */
+.picture-zoom {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-height: 160px;
+}
+.picture-zoom-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.media-lightbox .picture-zoom-view > img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
+  margin: auto;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.media-lightbox .picture-zoom[data-zoomed] .picture-zoom-view > img {
+  flex: none;
+  width: var(--picture-width);
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.picture-zoom-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
 /* A text file reads like a page: the full width, from the top, scrolling inside. */
 .media-lightbox .media-preview[data-fill][data-kind='text'] {
   align-items: stretch;
@@ -3259,9 +3554,22 @@ button.conversation-waiting-chip:hover {
 .media-lightbox
   .media-preview[data-fill][data-kind='text']
   > .code-block
-  .code-sample {
+  :is(.code-sample, .code-block-rendered) {
   flex: 1;
   max-height: none;
+}
+/* A file opened from a list of files: the way to its conversation comes under it. */
+.media-from-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.media-from-chat > .button {
+  flex: none;
+  align-self: center;
 }
 /* The header's close is the only one: no second Close in a footer. */
 .media-lightbox > .dialog-footer {
@@ -3318,9 +3626,23 @@ button.conversation-waiting-chip:hover {
   border-radius: 0;
   background: transparent;
   color: var(--shiki-foreground);
-  font: 12.5px / 1.6 var(--font-mono);
+  font: calc(12.5 * var(--text-px)) / 1.6 var(--font-mono);
   white-space: pre;
   tab-size: 2;
+}
+/* A Markdown file reads as a chat reply does, on the page's own surface. */
+.code-block[data-rendered] {
+  background: var(--surface);
+}
+.code-block .code-block-rendered {
+  max-width: none;
+  max-height: 560px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+.code-block .code-block-rendered:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .code-block[data-wrap] .code-sample {
   white-space: pre-wrap;
@@ -3360,7 +3682,7 @@ button.conversation-waiting-chip:hover {
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .markdown-table-scroll th,
 .markdown-table-scroll td {
@@ -3472,14 +3794,15 @@ button.conversation-waiting-chip:hover {
   }
 }
 /* A table wider than its box (a phone, a narrow panel or window) scrolls
-   sideways with its first column kept in view (R30). */
+   sideways with its first column kept in view (R30), edged with a line as
+   plain as the table's own, so what scrolls under it reads as hidden. */
 .markdown-table-scroll[data-sideways] th:first-child,
 .markdown-table-scroll[data-sideways] td:first-child {
   position: sticky;
   left: 0;
   z-index: 1;
   background: var(--surface);
-  box-shadow: inset -1px 0 0 var(--border-hairline);
+  box-shadow: inset -1px 0 0 var(--border-subtle);
 }
 .markdown-table-scroll[data-sideways] tbody tr:hover td:first-child {
   background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
@@ -3496,7 +3819,7 @@ button.conversation-waiting-chip:hover {
     left: 0;
     z-index: 1;
     background: var(--surface);
-    box-shadow: inset -1px 0 0 var(--border-hairline);
+    box-shadow: inset -1px 0 0 var(--border-subtle);
   }
   .markdown-table-scroll tbody tr:hover td:first-child {
     background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
@@ -3532,7 +3855,8 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   margin: 0;
   color: var(--text-primary);
-  font: var(--weight-semibold) var(--text-14) / 20px var(--font-sans);
+  font: var(--weight-semibold) var(--text-14) / calc(20 * var(--text-px))
+    var(--font-sans);
   overflow-wrap: anywhere;
 }
 .answer-count {
@@ -3546,7 +3870,7 @@ button.conversation-waiting-chip:hover {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .answer-prompt {
   color: var(--text-primary);
@@ -3617,7 +3941,7 @@ button.conversation-waiting-chip:hover {
   justify-content: space-between;
   gap: 2px 12px;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .answer-progress-label {
   color: var(--text-primary);
@@ -3714,7 +4038,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 999px;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   white-space: nowrap;
 }
 .answer-visual-frame {
@@ -3887,14 +4211,15 @@ button.conversation-waiting-chip:hover {
 }
 .chat-empty-prompt-label {
   color: var(--text-primary);
-  font: var(--weight-medium) var(--text-14) / 20px var(--font-sans);
+  font: var(--weight-medium) var(--text-14) / calc(20 * var(--text-px))
+    var(--font-sans);
 }
 .chat-empty-prompt-text {
   display: -webkit-box;
   overflow: hidden;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -3924,7 +4249,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .phone-card-text h3 {
   margin: 0;
@@ -3980,7 +4305,8 @@ button.conversation-waiting-chip:hover {
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent-solid) 8%, var(--surface));
   color: var(--text-primary);
-  font: var(--weight-medium) var(--text-15) / 20px var(--font-sans);
+  font: var(--weight-medium) var(--text-15) / calc(20 * var(--text-px))
+    var(--font-sans);
   cursor: pointer;
 }
 .chat-empty-first-message svg {
@@ -4151,7 +4477,7 @@ button.conversation-waiting-chip:hover {
   box-shadow: none;
   color: var(--text-primary);
   font-size: var(--type-size-reading);
-  line-height: 24px;
+  line-height: calc(24 * var(--text-px));
   outline: none;
 }
 /* Engines with field-sizing grow the field to its text (up to max-height)
@@ -4270,9 +4596,28 @@ button.attachment-tile-face:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.attachment-tile-text small[data-cut] {
+  color: var(--status-warning-text);
+}
+/* Room for "Sees 1–939 of 2,400 paragraphs". */
+.attachment-tile[data-cut] .attachment-tile-face {
+  max-width: 280px;
+}
+/* Why it isn't attached is read in full. */
+.attachment-tile[data-state='failed'] {
+  min-width: 0;
+}
 .attachment-tile[data-state='failed'] .attachment-tile-face {
+  max-width: min(100%, 340px);
+  height: auto;
+  min-height: 56px;
+  padding-block: 8px;
   padding-inline-end: 44px;
   background: var(--status-danger-background);
+}
+.attachment-tile[data-state='failed'] .attachment-tile-text small {
+  overflow: visible;
+  white-space: normal;
 }
 .attachment-tile[data-state='failed'] .attachment-tile-icon,
 .attachment-tile[data-state='failed'] .attachment-tile-text small {
@@ -4283,6 +4628,36 @@ button.attachment-tile-face:hover {
   top: 50%;
   right: 8px;
   transform: translateY(-50%);
+}
+/* Its dialog: each choice, and what holds for both, stands on its own. */
+.keep-in-knowledge {
+  display: grid;
+  gap: 12px;
+}
+/* Keep in Knowledge (H2): in view on a file the model sees only part of, else on hover. It stands
+   clear of ×, whose target reaches further into the tile than it looks. */
+.attachment-tile[data-keep] {
+  --tile-keep-room: 60px;
+}
+.attachment-tile[data-keep] .attachment-tile-face {
+  max-width: calc(210px + var(--tile-keep-room));
+  padding-inline-end: var(--tile-keep-room);
+}
+.attachment-tile[data-keep][data-cut] .attachment-tile-face {
+  max-width: calc(270px + var(--tile-keep-room));
+}
+.attachment-tile-keep.button.icon-action {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--icon-action-size) - var(--tile-remove-overhang));
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--motion-popover) var(--ease-out);
+}
+.attachment-tile[data-cut] .attachment-tile-keep.button,
+.attachment-tile:hover .attachment-tile-keep.button,
+.attachment-tile:focus-within .attachment-tile-keep.button {
+  opacity: 1;
 }
 .attachment-tile-progress {
   position: absolute;
@@ -4333,14 +4708,26 @@ button.attachment-tile-face:hover {
   .composer-attachments {
     --tile-remove-overhang: 14px;
   }
+  .attachment-tile[data-keep] {
+    --tile-keep-room: 84px;
+  }
+  /* Retry stands clear of ×, as Keep in Knowledge does. */
+  .attachment-tile[data-state='failed'] .attachment-tile-face {
+    padding-inline-end: 80px;
+  }
+  .attachment-tile-retry.button.icon-action {
+    right: calc(var(--icon-action-size) - var(--tile-remove-overhang));
+  }
 }
 @media (hover: none), (pointer: coarse) {
+  .attachment-tile-keep.button.icon-action,
   .attachment-tile-remove.button.icon-action {
     opacity: 1;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .attachment-tile-progress > span,
+  .attachment-tile-keep.button.icon-action,
   .attachment-tile-remove.button.icon-action {
     transition: none;
   }
@@ -4366,6 +4753,44 @@ button.attachment-tile-face:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A document the chat is about (H3): its name opens its page, × lets it go. */
+.chat-document {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  max-width: 280px;
+  height: 28px;
+  padding-inline-start: 8px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: var(--surface-hover);
+  font-size: var(--text-12);
+}
+.chat-document > svg {
+  flex: none;
+}
+.chat-document-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.chat-document-name:hover {
+  text-decoration: underline;
+}
+/* A phone's one line scrolls sideways: no name is wider than it, so × stays in view. */
+.composer[data-single-line] .chat-document {
+  max-width: min(280px, 100%);
+}
+@media (pointer: coarse) {
+  .chat-document {
+    height: 44px;
+  }
 }
 .composer-toolbar {
   display: flex;
@@ -4507,6 +4932,17 @@ button.attachment-tile-face:hover {
 }
 .composer-voice .button.icon-button:hover {
   color: var(--text-primary);
+}
+/* Dictate or Talk that can't start yet (no speech model, no voice): a dimmed glyph, never the disabled box.
+   .button:disabled's fill and edge made them look pressed beside the live ones, heaviest in light. Talk still takes
+   a tap, to say why. */
+.composer-voice .button.icon-button:disabled,
+.composer-voice .button.icon-button[aria-disabled='true'],
+.composer-voice .button.icon-button[aria-disabled='true']:hover {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-disabled);
 }
 /* Composer actions keep the 34px fine-pointer minimum of text controls. */
 .composer-queue-button.button,
@@ -4658,7 +5094,7 @@ button.attachment-tile-face:hover {
   gap: 6px;
   width: min(320px, calc(100vw - 24px));
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .context-meter-detail p {
   margin: 0;
@@ -4696,6 +5132,9 @@ button.attachment-tile-face:hover {
 }
 .context-breakdown [data-part='skills'] {
   --part: var(--chart-series-3);
+}
+.context-breakdown [data-part='project'] {
+  --part: var(--chart-series-6);
 }
 .context-breakdown [data-part='memory'] {
   --part: var(--chart-series-4);
@@ -4801,6 +5240,78 @@ button.attachment-tile-face:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+/* A phone with more than one wait (5.6): each on one line, a tap opens
+   its card; a problem stays under its line; more than two fold into a count. */
+.waits-compact {
+  display: grid;
+  gap: 0;
+  padding: 0;
+}
+.waits-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.waits-compact-row > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.waits-compact-row:focus-visible,
+.waits-show:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.waits-compact-problem {
+  min-width: 0;
+  padding: 0 0 4px 22px;
+  color: var(--status-warning-text);
+  font-size: var(--text-12);
+}
+.waits-compact-card {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 0 0 6px 22px;
+  overflow-wrap: anywhere;
+}
+.waits-compact-card p {
+  margin: 0;
+}
+.waits-compact-card strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+/* Its card under its line: the line already shows the icon and name. */
+.watch-card.is-bare {
+  padding: 0 0 4px 22px;
+}
+.watch-card.is-bare .watch-body {
+  flex-basis: 100%;
+}
+.waits-count .waits-label {
+  color: var(--text-secondary);
+}
+.waits-show {
+  flex: none;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
+}
 /* A watch (B4): its label, what it used, its last check and its controls. */
 .watch-card {
   align-items: flex-start;
@@ -4874,6 +5385,182 @@ button.attachment-tile-face:hover {
 }
 
 /* Waiting messages: shown above the composer only while some wait. */
+/* Keep going (5.6 K1): one slim row above the composer while a run goes on,
+   with its time, tokens, cost and Stop; opened, Done when and the check. */
+.keep-going {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 4px 3px 10px;
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  font-size: var(--text-13);
+  line-height: var(--leading-13, 20px);
+}
+.keep-going-row,
+.keep-going-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.keep-going-summary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.keep-going-summary:focus-visible {
+  border-radius: var(--radius-control);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.keep-going-mark {
+  flex: none;
+  color: var(--accent-solid);
+}
+.keep-going[data-state='paused'] .keep-going-mark {
+  color: var(--text-muted);
+}
+/* The state word never truncates; the time and tokens beside it give way. */
+.keep-going-summary .status-indicator {
+  flex: none;
+}
+.keep-going-meta {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.keep-going-reason,
+.keep-going-message {
+  margin: 0 0 3px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.keep-going-message {
+  color: var(--status-danger-text);
+}
+.keep-going-details {
+  display: grid;
+  gap: 2px;
+  padding: 2px 0 4px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+.keep-going-line {
+  min-height: 28px;
+}
+.keep-going-line > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.keep-going-line > .input {
+  flex: 1;
+  min-width: 0;
+}
+.keep-going-muted {
+  color: var(--text-muted);
+}
+.keep-going-check > svg {
+  flex: none;
+}
+/* Its mark lines up with the check line it becomes. */
+.button.keep-going-offer {
+  justify-self: start;
+  max-width: 100%;
+  margin-inline-start: -8px;
+  padding-inline: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+}
+@media (pointer: fine) {
+  .button.keep-going-offer {
+    min-height: 28px;
+  }
+}
+.keep-going-check[data-tone='accent'] > svg {
+  color: var(--accent-solid);
+}
+.keep-going-check[data-tone='success'] {
+  color: var(--status-success-text);
+}
+.keep-going-check[data-tone='warning'] {
+  color: var(--status-warning-text);
+}
+.keep-going-check[data-tone='danger'] {
+  color: var(--status-danger-text);
+}
+.keep-going code,
+.keep-going-review code,
+.keep-going-output code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--code-background);
+  color: var(--code-text);
+  font: 0.92em / 1 var(--font-mono);
+}
+.keep-going-spin {
+  animation: chat-spin 0.9s linear infinite;
+}
+.keep-going-review {
+  display: grid;
+  gap: 8px;
+}
+.keep-going-review p {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.keep-going-output {
+  display: grid;
+  gap: 6px;
+  width: min(420px, calc(100vw - 24px));
+  padding: 10px;
+}
+.keep-going-output-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-12);
+}
+.keep-going-output-text {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  font: var(--text-12) / 1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.button.keep-going-resume {
+  min-height: 28px;
+  padding-inline: 8px;
+  font-size: var(--text-12);
+}
+@media (prefers-reduced-motion: reduce) {
+  .keep-going-spin {
+    animation: none;
+  }
+}
+.composer-keep-going[aria-pressed='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent-solid);
+}
 .waiting-messages {
   display: grid;
   gap: 4px;
@@ -4935,6 +5622,28 @@ button.attachment-tile-face:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
   white-space: nowrap;
+}
+/* Why it didn't go stands under its words and buttons, over the whole width. */
+.waiting-message-why {
+  flex: 1 1 100%;
+  order: 1;
+  padding-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.waiting-message-why p,
+.waiting-message-why ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.waiting-message-why strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.waiting-message-list:has(.waiting-message-why) {
+  max-height: 240px;
 }
 .waiting-message-actions {
   display: inline-flex;
@@ -5296,6 +6005,12 @@ button.attachment-tile-face:hover {
 }
 .menu-item-label small {
   display: block;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.menu-note {
+  max-width: 300px;
+  padding: 6px 10px;
   color: var(--text-muted);
   font-size: var(--text-12);
 }
@@ -5760,7 +6475,7 @@ button.attachment-tile-face:hover {
   color: var(--text-link);
   font: inherit;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   text-decoration: none;
   vertical-align: baseline;
   cursor: pointer;
@@ -5795,7 +6510,7 @@ button.attachment-tile-face:hover {
   .settings-link-chip,
   .guide-chip {
     min-height: 32px;
-    padding-inline: 10px 12px;
+    padding-inline: 8px;
   }
 }
 
@@ -5904,4 +6619,19 @@ button.attachment-tile-face:hover {
 }
 .kept-out-inline svg {
   flex: none;
+}
+
+/* While a chat uses ChatGPT's official sign-in: whose plan pays (C1). */
+.chatgpt-plan-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.chatgpt-plan-line .chatgpt-manage-usage {
+  color: var(--text-link);
 }

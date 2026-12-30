@@ -5,11 +5,11 @@ network is used. Links that an export only points to are listed, never fetched.
 """
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
 
+from row_bot.log_redaction import memory_logger
 from row_bot.memory_import import (
     agents, chatgpt, claude, copilot, deepseek, gemini, grok, letta, mem0, pasted, perplexity,
 )
@@ -20,7 +20,7 @@ from row_bot.memory_import.sink import Sink
 from row_bot.memory_import.streaming import JsonFormatError
 
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
 

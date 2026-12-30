@@ -100,18 +100,6 @@ def test_progress_contract_is_omitted_for_noninteractive_or_nonstreaming_paths(t
 
 
 
-def test_a_workflow_run_keeps_its_conversation_posted_sparsely(tmp_path, monkeypatch, reload_for_data_dir):
-    agent = _fresh_agent(tmp_path, reload_for_data_dir)
-    _quiet_prompt_dependencies(agent, monkeypatch)
-
-    token = agent._background_workflow_var.set(True)
-    try:
-        prompt = _prompt_for(agent, surface="normal_chat")
-    finally:
-        agent._background_workflow_var.reset(token)
-    assert "INTERACTIVE PROGRESS:" in prompt and "In a workflow run keep them sparse" in prompt
-
-
 def _rounds(agent, silent: int, *, spoke_at: int | None = None) -> list:
     messages = [SystemMessage(content="Base system"), HumanMessage(content="Check the orders and draft a reply.")]
     for index in range(silent):
@@ -149,6 +137,23 @@ def test_after_three_silent_tool_rounds_the_next_request_asks_for_one_line(tmp_p
     assert not noted(_request(agent, _rounds(agent, 4))), "once per silent stretch"
     assert not noted(_request(agent, _rounds(agent, 4, spoke_at=1))), "it spoke: the count starts again"
     assert noted(_request(agent, _rounds(agent, 8))), "still silent: asked again"
+    assert not any(noted(_request(agent, _rounds(agent, silent))) for silent in (13, 18, 23)), (
+        "two went unanswered: a third only costs tokens")
+    assert noted(_request(agent, _rounds(agent, 16, spoke_at=12))), "it spoke since: asked again as from the start"
+
+
+def test_a_command_line_run_is_never_asked_for_a_progress_line(tmp_path, monkeypatch, reload_for_data_dir):
+    """PROGRESS_NOTE (5.6): no one reads a ``row-bot run``'s lines, and a line sent alone costs a model call."""
+    from row_bot.prompts import for_a_command_line_run
+
+    agent = _fresh_agent(tmp_path, reload_for_data_dir)
+    _quiet_prompt_dependencies(agent, monkeypatch)
+
+    with for_a_command_line_run():
+        sent = [_request(agent, _rounds(agent, silent)) for silent in (3, 8)]
+
+    assert not any(message.content == agent.PROGRESS_NOTE for request in sent for message in request)
+    assert _request(agent, _rounds(agent, 3))[-1].content == agent.PROGRESS_NOTE, "the app's chats keep it"
 
 
 def _graph_run(agent, replies: list) -> tuple[list, list]:

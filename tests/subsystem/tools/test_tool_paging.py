@@ -284,7 +284,7 @@ def test_list_conversations_keeps_newest_and_oldest_and_the_rest_by_handle(data_
     assert len(result) < 21_000
     assert "Conversation 00000" in result and "Conversation 02999" in result
     head, rest = _read_handle_to_the_end(result)
-    assert (head + rest).count("• \"Conversation ") == 3_000
+    assert (head + rest).count("• [Conversation ") == 3_000
 
 
 def test_task_list_is_compact_json_and_stays_readable_when_long(data_dir, monkeypatch):
@@ -322,21 +322,20 @@ def test_wiki_read_keeps_a_long_article_readable_by_handle(data_dir, monkeypatch
     assert reassembled
 
 
-def test_gmail_search_shortens_bodies_and_a_message_reads_in_full(data_dir):
-    from row_bot.tools.gmail_tool import _bounded_gmail_result
+def test_a_long_gmail_message_reads_in_full_through_its_handle(data_dir, monkeypatch):
+    from row_bot.tools.gmail_tool import GmailTool
+    from tests.helpers.fake_google_mcp import FakeGoogleWorkspace
 
-    long_body = "word " * 4_000
-    found = json.loads(_bounded_gmail_result("search_gmail", [
-        {"id": "m1", "threadId": "t1", "snippet": "Hi", "body": long_body, "subject": "S", "sender": "a@b"},
-        {"id": "m2", "threadId": "t2", "snippet": "Yo", "body": "short", "subject": "", "sender": "c@d"},
-    ]))
-
-    assert len(found[0]["body"]) == 1_500
-    assert "get_gmail_message(message_id='m1')" in found[0]["body_note"]
-    assert found[1] == {"id": "m2", "threadId": "t2", "snippet": "Yo", "body": "short", "sender": "c@d"}
-
+    google = FakeGoogleWorkspace().install(monkeypatch)
     huge = "line of the newsletter\n" * 3_000  # 69K characters
-    message = json.loads(_bounded_gmail_result("get_gmail_message", {"id": "m1", "body": huge}))
-    head, rest = _read_handle_to_the_end(message["body"])
+    message = google.add_message("t1", sender="news@example.test", subject="Weekly", date="2026-12-20T09:00:00Z",
+                                 body=huge)
+    tool = GmailTool()
+    monkeypatch.setattr(tool, "get_config", lambda key, default=None: ["get_gmail_message"])
+    [read] = tool.as_langchain_tools()
+
+    shown = json.loads(read.invoke({"message_id": message["id"]}))
+
+    head, rest = _read_handle_to_the_end(shown["body"])
     reassembled = head + rest == huge
     assert reassembled

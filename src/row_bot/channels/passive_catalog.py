@@ -84,7 +84,7 @@ def passive_core_channels() -> list[PassiveCoreChannel]:
                     "user_id",
                     "Your Telegram user ID",
                     "TELEGRAM_USER_ID",
-                    "The number @userinfobot replies with. Only this account can talk to Row-Bot.",
+                    "",
                     password=False,
                 ),
             ),

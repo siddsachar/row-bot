@@ -54,7 +54,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from row_bot import learning as gate
+from row_bot import file_replace, learning as gate, sqlite_cleanup
 from row_bot.learning import contracts
 from row_bot.learning.contracts import (
     Attempt,
@@ -426,13 +426,16 @@ class LearningStore:
                 connection.close()
 
     def _checkpoint(self) -> None:
-        """Fold the WAL back so purged pages don't linger in it."""
+        """Fold the WAL back so purged pages don't linger in it. While something reads the store this tries for a
+        second and no longer, as every other use of it waits meanwhile: the sweep of kept copies does it later,
+        with Learning off or paused too."""
 
         try:
             with _LOCK:
                 connection = self._open()
                 try:
-                    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    connection.execute("PRAGMA busy_timeout = 1000")
+                    sqlite_cleanup.empty_log(connection)
                 finally:
                     connection.close()
         except (sqlite3.Error, LearningStoreError):
@@ -891,7 +894,10 @@ class LearningStore:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, path)
+            # A damaged copy may be open in read_blob while its good copy goes in.
+            from row_bot.learning import atomic
+
+            atomic.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -1307,6 +1313,32 @@ class LearningStore:
             gate.changed()
         return PurgeReport(clean, tuple(sorted(removed.items())), freed, tuple(derived))
 
+    def purge_google_chats(self, tool_names: Iterable[str]) -> list[str]:
+        """Exclude every conversation holding a tool call to one of *tool_names* (Google's, A1): its records go
+        as "Don't learn from this chat" takes them, and what was derived from it is marked. Covers what was
+        captured before such chats were known. Returns the conversations purged; never creates a store."""
+
+        names = sorted({str(name) for name in tool_names})
+        if not names or not self.exists():
+            return []
+        marks = ", ".join("?" for _ in names)
+        with self._reader() as connection:
+            if connection is None:
+                return []
+            threads = sorted({str(row[0]) for row in connection.execute(
+                "SELECT DISTINCT o.thread_id FROM records r JOIN owners o ON o.kind = r.kind AND o.id = r.id"
+                " WHERE r.kind = 'decision' AND r.subkind = 'tool_call'"
+                f" AND json_extract(r.body, '$.tool_name') IN ({marks})",  # noqa: S608 - placeholders only
+                names)})
+        purged = []
+        for thread_id in threads:
+            try:
+                if self.purge_thread(thread_id, excluded=True).total:
+                    purged.append(thread_id)
+            except ValueError:
+                continue
+        return purged
+
     def purge_missing_threads(self, existing: Iterable[str], *, older_than: float) -> int:
         """Purge records of conversations that no longer exist (a deletion whose Learning
         step failed), when their newest record is older than ``older_than``. Returns how
@@ -1431,6 +1463,26 @@ class LearningStore:
 
         return self._mark_lessons("memory_id IS NOT NULL", ())
 
+    def forget_lesson_words(self, gone: Callable[[str], bool], lesson_ids: Iterable[str] = ()) -> int:
+        """Blank the title and text of the lessons whose memory was deleted and is *gone* (no Undo can bring it
+        back), and of *lesson_ids*; each record stays, marked as it is. Returns how many changed."""
+
+        if not self.exists():
+            return 0
+        also = {str(item) for item in lesson_ids}
+        changed = 0
+        with self._transaction() as connection:
+            rows = connection.execute("SELECT kind, body FROM records WHERE kind = 'lesson'").fetchall()
+            for lesson in self._parse(rows):
+                if not isinstance(lesson, LessonRecord) or not (lesson.title or lesson.text):
+                    continue
+                if lesson.id in also or (lesson.memory_deleted_at is not None and gone(str(lesson.memory_id or ""))):
+                    self._write(connection, replace(lesson, title="", text=""))
+                    changed += 1
+        if changed:
+            self._checkpoint()
+        return changed
+
     # ── The audit vault's held-out marks, and deletion reaching the vault ──
 
     def add_marks(self, items: Iterable[tuple[str, str, str]], mark: str) -> int:
@@ -1554,10 +1606,15 @@ class LearningStore:
                 os.replace(self.path, staged)
             except OSError as error:
                 raise LearningStoreError("learning_data_busy") from error
-            for suffix in ("-wal", "-shm", "-journal"):
+            for suffix in ("-wal", "-journal", "-shm"):
                 try:
-                    Path(str(self.path) + suffix).unlink(missing_ok=True)
-                except OSError:
+                    file_replace.unlink(Path(str(self.path) + suffix))
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    if suffix != "-shm":  # What was deleted would come back in the new store: nothing goes then.
+                        os.replace(staged, self.path)
+                        raise LearningStoreError("learning_data_busy") from error
                     logger.debug("Learning store sidecar %s is busy", suffix, exc_info=True)
             staged.unlink(missing_ok=True)
             self._remove_blobs()

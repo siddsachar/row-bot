@@ -3,9 +3,19 @@
     "DocumentProcessingChat": {
       "additionalProperties": false,
       "properties": {
+        "connection": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Connection",
+          "type": "string"
+        },
         "execution_location": {
-          "maxLength": 32,
-          "minLength": 1,
+          "enum": [
+            "local",
+            "remote",
+            "cloud",
+            "unknown"
+          ],
           "title": "Execution Location",
           "type": "string"
         },
@@ -76,6 +86,15 @@
       "title": "Conversation Id",
       "type": "string"
     },
+    "depth": {
+      "default": "read",
+      "enum": [
+        "read",
+        "search"
+      ],
+      "title": "Depth",
+      "type": "string"
+    },
     "embedding": {
       "$ref": "#/$defs/DocumentProcessingEmbedding"
     },
@@ -83,6 +102,11 @@
       "const": "saved_knowledge",
       "title": "Knowledge Projection Scope",
       "type": "string"
+    },
+    "memory_off": {
+      "default": false,
+      "title": "Memory Off",
+      "type": "boolean"
     },
     "policy_digest": {
       "pattern": "^[0-9a-f]{64}$",

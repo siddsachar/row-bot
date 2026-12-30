@@ -386,6 +386,29 @@
       "title": "FiguresBlock",
       "type": "object"
     },
+    "FromEditor": {
+      "additionalProperties": false,
+      "description": "The editor the person typed a message in (``row-bot mcp``, E4).",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "FromEditor",
+      "type": "object"
+    },
     "GenerationState": {
       "additionalProperties": false,
       "properties": {
@@ -750,19 +773,61 @@
       "title": "ProgressItemView",
       "type": "object"
     },
+    "SettingAction": {
+      "additionalProperties": false,
+      "description": "An action Row-Bot would take (no 'before'): its card asks \"{after}?\" with this verb, and says these.",
+      "properties": {
+        "declined": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Declined",
+          "type": "string"
+        },
+        "doing": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Doing",
+          "type": "string"
+        },
+        "verb": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Verb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb",
+        "doing",
+        "declined"
+      ],
+      "title": "SettingAction",
+      "type": "object"
+    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
       "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "after": {
-          "maxLength": 240,
+          "maxLength": 1000100,
           "minLength": 1,
           "title": "After",
           "type": "string"
         },
         "before": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 1000100,
           "title": "Before",
           "type": "string"
         },
@@ -1025,6 +1090,11 @@
           "title": "Allow Changes",
           "type": "boolean"
         },
+        "community": {
+          "default": false,
+          "title": "Community",
+          "type": "boolean"
+        },
         "icon": {
           "maxLength": 128,
           "title": "Icon",
@@ -1039,6 +1109,24 @@
         "name": {
           "maxLength": 128,
           "title": "Name",
+          "type": "string"
+        },
+        "no_app_from": {
+          "default": "",
+          "maxLength": 128,
+          "title": "No App From",
+          "type": "string"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
+          "type": "string"
+        },
+        "publisher": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Publisher",
           "type": "string"
         },
         "tool": {
@@ -1224,6 +1312,13 @@
           "title": "Evicted Skill Id",
           "type": "string"
         },
+        "hold_id": {
+          "default": "",
+          "maxLength": 16,
+          "pattern": "^(del-[0-9a-f]{12})?$",
+          "title": "Hold Id",
+          "type": "string"
+        },
         "job_id": {
           "default": "",
           "maxLength": 64,
@@ -1255,7 +1350,10 @@
             "pinned_surface",
             "row_bot_sandbox",
             "sandbox_reply",
-            "computer_use_setup"
+            "computer_use_setup",
+            "memory_saved",
+            "memory_updated",
+            "file_deleted"
           ],
           "title": "Kind",
           "type": "string"
@@ -1279,6 +1377,25 @@
           "default": "",
           "maxLength": 64,
           "title": "Media Kind",
+          "type": "string"
+        },
+        "memory_action": {
+          "default": "",
+          "enum": [
+            "",
+            "added",
+            "updated",
+            "replaced",
+            "unchanged"
+          ],
+          "title": "Memory Action",
+          "type": "string"
+        },
+        "memory_id": {
+          "default": "",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{0,128}$",
+          "title": "Memory Id",
           "type": "string"
         },
         "newly_active": {
@@ -1545,6 +1662,17 @@
           "title": "Cut Short",
           "type": "boolean"
         },
+        "from_editor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FromEditor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "held": {
           "items": {
             "$ref": "#/$defs/HeldMessage"
@@ -1578,6 +1706,19 @@
           ],
           "default": null
         },
+        "live_row_id": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Live Row Id"
+        },
         "message_id": {
           "anyOf": [
             {
@@ -1605,6 +1746,7 @@
                 "agent_guidance",
                 "page",
                 "surface",
+                "keep_going",
                 "personal_model_fallback",
                 "linked",
                 "backup_model",
@@ -1718,6 +1860,18 @@
         "used_lesson": {
           "default": false,
           "title": "Used Lesson",
+          "type": "boolean"
+        },
+        "used_memories": {
+          "default": 0,
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Used Memories",
+          "type": "integer"
+        },
+        "used_memories_all": {
+          "default": false,
+          "title": "Used Memories All",
           "type": "boolean"
         }
       },
@@ -1879,6 +2033,25 @@
           "minLength": 1,
           "title": "Item Id",
           "type": "string"
+        },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
         },
         "result_message_id": {
           "default": "",

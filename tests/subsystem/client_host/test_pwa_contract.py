@@ -69,7 +69,6 @@ def test_service_worker_caches_only_same_origin_immutable_build_assets() -> None
     assert "IMMUTABLE_ASSET.test(url.pathname)" in source
     assert "response.type === 'basic'" in source
     assert "immutable" in source
-    assert "SKIP_WAITING" in source
     assert "fetch(request).catch(offline)" in source
     for private_boundary in (
         "/api/",

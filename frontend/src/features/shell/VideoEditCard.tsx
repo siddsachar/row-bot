@@ -165,6 +165,8 @@ export function VideoEditCard({
                 : view.output_name || 'edited-video.mp4'
             }
             size={view.size_bytes ?? undefined}
+            width={view.width ?? undefined}
+            height={view.height ?? undefined}
           />
         </div>
       )}

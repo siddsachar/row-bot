@@ -64,7 +64,7 @@ test('the first edit asks once to download ffmpeg, then shows the download with 
   await send(page, 's4 consent fixture');
 
   const question =
-    'Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?';
+    'To edit videos, Row-Bot needs a one-time 30 MB video tool download.';
   const card = page.getByRole('complementary', {
     name: `Approval required: ${question}`,
   });
@@ -73,7 +73,7 @@ test('the first edit asks once to download ffmpeg, then shows the download with 
   await everywhere(page, info, 'ffmpeg-consent', () =>
     card.scrollIntoViewIfNeeded(),
   );
-  await card.getByRole('button', { name: 'Approve', exact: true }).click();
+  await card.getByRole('button', { name: 'Download', exact: true }).click();
 
   const transcript = page.getByRole('log', { name: 'Conversation' });
   const download = transcript.getByRole('group', {
@@ -228,8 +228,9 @@ test('when the model can’t see images it says so plainly', async ({
   await expect(
     transcript.getByRole('img', { name: 'Contact sheet' }),
   ).toHaveCount(0);
-  await transcript.getByText('Used 1 tool', { exact: true }).click();
-  await expect(transcript.getByText('Looked at an image')).toBeVisible();
+  // The step says so too: no model looked, so it never reads as done.
+  await transcript.getByText('Used 1 tool · 1 failed', { exact: true }).click();
+  await expect(transcript.getByText("Couldn't look at an image")).toBeVisible();
   await everywhere(page, info, 'no-vision-fallback', () =>
     reply.scrollIntoViewIfNeeded(),
   );

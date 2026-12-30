@@ -6,12 +6,15 @@ from types import SimpleNamespace
 from uuid import uuid4
 import io
 import json
+import threading
 
 import pytest
 
 from row_bot.application.attachment_context import prepared_attachments
+from row_bot.providers import media
 from row_bot.tools import image_gen_tool as image, video_gen_tool as video
 from tests.helpers import buddy_art
+from tests.helpers.fake_provider_http import HOLD, fake_provider_http
 
 
 @pytest.mark.parametrize("module", [image, video], ids=["image", "video"])
@@ -149,7 +152,7 @@ def hatch_owner(tmp_path, monkeypatch):
             self.target, self.args = target, args
         def start(self):
             self.target(*self.args)
-    monkeypatch.setattr(hatch.threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(hatch, "threading", SimpleNamespace(Thread=ImmediateThread))
     still = buddy_art.painting()
     calls, progress, proofs, draft_proofs = [], [], [], []
     def edit(prompt, image_source="last", size="auto", quality="auto"):
@@ -327,6 +330,22 @@ def test_cancel_during_provider_keeps_late_bytes_out_of_candidate_and_config(hat
     result = r.start()
     assert result.status == "cancelled" and not result.has_still and not result.selected
     assert not r.config._BUDDY_CONFIG_PATH.exists()
+
+
+def test_cancel_ends_the_picture_being_made(hatch_owner, monkeypatch):
+    r = hatch_owner
+    with fake_provider_http([HOLD]) as server:
+        monkeypatch.setattr(image, "_edit_image", lambda *args, **kwargs: media.media_request("POST", server.url))
+        def cancel():
+            server.held(0)
+            r.hatch.cancel_client_hatch(r.hatch.get_hatch_generation_status()["id"], validate=lambda: None)
+        canceller = threading.Thread(target=cancel, daemon=True)
+        canceller.start()
+        result = r.start()
+        canceller.join(10)
+        assert result.status == "cancelled" and not result.has_still and not result.selected
+        assert server.held(0).hung_up.wait(10)
+        assert len(server.seen) == 1
 
 
 def test_unknown_candidate_bytes_block_publication_and_are_preserved(hatch_owner):

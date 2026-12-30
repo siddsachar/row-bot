@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 
 import hashlib
@@ -15,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from row_bot.api.v1.routes import create_client_platform_app
-from row_bot.api.v1.schemas import SettingsSnapshot, TrackerEntryPage
+from row_bot.api.v1.schemas import SettingsSnapshot, TrackerEntryPage, WikiCopies
 from row_bot.api.v1.security import ClientSecurity
 from tests.subsystem.client_protocol.test_protocol_application import _isolated_service
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
@@ -375,6 +376,46 @@ def test_snapshot_reports_the_wiki_vault_tidy_once_it_ran(api):
     assert tidy.review == ["wiki/person/Erin.md"]
 
 
+_opened: list[str] | None = None
+
+
+def _note_opened(event: str, args: tuple) -> None:
+    if _opened is not None and event == "open":
+        _opened.append(str(args[0]))
+
+
+def test_older_copies_with_the_persons_notes_are_a_read_of_their_own_and_settings_opens_none(api):
+    global _opened
+    client, headers, data, _ = api
+    wiki = data / "saved-vault" / "wiki"
+    _write(wiki / ".row-bot-ownership.json", {"version": 1, "files": {}, "naming": 2})
+    article = '---\nid: "c"\ntype: person\nsubject: "Ada"\nsource: live\n---\n\n# Ada\n\nKeeps the records.\n'
+    links = "\n\n## Connections\n\n- knows → [[Bob]]\n"
+    recovery = wiki / ".row-bot-recovery"
+    for name, text in {"plain": article + links, "notes": article + links + "\n## My notes\n\nCall first.\n"}.items():
+        _write(recovery / f"{name}.json", {"original": "person/Ada.md", "expected_hash": "0" * 64,
+                                           "retained": f"{name}.retained"})
+        (recovery / f"{name}.retained").write_text(text, encoding="utf-8")
+
+    # A vault can have thousands, so Settings neither opens them nor calls itself changed because of them.
+    sys.addaudithook(_note_opened)
+    _opened = []
+    try:
+        before = client.get(BASE, headers=headers).json()
+        opened, _opened = _opened, None
+        assert opened and not [name for name in opened if name.endswith((".retained", ".candidate"))]
+        _opened = []
+        older = WikiCopies.model_validate(client.get("/api/v1/settings/wiki/copies", headers=headers).json()).older
+        assert [name for name in _opened if name.endswith("notes.retained")]
+    finally:
+        _opened = None
+    (recovery / "notes.retained").unlink()
+    assert client.get(BASE, headers=headers).json()["revision"] == before["revision"]
+
+    assert (older.folder, older.count) == ("wiki/.row-bot-recovery", 1)
+    assert [(copy.article, copy.file) for copy in older.items] == [("person/Ada.md", "notes.retained")]
+
+
 def test_snapshot_is_closed_masked_and_does_not_write(api):
     client, headers, data, _ = api
     before = _tree(data)
@@ -565,6 +606,133 @@ def test_memory_use_moving_on_a_server_does_not_make_a_save_stale(api, monkeypat
     assert json.loads((data / "update_config.json").read_text(encoding="utf-8"))["channel"] == "stable"
 
 
+def test_start_from_defaults_works_while_row_bot_still_looks_around_after_a_start(api, monkeypatch):
+    """The GitHub check ended, the trackers' store was made or a memory was saved after Settings was read, and the
+    first press said "Settings changed after you opened them" (U81)."""
+    from row_bot.application import settings_snapshot
+    from row_bot.tools import registry
+
+    client, headers, data, _ = api
+    (data / "tracker" / "tracker.db").unlink(missing_ok=True)
+    (data / "tracker").mkdir(exist_ok=True)
+    (data / "tools_config.json").write_text('{"tools": {"mem', encoding="utf-8")
+    monkeypatch.setattr(registry, "_config_unreadable", True, raising=False)
+    monkeypatch.setattr(settings_snapshot, "_github_state", lambda: "configured_unchecked")
+    before = client.get(BASE, headers=headers).json()
+    assert before["tool_settings_unreadable"] is True
+
+    monkeypatch.setattr(settings_snapshot, "_github_state", lambda: "connected")
+    with sqlite3.connect(data / "tracker" / "tracker.db") as store:
+        store.execute("CREATE TABLE trackers (id TEXT, name TEXT, type TEXT, unit TEXT, icon TEXT)")
+        store.execute("CREATE TABLE entries (id TEXT, tracker_id TEXT, timestamp TEXT, value TEXT, notes TEXT)")
+    with sqlite3.connect(data / "memory.db") as store:
+        store.execute("DELETE FROM relations")
+    after = client.get(BASE, headers=headers).json()
+
+    assert after["accounts"]["github"]["authentication_state"] == "connected"
+    assert after["tracker"]["availability"] == "available"
+    assert after["knowledge"]["relations"] != before["knowledge"]["relations"]
+    _review(client, headers, {"settings_revision": before["revision"], "page": "system",
+                              "field": "tools.reset_unreadable", "value": True})
+
+
+# Every part of the settings page that Row-Bot changes or finds out by itself. A new one belongs here and in
+# settings_snapshot, or an ordinary switch is refused as stale whenever it moves (U81).
+ROW_BOT_CHANGES_ITSELF = [
+    # A document read or removed, its search files, the search model downloaded, the memory index brought up to date.
+    "documents.indexed_documents", "documents.document_vectors", "documents.local_runtime", "documents.memory_index",
+    # A memory saved from a chat.
+    "knowledge.availability", "knowledge.entities", "knowledge.relations", "knowledge.entity_types",
+    "knowledge.connected_components", "knowledge.largest_component", "knowledge.isolated_entities",
+    "knowledge.status_counts",
+    # Its article, and the vault's folder unplugged or back.
+    "wiki.path_state", "wiki.articles", "wiki.conversations", "wiki.tidy",
+    # An entry a chat logged.
+    "tracker.availability", "tracker.items", "tracker.total_entries",
+    # Checks that end after a start, background runs, and other devices.
+    "accounts.github.authentication_state", "accounts.github.configured", "accounts.gmail.authentication_state",
+    "accounts.x.authentication_state", "accounts.outlook_mail.authentication_state",
+    "preferences.dream_cycle.last_run", "preferences.dream_cycle.last_summary",
+    "preferences.updates.last_check", "preferences.updates.last_success",
+    "learning.has_data", "plugins.availability", "plugins.total", "plugins.items",
+    "system.mobile_access.active_devices", "system.mobile_access.active_sessions", "system.memory",
+    "system.browser.runtime_state", "system.logging.directory_available", "system.workspace.exists",
+    "system.computer_use.runtime_state", "system.computer_use.status_message", "system.computer_use.remediation",
+    "system.computer_use.install_note", "system.computer_use.mac_permissions",
+    "system.tunnel.runtime_state", "system.tunnel.active_count", "system.tunnel.last_error",
+    "system.tunnel.main_app_url",
+    # A voice download that ended, a language heard often, a Say to run phrase whose workflow went.
+    "voice.local.whisper_installed", "voice.local.sensevoice_path_configured", "voice.tts.installed",
+    "voice.language.notices", "voice.live_providers", "voice.say_to_run",
+]
+
+
+def _changed(sections: dict, path: str) -> dict:
+    sections = copy.deepcopy(sections)
+    *parents, name = path.split(".")
+    target = sections
+    for parent in parents:
+        target = target[parent]
+    target[name] = "another value" if target.get(name) is None else None
+    return sections
+
+
+def test_only_a_saved_setting_makes_the_page_stale(api, monkeypatch):
+    from row_bot.application import settings_snapshot
+
+    names = ("buddy", "voice", "system", "tracker", "knowledge", "wiki", "documents", "tools", "accounts",
+             "utilities", "plugins", "preferences", "learning")
+    now = settings_snapshot.read_settings_snapshot()
+    sections = {name: now[name] for name in names}
+    for name in names:
+        monkeypatch.setattr(settings_snapshot, f"_{name}", lambda *_args, name=name: copy.deepcopy(shown[name]))
+
+    def stale(path: str) -> bool:
+        nonlocal shown
+        shown = _changed(sections, path)
+        return not settings_snapshot.same_revision(
+            settings_snapshot.read_settings_snapshot()["revision"], now["revision"])
+
+    shown = sections
+    assert settings_snapshot.read_settings_snapshot()["revision"] == now["revision"]
+    assert [path for path in ROW_BOT_CHANGES_ITSELF if stale(path)] == []
+    # What the person saved, on this device or another, still does.
+    saved = [f"{page}.{field}" for page, fields in settings_snapshot.SETTING_DEFAULTS.items() for field in fields]
+    assert len(saved) > 40 and [path for path in saved if not stale(path)] == []
+
+
+@pytest.mark.parametrize("happened", ["a document finished", "a new memory", "a tracker entry", "a Dream Cycle run"])
+def test_a_switch_is_saved_after_something_finished_in_the_background(api, happened):
+    client, headers, data, _ = api
+    tracker = _seed_tracker(data)
+    before = client.get(BASE, headers=headers).json()
+    if happened == "a document finished":
+        _write(data / "processed_files.json", ["synthetic-one.pdf", "synthetic-two.txt", "contract.pdf"])
+    elif happened == "a new memory":
+        with sqlite3.connect(data / "memory.db") as store:
+            store.execute("INSERT INTO entities (id, entity_type, subject, created_at, updated_at)"
+                          " VALUES ('d', 'fact', 'D', '2026-01-02', '2026-01-02')")
+    elif happened == "a tracker entry":
+        with sqlite3.connect(tracker) as store:
+            store.execute("INSERT INTO entries VALUES ('entry-3', 'water', '2026-01-04T09:00:00', '1', NULL, 'x')")
+    else:
+        _write(data / "dream_journal.json", [{"timestamp": "2026-12-28T03:00:00", "summary": "Merged two."}])
+    after = client.get(BASE, headers=headers).json()
+    assert {name: after[name] for name in after if name != "revision"} != {
+        name: before[name] for name in before if name != "revision"}
+    # Deleting every tracker is still refused when it would take an entry the person never saw.
+    delete = client.post(BASE + "/review", headers=headers, json={
+        "settings_revision": before["revision"], "page": "tracker", "field": "delete_all", "value": True})
+    assert delete.status_code == (409 if happened == "a tracker entry" else 200)
+    request = {"settings_revision": before["revision"], "page": "learning", "field": "train_in_quiet_hours",
+               "value": True}
+
+    response = _execute(client, headers, request, _review(client, headers, request))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["snapshot"]["learning"]["train_in_quiet_hours"] is True
+
+
 def test_x_account_requires_saved_client_credentials_before_token_state(
     tmp_path, monkeypatch
 ):
@@ -628,6 +796,38 @@ def test_account_snapshot_never_returns_google_credential_paths(tmp_path, monkey
     assert result["calendar"]["configured"] is True
     assert "credentials_path" not in result["gmail"]
     assert str(private_path) not in json.dumps(result)
+
+
+def test_googles_other_products_have_switches_and_their_risky_actions_start_off(api):
+    """G2: Drive, Docs, Sheets and Tasks come with Google's sign-in, each off until chosen; sharing, the bin and
+    deleting are actions the person ticks themselves. Moving an event (gone in 5.6) is no longer offered."""
+    import row_bot.tools.google_workspace_tool  # noqa: F401 -- registers them, as the app does at start
+    from row_bot.tools import registry
+
+    client, headers, data, _ = api
+    _write(data / "tools_config.json",
+           {"tool_configs": {"calendar": {"selected_operations": ["search_events", "move_calendar_event"]}}})
+    before = client.get(BASE, headers=headers).json()
+    accounts = before["accounts"]
+    assert accounts["calendar"]["operations"] == ["search_events"]
+    assert accounts["google_drive"]["operations"] == ["drive_search_files", "drive_read_file", "drive_create_file"]
+    assert "tasks_delete" not in accounts["google_tasks"]["operations"]
+
+    for field, value in (("google_drive.enabled", True),
+                         ("google_drive.operations", ["drive_search_files", "drive_share_file"])):
+        current = client.get(BASE, headers=headers).json()
+        request = {"settings_revision": current["revision"], "page": "accounts", "field": field, "value": value}
+        response = _execute(client, headers, request, _review(client, headers, request))
+        assert response.status_code == 200, response.text
+    after = response.json()["snapshot"]["accounts"]["google_drive"]
+    assert (after["enabled"], after["operations"]) == (True, ["drive_search_files", "drive_share_file"])
+    assert registry.get_tool("google_drive").get_config("selected_operations") == [
+        "drive_search_files", "drive_share_file"]
+    current = client.get(BASE, headers=headers).json()
+    unknown = client.post(BASE + "/review", headers=headers, json={
+        "settings_revision": current["revision"], "page": "accounts", "field": "calendar.operations",
+        "value": ["move_calendar_event"]})
+    assert unknown.status_code in {400, 409, 422}
 
 
 def test_knowledge_component_analysis_fails_closed_above_bound(tmp_path, monkeypatch):
@@ -1042,6 +1242,57 @@ def test_a_failed_download_is_reported_as_failed_not_unconfirmed(api, monkeypatc
     assert receipt.status_code == 200 and receipt.json() == body
 
 
+def test_a_search_model_download_that_stopped_says_why_and_that_download_again_carries_on(api, monkeypatch):
+    """Not "couldn't be downloaded. Check your connection": the disk was full, and the files it has are kept."""
+    import errno
+
+    from row_bot import embedding_providers
+
+    client, headers, _data, _ = api
+    snapshot = client.get(BASE, headers=headers).json()
+    request = {
+        "settings_revision": snapshot["revision"],
+        "page": "documents",
+        "field": "local_model.download",
+        "value": True,
+    }
+    review = _review(client, headers, request)
+
+    def full(*_args, **_kwargs):
+        raise RuntimeError("snapshot_download failed") from OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(embedding_providers, "download_local_embedding_model", full)
+    result = _execute(client, headers, request, review, str(uuid4()))
+
+    assert result.status_code == 200, result.text
+    body = result.json()
+    assert body["status"] == "rejected" and body["code"] == "settings_action_failed"
+    assert body["action_result"]["message"] == "The search model couldn't be downloaded: the disk is full."
+    assert body["action_result"]["remediation"] == (
+        "Free some space, then press Download again: what's already downloaded is kept.")
+
+
+def test_settings_says_what_the_search_model_needs_beside_its_own_buttons(api, monkeypatch):
+    """Home and a chat name the page with Download and Repair; on that page the row has them."""
+    from row_bot.application import settings_snapshot
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    client, headers = api[0], api[1]
+    didnt_load = settings_snapshot._INDEX_FAILURE_WORDS["local_model_failed"]
+    for detail, in_place in (
+        (settings_snapshot.MODEL_GONE, " any more. Download it again. Memories are still saved"),
+        (settings_snapshot.MODEL_NOT_YET, " yet. Download it. Memories are still saved"),
+        (settings_snapshot.MODEL_PARTLY_DOWNLOADED, " downloaded. Download finishes it. Memories are still saved"),
+        (didnt_load, " didn't load. Repair it, then Rebuild."),
+    ):
+        monkeypatch.setattr(settings_snapshot, "memory_index_status",
+                            lambda _path, *, model=None, detail=detail: {"state": "missing", "detail": detail})
+        shown = client.get(BASE, headers=headers).json()["documents"]["memory_index"]["detail"]
+        assert in_place in shown and "Settings ›" not in shown
+        elsewhere = settings_snapshot.memory_index_for(get_row_bot_data_dir())["detail"]
+        assert f" in {settings_snapshot.SEARCH_MODEL_PLACE}" in elsewhere
+
+
 def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
     """Set up voice (5.5.1): one reviewed action for what Talk, Dictate and spoken replies still need."""
     from row_bot.application import settings_commands
@@ -1167,7 +1418,7 @@ def test_system_actions_are_reviewed_passive_and_execute_once(api, monkeypatch, 
     assert calls == [field]
 
 
-def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
+def test_computer_use_install_note_and_check_are_explicit_and_recoverable(
     api, monkeypatch
 ):
     from row_bot.computer_use import readiness
@@ -1185,33 +1436,17 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
 
     monkeypatch.setattr(readiness, "run_cua_diagnostics", check)
     snapshot = client.get(BASE, headers=headers).json()
-    assert (
-        snapshot["system"]["computer_use"]["disclosure_text"]
-        == readiness.DISCLOSURE_TEXT
-    )
+    # No notice to accept (S12): one plain line next to Install says Cua's telemetry is off.
+    assert "telemetry and update check off" in snapshot["system"]["computer_use"]["install_note"]
+    assert "disclosure_acknowledged" not in snapshot["system"]["computer_use"]
     assert snapshot["system"]["computer_use"]["runtime_state"] == "disabled"
     # Left out, not null: a page left open by 5.5.1 refuses a field it doesn't know.
     assert "mac_permissions" not in snapshot["system"]["computer_use"]
     assert calls == []
     assert not (data / "computer_use_settings.json").exists()
 
-    accept = {
-        "settings_revision": snapshot["revision"],
-        "page": "system",
-        "field": "computer_use.disclosure_acknowledged",
-        "value": True,
-    }
-    review = _review(client, headers, accept)
-    assert "Cua Driver telemetry notice" in review["value_summary"]
-    assert not (data / "computer_use_settings.json").exists()
-    result = _execute(client, headers, accept, review, str(uuid4()))
-    assert result.status_code == 200, result.text
-    assert result.json()["snapshot"]["system"]["computer_use"][
-        "disclosure_acknowledged"
-    ]
-
     check = {
-        "settings_revision": result.json()["settings_revision"],
+        "settings_revision": snapshot["revision"],
         "page": "system",
         "field": "computer_use.check",
         "value": True,
@@ -1251,11 +1486,7 @@ def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monk
     monkeypatch.setattr(readiness, "run_cua_diagnostics", fail)
     monkeypatch.setattr(readiness, "test_local_computer_use", fail)
     snapshot = client.get(BASE, headers=headers).json()
-    accept = {"settings_revision": snapshot["revision"], "page": "system",
-              "field": "computer_use.disclosure_acknowledged", "value": True}
-    accepted = _execute(client, headers, accept, _review(client, headers, accept), str(uuid4()))
-    request = {"settings_revision": accepted.json()["settings_revision"], "page": "system", "field": field,
-               "value": True}
+    request = {"settings_revision": snapshot["revision"], "page": "system", "field": field, "value": True}
     review = _review(client, headers, request)
     caplog.set_level(logging.WARNING, logger="row_bot.application.settings_commands")
 
@@ -1293,8 +1524,38 @@ def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, m
                                      "remediation": "Check it in Settings › Models, or save a new one."}
 
 
-def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypatch):
-    from row_bot.application.settings_commands import _apply, _intent
+def test_a_rebuild_with_no_documents_says_so_and_is_no_fault(api, monkeypatch):
+    from row_bot import documents
+
+    client, headers, _data, _ = api
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", lambda: 0)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": "vectors.rebuild", "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "completed"
+    assert body["action_result"]["message"] == "There are no documents to index."
+
+
+def test_a_refused_rebuild_says_why_and_what_to_do(api, monkeypatch):
+    from row_bot import documents
+
+    client, headers, _data, _ = api
+
+    def refused():
+        raise documents.DocumentRebuildRefused(["Lease.pdf"])
+
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", refused)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": "vectors.rebuild", "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "rejected"
+    assert body["action_result"] == {
+        "code": "failed",
+        "message": "Row-Bot has no readable copy of “Lease.pdf”, so search was left as it was.",
+        "remediation": "Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again."}
+
+
+def test_system_cua_override_is_reviewed_and_redacts_its_path(api, monkeypatch):
     from row_bot.computer_use import readiness
 
     client, headers, data, _ = api
@@ -1310,14 +1571,6 @@ def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypat
     assert request["value"] not in str(review)
     assert _tree(data) == before
 
-    with pytest.raises(readiness.CuaDisclosureRequired):
-        _apply(_intent(**request), validate=lambda: None)
-    assert _tree(data) == before
-
-    readiness.acknowledge_disclosure()
-    snapshot = client.get(BASE, headers=headers).json()
-    request["settings_revision"] = snapshot["revision"]
-    review = _review(client, headers, request)
     calls = []
 
     def fake_verify():
@@ -1611,7 +1864,7 @@ def _remote_command(remote, headers, handshake, request):
 
 @pytest.mark.parametrize(
     "field",
-    ["tunnel.start_main", "computer_use.check", "computer_use.disclosure_acknowledged"],
+    ["tunnel.start_main", "computer_use.check"],
 )
 def test_every_signed_in_device_sees_the_public_link_and_reviews_system_actions(
     tmp_path, monkeypatch, field
@@ -1915,6 +2168,49 @@ def test_each_snapshot_owned_page_has_a_reviewed_saved_mutation(
     for part in saved_path:
         saved = saved[part]
     assert saved == value
+
+
+@pytest.mark.parametrize("page", ["models", "documents"])
+def test_the_search_model_is_saved_from_models_or_documents(api, page):
+    """A1: Settings › Models › Search model sends the search model's fields; an older client still sends
+    them from Documents. Either way the one saved file changes, and the review names the page that asked."""
+    client, headers, data, _ = api
+    snapshot = client.get(BASE, headers=headers).json()
+    request = {"settings_revision": snapshot["revision"], "page": page,
+               "field": "embedding.local_model", "value": "nomic-v1.5"}
+    review = _review(client, headers, request)
+    assert review["page"] == page
+    response = _execute(client, headers, request, review)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "completed"
+    assert json.loads((data / "embedding_config.json").read_text())["local_model"] == "nomic-v1.5"
+    assert response.json()["snapshot"]["documents"]["embedding"]["local_model"] == "nomic-v1.5"
+    # A review from one page doesn't carry out a change sent as the other's.
+    other = "documents" if page == "models" else "models"
+    latest = response.json()["snapshot"]["revision"]
+    again = {**request, "settings_revision": latest, "value": "qwen3-0.6b"}
+    moved = _execute(client, headers, {**again, "page": other}, _review(client, headers, again))
+    assert moved.status_code in {403, 409, 422}, moved.text
+    assert json.loads((data / "embedding_config.json").read_text())["local_model"] == "nomic-v1.5"
+
+
+def test_models_sends_only_the_search_model_s_fields(api, monkeypatch):
+    """The Models page is no back door to other pages' settings, and its actions run like Documents'."""
+    from row_bot.application import settings_commands
+
+    client, headers, data, _ = api
+    revision = client.get(BASE, headers=headers).json()["revision"]
+    for field, value in (("processing_model", ""), ("memory_enabled", False), ("shell.enabled", True)):
+        refused = client.post(BASE + "/review", headers=headers, json={
+            "settings_revision": revision, "page": "models", "field": field, "value": value})
+        assert refused.status_code == 422, field
+    calls = []
+    monkeypatch.setattr(settings_commands, "_run_documents_action", lambda action, root: calls.append(action))
+    request = {"settings_revision": revision, "page": "models", "field": "memory_index.rebuild", "value": True}
+    result = _execute(client, headers, request, _review(client, headers, request))
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "completed"
+    assert calls == ["memory_index.rebuild"]
 
 
 def test_removed_trim_search_results_setting_loads_and_is_ignored(api):
@@ -2227,6 +2523,15 @@ def test_on_railway_the_card_links_the_services_own_pages_and_a_trial_says_what_
     assert pod is not None and pod.trial is None
 
 
+def _only_when_memory_may_have_been_off(path) -> None:
+    """After a reset every tool is at its default. Whether memory was off is lost with the old file, so what was said
+    until then is kept as said while it was off."""
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert not saved["tools"] and not saved["tool_configs"]
+    ((start, end),) = saved["global"].pop("memory_off_periods")
+    assert start is None and end and not saved["global"]
+
+
 def test_an_unreadable_tool_settings_file_is_reported_and_reset_keeps_it_aside(api):
     client, headers, data, _ = api
     path = data / "tools_config.json"
@@ -2249,7 +2554,7 @@ def test_an_unreadable_tool_settings_file_is_reported_and_reset_keeps_it_aside(a
     kept = list(data.glob("tools_config.unreadable-*.json"))
     assert [item.read_bytes() for item in kept] == [b'{"tools": {"shell": fal']
     assert kept[0].name in result.json()["action_result"]["message"]
-    assert not path.exists()
+    _only_when_memory_may_have_been_off(path)
     assert client.get(BASE, headers=headers).json()["tool_settings_unreadable"] is False
 
 
@@ -2340,7 +2645,7 @@ def test_resetting_tool_settings_unreadable_since_start_says_the_workspace_is_th
 
     assert "The workspace folder is now Documents › Row-Bot." in result["message"]
     assert result["remediation"] == "Choose yours again in Settings › System › Workspace."
-    assert not path.exists()
+    _only_when_memory_may_have_been_off(path)
     assert registry.get_tool_config("filesystem", "workspace_root") == ""
     assert [item.read_text(encoding="utf-8") for item in data.glob("tools_config.unreadable-*.json")] == [unreadable]
 

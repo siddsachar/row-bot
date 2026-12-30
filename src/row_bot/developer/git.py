@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import logging
 import pathlib
 import re
 import subprocess
 from dataclasses import dataclass
+
+from row_bot.developer.git_places import own_git_environment
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -19,14 +24,40 @@ class GitStatus:
     error: str = ""
 
 
+NOT_A_REPOSITORY = (
+    "This code folder isn't a Git repository yet, so it has no branches or commits. "
+    "Ask the person whether to make it one (git init) first."
+)
+
+
+class GitError(subprocess.CalledProcessError):
+    """A git command that failed, read as what git said: a bare exit status tells the model nothing."""
+
+    def __str__(self) -> str:
+        said = f"{self.stderr or ''}\n{self.stdout or ''}"
+        if "not a git repository" in said.lower():
+            return NOT_A_REPOSITORY
+        lines = [line.strip() for line in said.splitlines() if line.strip()]
+        why = [line for line in lines if not line.startswith("warning:")]  # Git warns first, then says what's wrong.
+        line = (why or lines or [f"exit status {self.returncode}"])[0]
+        return f"git {self.cmd[3]} failed: {line}"
+
+
+_MAY_RUN_HOOKS = {"checkout", "commit", "merge", "switch", "worktree"}
+
+
 def _run_git(path: pathlib.Path, args: list[str], *, timeout: int = 10) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(path), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(path), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=own_git_environment(path, reads=args[0] not in _MAY_RUN_HOOKS),
+        )
+    except subprocess.CalledProcessError as exc:
+        raise GitError(exc.returncode, exc.cmd, exc.output, exc.stderr) from None
     return result.stdout.strip()
 
 
@@ -122,7 +153,7 @@ def commit_changes(path: str, message: str, paths: list[str] | None = None) -> G
     try:
         _run_git(folder, ["commit", "-m", msg], timeout=60)
     except subprocess.CalledProcessError as exc:
-        if _NO_IDENTITY_RE.search(f"{exc.stderr or ''}\n{exc.stdout or ''}"):
+        if has_no_identity(f"{exc.stderr or ''}\n{exc.stdout or ''}"):
             raise ValueError(NO_GIT_IDENTITY) from exc
         raise
     return get_git_status(str(folder))
@@ -132,7 +163,25 @@ NO_GIT_IDENTITY = (
     "Git has no name and email for commits on this computer, so nothing was committed. "
     "Ask the person which name and email their commits should use; never choose or set one yourself."
 )
-_NO_IDENTITY_RE = re.compile(r"Please tell me who you are|Author identity unknown|empty ident name", re.I)
+_NO_IDENTITY_RE = re.compile(
+    r"Please tell me who you are|Author identity unknown|empty ident name|unable to auto-detect (?:email address|name)"
+    r"|no (?:email|name) was given and auto-detection is disabled", re.I)
+
+
+def has_no_identity(output: str) -> bool:
+    """Whether Git's *output* says it refused a commit for want of a name or email."""
+    return bool(_NO_IDENTITY_RE.search(output))
+
+
+def identity_in(path: str) -> tuple[str, str]:
+    """The name and email Git has for commits in the folder *path* ("" for one it lacks)."""
+    found = []
+    for key in ("user.name", "user.email"):
+        try:
+            found.append(_run_git(pathlib.Path(path), ["config", "--get", key]))
+        except (subprocess.SubprocessError, OSError):
+            found.append("")
+    return found[0], found[1]
 
 
 def fast_forward_merge(path: str, branch_name: str) -> GitStatus:
@@ -144,7 +193,10 @@ def fast_forward_merge(path: str, branch_name: str) -> GitStatus:
     return get_git_status(str(folder))
 
 
-def create_worktree(path: str, parent_folder: str, branch_name: str) -> pathlib.Path:
+def create_worktree(path: str, parent_folder: str, branch_name: str, folder_name: str = "") -> pathlib.Path:
+    """A new worktree on a new branch, in *folder_name* (else the branch's name) under *parent_folder*.
+
+    When Git refuses, the branch this call made is deleted again, and Git's error is raised."""
     source = pathlib.Path(path).expanduser().resolve()
     parent = pathlib.Path(parent_folder).expanduser().resolve()
     if not parent.exists() or not parent.is_dir():
@@ -152,11 +204,40 @@ def create_worktree(path: str, parent_folder: str, branch_name: str) -> pathlib.
     branch = sanitize_branch_name(branch_name)
     if not branch:
         raise ValueError("Branch name is required.")
-    target = parent / branch.replace("/", "-")
+    target = parent / (folder_name or branch.replace("/", "-"))
     if target.exists():
         raise FileExistsError(f"Worktree target already exists: {target}")
-    _run_git(source, ["worktree", "add", "-b", branch, str(target)])
+    had_branch = _has_branch(source, branch)
+    try:
+        _run_git(source, ["worktree", "add", "-b", branch, str(target)])
+    except subprocess.CalledProcessError:
+        # Git makes the branch before it makes the folder: a refusal after that leaves the branch behind.
+        if not had_branch and _has_branch(source, branch):
+            try:
+                _run_git(source, ["branch", "-D", branch])
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+                logger.warning("Couldn't delete the branch %s after Git refused its worktree", branch)
+        raise
     return target
+
+
+def _has_branch(source: pathlib.Path, branch: str) -> bool:
+    try:
+        _run_git(source, ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"])
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def git_reason(stderr: str) -> str:
+    """Git's first error, in plain words: its ``fatal:`` or ``error:`` line without the prefix, and what Windows'
+    path length limit means when that is the reason."""
+    lines = [line.strip() for line in str(stderr or "").splitlines() if line.strip()]
+    first = next((line for line in lines if line.startswith(("fatal:", "error:"))), lines[-1] if lines else "")
+    reason = first.split(":", 1)[1].strip() if first.startswith(("fatal:", "error:")) else first
+    if "too big" in reason or "filename too long" in reason.casefold():
+        return f"its folder's path is too long for Windows (Git said: {reason})"
+    return f"Git said: {reason}" if reason else "Git refused without saying why"
 
 
 @dataclass(frozen=True)

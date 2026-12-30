@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace, x_accounts
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.x_accounts import XAccount
@@ -448,7 +449,7 @@ def approve(account: XAccount, action: str, text: str, target: str, media: list[
     if outcome == "allow":
         return None, line
     if outcome == "block":
-        return "BLOCKED: posting on X is unavailable while this chat's approval level is Block.", ""
+        return f"{BLOCKED_PREFIX}posting on X is unavailable while this chat's approval level is Block.", ""
     return with_approval(line, "Nothing was sent to X: the person didn't approve it. Don't post it another way."), line
 
 

@@ -44,6 +44,23 @@ def test_rapid_mlx_is_a_server_type_and_its_endpoints_save(store):
     assert (renamed.display_name, renamed.profile) == ("Renamed endpoint", "rapid_mlx")
 
 
+def test_an_added_checked_or_removed_endpoint_tells_every_open_window_to_read_its_models_again(store, monkeypatch):
+    from row_bot.application.live_updates import live_updates
+
+    heard = []
+
+    def tells(act):
+        before = live_updates.frame()["topics"]["models"]
+        act()
+        heard.append(live_updates.frame()["topics"]["models"] > before)
+
+    monkeypatch.setattr(custom, "probe_custom_endpoint", lambda *_a, **_k: {"ok": True})
+    tells(lambda: execute(command("provider.endpoint.create", fields())))
+    tells(lambda: execute(command("provider.endpoint.probe", {"endpoint_id": "synthetic"})))
+    tells(lambda: execute(command("provider.endpoint.delete", {"endpoint_id": "synthetic"})))
+    assert heard == [True, True, True]
+
+
 def test_saved_editor_no_network_or_secret_reads_and_preserves_unowned_metadata(store, monkeypatch):
     import httpx
     monkeypatch.setattr(httpx, "get", lambda *_a, **_k: pytest.fail("No implicit network"))
@@ -355,3 +372,37 @@ def test_an_unreachable_endpoint_refresh_ends_definitely_and_says_so(store, monk
     assert receipt["status"] == "rejected"
     assert custom.get_custom_endpoint("synthetic")["last_probe"]["classification"] == "unavailable"
     assert "models" not in custom.get_custom_endpoint("synthetic")
+
+
+def test_probe_checks_the_models_in_use_not_only_the_servers_first(store, monkeypatch, tmp_path):
+    """T64: Probe checked whichever model the server listed first, so the one chosen kept saying "Row-Bot
+    hasn't checked this server yet" and couldn't be used."""
+    import sqlite3
+    import sys
+
+    execute(command())
+    provider = custom.get_custom_endpoint("synthetic")["provider_id"]
+    chats = tmp_path / "threads.db"
+    with sqlite3.connect(chats) as connection:
+        connection.execute("CREATE TABLE thread_meta (thread_id TEXT, model_override TEXT, updated_at TEXT)")
+        connection.executemany("INSERT INTO thread_meta VALUES (?, ?, ?)", [
+            ("a", f"model:{provider}:older", "2026-12-01"), ("b", f"model:{provider}:newer", "2026-12-02"),
+            ("c", f"model:{provider}:main", "2026-12-03"), ("d", "model:openai:gpt-5", "2026-12-04")])
+    monkeypatch.setitem(sys.modules, "row_bot.models",
+                        SimpleNamespace(get_current_model=lambda: f"model:{provider}:main"))
+    monkeypatch.setitem(sys.modules, "row_bot.threads", SimpleNamespace(DB_PATH=str(chats)))
+    probed = []
+
+    def probe(endpoint_id, model_id=None, **_kwargs):
+        probed.append(model_id)
+        return {"classification": "agent_ready"}
+
+    monkeypatch.setattr(custom, "probe_custom_endpoint", probe)
+    execute(command("provider.endpoint.probe", {"endpoint_id": "synthetic"}))
+    assert probed == ["older", "newer", "main"]  # The main model last: the server shows its check.
+
+    monkeypatch.setitem(sys.modules, "row_bot.models", SimpleNamespace(get_current_model=lambda: "model:openai:gpt-5"))
+    monkeypatch.setitem(sys.modules, "row_bot.threads", SimpleNamespace(DB_PATH=str(tmp_path / "none.db")))
+    probed.clear()
+    execute(command("provider.endpoint.probe", {"endpoint_id": "synthetic"}))
+    assert probed == [None]  # Nothing in use on it: the server's first, as before.

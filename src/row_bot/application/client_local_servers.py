@@ -28,7 +28,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-PROBE_SECONDS = 0.8
+# A server listening on loopback is let in at once, so the connection's limit stays short: on Windows a
+# port with nothing on it takes about 2 s to refuse, and most of the ports asked have nothing on them.
+PROBE_CONNECT_SECONDS = 0.8
+# What answers then gets longer: a busy computer, or an Ollama loading a model, can be slow to list them.
+PROBE_SECONDS = 3.0
 MAX_MODELS = 64
 # Models a server lists that never chat: embedding and reranking models (LM Studio types them
 # "embeddings" in some versions; their names say so in every runtime).
@@ -107,7 +111,8 @@ def _probe(target: Known) -> dict[str, Any] | None:
     host = _host()
     url = f"http://{host}:{target.port}{target.path}"
     try:
-        with httpx.Client(trust_env=False, timeout=PROBE_SECONDS, follow_redirects=False) as client:
+        timeout = httpx.Timeout(PROBE_SECONDS, connect=PROBE_CONNECT_SECONDS)
+        with httpx.Client(trust_env=False, timeout=timeout, follow_redirects=False) as client:
             response = client.get(url)
         if response.status_code != 200:
             return None
@@ -173,7 +178,8 @@ def _check(provider_id: str, model_id: str) -> None:
     try:
         if custom.custom_probe_for_model(provider_id, model_id).get("ok"):
             return
-        custom.probe_custom_endpoint(provider_id, model_id)
+        # One out of time (the model still loading) isn't kept: the first message checks it again.
+        custom.probe_custom_endpoint(provider_id, model_id, keep_timed_out=False)
     except Exception:  # noqa: BLE001 - connected; the check can run again from Settings › Models
         logger.warning("The check of a connected local server's model didn't finish", exc_info=True)
 
@@ -185,6 +191,7 @@ def connect(kind: str, port: int, model: str | None = None) -> dict[str, Any]:
     (*model*, else the first chat model listed) is then checked in the background."""
 
     from row_bot.application.client_platform import ClientPlatformError
+    from row_bot.application.live_updates import publish
 
     target = next((item for item in known() if item.kind == kind and item.port == int(port)), None)
     if target is None:
@@ -196,6 +203,7 @@ def connect(kind: str, port: int, model: str | None = None) -> dict[str, Any]:
         from row_bot.providers.model_catalog_cache import refresh_model_catalog_cache
 
         refresh_model_catalog_cache(reason="first_run", force=True, provider_id="ollama")
+        publish("models")  # Open pages list its models at once.
         return {"schema_version": 1, "provider_id": "ollama",
                 "model_refs": [f"model:ollama:{name}" for name in server["models"]]}
     from row_bot.providers import custom

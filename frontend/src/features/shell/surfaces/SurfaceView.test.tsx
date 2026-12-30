@@ -491,6 +491,36 @@ it('shows a column of amounts as the file wrote them, and heads an untitled char
   expect(screen.queryByText(/^Rent: /)).toBeNull();
 });
 
+it('heads an untitled chart of several series with nothing its legend already says (I2)', () => {
+  const { container } = render(
+    <OverlayProvider>
+      <TranscriptBlocks
+        blocks={[
+          surface({
+            components: [
+              { id: 'root', component: 'Column', children: ['chart'] },
+              {
+                id: 'chart',
+                component: 'Chart',
+                kind: 'bar',
+                x: ['January', 'February'],
+                series: [
+                  { name: '2025', values: [120, 110] },
+                  { name: '2026', values: [130, 95] },
+                ],
+              },
+            ],
+          }),
+        ]}
+        conversationId="conversation-s"
+        messageId="reply-1"
+      />
+    </OverlayProvider>,
+  );
+  expect(container.querySelector('.rich-block-title')).toBeEmptyDOMElement();
+  expect(screen.queryByText('2025, 2026')).toBeNull();
+});
+
 it("doesn't repeat the surface's title over a chart of the same name (R30)", () => {
   const { container } = render(
     <OverlayProvider>
@@ -556,4 +586,25 @@ it('leaves what this computer filled in out of a press', () => {
   expect(sent).toHaveBeenCalledWith('Send it', {
     surface: expect.objectContaining({ context: { month: 'October' } }),
   });
+});
+
+it('marks a drawing that looks like a payment approval as the model’s, and leaves the trip alone (5.6)', () => {
+  show(
+    surface({
+      components: [
+        { id: 'root', component: 'Column', children: ['what', 'go'] },
+        { id: 'what', component: 'Text', text: 'Pay £35.99 to anker.com' },
+        { id: 'go', component: 'Button', child: 'label' },
+        { id: 'label', component: 'Text', text: 'Approve' },
+      ],
+    }),
+  );
+  expect(screen.getByRole('note')).toHaveTextContent(
+    'Drawn by the model in its reply. Payments are approved only on Row-Bot’s own card.',
+  );
+});
+
+it('draws no such note on an ordinary drawing with prices and a button', () => {
+  show(surface(TRIP));
+  expect(screen.queryByRole('note')).toBeNull();
 });

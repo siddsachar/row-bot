@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 from typing import Any
 
 from row_bot.designer.render_assets import resolve_project_media_sources
@@ -190,9 +191,31 @@ def render_page_html(
     from row_bot.designer.html_ops import sanitize_agent_html
 
     resolved_html = resolve_project_media_sources(sanitize_agent_html(page_html), project)
-    return sanitize_agent_html(inject_brand_variables(
+    return with_base_margin(sanitize_agent_html(inject_brand_variables(
         resolved_html, project.brand, project=project, page_index=page_index,
-    ))
+    )))
+
+
+# Browsers give <body> an 8px margin. A page with no reset of its own (an agent's bare fragment, say)
+# then outgrows its frame by 16px each way and shows scroll bars, and exports shift by 8px. The rule
+# is in a cascade layer of its own, declared first, so every margin the page sets wins over it:
+# unlayered or in its own @layer, in its head or its body, inline or not. It sets no size or
+# overflow, so a page taller than its frame still scrolls. Render-time only, never stored.
+_BASE_MARGIN_STYLE = "<style>@layer row-bot-base{html,body{margin:0}}</style>"
+_HEAD_OPEN = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
+_HTML_OPEN = re.compile(r"<html\b[^>]*>", re.IGNORECASE)
+_DOCTYPE = re.compile(r"^\s*<!doctype[^>]*>", re.IGNORECASE)
+
+
+def with_base_margin(html: str) -> str:
+    """The page with the base margin rule before its own styles, never ahead of its doctype; once."""
+    for pattern in (_HEAD_OPEN, _HTML_OPEN, _DOCTYPE):
+        match = pattern.search(html)
+        if match:
+            if html.startswith(_BASE_MARGIN_STYLE, match.end()):
+                return html
+            return html[: match.end()] + _BASE_MARGIN_STYLE + html[match.end():]
+    return html if html.startswith(_BASE_MARGIN_STYLE) else _BASE_MARGIN_STYLE + html
 
 
 def isolate_preview_html(html: str, *, scripts: bool = False,
@@ -449,7 +472,7 @@ def render_multi_route_html(
             continue
         for _m in _HEAD_STYLE_RE.findall(_h) + _HEAD_LINK_CSS_RE.findall(_h):
             _key = _m.strip()
-            if _key and _key not in seen_blocks:
+            if _key and _key not in seen_blocks and _key != _BASE_MARGIN_STYLE:
                 seen_blocks.add(_key)
                 extra_head_parts.append(_m)
 
@@ -468,6 +491,10 @@ def render_multi_route_html(
                 head_block = head_block[: _bm.start()] + _injected + head_block[_bm.start():]
             else:
                 head_block = head_block + _injected
+
+    # The shell's head starts with the base margin rule too (a first page with no head of its own
+    # leaves a bare shell), so its layer is declared before any page's own layers.
+    head_block = with_base_margin(head_block)
 
     sections: list[str] = []
     for idx, page in enumerate(project.pages):

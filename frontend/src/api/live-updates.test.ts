@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fallbackDue, LIVE_FALLBACK_MS, LiveUpdates } from './live-updates';
-import { ClientController, LIST_SIGNAL_WINDOW_MS } from './controller';
+import {
+  ClientController,
+  LIST_AGAIN_MS,
+  LIST_SIGNAL_WINDOW_MS,
+  MODELS_SIGNAL_WINDOW_MS,
+} from './controller';
 import { FixtureTransport } from './fixtures';
-import type { LiveFrame, NoticePage } from './types';
+import type { ConversationWorkspace, LiveFrame, NoticePage } from './types';
 
 const frame = (
   revision: number,
@@ -434,6 +439,54 @@ describe('live updates (B407)', () => {
     controller.dispose();
   });
 
+  it('tells the open chat and the pickers that a model check ended, without a reload', async () => {
+    vi.useFakeTimers();
+    const live = stream();
+    const transport = Object.assign(
+      new FixtureTransport({ scenario: 'normal' }),
+      live.transport,
+    );
+    const controller = new ClientController(transport);
+    await controller.start();
+    live.send(frame(1, { models: 4 }));
+    await vi.advanceTimersByTimeAsync(0);
+    const id = controller.getSnapshot().conversations[0]!.id;
+    const checked = (state: 'checking' | 'ready') =>
+      ({
+        conversation_id: id,
+        model_status: { state },
+        actions: [],
+      }) as unknown as ConversationWorkspace;
+    const workspace = vi.fn(async () => checked('checking'));
+    Object.assign(transport, { workspace });
+    const selecting = controller.selectConversation(id);
+    await vi.advanceTimersByTimeAsync(0);
+    await selecting;
+    expect(controller.getSnapshot().workspace?.model_status?.state).toBe(
+      'checking',
+    );
+    const reads = workspace.mock.calls.length;
+    const connects = transport.counters.connects;
+
+    // The check ends: it says so more than once, and is read once.
+    workspace.mockImplementation(async () => checked('ready'));
+    controller.live.carry(frame(2, { models: 5 }));
+    controller.live.carry(frame(3, { models: 6 }));
+    await vi.advanceTimersByTimeAsync(MODELS_SIGNAL_WINDOW_MS);
+    expect(controller.getSnapshot().workspace?.model_status?.state).toBe(
+      'ready',
+    );
+    expect(workspace).toHaveBeenCalledTimes(reads + 1);
+    expect(transport.counters.connects).toBe(connects + 1);
+
+    // A reconnect with the same models reads nothing again.
+    controller.live.lost();
+    controller.live.carry(frame(4, { models: 6 }));
+    await vi.advanceTimersByTimeAsync(MODELS_SIGNAL_WINDOW_MS);
+    expect(workspace).toHaveBeenCalledTimes(reads + 1);
+    controller.dispose();
+  });
+
   it('reads the list once for a burst of changes, at the end of its window', async () => {
     const { controller, listing, signal } = await sidebar();
     // A turn starting: its name, its state and the chat moving up, in ticks.
@@ -482,6 +535,85 @@ describe('live updates (B407)', () => {
     expect(controller.getSnapshot().conversations[0]?.title).toBe(
       'Quarterly numbers',
     );
+    controller.dispose();
+  });
+
+  /** The line drops (every read of the list is lost) until `back()`. */
+  function cut(listing: Awaited<ReturnType<typeof sidebar>>['listing']) {
+    const answers = listing.getMockImplementation()!;
+    listing.mockImplementation(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    return { back: () => listing.mockImplementation(answers) };
+  }
+
+  it.each(['after a message', 'for a change elsewhere'])(
+    'a read of the list %s that the line lost says nothing, and goes again until it arrives',
+    async (read) => {
+      const { controller, rows, listing, signal } = await sidebar();
+      const line = cut(listing);
+      if (read === 'after a message')
+        await controller.loadMoreConversations(true);
+      else {
+        await signal();
+        await vi.advanceTimersByTimeAsync(LIST_SIGNAL_WINDOW_MS);
+      }
+      expect(listing).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot()).toMatchObject({
+        conversationListError: null,
+        loadingConversations: false,
+      });
+      expect(controller.getSnapshot().conversations).toHaveLength(rows.length);
+
+      await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+      expect(listing).toHaveBeenCalledTimes(2); // Still lost.
+      rows[0] = { ...rows[0], title: 'Quarterly numbers' };
+      line.back();
+      await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+      expect(controller.getSnapshot().conversations[0]?.title).toBe(
+        'Quarterly numbers',
+      );
+      await vi.advanceTimersByTimeAsync(3 * LIST_AGAIN_MS);
+      expect(listing).toHaveBeenCalledTimes(3);
+      controller.dispose();
+    },
+  );
+
+  it('older chats the line lost say so, and only until it is back', async () => {
+    const { controller, rows, listing } = await sidebar();
+    listing.mockImplementation(async () => ({
+      items: [...rows],
+      has_more: true,
+      next_cursor: 'older',
+    }));
+    await controller.loadMoreConversations(true);
+    const line = cut(listing);
+    await controller.loadMoreConversations();
+    const said = () => controller.getSnapshot().conversationListError?.code;
+    expect(said()).toBe('network_unavailable');
+    await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+    expect(said()).toBe('network_unavailable');
+    line.back();
+    await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+    expect(said()).toBeUndefined();
+    controller.dispose();
+  });
+
+  it('a type filter the line lost is filled in once it is back, and then keeps its chats', async () => {
+    const { controller, rows, listing } = await sidebar();
+    const line = cut(listing);
+    await controller.setTypedConversations('artifact');
+    const typed = () => controller.getSnapshot().typedConversations!;
+    expect(typed().error?.code).toBe('network_unavailable');
+    line.back();
+    await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+    expect(typed()).toMatchObject({ error: null, loading: false });
+    expect(typed().rows).toHaveLength(rows.length);
+
+    cut(listing);
+    await controller.loadMoreConversations(true);
+    expect(typed()).toMatchObject({ error: null, loading: false });
+    expect(typed().rows).toHaveLength(rows.length);
     controller.dispose();
   });
 

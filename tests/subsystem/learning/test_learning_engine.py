@@ -273,3 +273,23 @@ def test_no_graphics_card_or_a_broken_package_fails_the_check(tmp_path):
     with pytest.raises(engine.EngineError) as broken:
         _check(tmp_path / "again", broken="trl")
     assert broken.value.code == "check_failed"
+
+
+def test_an_engine_is_installed_while_its_status_is_read(setup, monkeypatch):
+    """The engine's status reads installed.json whenever the download's view is shown; an install meeting
+    that read waits on Windows until the reader lets go."""
+
+    import time
+
+    from row_bot.learning import atomic
+
+    first = setup.installer().install()
+    reader = open(engine.engine_dir(setup.root) / engine.INSTALLED_FILE, encoding="utf-8")
+    pause = time.sleep
+    monkeypatch.setattr(atomic.time, "sleep", lambda seconds: (reader.close(), pause(0)))
+    try:
+        again = setup.installer().install()
+    finally:
+        reader.close()
+    assert again.state == "installed" and again.folder != first.folder
+    assert engine.status(setup.root, refresh=True).folder == again.folder

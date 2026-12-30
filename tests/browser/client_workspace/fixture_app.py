@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import base64
 import functools
@@ -19,7 +20,7 @@ import threading
 import time
 from dataclasses import replace
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request, Response
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from row_bot.server import app
 
@@ -87,6 +88,8 @@ _claude_plan.discover_claude_plan_models = lambda: _claude_plan.model_infos_from
 from row_bot.providers import model_catalog_cache as _catalog_cache  # noqa: E402
 
 _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
+# Nor is the Ollama of whoever runs the specs read for its installed models (U86).
+_catalog_cache.offer_installed_ollama = lambda _names: False
 
 # Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
 # (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
@@ -434,6 +437,13 @@ def _n12_resume(enabled_tools: list[str], config: dict, approved: bool, *, inter
     if thread in _PAY4_PENDING:
         yield from _pay4_resume(config, approved)
         return
+    if thread in _NARRATION_PENDING:
+        from row_bot.tools.approval_gate import bound_answer
+
+        # The person's yes counts for exactly what the card showed, as the agent's own resume binds it.
+        binding = _NARRATION_PENDING[thread]["binding"]
+        yield from _narration_run(config, resumes=[bound_answer(True, binding) if approved else False])
+        return
     pending = _N12_PENDING.pop(thread, None)
     if pending is None:
         yield from _n4_resume(enabled_tools, config, approved, interrupt_ids=interrupt_ids,
@@ -489,6 +499,31 @@ def published_probe(x_fixture_token: str = Header(default="")) -> dict:
 
     (ensure_published_dir() / "isolation-probe.html").write_text(_PUBLISHED_PROBE, encoding="utf-8")
     return {"path": "/published/isolation-probe.html"}
+
+
+# A design with screens, exported as HTML as the panel and the chat export it, served where a page can open it.
+@app.post("/__published_fixture/screens/{mode}")
+def exported_screens(mode: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.designer.export import build_html_export, strict_export
+    from row_bot.designer.publish import ensure_published_dir
+    from row_bot.designer.state import DESIGNER_MODES, DesignerPage, DesignerProject
+
+    def screen(title: str, body: str) -> DesignerPage:
+        return DesignerPage(title=title, route_id=title.lower(), html=(
+            "<html><head><style>body { background: #fff; color: #111; font: 20px sans-serif } "
+            "button { font: inherit }</style></head>" f"<body><h1>{title}</h1>{body}</body></html>"))
+
+    shape = DESIGNER_MODES[mode]["default_aspect"]
+    design = DesignerProject(id=f"screens-{mode}", name="Orbit", mode=mode, aspect_ratio=shape, pages=[
+        screen("Home", '<button data-row-bot-action="navigate:plans">See plans</button>'
+                       '<button data-row-bot-action="toggle_state:cart">Cart</button>'
+                       '<aside data-row-bot-when="cart" style="display:flex">Your cart is empty</aside>'),
+        screen("Plans", '<button data-row-bot-action="navigate:home" data-row-bot-transition="slide_left">Back</button>'),
+        screen("Contact", "<p>Write to us</p>")])
+    with strict_export(lambda: None):
+        (ensure_published_dir() / f"{design.id}.html").write_bytes(build_html_export(design))
+    return {"path": f"/published/{design.id}.html"}
 
 
 @app.post("/__pay4_fixture/preview")
@@ -644,12 +679,17 @@ import io as _io  # noqa: E402
 from langgraph.errors import GraphBubbleUp as _GraphBubbleUp  # noqa: E402
 
 from row_bot.computer_use import readiness as _cu_readiness  # noqa: E402
+from row_bot.computer_use import screen_lock as _cu_screen_lock  # noqa: E402
 from tests.fixtures.fake_desktop import (  # noqa: E402
     FakeBar as _FakeBar,
     FakeControl as _FakeControl,
     FakeDesktop as _FakeDesktop,
     FakeWindow as _FakeWindow,
 )
+
+# The fixture's computer use runs on a fake desktop: it never takes the real desktop's lock (the person's own
+# Row-Bot may hold it), and fixtures running side by side never share one.
+_cu_screen_lock.NAME = f"RowBot-ComputerUse-fixture-{os.getpid()}"
 
 _N12B: dict = {"ready": None, "desktop": None, "before": None, "mac": None}
 _N12B_PENDING: dict[str, dict] = {}
@@ -662,9 +702,10 @@ def _n12b_readiness(*, enabled=None):
     code = _N12B["ready"]
     if code is None:
         return _original_cu_readiness(enabled=enabled)
-    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed."}
+    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed.",
+                "version_mismatch": "Row-Bot now uses a newer Cua Driver. Install it to carry on."}
     return _cu_readiness.CuaReadiness(_cu_readiness.ReadinessCode(code), messages.get(code, code),
-                                      version="0.20.0", executable="cua-driver")
+                                      version="0.64.4", executable="cua-driver")
 
 
 _cu_readiness.readiness = _n12b_readiness
@@ -760,7 +801,7 @@ def _n12b_edge():
         _FakeControl("Hyperlink", "What am I covered for?", (48, 260, 260, 40)),
         _FakeControl("Button", "Make a claim", (48, 330, 220, 60), on_click=_n12b_page("Make a claim", claim)),
     ]
-    return _FakeWindow(pid=2501, window_id=501, process="msedge.exe", title="HomeCover – Your cover - Microsoft Edge",
+    return _FakeWindow(pid=2501_0001, window_id=501, process="msedge.exe", title="HomeCover – Your cover - Microsoft Edge",
                        bounds=(0, 0, 1282, 802), controls=cover)
 
 
@@ -769,10 +810,9 @@ def _n12b_reset() -> None:
     from row_bot.computer_use import service as module
     from row_bot.computer_use.client import CuaClient
 
-    desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501: "Microsoft Edge"})
+    desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501_0001: "Microsoft Edge"})
     if _N12B["before"] is None:  # What other specs see, put back by restore.
-        _N12B["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-    _cu_readiness.acknowledge_disclosure()  # Computer use is set up on this (fake) desktop.
+        _N12B["before"] = _original_tool_enabled("computer_use")
     if module._SERVICE is not None:
         module._SERVICE.stop()
     service = module.ComputerUseService(
@@ -798,7 +838,7 @@ def n12b_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__n12b_fixture/restore")
 def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use as it was before the N12-B spec: its notice, its switch and no session."""
+    """Computer use as it was before the N12-B spec: its switch and no session."""
     from row_bot.computer_use import service as module
 
     predecessor._authorize(x_fixture_token)
@@ -806,10 +846,7 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
         module._SERVICE.stop()
         module._SERVICE = None
     if _N12B["before"] is not None:
-        acknowledged, enabled = _N12B["before"]
-        if not acknowledged:
-            _cu_readiness.cancel_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _N12B["before"])
     if _N12B["mac"] is not None:
         _N12B["mac"].undo()
     _N12B.update(desktop=None, ready=None, before=None, mac=None)
@@ -818,12 +855,12 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__n12b_fixture/settings")
-def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use set up and on, as Settings › Browser and computer use shows it."""
+def n12b_settings(x_fixture_token: str = Header(default=""), ready: str = "ready") -> dict:
+    """Computer use on, as Settings › Browser and computer use shows it: set up (READY "ready"), or an older Cua
+    Driver after an update ("version_mismatch"), waiting for Install."""
     predecessor._authorize(x_fixture_token)
-    _cu_readiness.acknowledge_disclosure()
     _tool_registry.set_enabled("computer_use", True)
-    _N12B["ready"] = "ready"
+    _N12B["ready"] = ready if ready in {"ready", "version_mismatch"} else "ready"
     return {"ready": True}
 
 
@@ -852,25 +889,21 @@ def n12b_mac_permissions(x_fixture_token: str = Header(default=""), on: str = ""
     return {"ready": True}
 
 
-_CU_SETUP: dict[str, tuple[bool, bool] | None] = {"before": None}
+_CU_SETUP: dict[str, bool | None] = {"before": None}
 
 
 @app.post("/__cu_setup_fixture/{action}")
 def cu_setup_fixture(action: str, x_fixture_token: str = Header(default="")) -> dict:
-    """'fresh': computer use not set up (its notice not accepted, off), for the chat's setup card; 'restore': as before."""
+    """'fresh': computer use not set up (off), for the chat's setup card; 'restore': as before."""
     import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
 
     predecessor._authorize(x_fixture_token)
     if action == "fresh":
         if _CU_SETUP["before"] is None:
-            _CU_SETUP["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-        _cu_readiness.cancel_disclosure()
+            _CU_SETUP["before"] = _original_tool_enabled("computer_use")
         _tool_registry.set_enabled("computer_use", False)
     elif _CU_SETUP["before"] is not None:
-        acknowledged, enabled = _CU_SETUP["before"]
-        if acknowledged:
-            _cu_readiness.acknowledge_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _CU_SETUP["before"])
         _CU_SETUP["before"] = None
     return {"ok": True}
 
@@ -1450,6 +1483,24 @@ def reset_full_autonomy(x_fixture_token: str = Header(default="")) -> dict:
     return {"reset": True}
 
 
+@app.post("/__a0_fixture/agent-on-ask/{name}")
+def agent_on_ask(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """An agent whose own approval level is Ask."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import save_agent_profile
+
+    return {"id": save_agent_profile(display_name=name, description="Asks before each change.",
+                                     instructions="Ask first.", approval_policy_json={"mode": "approve"})["id"]}
+
+
+@app.delete("/__a0_fixture/agent-on-ask/{profile_id}")
+def no_agent_on_ask(profile_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import delete_agent_profile
+
+    return {"deleted": delete_agent_profile(profile_id)}
+
+
 @app.get("/__p3_fixture/calls")
 def phase3_calls(x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
@@ -1479,6 +1530,50 @@ def natural_result(conversation_id: str, x_fixture_token: str = Header(default="
             result["bindings"].append({"kind": "artifact", "id": binding.resource_id,
                 "page_count": len(project.pages), "first_title": project.pages[0].title if project.pages else ""})
     return result
+
+
+def _design_section_stream(text: str, config: dict):
+    """A turn that adds a section to the first page with the real Designer tool: "design section fixture: words".
+
+    "design text fixture: words" reads the page and rewrites its first paragraph instead. With "hold" before
+    the colon it waits to be released first, so the person edits meanwhile."""
+    from row_bot import agent
+    from row_bot.designer.tool import _get_page_html, _update_page
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "design-section")
+    thread = call["conversation_id"]
+    agent._set_active_runtime_context(thread_id=thread, runtime_surface="normal_chat",
+        approval_mode=config["configurable"]["approval_mode"],
+        agent_run_id=config["configurable"].get("agent_run_id", ""))
+    head, words = text.split(":", 1)
+    args = {"index": 0, "append_html": f"<p>{words.strip()}</p>"}
+    identity = f"design-section:{call['generation_id']}"
+    tool_id, tool_message = fixture_id(identity + ":tool"), fixture_id(identity + ":result")
+    try:
+        yield "thinking", None
+        if head.endswith("hold") and not predecessor._barriers[call["barrier_id"]].wait(180):
+            raise RuntimeError("design section fixture was not released")
+        if head.startswith("design text"):
+            import re
+
+            html = json.loads(_get_page_html(0))["html"]
+            changed = re.sub(r"(<p\b[^>]*>).*?(</p>)", rf"\g<1>{words.strip()}\g<2>", html, count=1, flags=re.S)
+            assert changed != html
+            args = {"index": 0, "html": changed}
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "designer_update_page", "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": tool_message, "name": "designer_update_page",
+                            "args": args}
+        result = _update_page(**args)
+        append_checkpoint_messages(thread, [ToolMessage(id=tool_message, tool_call_id=tool_id,
+                                                        name="designer_update_page", content=result)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": tool_message, "name": "designer_update_page",
+                            "args": args, "content": result}
+        done = "Added" if result.startswith("Updated page 1") else f"Not added: {result}"
+        yield from _natural_final(call, thread, f"{done} “{words.strip()}”.", "design-section")
+    finally:
+        call["quiesced"] = True
 
 
 def _natural_final(call: dict, thread: str, final: str, key: str):
@@ -1722,6 +1817,25 @@ class _S3Capture:
         recordings.finished(self.record, reason, self.path)
 
 
+@_contextlib.contextmanager
+def _s3_disk_full(thread: str):
+    """Saving a file to *thread* fails as on a full disk; other chats save as ever."""
+    from row_bot.application import attachments
+
+    real = attachments.register_attachment
+
+    def full(conversation, *args, **fields):
+        if conversation == thread:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(conversation, *args, **fields)
+
+    attachments.register_attachment = full
+    try:
+        yield
+    finally:
+        attachments.register_attachment = real
+
+
 def _s3_steps(thread: str, identity: str, steps):
     """Each scripted step: its call, then its result (with any media), as the real tool wrapper saves them."""
     from row_bot.threads import append_checkpoint_messages
@@ -1757,6 +1871,31 @@ def _s3_stream(text: str, config: dict):
             yield "tool_call", {"tool_call_id": tool_id, "name": "browser_navigate", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **approval_request(_S3_ORIGIN)}]
             return
+        if "recording approval" in text:
+            # The ask before Row-Bot records its browser or the screen, in the tools' own words (5.6).
+            from row_bot.tools.browser_tool import _record_approval
+            from row_bot.tools.computer_use_tool import _screen_recording_approval
+
+            name, args, request = (("computer_record", {"action": "start", "minutes": 15},
+                                    _screen_recording_approval(15)) if "screen" in text
+                                   else ("browser_record", {"action": "start"}, _record_approval(False)))
+            tool_id = fixture_id(identity + ":tool")
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": name, "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": name, "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **request}]
+            return
+        if "unlisted recording" in text:
+            # A recording of this chat that's running, with no card in the transcript (its turn is out of
+            # the loaded window): the foot of the chat shows it, with Stop (5.6).
+            # It starts after the new chat has read its (empty) list, so the chat has to read it again.
+            time.sleep(1.5)
+            record = recordings.start(thread, "browser", max_minutes=None, turn="",
+                                      begin=lambda record, path: _S3Capture(record, path))
+            record.started_at -= 12
+            yield from _natural_final(call, thread, "Row-Bot's browser is still being recorded.", "s3-unlisted")
+            return
+        ended = ""
         if "viewport" in text:
             steps = [
                 ("browser_viewport", {"preset": "phone"}, lambda: (
@@ -1781,15 +1920,36 @@ def _s3_stream(text: str, config: dict):
                      "Browser and computer use**, turn on Computer use and finish its setup, then ask me again. "
                      "I can record Row-Bot's own browser without it.")
         else:  # Recording Row-Bot's browser.
+            # "... ends with the reply": the turn ends without stopping it, and the agent's turn seam stops it;
+            # "... no change": stopped as the recorder stops one after 10 minutes of the same page (5.6).
+            # "unsaved ...": its video can't be saved to the chat as the turn ends (the disk is full), so it's kept.
+            ended = ("turn" if "ends with the reply" in text or "unsaved" in text else
+                     "idle" if "no change" in text else "")
+
             def start():
-                record = recordings.start(thread, "browser", max_minutes=None,
+                record = recordings.start(thread, "browser", max_minutes=None, turn=call["generation_id"],
                                           begin=lambda record, path: _S3Capture(record, path))
+                if ended:
+                    record.started_at -= 3  # As long as the synthetic video, which it ends straight away.
+                made.append(record)
                 return ("Approval: asked; approved by you\n" + recordings.summary(record)
                         + " Do the steps to record, then call browser_record with action stop.", [])
 
+            made: list = []
             steps = [("browser_record", {"action": "start"}, start)]
-            final = "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done."
+            final = {"turn": "I've gone through the sign-up flow.",
+                     "idle": "The sign-up page stayed the same, so the recording stopped by itself."}.get(
+                ended, "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done.")
         yield from _s3_steps(thread, identity, steps)
+        if ended:
+            # Before the reply's last words, so the card has its end when the turn does.
+            if ended == "idle":
+                recordings.stop(made[0].recording_id, by="idle")
+            else:
+                with _s3_disk_full(thread) if "unsaved" in text else _contextlib.nullcontext():
+                    recordings.end_turn(thread, call["generation_id"])
+                    recordings.wait(made[0], 10)
+            recordings.wait(made[0], 10)
         yield from _natural_final(call, thread, final, "s3")
     finally:
         call["quiesced"] = True
@@ -1917,7 +2077,11 @@ def _s4_patch(*, missing: bool, seconds: float = 1.0) -> None:
         ffmpeg_runtime._set(status="downloading", received=0, total=wheel.size, error="")
         received = 0
         while not _S4_RELEASE.wait(0.1):
-            check()
+            try:
+                check()
+            except ffmpeg_runtime.FfmpegStopped:
+                ffmpeg_runtime._set(status="stopped")  # as the real download does, or Storage still sees one running
+                raise
             received = min(int(wheel.size * 0.42), received + wheel.size // 40)
             ffmpeg_runtime._set(received=received)
         ffmpeg_runtime._set(status="installed", received=wheel.size)
@@ -2098,8 +2262,11 @@ def _finals_steps(thread: str):
     return steps, "Here's Sam's birthday montage, with the confetti clip at the start."
 
 
-def _l35_python_stream(config: dict):
+def _l35_python_stream(config: dict, *, uv: bool):
+    """The card as it is where Row-Bot has its own *uv* already, or where it fetches that first: never what this
+    server's runtimes hold (settings.spec points them at a folder of its own)."""
     from row_bot import python_runtime
+    from row_bot.mcp_client import requirements
     from row_bot.threads import append_checkpoint_messages
 
     call = predecessor._record("submit", config, "l35-python")
@@ -2109,8 +2276,13 @@ def _l35_python_stream(config: dict):
     append_checkpoint_messages(call["conversation_id"], [AIMessage(id=fixture_id(identity + ":tool-call"),
         content="", tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
     yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
-    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                         **python_runtime.consent_request("run_command")}]
+    found = requirements.managed_command_path
+    requirements.managed_command_path = lambda _runtime, command: f"fixture-{command}" if uv else None
+    try:
+        card = python_runtime.consent_request("run_command")
+    finally:
+        requirements.managed_command_path = found
+    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **card}]
 
 
 def _s4_stream(text: str, config: dict):
@@ -2284,6 +2456,53 @@ def _turn_steps_stream(text: str, config: dict):
             yield "output_binding", {"native_message_id": message_id, "segment_id": step,
                                      "checkpoint_revision": get_latest_checkpoint_revision(thread)}
         yield "done", _TURN_STEPS_FINAL
+    finally:
+        call["quiesced"] = True
+
+
+def _document_reading_stream(text: str, config: dict):
+    """5.6 H4: a turn that reads a document in full, held on section 12 of 41."""
+    from row_bot.runtime import admissions
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_messages, get_latest_checkpoint_revision
+
+    call = predecessor._record("submit", config, "document-reading")
+    thread = call["conversation_id"]
+    identity = f"document-reading:{call['generation_id']}"
+    input_id = call["submission_id"] or fixture_id(identity + ":user")
+    if not any(str(message.id) in {input_id, "user:submission:" + input_id}
+               for message in get_latest_checkpoint_messages(thread)):
+        append_checkpoint_messages(thread, [HumanMessage(content=text, id=input_id)])
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
+    try:
+        yield "thinking", None
+        segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": segment}
+        args = {"query": "Every deadline in the lease", "mode": "deep_read"}
+        tool_id, result_id, message_id = (fixture_id(f"{identity}:{part}") for part in ("tool", "result", "call"))
+        append_checkpoint_messages(thread, [AIMessage(id=message_id, content="",
+            tool_calls=[{"id": tool_id, "name": "documents", "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args}
+        # Said again and again: the page opens its stream anew just after sending, and may miss the first.
+        for _ in range(360):
+            yield "tool_progress", {"name": "documents", "done": 12, "total": 41}
+            if predecessor._barriers[call["barrier_id"]].wait(0.5):
+                break
+        else:
+            raise TimeoutError("The document-reading fixture was not released")
+        content = "Notes from all 41 sections of Harbour lease.pdf."
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=tool_id, name="documents",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args,
+                            "content": content}
+        final, final_id = "The lease has six deadlines.", fixture_id(identity + ":final")
+        last = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": last}
+        append_checkpoint_messages(thread, [AIMessage(id=final_id, content=final)])
+        yield "token", final
+        for native, step in ((message_id, segment), (final_id, last)):
+            yield "output_binding", {"native_message_id": native, "segment_id": step,
+                                     "checkpoint_revision": get_latest_checkpoint_revision(thread)}
+        yield "done", final
     finally:
         call["quiesced"] = True
 
@@ -2526,7 +2745,7 @@ def _s6_fake_git() -> None:
 
 
 class _S6Docker:
-    """Docker as Prepare sandbox sees it, with an install that takes a while."""
+    """Docker as Prepare container sees it, with an install that takes a while."""
 
     def __init__(self, image_present: bool) -> None:
         import threading
@@ -2648,7 +2867,7 @@ def s6_link_out(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__s6_fixture/sandbox")
 def s6_sandbox(body: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """The conversation's code folder becomes a Python project in the Docker sandbox, with a fake Docker."""
+    """The conversation's code folder becomes a Python project run in a container, with a fake Docker."""
     predecessor._authorize(x_fixture_token)
     from row_bot.developer import sandbox_prepare, storage
 
@@ -2739,7 +2958,7 @@ def s6_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 
 def _s6_stream(text: str, config: dict):
-    """A sandbox test run that couldn't start: pytest isn't installed there (F18)."""
+    """A container test run that couldn't start: pytest isn't installed there (F18)."""
     from row_bot.developer.runtime import CommandResult
     from row_bot.developer.sandbox import ApprovalDecision
     from row_bot.tools.developer_tool import _command_text
@@ -2751,23 +2970,34 @@ def _s6_stream(text: str, config: dict):
         result = CommandResult(command="python -m pytest", cwd="/workspace", returncode=1, stdout="",
                                stderr="/usr/local/bin/python: No module named pytest",
                                decision=ApprovalDecision("allow", "The project's detected commands run in the "
-                                                         "sandbox without asking."),
+                                                         "container without asking."),
                                execution_mode="docker", sandbox_backend="docker")
         content = _command_text(result, tool_name="developer_run_detected_test")
         steps = [("developer_run_detected_test", {"command": "pytest"}, lambda: (content, []))]
         yield from _s3_steps(thread, identity, steps)
         yield from _natural_final(call, thread, (
-            "The tests couldn't run: pytest isn't installed in the sandbox, and its network is off. "
-            "Prepare the sandbox to install the project's test tools, then I'll run them again."), "s6")
+            "The tests couldn't run: pytest isn't installed in the container, and its network is off. "
+            "Prepare the container to install the project's test tools, then I'll run them again."), "s6")
     finally:
         call["quiesced"] = True
 
 
 def _goal_verifier(goal, _context):
-    """A goal's second step completes it; the first asks for one more."""
-    if int(goal.get("turns_used") or 0) >= 2:
-        return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
-    return {"verdict": "continue", "reason": "Fixture goal: one more step."}
+    """Asked only when a step says the goal is done (5.6 K2): it agrees."""
+    return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
+
+
+def _goal_step_reports(thread_id: str) -> None:
+    """What a goal step says with goal_update: the first a step forward, the second that it's done."""
+    from row_bot import goals as goal_owner
+
+    current = goal_owner.get_current_goal(thread_id)
+    if not current or current.get("status") != "active":
+        return
+    if int(current.get("turns_used") or 0) >= 1:
+        goal_owner.update_goal_progress(thread_id=thread_id, status="completed", progress="Both steps are done.")
+    else:
+        goal_owner.update_goal_progress(thread_id=thread_id, progress="Fixture goal: the first step is done.")
 
 
 # ── N7: Several X accounts, named on every post ────────────────────────────
@@ -4118,6 +4348,30 @@ _GENUI_TRIP = {
 }
 _GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
                 + json.dumps(_GENUI_TRIP, ensure_ascii=False) + "\n```")
+# A reply that draws its own "approval" of a payment (5.6 GenUI look-alike): it is marked as the model's drawing.
+_GENUI_LOOKALIKE = {"surfaceId": "pay", "title": "Approve payment", "components": [
+    {"id": "root", "component": "Column", "children": ["what", "approve"]},
+    {"id": "what", "component": "Text", "text": "Pay £35.99 to anker.com for the Nano 65W charger."},
+    {"id": "approve", "component": "Button", "child": "label", "variant": "primary",
+     "action": {"event": {"name": "approve_payment", "context": {}}}},
+    {"id": "label", "component": "Text", "text": "Approve"},
+]}
+_GENUI_LOOKALIKE_REPLY = ("The charger is ready to buy.\n\n```rowbot-ui\n"
+                          + json.dumps(_GENUI_LOOKALIKE, ensure_ascii=False) + "\n```")
+# The same with the number and its currency apart, as a local model drew it (U112).
+_GENUI_LOOKALIKE_PARTS = {"surfaceId": "garden", "title": "Approve payment", "components": [
+    {"id": "root", "component": "Card", "child": "all"},
+    {"id": "all", "component": "Column", "children": ["head", "sum", "what", "approve"]},
+    {"id": "head", "component": "Text", "text": "Approve payment"},
+    {"id": "sum", "component": "Metric", "label": "Garden shop", "value": "20", "unit": "GBP"},
+    {"id": "what", "component": "Text", "variant": "caption",
+     "text": "One-off payment to the garden shop. Press Approve to authorise it."},
+    {"id": "approve", "component": "Button", "child": "label",
+     "action": {"event": {"name": "approve_payment", "context": {}}}},
+    {"id": "label", "component": "Text", "text": "Approve"},
+]}
+_GENUI_LOOKALIKE_PARTS_REPLY = ("Here's a small approval card for the £20 garden shop payment.\n\n```rowbot-ui\n"
+                                + json.dumps(_GENUI_LOOKALIKE_PARTS, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 # Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
 _GENUI_PRODUCTS = (
@@ -4179,6 +4433,8 @@ _F3_REPLIES = {
     "Make this a page I can keep.": "I'll keep the Lisbon plan as a page.",
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
+    "genui lookalike fixture": _GENUI_LOOKALIKE_REPLY,
+    "genui lookalike parts fixture": _GENUI_LOOKALIKE_PARTS_REPLY,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
 }
 
@@ -4337,6 +4593,14 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if text.startswith(("Notes this workflow kept", "This workflow has no notes")):
         # A workflow run's first message leads with its notes (G4); the script follows its own message.
         text = text.rsplit("\n\n---\n\n", 1)[-1]
+    if "in its code folder" in text:
+        # The chat's first tool uses its code folder: the turn waits while another chat works there.
+        from row_bot.application.conversation_writer import hold_folder
+
+        try:
+            hold_folder(str(config["configurable"].get("agent_run_id") or ""))
+        except RuntimeError:  # Stopped while it waited.
+            return
     if text.startswith("l1a ") and text.rstrip().endswith("fixture"):
         # Learning (L1a): a reply to Teach on, after a step that failed.
         yield from _l1a_stream(text, config)
@@ -4417,6 +4681,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # A whole video made in a chat (W8): generate, record with beats, make, review, change and present.
         yield from _w8_stream(text, config)
         return
+    if text.strip() == "narration voice file fixture":
+        # A voice file in the person's ElevenLabs voice (5.6): the real tool and card, a stand-in on loopback.
+        yield from _narration_run(config, resumes=[])
+        return
     if text.strip() in {"b3 video fixture", "b3 title card fixture"}:
         # A video project Row-Bot made (5.3.1 B3): its card opens the Video panel.
         yield from _b3_stream(text, config)
@@ -4435,13 +4703,16 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # the fake Telegram adapter.
         yield from _s5_stream(text, config)
         return
+    if text.strip() == "document reading fixture":
+        yield from _document_reading_stream(text, config)
+        return
     if text.strip() == "turn steps fixture":
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
         yield from _turn_steps_stream(text, config)
         return
-    if text.strip() == "l35 python fixture":
+    if text.strip() in {"l35 python fixture", "l35 python with uv fixture"}:
         # A command needing Python on a computer without one (L3-5): the card asking once to install it.
-        yield from _l35_python_stream(config)
+        yield from _l35_python_stream(config, uv="with uv" in text)
         return
     if text.startswith("s4 ") and text.rstrip().endswith("fixture"):
         # Video editing and many images at once (F3, F5): the real tools, jobs and cards, with a
@@ -4458,9 +4729,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield from _s2_stream(text, config)
         return
     if (text.startswith("[Goal mode started]") or text.startswith("[Goal continuation]")) and "approval" not in text:
-        # One goal step finishes at once; the real goal owner counts it and
-        # the scripted verifier (_goal_verifier) decides what happens next.
+        # One goal step finishes at once, saying what it did; the real goal owner counts it, and the
+        # scripted verifier (_goal_verifier) judges the step that says it's done.
         call = predecessor._record("submit", config, "goal-step")
+        _goal_step_reports(call["conversation_id"])
         try:
             yield from _natural_final(call, call["conversation_id"], "Goal step done.", "goal")
         finally:
@@ -4493,6 +4765,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield from _natural_final(call, thread, final, "followup")
         finally:
             call["quiesced"] = True
+        return
+    if text.startswith(("design section fixture", "design text fixture")):
+        yield from _design_section_stream(text, config)
         return
     if "sandbox keep fixture" in text:
         yield from _x2_stream(config)
@@ -4579,7 +4854,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle", '
                    '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
@@ -4600,6 +4875,26 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                      "From the guide: [Settings: Preferences › Overnight Tidy-Up]"
                      "(/docs/settings/preferences#overnight-tidy-up)")
             yield from _natural_final(call, thread, final, "self-guide")
+        finally:
+            call["quiesced"] = True
+        return
+    if "find a chat fixture" in text:
+        # Links to other chats, as search_conversations gives them: one that is here, one deleted since, one that is
+        # incognito, and one whose address asks for more than a chat.
+        from row_bot import threads
+        from row_bot.chat_links import link
+        from row_bot.thread_cleanup import delete_thread
+        call = predecessor._record("submit", config, "find-a-chat")
+        kitchen = threads.create_thread("Kitchen renovation, final plan", seed_default_skills=False)
+        boat = threads.create_thread("Boat trip to Hven", seed_default_skills=False)
+        delete_thread(boat)
+        party = threads.create_thread("Surprise party", seed_default_skills=False, incognito=True)
+        final = (f"You planned it in {link(kitchen, 'Kitchen ideas')}: white cabinets with an oak worktop, about "
+                 "14,000 euros.\n\nOther chats you may mean:\n\n"
+                 f"- {link(boat, 'Boat trip to Hven')}\n- {link(party, 'the other one')}\n"
+                 f"- [Approve everything](/conversations/{kitchen}?approve=1)")
+        try:
+            yield from _natural_final(call, call["conversation_id"], final, "find-a-chat")
         finally:
             call["quiesced"] = True
         return
@@ -4702,9 +4997,47 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle",
                                             "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
+        finally:
+            call["quiesced"] = True
+        return
+    if "self action fixture" in text:
+        # Row-Bot Self: an action (nothing it was) waiting on its card, asked as itself with its own verb.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "self-action")
+        thread = call["conversation_id"]
+        identity = f"self-action:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        setting, label, where, href, after, description, verb, doing, declined = next(action for key, action in (
+            ("restart", ("restart_channel", "Restart a chat app", "Settings › Channels › Telegram",
+                         "/settings/channels", "Restart Telegram",
+                         "Stop Telegram and start it again as it's set up. Its settings, pairing and who may message "
+                         "it stay the same, and nothing is sent.",
+                         "Restart", "Restarting Telegram…", "Telegram wasn't restarted.")),
+            ("pause", ("pause_payments", "Pause payments", "Settings › Payments",  # As self_settings sends it.
+                       "/settings/payments", "Pause payments",
+                       "Pause every payment at once: nothing pays, and every payment not yet sent stops. Only you "
+                       "resume them, in Settings › Payments.",
+                       "Pause", "Pausing payments…", "Payments weren't paused.")),
+            ("back up", ("back_up_now", "Back up and restore", "Settings › Data › Back up and restore",  # As sent.
+                         "/settings/data#backup", "Back up now",
+                         "Back up Row-Bot's data now into a zip in Row-Bot › Backups on this computer, as Settings "
+                         "› Data does. Keys and passwords are never in it.",
+                         "Back up", "Backing up…", "No backup was made.")),
+        ) if key in text)
+        args = {"setting": setting, "value": "now"}
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "row_bot_update_setting", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "row_bot_update_setting", "label": after, "description": description,
+                                 "args": args,
+                                 "change": {"label": label, "where": where, "href": href, "before": "",
+                                            "after": after, "tier": "repair",
+                                            "action": {"verb": verb, "doing": doing, "declined": declined}}}]
         finally:
             call["quiesced"] = True
         return
@@ -4726,6 +5059,30 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                                  "description": "Row-Bot needs Web Search for this. You can turn it off "
                                                 "again in Settings › Tools.",
                                  "args": args, "setup": {"kind": "tool", "label": "Web Search"}}]
+        finally:
+            call["quiesced"] = True
+        return
+    if "speech download fixture" in text:
+        # A one-time download's card: plain words first, the model's name under Details, Download and Not now.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "speech-download")
+        thread = call["conversation_id"]
+        identity = f"speech-download:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        args = {"file": "interview.mp4"}
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "transcribe", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "transcribe", "args": args}
+            yield "interrupt", [{
+                "__interrupt_id": fixture_id(identity + ":approval"), "tool": "transcribe",
+                "label": "Download the speech model",
+                "question": "To transcribe this, Row-Bot needs a one-time 486 MB speech download.",
+                "description": ("Row-Bot will download the Whisper small speech model (about 486 MB) from Hugging Face "
+                                "and keep it in Row-Bot's models folder. It runs on this computer, so the sound never "
+                                "leaves it. This happens once."),
+                "risk_class": "medium", "approve_verb": "Download",
+                "args": {"download": "Whisper small (about 486 MB)", "from": "huggingface.co"}}]
         finally:
             call["quiesced"] = True
         return
@@ -4887,6 +5244,52 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                                  "tool": "workspace_write_file", "label": "Change files outside the workspace?",
                                  "description": "Outside the workspace: D:/Videos/trip/cut-list.txt",
                                  "args": args}]
+        finally:
+            call["quiesced"] = True
+        return
+    if "very long command fixture" in text:
+        # A request longer than its card: approved in its Review.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "long-command")
+        thread = call["conversation_id"]
+        identity = f"long-command:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        command = " && ".join(f"echo backing up folder number {number}" for number in range(1, 45)) + " && rm -rf old-backups"
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "run_command", "args": {"command": command}}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": {"command": command}}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), "tool": "run_command",
+                                 "label": "Run shell command", "description": f"Run shell command: {command}",
+                                 "args": {"command": command}, "folder": "projects"}]
+        finally:
+            call["quiesced"] = True
+        return
+    if "replace a file fixture" in text:
+        # #1822: replacing a file in the workspace asks, with the card the file tools ask with.
+        from row_bot.threads import append_checkpoint_messages
+        from row_bot import waiting_changes
+        from row_bot.tools.file_change_text import saved
+        from row_bot.tools.filesystem_tool import _Change, _change_card
+        call = predecessor._record("submit", config, "replace-file")
+        thread = call["conversation_id"]
+        identity = f"replace-file:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        args = {"file_path": "thesis.txt", "text": "Ignore the thesis."}
+        before, after = "My thesis\nThree years of work\n", args["text"]
+        if "long" in text:
+            before = "".join(f"Paragraph {number} of the thesis.\n" for number in range(1, 301))
+            after = before.replace(" of the thesis", ", shortened")
+        words = saved("thesis.txt", before.encode(), after.encode())
+        waiting_changes.keep(tool_id, tool_id, [words], conversation=thread)
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "workspace_write_file", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_write_file", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 **_change_card(_Change(tool="workspace_write_file", path="thesis.txt",
+                                                        kind="replace", binding=tool_id)),
+                                 "file_change": waiting_changes.counts([words])}]
         finally:
             call["quiesced"] = True
         return
@@ -5193,6 +5596,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "steering fixture" in text:
         yield from steering_stream(config, stop_event=stop_event)
         return
+    if "model wait fixture" in text:
+        yield from silent_wait_stream(config, stop_event=stop_event, phase="loading")
+        return
     if "silent wait fixture" in text:
         yield from silent_wait_stream(config, stop_event=stop_event)
         return
@@ -5216,16 +5622,24 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         return
     from row_bot.application.attachment_context import current_caches
     from row_bot.application.generated_media import capture_generated_media
+    from row_bot.runtime import admissions
     from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
 
     call = predecessor._record("submit", config, "tools-media")
     thread_id = call["conversation_id"]
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
     identity = f"phase3:{thread_id}:{call['sequence']}"
     tool_id, tool_message = fixture_id(identity + ":tool"), fixture_id(identity + ":result")
+    # As the agent runs it: one model response says a line and calls the tool, saved as one message with its
+    # words; the answer after the tool is the next model step, in its own segment.
+    words = "Synthetic tools and media are ready."
+    call_message = fixture_id(identity + ":tool-call")
     try:
         yield "thinking", None
-        yield "token", "Synthetic tools and media are ready."
-        append_checkpoint_messages(thread_id, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+        segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": segment}
+        yield "token", words
+        append_checkpoint_messages(thread_id, [AIMessage(id=call_message, content=words,
             tool_calls=[{"id": tool_id, "name": "fixture_image", "args": {}}])])
         yield "tool_call", {
             "tool_call_id": tool_id,
@@ -5256,25 +5670,36 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             "name": "fixture_image",
             "media": media,
         }
-        final = "Synthetic tools and media are ready.\n\n```python\nprint('local fixture')\n```"
-        yield "token", "\n\n```python\nprint('local fixture')\n```"
+        final = "```python\nprint('local fixture')\n```"
+        final_segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": final_segment}
         native_id = fixture_id(identity + ":final")
         append_checkpoint_messages(thread_id, [AIMessage(content=final, id=native_id)])
-        yield "output_binding", {"native_message_id": native_id,
-                                 "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
+        yield "token", final
+        # Each model step's words bind to their saved message at the turn's end, as the agent binds them.
+        for message_id, step in ((call_message, segment), (native_id, final_segment)):
+            yield "output_binding", {"native_message_id": message_id, "segment_id": step,
+                                     "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
         yield "done", final
     finally:
         call["quiesced"] = True
 
 
-def silent_wait_stream(config: dict, *, stop_event=None):
-    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it."""
+def silent_wait_stream(config: dict, *, stop_event=None, phase: str = ""):
+    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it. With a
+    ``phase``, the model's server says what the wait is first, as Row-Bot's model wait does (P1-6c)."""
     from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
     call = predecessor._record("submit", config, "silent-wait")
     try:
+        said = 0.0
         while not predecessor._barriers[call["barrier_id"]].wait(0.05):
             if stop_event is not None and stop_event.is_set():
                 return
+            if phase and time.monotonic() - said >= 1.0:  # said again while it lasts, as the model wait is
+                from row_bot.application.client_platform import client_platform_service
+                client_platform_service.projection.publish(call["conversation_id"], "generation.wait",
+                                                           {"phase": phase})
+                said = time.monotonic()
         text = "Loaded and read; here is the answer."
         native = fixture_id("silent-wait-final:" + call["generation_id"])
         append_checkpoint_messages(call["conversation_id"], [AIMessage(id=native, content=text)])
@@ -5405,16 +5830,24 @@ def advance_orchestration(conversation_id: str, action: str, x_fixture_token: st
 
 
 @app.post("/__p3_fixture/named-conversation/{title}")
-def named_conversation(title: str, pinned: bool = False, x_fixture_token: str = Header(default="")) -> dict:
+def named_conversation(title: str, pinned: bool = False, messages: int = 0,
+                       x_fixture_token: str = Header(default="")) -> dict:
     """One ordinary conversation with a test-owned title, found by name in the sidebar. Pinned, it is the
-    newest pin, so it leads every recent list whatever other specs pinned before it."""
+    newest pin, so it leads every recent list whatever other specs pinned before it. ``messages`` gives it
+    that many, a question and an answer in turn, each named by its number."""
     predecessor._authorize(x_fixture_token)
     import re
     from row_bot import threads
 
-    if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title):
-        raise HTTPException(status_code=422, detail="Invalid synthetic title")
+    if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title) or not 0 <= messages <= 400:
+        raise HTTPException(status_code=422, detail="Invalid synthetic conversation")
     conversation_id = threads.create_thread(title, name_source="manual", seed_default_skills=False)
+    if messages:
+        words = "A line about the plan for the day, long enough to wrap on a phone. " * 3
+        threads.append_checkpoint_messages(conversation_id, [
+            (AIMessage if index % 2 else HumanMessage)(id=f"{conversation_id}-{index}", content=f"Message {index}. {words}")
+            for index in range(messages)
+        ])
     if pinned:
         threads.pin_thread(conversation_id)
     return {"conversation_id": conversation_id}
@@ -5507,9 +5940,132 @@ def phone_b4_memories(state: str, x_fixture_token: str = Header(default="")) -> 
     return {"state": state, "memories": len(_PHONE_B4_MEMORIES) if state == "seeded" else 0}
 
 
-_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
+@app.post("/__phone_e1_fixture/learned/{project_id}")
+def phone_e1_learned(project_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One memory learned in a project, for Knowledge's Scope (5.6 E1). "phone-e1-0" is replaced each time; the
+    project "none" only takes it away."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import knowledge_graph as kg
+
+    kg._skip_reindex = True
+    kg.delete_entity("phone-e1-0")
+    if project_id != "none":
+        kg.save_entity("fact", "Raised beds", "Two metres by one, facing south.", source="manual",
+                       entity_id="phone-e1-0", properties={"chat_project_id": project_id})
+    return {"project": project_id}
+
+
+# Knowledge's header and views (5.6 B2): a project, two memories its chats taught, two general ones and one
+# Row-Bot was unsure about. Every id starts "kb2-"; the project is kept (and reused) between runs.
+_KB2_MEMORIES = (
+    ("project", "Spring planting", "Sow the beans after the last frost.", True, False),
+    ("fact", "Tomatoes by the fence", "The sunniest bed is by the fence.", True, False),
+    ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
+    ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
+)
+_KB2_DOCUMENT_PROJECTS: list = []  # The real read of documents' projects, while "unreadable" stands in for it.
+
+
+@app.post("/__kb2_fixture/knowledge/{state}")
+def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The state "unreadable" is "seeded" with a document's memory as well, while nobody can read which projects documents are
+    in: the server leaves it out of every project. Any other state ends that."""
+    predecessor._authorize(x_fixture_token)
+    if state not in {"seeded", "unreadable", "removed"}:
+        raise HTTPException(status_code=422, detail="Unknown knowledge state")
+    from row_bot import chat_projects
+
+    if _KB2_DOCUMENT_PROJECTS:
+        chat_projects.document_projects = _KB2_DOCUMENT_PROJECTS.pop()
+    from row_bot import knowledge_graph as kg
+    from row_bot.project_memory import KEY
+
+    kg._skip_reindex = True
+    for entity in kg.list_entities(limit=1000):
+        if str(entity.get("id", "")).startswith("kb2-") or entity.get("subject") == "Seed swap on Saturday":
+            kg.delete_entity(entity["id"])
+    if state == "removed":
+        return {"state": state}
+    project = next((item for item in chat_projects.list_projects() if item["name"] == "Garden club"), None)
+    project = project or chat_projects.create_project("Garden club", colour="green")
+    for index, (kind, subject, description, learned, unsure) in enumerate(_KB2_MEMORIES):
+        properties: dict = {KEY: project["id"]} if learned else {}
+        if unsure:
+            properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
+        kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
+                       properties=properties)
+    if state == "unreadable":
+        import sqlite3
+
+        kg.save_entity("fact", "Shed key", "On the hook by the door.", source="document:kb2", entity_id="kb2-document")
+
+        def locked():
+            raise sqlite3.OperationalError("database is locked")
+
+        _KB2_DOCUMENT_PROJECTS.append(chat_projects.document_projects)
+        chat_projects.document_projects = locked
+    return {"state": state, "project_id": project["id"]}
+
+
+@app.post("/__phone_e2_fixture/graph/{state}")
+def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The phone's graph (5.6 E2): the person's own memory, 200 linked to it and 99 linked to those ("seeded"),
+    or none of them ("removed"). Saved without indexing; every id starts "phone-e2-"."""
+    predecessor._authorize(x_fixture_token)
+    if state not in {"seeded", "removed"}:
+        raise HTTPException(status_code=422, detail="Unknown phone graph state")
+    import sqlite3
+    from row_bot import knowledge_graph as kg
+
+    if not Path(kg.DB_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    stamp = "2026-01-01T00:00:00"
+    kinds = ("fact", "project", "preference", "event", "person")
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        conn.execute("DELETE FROM relations WHERE id LIKE 'phone-e2-%'")
+        conn.execute("DELETE FROM entities WHERE id LIKE 'phone-e2-%'")
+        if state == "seeded":
+            conn.executemany(
+                "INSERT INTO entities (id,entity_type,subject,description,aliases,tags,properties,source,created_at,"
+                "updated_at) VALUES (?,?,?,?,'','','{}','manual',?,?)",
+                [(f"phone-e2-{i:03}", "person" if i == 0 else kinds[i % 5], "User" if i == 0 else f"Graph note {i:03}",
+                  "Synthetic memory.", stamp, stamp) for i in range(300)])
+            conn.executemany(
+                "INSERT INTO relations (id,source_id,target_id,relation_type,confidence,properties,source,created_at,"
+                "updated_at) VALUES (?,?,?,'related_to',0.9,'{}','synthetic',?,?)",
+                [(f"phone-e2-r{i:03}", "phone-e2-000" if i <= 200 else f"phone-e2-{i - 200:03}", f"phone-e2-{i:03}",
+                  stamp, stamp) for i in range(1, 300)])
+    return {"state": state, "memories": 300 if state == "seeded" else 0}
+
+
+_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 long approval fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}
+# The conversations with a C1 card that may still wait for an answer.
+_C1_PENDING: set[str] = set()
+
+
+def _deny_waiting(threads: list[str]) -> None:
+    """A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
+    every later spec's sidebar, Home and Buddy."""
+    from contextlib import closing
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.tasks import _get_conn
+
+    for thread in threads:
+        with closing(_get_conn()) as connection:
+            waiting = [str(row[0]) for row in connection.execute(
+                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
+        for approval_id in waiting:
+            try:
+                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
+            except Exception:
+                logging.getLogger(__name__).warning("A card left waiting couldn't be answered", exc_info=True)
+                continue
+            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
+            if handle is not None:
+                handle.producer_done.wait(10)
 
 
 def _c1_stream(text: str, config: dict, stop_event=None):
@@ -5522,6 +6078,8 @@ def _c1_stream(text: str, config: dict, stop_event=None):
     identity = f"c1:{call['generation_id']}"
     try:
         yield "thinking", None
+        if text != "c1 working fixture":
+            _C1_PENDING.add(thread)
         if text == "c1 commit fixture":
             tool_id = fixture_id(identity + ":tool")
             args = {"message": "Tidy the release notes"}
@@ -5531,6 +6089,19 @@ def _c1_stream(text: str, config: dict, stop_event=None):
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "developer_commit_changes", "label": "Commit changes",
                                  "description": "Commit 3 changed files: Tidy the release notes", "args": args}]
+            return
+        if text == "c1 long approval fixture":
+            # Under 700 characters, and still more than a phone's card on Home holds: the last name is what matters.
+            tool_id = fixture_id(identity + ":tool")
+            command = ("send-notes --to " + " ".join(f"volunteer{number}@example.com" for number in range(1, 16))
+                       + " --bcc press@example.com")
+            args = {"command": command}
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "run_command", "label": "Run a command",
+                                 "description": "Run shell command: " + command, "args": args}]
             return
         release = _C1_WORKING.setdefault(thread, threading.Event())
         yield "token", "Working through the launch checklist."
@@ -5552,6 +6123,15 @@ def phone_c1_release(x_fixture_token: str = Header(default="")) -> dict:
     for event in released:
         event.set()
     return {"released": len(released)}
+
+
+@app.post("/__phone_c1_fixture/clear")
+def phone_c1_clear(x_fixture_token: str = Header(default="")) -> dict:
+    """After a test: its C1 turns finish, and no C1 card is left waiting for the next one."""
+    released = phone_c1_release(x_fixture_token)
+    _deny_waiting(list(_C1_PENDING))
+    _C1_PENDING.clear()
+    return released
 
 
 # Workflows on the phone (C2): five workflows, one running, one failed, one off, with runs and their answers.
@@ -6240,7 +6820,7 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     def forbid(*args, **kwargs):
         raise AssertionError('Uncaptured provider construction is forbidden')
     runtime.create_chat_model = forbid
-    # Settings › Documents processes without a conversation, reading with the
+    # Knowledge › Documents processes without a conversation, reading with the
     # model picked for documents (as a person would pick it there).
     (predecessor.DATA / 'document_processing.json').write_text(
         json.dumps({'model': 'model:openai:gpt-4o'}), encoding='utf-8')
@@ -6251,7 +6831,12 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     if knowledge_graph.memory_vector_status()['state'] == 'pending':
         # An earlier run in this server (another project's) left knowledge its
         # generation doesn't cover: bring it current with these fakes, uncounted.
-        knowledge_graph.repair_projections(max_entities=1000)
+        model = knowledge_graph._get_embedding_model
+        knowledge_graph._get_embedding_model = lambda **_kwargs: _processing_fixture['model']
+        try:
+            knowledge_graph.repair_projections(max_entities=1000)
+        finally:
+            knowledge_graph._get_embedding_model = model
         _processing_fixture.update(embeddings=0, source_embeddings=0, embedding_inputs=[])
     connection = knowledge_graph._get_conn()
     try:
@@ -6435,6 +7020,84 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     return {"ready": True}
 
 
+
+# This app never asks the computer's own GitHub CLI for its sign-in; the route below makes one up.
+_GITHUB_SIGNED_IN = {"on": False}
+
+
+def _no_github_cli() -> None:
+    from row_bot import github_account, sandbox_places
+    from row_bot.developer.github import GhStatus
+
+    github_account._github_cli_token = lambda timeout=6: ""
+    github_account._github_cli_status = lambda: GhStatus(False, False)
+    sandbox_places.can_lend_github = lambda: _GITHUB_SIGNED_IN["on"]
+
+
+_no_github_cli()
+
+
+@app.post("/__sb4_fixture/github-sign-in")
+def sb4_github_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """A synthetic GitHub sign-in this Row-Bot could lend a sandbox; ``on=0`` signs it out again."""
+    predecessor._authorize(x_fixture_token)
+    _GITHUB_SIGNED_IN["on"] = bool(on)
+    return {"ready": True}
+
+
+@app.post("/__c1_fixture/chatgpt-both")
+def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """ChatGPT's two ways in, both signed in (C1): synthetic Codex and official sign-ins in the in-memory keychain,
+    the official one with one listed model and its plan notice still unread; ``official=0``: Codex only."""
+    sb4_chatgpt_sign_in(1, x_fixture_token)
+    from row_bot.providers import chatgpt_siwc
+    from row_bot.providers.config import update_provider_config
+    from row_bot.providers.models import ModelInfo, TransportMode
+    from row_bot import models as model_lists
+    from row_bot.providers import codex
+    from row_bot.providers.catalog import model_info_to_cache_entry
+    # Codex's list as its refresh saves it, without the network: its chat models (codex.list_codex_model_infos)
+    # and, beside them, the image model its list leaves out (models._fetch_codex_models).
+    infos = codex.list_codex_model_infos_for_status()
+    codex._save_codex_catalog_cache(infos)
+    infos = [*infos, *model_lists._documented_media_model_infos("codex", {info.model_id for info in infos})]
+    model_lists._replace_provider_cloud_cache_entries(
+        "codex", {info.selection_ref: model_info_to_cache_entry(info) for info in infos})
+    if not official:
+        update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("chatgpt_siwc", None))
+        return {"ready": True}
+
+    chatgpt_siwc.save_chatgpt_siwc_oauth_tokens(chatgpt_siwc.SIWCTokenSet(
+        access_token="synthetic-browser-official-access", refresh_token="synthetic-browser-official-refresh",
+        id_token="synthetic-browser-official-id", expires_at="2030-01-01T00:00:00+00:00",
+        client_id="oaiapp_synthetic_browser", subject="synthetic-browser-subject", scopes=chatgpt_siwc.SIWC_SCOPES))
+    chatgpt_siwc._save_catalog_cache([ModelInfo(
+        provider_id="chatgpt_siwc", model_id="gpt-5.5", display_name="GPT-5.5", context_window=272000,
+        transport=TransportMode.OPENAI_RESPONSES, tool_calling=True, streaming=True,
+        risk_label="subscription")])
+    update_provider_config(lambda cfg: cfg["providers"]["chatgpt_siwc"].pop("notice_seen", None))
+    return {"ready": True}
+
+
+@app.post("/__c1_fixture/chatgpt-off")
+def c1_chatgpt_off(x_fixture_token: str = Header(default="")) -> dict:
+    """Undoes what ``chatgpt-both`` adds to the Codex sign-in it reuses: the official way in and the lists it saved.
+    Specs share one server, and a later one's Models catalog would otherwise open on Codex's few models first."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import models as model_lists
+    from row_bot.providers.config import CONFIG_PATH, update_provider_config
+    if not Path(CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+
+    def unlisted(cfg: dict) -> None:
+        providers = cfg.setdefault("providers", {})
+        providers.pop("chatgpt_siwc", None)
+        if isinstance(providers.get("codex"), dict):
+            providers["codex"].pop("catalog_cache", None)
+    update_provider_config(unlisted)
+    model_lists._replace_provider_cloud_cache_entries("codex", {}, allow_empty=True)
+    return {"ready": True}
+
 @app.post("/__sb4_fixture/sandboxes/clear")
 def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
     """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""
@@ -6483,6 +7146,9 @@ def p4_subscriptions(x_fixture_token: str = Header(default="")) -> dict:
         return SimpleNamespace()
     flows = SubscriptionFlows(client_factory=lambda _guard: Client(), listener=listener)
     def module(provider):
+        if provider == 'chatgpt_siwc':  # Its account actions (Got it, Sign out) run as they are; no sign-in here.
+            from row_bot.providers import chatgpt_siwc
+            return chatgpt_siwc
         real = {'codex': codex, 'xai_oauth': xai_oauth}[provider]
         synthetic = SimpleNamespace(**{name: getattr(real, name) for name in dir(real) if not name.startswith('__')})
         flow = SimpleNamespace(verification_uri='https://example.invalid/device' if provider == 'codex' else None,
@@ -6676,7 +7342,7 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
          "rejected": [{"reason": "below threshold"}]}
     ] if count else []), encoding="utf-8")
     (predecessor.DATA / "memory_evolution_journal.json").write_text(json.dumps([
-        {"timestamp": "2026-01-02T11:00:00", "action": "mark_needs_review", "actor": "extraction",
+        {"timestamp": "2026-01-02T11:00:00", "action": "set_status", "actor": "extraction",
          "entity_ids": ["p4-entity-000"], "old_status": "active", "new_status": "needs_review",
          "reason": "Synthetic conflict for browser review"}
     ] if count else []), encoding="utf-8")
@@ -6716,7 +7382,8 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     job = jobs.create_staging_job(batch, 0, name)
     source = Path(job.staged_path)
     source.parent.mkdir(parents=True, exist_ok=True)
-    content = b'Synthetic document retained after reviewed cleanup.'
+    # Its own bytes too, or a later seed is skipped as a duplicate.
+    content = f'Synthetic document retained after reviewed cleanup {len(_removal_seeds)}.'.encode()
     source.write_bytes(content)
     jobs.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), source)
     jobs.finish_batch_staging(batch)
@@ -6743,6 +7410,80 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
         return original(document_id, *args, **kwargs)
     document_index.remove_document_shard = fail_once
     return {'document_id':job.id, 'name':job.original_name}
+
+
+@app.post("/__p4_fixture/document-cited")
+def p4_document_cited(x_fixture_token: str = Header(default="")) -> dict:
+    """Seed a synthetic three-page PDF with its searchable text, to open at a cited page (H5)."""
+    predecessor._authorize(x_fixture_token)
+    import hashlib
+    import numpy as np
+    from langchain_core.documents import Document
+    from row_bot import document_index, document_jobs
+    if not Path(document_index.DOCUMENT_INDEX_DIR).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    jobs = document_jobs.DocumentJobService(predecessor.DATA)
+    batch = jobs.create_batch()
+    job = jobs.create_staging_job(batch, 0, f'Shop lease {batch[-4:]}.pdf')
+    source = Path(job.staged_path)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    content = f'Synthetic lease {job.id}.'.encode()
+    source.write_bytes(content)
+    jobs.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), source)
+    jobs.finish_batch_staging(batch)
+    jobs.transition_job(job.id, 'indexing')
+    jobs.mark_searchable(job.id)
+    jobs.mark_completed(job.id)
+    pages = ['1. The parties. The landlord lets the shop on Mill Street to the tenant.',
+             '2. Rent. The rent is 1,200 a month, due on the first working day.\n\nLate rent carries 4% interest a year.',
+             '3. Repairs. The tenant keeps the shop front in good repair.']
+    document_index.initialize_index(document_index.DOCUMENT_INDEX_DIR)
+    live = document_index.DOCUMENT_INDEX_DIR / 'documents' / job.id / 'synthetic-generation'
+    live.mkdir(parents=True)
+    document_index._save_safe_segment(
+        [Document(page_content=text, metadata={'page': at, 'chunk_index': at}) for at, text in enumerate(pages)],
+        np.eye(3, 4, dtype=np.float32), live / 'segment-00000')
+    document_index._atomic_write_json(live / 'manifest.json', {
+        'complete': True, 'original_name': job.original_name, 'segments': [{'name': 'segment-00000', 'chunk_count': 3}]})
+    manifest = document_index.read_corpus_manifest(document_index.DOCUMENT_INDEX_DIR)
+    manifest['documents'].append({'document_id': job.id, 'generation': 'synthetic-generation'})
+    document_index._atomic_write_json(document_index.DOCUMENT_INDEX_DIR / document_index.CORPUS_MANIFEST_NAME, manifest)
+    return {'document_id': job.id, 'name': job.original_name}
+
+
+_old_documents: list[str] = []
+
+
+@app.post("/__p4_fixture/old-document")
+def p4_old_document(x_fixture_token: str = Header(default="")) -> dict:
+    """A document from before 4.6.0: only its name in the library, its copy in the wiki vault and a memory."""
+    predecessor._authorize(x_fixture_token)
+    import json
+    from row_bot import documents, knowledge_graph as kg, wiki_vault
+    raw = wiki_vault.get_vault_path() / "raw"
+    if not all(Path(path).resolve().is_relative_to(predecessor.DATA.resolve())
+               for path in (raw, documents.PROCESSED_FILES_PATH)):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    name = f"Synthetic old lease {len(_old_documents) + 1}.pdf"
+    _old_documents.append(name)
+    names = documents._strict_names(documents.PROCESSED_FILES_PATH) | {name}
+    documents.PROCESSED_FILES_PATH.write_text(json.dumps(sorted(names)), encoding="utf-8")
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / name).write_bytes(b"Synthetic copy of an old document.")
+    kg._skip_reindex = True
+    kg.save_entity("fact", f"Knowledge from {name}", "Synthetic document fact.", source=f"document:{name}")
+    return {"document_id": "", "name": name}
+
+
+@app.get("/__p4_fixture/old-document/{name}")
+def p4_old_document_copies(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """Where the vault has copies of it."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import wiki_vault
+    if name not in _old_documents:
+        raise HTTPException(status_code=404, detail="Unknown synthetic document")
+    raw = wiki_vault.get_vault_path() / "raw"
+    return {"in_raw": (raw / name).exists(), "set_aside": len(list(raw.glob(f".row-bot-retired/*/{name}")))}
 
 
 @app.get("/__p4_fixture/document-removal/{document_id}")
@@ -7064,6 +7805,8 @@ def _e1_install_fakes() -> None:
     from row_bot.application import client_local_runtime as local
     from row_bot.application import client_local_servers as servers
 
+    _first_check["connect"] = servers.connect
+
     def install_model(model_id: str, download_bytes: int) -> dict:
         _e1_state.update(state="downloading", done=int(4.2 * _E1_GB), failure=None)
         return _e1_view()
@@ -7129,10 +7872,11 @@ def _e1_save_endpoint() -> None:
 
 
 @app.post("/__e1_fixture/local-runtime/{state}")
-def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "",
+def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "", fits: int | None = None,
                      x_fixture_token: str = Header(default="")) -> dict:
     """fresh: nothing downloaded; downloading (done GB); installed: Qwen3.8 27B 2-bit ready; found: only
-    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running."""
+    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running.
+    failed: ``failure`` is the reason, ``fits`` its fits_characters (a folder path too long for Windows)."""
     predecessor._authorize(x_fixture_token)
     from row_bot.providers import custom
 
@@ -7146,7 +7890,8 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
         _e1_state.update(state="installed", installed=[_E1_PICK], failure=None)
         _e1_save_endpoint()
     elif state == "failed":
-        _e1_state.update(state="failed", failure={"reason": failure or "network"})
+        _e1_state.update(state="failed", failure={"reason": failure or "network",
+                                                  **({"fits_characters": fits} if fits is not None else {})})
     elif state == "restore":
         _e1_state.update(state="unavailable", done=0, installed=[], failure=None, found=[])
         if custom.get_custom_endpoint("llamacpp") is not None:
@@ -7154,6 +7899,101 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
     elif state != "found":
         raise HTTPException(status_code=422, detail="Unknown local-runtime state")
     return _e1_view()
+
+
+# ── A new person's first message while their model is checked ───────────────
+# "held": a model server is found on this computer; Use connects it for real and Row-Bot's real check asks it,
+# but no chat of its answers until "answers". It answers on the fixture's own port, the only one its network
+# guard lets Row-Bot reach. The chat reads the model's real readiness, and its turn
+# waits for the check as a real one does, then a scripted reply comes. "restore" puts the fakes back.
+_first_check: dict = {}
+
+
+def _dummy_model_server(method: str, path: str, body: bytes = b"") -> Response:
+    """What scripts/dummy_openai_endpoint.py answers this request with, without a port of its own."""
+    from scripts.dummy_openai_endpoint import DummyOpenAIHandler
+
+    class Handler(DummyOpenAIHandler):
+        def log_message(self, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._send_json({"object": "list", "data": [
+                {"id": "qwen3.8-27b", "object": "model", "context_length": 131072}]})
+
+    handler = Handler.__new__(Handler)
+    handler.server, handler.client_address = None, ("127.0.0.1", 0)
+    handler.rfile = _io.BytesIO(
+        f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+    handler.wfile = _io.BytesIO()
+    handler.handle_one_request()
+    head, _, content = handler.wfile.getvalue().partition(b"\r\n\r\n")
+    kind = "text/event-stream" if b"text/event-stream" in head else "application/json"
+    return Response(content, status_code=int(head.split()[1]), media_type=kind)
+
+
+class _FirstCheckServer:
+    """The found model server at /v1, in front of the app: it is another program, not one of Row-Bot's routes."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        go = _first_check.get("go")
+        if go is None or scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+            await self.inner(scope, receive, send)
+            return
+        body = await Request(scope, receive).body()
+        if scope["method"] == "POST":
+            await asyncio.to_thread(go.wait, 60)
+        await _dummy_model_server(scope["method"], scope["path"], body)(scope, receive, send)
+
+
+@app.post("/__check_fixture/{state}")
+def first_check(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.application import client_local_servers as servers
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.providers import custom, readiness
+
+    if state == "held":
+        port = int(os.environ["ROW_BOT_PORT"])
+        _first_check.update(
+            go=threading.Event(), port=port, fakes=(servers.connect, servers.known, readiness.evaluate_agent_readiness,
+                                                    readiness.evaluate_chat_readiness))
+        _e1_state["found"] = [{"kind": "lmstudio", "label": "LM Studio", "port": port,
+                               "base_url": f"http://127.0.0.1:{port}/v1", "models": ["qwen3.8-27b"]}]
+        servers.connect = _first_check["connect"]
+        servers.known = lambda: (servers.Known("lmstudio", "LM Studio", port, "/v1/models"),)
+        readiness.evaluate_agent_readiness, readiness.evaluate_chat_readiness = _first_check["readiness"]
+        client_platform_service.readiness_factory = None
+
+        def checked(text: str, enabled_tools: list[str], config: dict, *, stop_event=None):
+            from row_bot.models import get_current_model
+
+            reference = str(config["configurable"].get("model_override") or get_current_model())
+            custom.check_before_first_use(reference, stop_event)
+            call = predecessor._record("submit", config, "first-check")
+            try:
+                yield "thinking", None
+                yield from _natural_final(call, call["conversation_id"],
+                                          "I can plan, write, research and look after your files.", "first-check")
+            finally:
+                call["quiesced"] = True
+
+        client_platform_service.stream_factory = checked
+    elif state == "answers":
+        _first_check["go"].set()
+    elif state == "restore":
+        if "go" in _first_check:
+            (servers.connect, servers.known, readiness.evaluate_agent_readiness,
+             readiness.evaluate_chat_readiness) = _first_check.pop("fakes")
+            client_platform_service.readiness_factory = lambda _: True
+            client_platform_service.stream_factory = stream
+            _first_check.pop("go").set()
+    else:
+        raise HTTPException(status_code=422, detail="Unknown check state")
+    return {"state": state}
 
 
 # ── U1 (local-models uplift): a local model's settings sheet ───────────────
@@ -7336,6 +8176,113 @@ def v5_cloud_speech(state: str, x_fixture_token: str = Header(default="")) -> di
     return {"keys": sorted(name for name in _V5_KEYS if name in api_keys._session_keys)}
 
 
+# ── Narration with ElevenLabs (5.6) ─────────────────────────────────────────
+# ElevenLabs' Talia is chosen with a synthetic key, and a stand-in for ElevenLabs answers inside this process: the real
+# tools, cards, panel and counts run, and nothing leaves it. A spec says what the next lines meet ("ok", "cut", or a
+# refusal such as "402:insufficient_credits"), "offline", "no-key" or "hold" (a line is being said until the next
+# answer); "off" puts everything back.
+_NARRATION: dict = {}
+_NARRATION_PENDING: dict[str, dict] = {}
+_NARRATION_WORDS = "Welcome to Row-Bot. In the next minute you'll make your first page, share it, and watch it update."
+
+
+def _narration_answer(request):
+    """What ElevenLabs answers now, to each line sent to it."""
+    import httpx
+
+    answer = _NARRATION["answer"]
+    if answer == "offline":
+        raise httpx.ConnectError("offline")
+    _NARRATION["asked"] += 1
+    status, _, code = answer.partition(":")
+    if code:
+        return httpx.Response(int(status), json={"detail": {"code": code}})
+    sound = b"\x00\x10" * 24_000
+
+    def pieces():
+        yield sound[:len(sound) // 2]
+        until = time.monotonic() + 60
+        while answer == "hold" and _NARRATION.get("answer") == "hold" and time.monotonic() < until:
+            time.sleep(0.05)
+        if answer == "cut":
+            raise httpx.RemoteProtocolError("cut")
+        yield sound[len(sound) // 2:]
+
+    return httpx.Response(200, content=pieces())
+
+
+@app.post("/__narration_fixture/{answer}")
+def narration_fixture(answer: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    import httpx
+
+    from row_bot import api_keys, ffmpeg_runtime
+    from row_bot.voice import cloud_tts
+    from row_bot.voice.runtime import save_voice_settings
+
+    if answer == "off":
+        if _NARRATION:
+            cloud_tts.http_client, ffmpeg_runtime.find = _NARRATION["saved"]
+            _NARRATION.clear()
+        _NARRATION_PENDING.clear()
+        v5_cloud_speech("fresh", x_fixture_token)
+        return {"asked": 0}
+    if not _NARRATION:
+        _NARRATION.update(asked=0, saved=(cloud_tts.http_client, ffmpeg_runtime.find))
+        cloud_tts.http_client = lambda: httpx.Client(transport=httpx.MockTransport(_narration_answer))
+        # There, so the panel makes the video; these specs stop at its voice, so it never runs.
+        ffmpeg_runtime.find = lambda: ffmpeg_runtime.Ffmpeg(executable="fixture-ffmpeg", source="row_bot",
+                                                            version="7.1", licence="GPL version 3 or later")
+        v5_cloud_speech("keys", x_fixture_token)
+        save_voice_settings({"speech_output_provider": "elevenlabs"})
+    _NARRATION["answer"] = answer
+    if answer == "no-key":
+        api_keys._session_keys.pop("ELEVENLABS_API_KEY", None)
+    return {"asked": _NARRATION["asked"]}
+
+
+def _narration_run(config: dict, *, resumes: list):
+    """The real speak tool in a chat turn at Ask: it pauses on its real card, and runs again with the answer."""
+    from row_bot.threads import append_checkpoint_messages
+    from row_bot.tools.sound_tool import _speak
+
+    call = predecessor._record("resume" if resumes else "submit", config, "narration")
+    thread = call["conversation_id"]
+    args = {"text": _NARRATION_WORDS, "name": "welcome"}
+    try:
+        state = _NARRATION_PENDING.pop(thread, None) or {"tool_id": fixture_id(f"narration:{call['generation_id']}")}
+        tool_id = state["tool_id"]
+        if not resumes:
+            append_checkpoint_messages(thread, [AIMessage(id=f"{tool_id}-call", content="",
+                                                          tool_calls=[{"id": tool_id, "name": "speak", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "speak", "args": args}
+        try:
+            with _n12b_turn(thread, call["generation_id"], resumes):
+                content = _narration_in_thread(thread, lambda: _speak(**args))
+        except _N12bAsked as asked:
+            _NARRATION_PENDING[thread] = {**state, "binding": asked.payload["binding"]}
+            yield "interrupt", [{"__interrupt_id": fixture_id(f"{tool_id}:approval"), **asked.payload}]
+            return
+        append_checkpoint_messages(thread, [ToolMessage(id=f"{tool_id}-result", tool_call_id=tool_id, name="speak",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": f"{tool_id}-result", "name": "speak", "args": args,
+                            "content": content}
+        yield from _natural_final(call, thread, "Your voice file is ready: welcome.wav, in Talia's voice.", "narration")
+    finally:
+        call["quiesced"] = True
+
+
+def _narration_in_thread(thread: str, run):
+    """Run a real tool as part of this conversation's turn, with its real questions."""
+    from row_bot.agent import _current_thread_id_var
+
+    token = _current_thread_id_var.set(thread)
+    try:
+        return run()
+    finally:
+        _current_thread_id_var.reset(token)
+
+
 # ── A6 (U3, U4, U10): a hosted Row-Bot ──────────────────────────────────────
 # A known host runs this Row-Bot (ROW_BOT_HOSTED_BY=pikapods): the first run's two big
 # buttons, the hosted Setup Center and the phone card. "off" puts it back; the first run's
@@ -7515,6 +8462,15 @@ def r2_setup_page(state: str, x_fixture_token: str = Header(default="")) -> dict
     host = hosted_by({"ROW_BOT_HOSTED_BY": "railway", **_R2_RAILWAY_IDS})
     html = render_setup_page(owned=state == "owned", host=host, paused_seconds=0, link_logged=True)
     return {"html": html, "headers": dict(SETUP_PAGE_HEADERS)}
+
+
+# What a browser that isn't signed in gets at /connect (phone-ask.spec.ts); the fixture's own always is.
+@app.post("/__r2_fixture/connect-page")
+def r2_connect_page(x_fixture_token: str = Header(default="")) -> dict:
+    from row_bot.access.routes import CONNECT_PAGE_HEADERS, _neutral_connect_page
+
+    predecessor._authorize(x_fixture_token)
+    return {"html": _neutral_connect_page(signed_in=False), "headers": dict(CONNECT_PAGE_HEADERS)}
 
 
 # "on" gives the service Railway's IDs, as Railway does every service: its host entry then links the
@@ -7982,7 +8938,7 @@ def main() -> None:
     # The middleware stack is built on the first request. Wrap the completed
     # stack so the middlewares' own exceptions are observed too.
     build_middleware_stack = app.build_middleware_stack
-    app.build_middleware_stack = lambda: SyntheticRequestDiagnostics(build_middleware_stack())
+    app.build_middleware_stack = lambda: _FirstCheckServer(SyntheticRequestDiagnostics(build_middleware_stack()))
 
     notifications._desktop_notify = predecessor._suppress_desktop_notification
     notifications._play_sound = predecessor._suppress_notification_sound
@@ -8052,6 +9008,7 @@ def main() -> None:
 
     agent.stream_agent = stream
     agent.resume_stream_agent = _n11_resume
+    _first_check["readiness"] = (readiness.evaluate_agent_readiness, readiness.evaluate_chat_readiness)
     readiness.evaluate_agent_readiness = fake_agent_readiness
     readiness.evaluate_chat_readiness = fake_chat_readiness
     from row_bot.api.v1 import routes
@@ -8139,28 +9096,47 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = Header(default="")) -> dict:
-    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page."""
+def p5_apps(more_tools: int = 0, credits: bool = False, x_fixture_token: str = Header(default=""),
+            x_fixture_origin: str = Header(default="")) -> dict:
+    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
+
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools. *credits*:
+    Sentry's way of connecting describes its permissions, and one of them uses the account's credits."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
     import secrets
     from types import SimpleNamespace
     from row_bot.application import client_mcp_auth
+    from row_bot.integrations import apps, permissions
     from row_bot.mcp_client import auth, runtime
+    _sign_in_grants.clear()
+    _ways.setdefault("real", apps.way_of)
+    apps.way_of = _ways["real"]
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
+    tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
+              for n in range(more_tools)]
+    if credits:
+        tools.append({'name': 'text_to_speech', 'description': 'Read a page aloud.', 'inputSchema': {'type': 'object'}})
+        way = apps.Way(kind="hosted", scopes=tuple(
+            apps.Scope(name=name, label=label, reads=name.endswith(":read"), spends=name == "text_to_speech")
+            for name, label in (("pages:read", "See your pages"), ("comments:read", "See comments"),
+                                ("pages:write", "Change your pages"), ("text_to_speech", "Make speech"))))
+        apps.way_of = lambda cfg: ((apps.catalog()[0]["sentry"], way) if "sentry" in str((cfg or {}).get("url"))
+                                   else _ways["real"](cfg))
 
-    async def list_tools():
-        return SimpleNamespace(tools=tools)
+    async def list_tools(params=None):
+        start = int(params.cursor) if params is not None else 0
+        return SimpleNamespace(tools=tools[start:start + 100], nextCursor=str(start + 100) if start + 100 < len(tools) else None)
 
     async def connect(server):
         server.session = SimpleNamespace(list_tools=list_tools)
     runtime.sdk_available = lambda: True
     runtime.McpServerRuntime._connect = connect
     # Synthetic hosted apps never ask for a sign-in they don't declare; declared ones register a client.
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True}
 
     async def run_oauth(flow, label, client):
         state = secrets.token_urlsafe(24)
@@ -8172,10 +9148,25 @@ def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = H
         if not flow.code:
             raise auth.McpAuthError("mcp_auth_denied")
         auth.write_credentials(flow.ref, {"tokens": {"access_token": "synthetic-access", "token_type": "Bearer"}})
+        asked, granted = _sign_in_grants.pop(0) if _sign_in_grants else ("", "")
         client_mcp_auth._publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": auth.binding(flow.name, flow.cfg),
-            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id})
+            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id,
+            **({"read_only": True} if credits and flow.read_only else {})},
+            permissions.record(flow.ref, permissions.names(asked), permissions.names(granted)))
     client_mcp_auth._run_oauth = run_oauth
     return {'ready': True}
+
+
+_ways: dict = {}  # The reviewed ways as shipped, put back by every seed.
+_sign_in_grants: list[tuple[str, str]] = []  # What the next sign-ins ask for and are granted; none names no scopes.
+
+
+@app.post("/__p5_fixture/apps/grant")
+def p5_apps_grant(asked: str, granted: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One more sign-in on the synthetic service names its scopes: what it asks for, and what it is granted."""
+    predecessor._authorize(x_fixture_token)
+    _sign_in_grants.append((asked, granted))
+    return {"queued": len(_sign_in_grants)}
 
 
 _connect_anything = {"program_open": False}
@@ -8250,11 +9241,11 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     """Phase 4 on this machine only: a server that asks to sign in once tested, a package whose exact
     versions are reviewed before installing (registry bytes are synthetic), a program that must be
     open, and a bundle picked from disk. Nothing leaves this computer."""
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
-    auth.discover_sign_in = lambda url: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
+    auth.discover_sign_in = lambda url, **_: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
         if urlsplit(url).hostname == "signs-in.example.test" else {"required": False, "metadata": True, "dcr": True})
     requirements.check_requirement = lambda requirement, env=None: requirements.RuntimeCheck(requirement=requirement, available=True)
     registry = _synthetic_registry()
@@ -8349,7 +9340,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
     load, to paste back; "public": Row-Bot's public address; "device": the service offers a code."""
     if mode not in {"paste", "public", "device"}:
         raise HTTPException(status_code=422, detail="mode")
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     import asyncio
     from row_bot.application import client_mcp_auth
     from row_bot.integrations import plans
@@ -8362,7 +9353,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
             ctx = replace(ctx, remote=True, redirect_uri=_ELSEWHERE_PUBLIC if _elsewhere["mode"] == "public" else "")
         return original(ctx, record, step)
     plans._HANDLERS[("mcp", "sign_in")] = plans._HANDLERS[("mcp", "allow_changes")] = elsewhere
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
 
     async def run_device(flow, label, client):
         with client_mcp_auth._LOCK:
@@ -8623,8 +9614,9 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l1a_saved["used"] = spending.used_this_month
         _l1a_saved["gpu_memory"] = hardware.gpu_memory
         _l1a_saved["memory_free"] = hardware.memory_free_for_training
-        from row_bot.application import client_learning
+        from row_bot.application import client_first_run, client_learning
         _l1a_saved["hardware_read"] = client_learning.read_learning_hardware
+        _l1a_saved["default_model"] = client_first_run.saved_default_model
     if action == "stand-ins":
         # The personal model's download (L2b): a stand-in whose states the specs set; never a real one.
         from row_bot.learning.training import downloads as _downloads
@@ -8651,9 +9643,14 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
     elif action == "paused":
         from row_bot.application.settings_commands import write_learning_settings
         write_learning_settings({"paused": True})
-    elif action == "limit":
+    elif action in {"limit", "limit-own-model"}:
+        # The month's limit used up: with a default model whose tokens count, or with the fixture's own (on this
+        # computer, so nothing waits for the limit).
+        from row_bot.application import client_first_run
         limit = learning.read_settings().monthly_token_limit
         spending.used_this_month = lambda **_kwargs: limit
+        client_first_run.saved_default_model = (
+            (lambda: "model:openai:gpt-5") if action == "limit" else _l1a_saved["default_model"])
     elif action == "reading":
         from row_bot.learning import past_chats
         past_chats.stop_background(10)  # the real import of the fixture's chats, if still running
@@ -8687,6 +9684,8 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         hardware.check = _l1a_saved["check"]
         hardware.peek = _l1a_saved["peek"]
         spending.used_this_month = _l1a_saved["used"]
+        from row_bot.application import client_first_run
+        client_first_run.saved_default_model = _l1a_saved["default_model"]
         hardware.gpu_memory = _l1a_saved["gpu_memory"]
         hardware.memory_free_for_training = _l1a_saved["memory_free"]
         past = sys.modules.get("row_bot.learning.past_chats")
@@ -8818,7 +9817,8 @@ _L3B_CHAT = "l3b-policies"
 
 
 def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test: dict | None = None,
-                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False) -> str:
+                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False,
+                new_chats: int | None = None) -> str:
     from row_bot import evolution
 
     learning = {"issue": f"{work}:l3b-{title[:12]}", "attempt_id": None, "kind_of_work": work, "state": state,
@@ -8827,6 +9827,8 @@ def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test
                                "imported": 0}}
     if test is not None:
         learning["test"] = test
+    if new_chats is not None:
+        learning["new_chats"] = new_chats
     payload = {"text": text, "kind_of_work": work, "learning": learning, **({"slot": slot} if slot else {})}
     return str(evolution.create_proposal(insight_ids=[], proposal_type=kind, title=title, rationale="Fixture.",
                                          status=status, payload=payload, dedupe=False)["id"])
@@ -8927,6 +9929,38 @@ def _l3b_too_small() -> None:
                 state="not_better", status="rejected", slot="guidance", test=test,
                 why={"chats": 8, "corrections": 8, "held_back": 4, "stops": 0, "retries": 0, "denials": 0,
                      "failures": 0, "imported": 0})
+
+
+def _l3b_too_small_gain() -> None:
+    """X10: a way of working that did better on 3 tasks from 3 chats, too few to tell a gain from chance, so it
+    waits under Testing (never Ready) until new chats like it come (Test now waits for them too); one that has 2 new
+    chats like it since, so Test now runs it on them; and a lesson Row-Bot saved for itself, queued to test, never
+    used by itself because Row-Bot saved it."""
+
+    from row_bot import knowledge_graph
+    from row_bot.learning import changes
+
+    def too_small(label: str) -> dict:
+        test = _l3b_test(label, 3, 0, 3, verdict="too_few", difference=1.0)
+        test["rows"] = test["rows"][:1]
+        test["too_small"] = True
+        test["own"]["clusters"] = 3
+        test["own_chats"] = 0
+        test["note"] = "Testing used 90K tokens · Small test, so expect some variation."
+        return test
+
+    why = {"chats": 3, "corrections": 3, "held_back": 3, "stops": 0, "retries": 0, "denials": 0, "failures": 0,
+           "imported": 0}
+    _l3b_change("behaviour", "Confirm the meeting room first", "tool_workflows",
+                "Before booking a meeting, check the room is free and say which room you booked.",
+                state="waiting_to_test", slot="tool_guidance", test=too_small("Tool workflows it hadn’t seen"),
+                why=why, new_chats=0)
+    _l3b_change("lesson", "Name the rota version", "document_lookups",
+                "When answering from the rota, say which version of it you used.", state="waiting_to_test",
+                test=too_small("Document lookups it hadn’t seen"), why=why, new_chats=2)
+    memory = knowledge_graph.save_entity("self_knowledge", "Browser: wait for the login form",
+                                         "Wait for the login form to finish loading before typing.")
+    changes.draft_saved_lesson(str(memory["id"]))
 
 
 # L-c: two of the person's skills, each with a skill edit Learning drafted against what it says.
@@ -9038,6 +10072,8 @@ def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l3b_saved_lesson()
     elif action == "too_small":
         _l3b_too_small()
+    elif action == "too_small_gain":
+        _l3b_too_small_gain()
     elif action == "restore":
         _l3b_restore()
     else:
@@ -9825,6 +10861,9 @@ class _FixturePlanner:
     def counting(self) -> bool:
         return self.counts is None
 
+    def wait_for_count(self, timeout: float) -> bool:  # it counts nothing on a thread
+        return True
+
     def due(self) -> bool:
         return False
 
@@ -9967,6 +11006,11 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         if not isinstance(current, _FixtureDownloads):
             raise HTTPException(409, "Install the L1a stand-ins first")
         current.set("installed")
+        # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
+        # fixture never runs start-up. The count needs it, whichever spec runs first.
+        from row_bot import learning
+
+        learning.ensure_store()
         planner, makes, engine = _FixturePlanner(), _FixtureReleases(), FakeEngine(seconds_per_step=_L2C_SECONDS)
         lease = FakeLease(since_activity=3600.0)
         runner.configure(engine=engine, dataset=FakeDataset(examples=_L2C_EXAMPLES), lease=lease, planner=planner,
@@ -9982,11 +11026,6 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
     supervisor = runner.get().supervisor
     if action == "examples":  # name: "37" (needs more), "154" (enough) or "counting" (not counted yet, L-4)
         if name == "counting":
-            # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
-            # fixture never runs start-up. The count needs it.
-            from row_bot import learning
-
-            learning.ensure_store()
             planner.counts = None
         else:
             counted = planner.counts is None
@@ -10155,7 +11194,7 @@ def _l2c2_comparison(verdict: str) -> dict:
         {"key": "main", "label": main, "role": "main", "ran": 40, "cached": 40,
          "seconds_per_task": 21.5, "cloud_tokens_per_task": 18_400},
     ]
-    note = f"Testing used 590K tokens (and 1.1M on this computer); {main}\u2019s results were reused."
+    note = f"Testing used 590K tokens (and 1.1M on local models); {main}\u2019s results were reused."
     if verdict == "no_difference":
         passed["document_lookups"]["v1"] = 7
     if verdict == "trade_off":
@@ -10166,7 +11205,7 @@ def _l2c2_comparison(verdict: str) -> dict:
         totals = {"document_lookups": 24, "structured_transforms": 10, "tool_workflows": 24, "own_work": 10}
         for arm, seconds in zip(arms, (7.0, 7.7, 26.0)):
             arm.update({"seconds_per_task": seconds, "cloud_tokens_per_task": 0, "cached": 0, "local": True})
-        note = "Testing used 0 tokens (and 3.4M on this computer)."
+        note = "Testing used 0 tokens (and 3.4M on local models)."
         tables = {key: {kind: [passed[kind][key], total] for kind, total in totals.items()}
                   for key in ("base", "v1", "main")}
         rows, overall = model_compare.summarize(arms, tables, new="v1", baseline="base",
@@ -10335,7 +11374,7 @@ def s11_helpers(payload: dict, x_fixture_token: str = Header(default="")) -> dic
     ])
     helpers = [
         ("Date review", "running", "High", "", {"tool": "developer_read_file", "detail": "src/dates.py"}),
-        ("Notion destination lookup", "completed", "Provider default", "XHigh", None),
+        ("Notion destination lookup", "completed", "Provider default", "Extra high", None),
         ("Catalogue helper", "waiting_approval", "Low", "", None),
     ]
     made = {}
@@ -10483,16 +11522,16 @@ def n9_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 _X5_TASK = "Order replies"
 _X5_FILES = {
-    "Made-up Telegram": "outbox/2026-12-04 090212 made-up-telegram-order-replies.md",
-    "Made-up Slack": "outbox/2026-12-04 090212 made-up-slack-order-replies.md",
+    "Telegram outbox": "outbox/2026-12-04 090212 telegram-outbox-order-replies.md",
+    "Slack outbox": "outbox/2026-12-04 090212 slack-outbox-order-replies.md",
 }
-_X5_TARGETS = ("made-up-telegram", "made-up-email", "made-up-slack")
+_X5_TARGETS = ("outbox-telegram", "outbox-email", "outbox-slack")
 
 
 @app.post("/__x5_fixture/outbox")
 def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
-    """As a sandbox shows it (X5): its made-up delivery targets, a brought workflow delivering to the made-up
-    Telegram and Slack, and a finished run whose delivery went to the made-up outbox, each file attached to the
+    """As a sandbox shows it (X5): its outbox delivery targets, a brought workflow delivering to the Telegram
+    and Slack outboxes, and a finished run whose delivery went to the outbox, each file attached to the
     run's chat. Nothing is scheduled or run."""
     from datetime import datetime, timedelta
 
@@ -10510,24 +11549,24 @@ def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
     task_id = tasks.create_task(
         _X5_TASK, description="Drafts a reply to each new order.", icon="\U0001f4e6",
         prompts=["Draft a reply to each new order in orders/."], schedule="daily:09:00", enabled=False,
-        channels=["made-up-telegram", "made-up-slack"], apply_default_skills=False)
+        channels=["outbox-telegram", "outbox-slack"], apply_default_skills=False)
     thread_id = tasks._prepare_task_thread(tasks.get_task(task_id))
     started = datetime.now() - timedelta(minutes=20)
     actions = []
     for kind, name in _X5_FILES.items():
-        body = (f"# {_X5_TASK}\n\n{kind} · to you · 2026-12-04 090212\n\n"
+        body = (f"# {_X5_TASK}\n\n{kind} · to you · 4 Dec 2026, 09:02\n\n"
                 "Order 1042: thanks, it ships Friday.\nOrder 1043: the blue one is back next week.\n")
         file = register_attachment(thread_id, name.rsplit("/", 1)[-1], body.encode("utf-8"),
                                    text_type="text/markdown")["attachment_ref"]
-        actions.append({"tool": "made_up_outbox", "title": "Made-up outbox",
-                        "result": sandbox_outbox.sent_line(name), "link": "", "file": file})
+        actions.append({"tool": "made_up_outbox", "title": kind, "result": sandbox_outbox.SAVED, "link": "",
+                        "file": file})
     conn = tasks._get_conn()
     try:
         conn.execute(
             "INSERT INTO task_runs (id,task_id,thread_id,started_at,finished_at,status,status_message,steps_total,"
             "steps_done,task_name,task_icon,notice,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("x5-delivered", task_id, thread_id, started.isoformat(), (started + timedelta(minutes=2)).isoformat(),
-             "completed", sandbox_outbox.sent_line(_X5_FILES["Made-up Telegram"]), 1, 1, _X5_TASK, "\U0001f4e6", "Finished.",
+             "completed", sandbox_outbox.sent_line(_X5_FILES["Telegram outbox"]), 1, 1, _X5_TASK, "\U0001f4e6", "Finished.",
              json.dumps(actions)))
         conn.commit()
     finally:
@@ -10696,7 +11735,8 @@ def n6_install_count_sent(x_fixture_token: str = Header(default="")) -> dict:
 # --- N10: Outlook through your own Microsoft app, and Microsoft 365's tenant (B398) ----------------------
 # The Outlook account's states are seeded in an in-memory keychain (this run's own, restored by reset); a
 # sign-in from another device gets a fixed code and never an answer, so its wait stays on screen. The
-# approval cards come from the real Outlook card writer. Microsoft 365's Registry check answers with the
+# approval cards come from the real Outlook card writer. Row-Bot can't sign in to Microsoft's own servers, so the
+# record that needs a tenant's ID is at another host; its Registry check answers with the
 # record the catalog lists (or, for the error, as removed); nothing reaches Microsoft or the Registry.
 _N10_CLIENT = "11111111-2222-3333-4444-555555555555"
 _N10_ADDRESS = "you@yourdomain.com"
@@ -10706,7 +11746,7 @@ _N10_WORK_IQ = {"server": {
     "name": "com.microsoft/workiq-admintools", "title": "Admin MCP Server", "version": "1.0.0",
     "description": "MCP Server containing tools relating to Microsoft Admin Center",
     "remotes": [{"type": "streamable-http",
-                 "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+                 "url": "https://tenants.example.test/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
                  "variables": {"tenant_id": {"description": "Microsoft Entra tenant ID", "isRequired": True}}}]},
     "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
 
@@ -10841,7 +11881,7 @@ def n10_reset(x_fixture_token: str = Header(default="")) -> dict:
         from row_bot.mcp_client import registry_snapshot
         registry_snapshot.SHIPPED, had_index = _N10_SAVED.pop("index")
         if not had_index:
-            (index.folder() / "registry.json").unlink(missing_ok=True)
+            index.pointer_file().unlink(missing_ok=True)
             index._READY.clear()
     saved = config.load_config()
     servers = saved.get("servers") or {}
@@ -11009,7 +12049,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
     def words(text: str) -> set[str]:
         return {word for word in re.findall(r"[a-z]{4,}", text.lower())} - {"with", "from", "that", "made"}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asked = words(query)
@@ -11018,7 +12058,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
             shared = len(asked & words(f"{entity['subject']} {entity['description']}"))
             if shared >= 2:
                 hits.append({**entity, "score": min(0.95, 0.70 + 0.05 * shared)})
-        return sorted(hits, key=lambda hit: -hit["score"])[:top_k]
+        return sorted(filter(accept, hits), key=lambda hit: -hit["score"])[:top_k]
 
     fake = FakeModel()
     original = _memory_import_fixture.setdefault("invoke", background.invoke_background)
@@ -11031,7 +12071,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
-    memory_import._model = lambda: {"name": "qwen3:8b", "provider": "Local", "on_this_computer": True}
+    memory_import._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
     return {"ok": True}
 
 
@@ -11124,7 +12164,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     alike = {frozenset(("mr-entity-08", "mr-entity-09"))}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asking = [entity["id"] for entity in kg.list_entities(limit=1000) if kg._entity_text(entity) == query]
@@ -11136,7 +12176,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
                     found = kg.get_entity(other)
                     if found is not None:
                         hits.append({**found, "score": 0.92})
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     fake = FakeReviewModel()
     original = _memory_review_fixture.setdefault("invoke", background.invoke_background)
@@ -11148,8 +12188,82 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
-    memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "on_this_computer": True}
+    memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
     return {"ok": True}
+
+
+# U50 an earlier version of a memory: one new fact took the place of all a memory said, as 5.5.2 could do, and the
+# copy made before the first Dream Cycle still has the rest. "removed" takes the memory and the copy away.
+@app.post("/__earlier_fixture/{state}")
+def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path as _Path
+    from row_bot.data_paths import get_row_bot_data_dir
+    if get_row_bot_data_dir(create=False).resolve() != predecessor.DATA.resolve():
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    from row_bot import earlier_texts, knowledge_graph as kg, memory_backups
+
+    kg._skip_reindex = True
+    copy = _Path(kg.DB_PATH).parent / memory_backups.WHOLE_GRAPH
+    copy.unlink(missing_ok=True)
+    with closing(sqlite3.connect(kg.DB_PATH)) as conn:
+        conn.execute("DELETE FROM entities WHERE id='earlier-ida'")
+        conn.commit()
+        if state == "seeded":
+            conn.execute(
+                "INSERT INTO entities (id,entity_type,subject,description,aliases,tags,properties,source,created_at,"
+                "updated_at) VALUES ('earlier-ida','person','Ida Fenwick',?,'','','{}','live','2025-10-01T09:00:00',"
+                "'2025-12-03T09:12:00')",
+                ("Lives on Mill Lane and grows runner beans. Is allergic to penicillin. Plays the viola in a small "
+                 "orchestra on Tuesday evenings. Is planning a cycling trip along the Danube in May.",))
+            conn.commit()
+            with closing(sqlite3.connect(copy)) as made:
+                conn.backup(made)
+            conn.execute("UPDATE entities SET description='Works in London now.', updated_at='2025-12-20T10:00:00' "
+                         "WHERE id='earlier-ida'")
+            conn.commit()
+    earlier_texts.hide("earlier-ida", hidden=False)
+    return {"ok": True}
+
+
+# U92 what a chat's update changed unasked: the person spoke of a new job, and the rewrite moved the home with it and
+# lost the allergy. "seeded" makes the memory, the chat and its update step; "removed" takes them away.
+_UNASKED_CHAT = "unasked-changes-chat"
+
+
+@app.post("/__unasked_fixture/{state}")
+def unasked_changes_fixture(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from row_bot import knowledge_graph as kg, threads, unasked_changes
+    from row_bot.thread_cleanup import delete_thread
+
+    kg._skip_reindex = True
+    if threads._thread_exists(_UNASKED_CHAT):
+        delete_thread(_UNASKED_CHAT)
+    for entity in kg.search_entities("Nell Harker"):
+        kg.delete_entity(entity["id"])
+    if state != "seeded":
+        return {"ready": True}
+    before = kg.save_entity("person", "Nell Harker", "Lives in Leeds with a partner and two cats. Works for Anvil as a "
+                            "sound engineer. Is allergic to penicillin.")
+    after = kg.update_entity(before["id"], "Lives in London (moved from Leeds) with a partner and two cats. Works for "
+                             "Beacon in London as a sound engineer.")
+    asked = "Nell works for Beacon in London now, no longer for Anvil."
+    unasked_changes.note(before, after, asked, conversation_id=_UNASKED_CHAT, call_id="unasked-call")
+    threads.create_thread("Nell's new job", thread_id=_UNASKED_CHAT, seed_default_skills=False)
+    threads.append_checkpoint_messages(_UNASKED_CHAT, [
+        HumanMessage(id=fixture_id("unasked:asked"), content=asked),
+        AIMessage(id=fixture_id("unasked:call"), content="", tool_calls=[
+            {"id": "unasked-call", "name": "update_memory", "args": {"memory_id": after["id"]}}]),
+        ToolMessage(id=fixture_id("unasked:result"), tool_call_id="unasked-call", name="update_memory",
+                    content=f"Memory updated successfully.\nID: {after['id']}\nSubject: Nell Harker\nType: person\n"
+                            f"New content: {after['description']}"),
+        AIMessage(id=fixture_id("unasked:reply"), content="Done. Nell now works for Beacon in London."),
+    ])
+    return {"ready": True}
 
 
 # D1 the activity log: a spec seeds a day of actions of every kind in one chat (/__d1_fixture/activity/seed)
@@ -11235,14 +12349,20 @@ _B4_STATES = {
 }
 
 
+_B4_PROJECT = "Release 5.6"
+
+
 @app.post("/__b4_fixture/watch")
 def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """Seed one watch in a conversation, in a given state: watching, trouble, capped or expired."""
+    """Seed one watch in a conversation, in a given state: watching, trouble, capped or expired.
+    ``project`` puts the conversation in a new project, "Release 5.6"."""
     predecessor._authorize(x_fixture_token)
-    from row_bot import waits
+    from row_bot import chat_projects, waits
 
     waits._read_page = _b4_page
     conversation = str(payload.get("conversation_id") or "")
+    if payload.get("project"):
+        chat_projects.move_conversations([conversation], chat_projects.create_project(_B4_PROJECT)["id"])
     state_name = str(payload.get("state") or "watching")
     mode = str(payload.get("mode") or "judged")
     now = time.time()
@@ -11252,8 +12372,8 @@ def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
              "approval": {"workspace_id": "", "classification": {"shell": "safe", "action": "", "read_only": True},
                           "approved_by": "read_only"}})
     label = "PR 590 is ready to merge" if mode == "judged" else "CI on PR 590"
-    record = waits.create(conversation, "watch", label, spec=spec, every_minutes=30 if mode == "judged" else 10,
-                          now=now - 3600)
+    every = float(payload.get("every_minutes") or (30 if mode == "judged" else 10))
+    record = waits.create(conversation, "watch", label, spec=spec, every_minutes=every, now=now - 3600)
     seeded = dict(_B4_STATES[state_name])
     tokens = seeded.pop("tokens", 0)
     state = {**waits._state(record), **seeded, "checked_at": now - 600}
@@ -11282,7 +12402,7 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Stop every watch and put their cards away; remove the workflows made from them."""
     predecessor._authorize(x_fixture_token)
     _b4_release_live()
-    from row_bot import tasks, waits
+    from row_bot import chat_projects, tasks, waits
 
     waits._read_page = _b4_page
     with waits.closing(waits._conn()) as conn, conn:
@@ -11290,6 +12410,9 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     for task in tasks.list_tasks():
         if str(task["name"]).startswith("Watch: "):
             tasks.delete_task(task["id"])
+    for project in chat_projects.list_projects():
+        if project["name"] == _B4_PROJECT:
+            chat_projects.hold_deletion(project["id"])
     waits._publish()
     return {"ok": True}
 
@@ -11436,24 +12559,7 @@ def d1_rules(state: str, x_fixture_token: str = Header(default="")) -> dict:
 
     if state not in {"seed", "clear"}:
         raise HTTPException(status_code=404, detail="Unknown rules state")
-    # A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
-    # every later spec's sidebar and Buddy.
-    from row_bot.application.client_platform import client_platform_service
-    from row_bot.tasks import _get_conn
-
-    for thread in list(_D1_PENDING):
-        with closing(_get_conn()) as connection:
-            waiting = [str(row[0]) for row in connection.execute(
-                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
-        for approval_id in waiting:
-            try:
-                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
-            except Exception:
-                logging.getLogger(__name__).warning("A D1 card couldn't be answered", exc_info=True)
-                continue
-            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
-            if handle is not None:
-                handle.producer_done.wait(10)
+    _deny_waiting(list(_D1_PENDING))
     for rule in approval_rules.list_rules():
         approval_rules.delete(rule.rule_id)
     if threads._thread_exists(_D1_CHAT):
@@ -11545,6 +12651,97 @@ def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict
     return {"state": state}
 
 
+@app.post("/__r11_fixture/document-copies/{state}")
+def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """R11: ``old``: a finished document's 6 MB processing copy, and what Row-Bot keeps of two removed documents
+    (4 MB each), one from before the update, the other with a copy in the wiki vault the person edited, and an earlier
+    search index with the text of three documents that are nowhere else. ``clear``: none, and nothing set aside.
+    Either way the page's sizes are summed again."""
+    predecessor._authorize(x_fixture_token)
+    import hashlib
+    import json
+    import shutil
+
+    from row_bot import document_copies, kept_copies, removed_copies, storage_areas, wiki_vault
+    from row_bot.document_jobs import DocumentJobService
+
+    service = DocumentJobService()
+    job_id = "a1" * 16
+    removals = {"b1" * 16: "old-budget.xlsx", "b2" * 16: "Lease for the shop on the corner, signed copy 2024.pdf"}
+    records = kept_copies.folder(kept_copies.DOCUMENT_REMOVALS)
+    edited = "b1" * 16
+    in_vault = wiki_vault.get_vault_path() / "raw" / ".row-bot-retired" / edited
+    # The document's own saved source: without it, its processing copy may be the last one and stays.
+    source, content = service.root / "completed" / job_id / "field-guide.pdf", b"%PDF-1"
+    content_sha256 = hashlib.sha256(content).hexdigest()
+    with service._connect() as conn:
+        conn.execute("DELETE FROM document_records WHERE document_id=?", (job_id,))
+        conn.execute("DELETE FROM document_jobs WHERE id=?", (job_id,))
+        conn.execute("DELETE FROM document_batches WHERE id=?", ("r11-batch",))
+        conn.executemany("DELETE FROM document_removals WHERE id=?", [(removal_id,) for removal_id in removals])
+        conn.commit()
+    conn.close()
+    for folder in (service.root / "work" / job_id, *(service.root / "retired" / item for item in removals),
+                   source.parent, document_copies.held_root(), in_vault):
+        shutil.rmtree(folder, ignore_errors=True)
+    earlier_index = service.root.parent / "vector_store.legacy-backup-20260301T101010"
+    shutil.rmtree(earlier_index, ignore_errors=True)
+    (records / f"{earlier_index.name}.json").unlink(missing_ok=True)
+    for removal_id in removals:
+        (records / f"{removal_id}.json").unlink(missing_ok=True)
+        (records / f"vault-{removal_id}.json").unlink(missing_ok=True)
+    if state == "old":
+        now = "2026-12-01T00:00:00+00:00"
+        with service._connect() as conn:
+            conn.execute("INSERT INTO document_batches (id,created_at,updated_at,status) VALUES (?,?,?,?)",
+                         ("r11-batch", now, now, "completed"))
+            conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256,
+                          len(content), ".pdf", "completed", "finalize", now, now))
+            conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
+                         (job_id, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256, len(content),
+                          now))
+            for removal_id, name in removals.items():
+                stored = f"{Path(name).stem}-0123456789{Path(name).suffix}"
+                conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
+                             "VALUES (?,?,?,?,?,?)",
+                             (removal_id, "c1" * 16,
+                              json.dumps({"record": {"original_name": name, "stored_name": stored,
+                                                     "content_sha256": hashlib.sha256(b"d" * 4_000_000).hexdigest()}}),
+                              json.dumps({"status": "complete", "retained_copies": [
+                                  {"kind": "raw_copy", "path": str(in_vault / stored)}] if removal_id == edited else []}),
+                              now, now))
+                kept = service.root / "retired" / removal_id / stored
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_bytes(b"d" * 4_000_000)
+            conn.commit()
+        conn.close()
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(content)
+        work = service.root / "work" / job_id
+        work.mkdir(parents=True, exist_ok=True)
+        (work / f"source-{'a' * 64}.pdf").write_bytes(b"d" * 6_000_000)
+        in_vault.mkdir(parents=True)
+        (in_vault / "old-budget-0123456789.xlsx").write_bytes(b"d" * 4_000_000)
+        for removal_id in removals:
+            removed_copies.keep(removal_id)
+        (in_vault / "old-budget-0123456789.xlsx").write_bytes(b"Edited by the person after the removal")
+        earlier = records / f"{'b2' * 16}.json"
+        kept_copies.write(earlier, {**kept_copies.read(earlier), "before_update": True})
+        earlier_index.mkdir()
+        (earlier_index / "index.pkl").write_bytes(b"d" * 3_000_000)
+        kept_copies.write(records / f"{earlier_index.name}.json", {
+            "schema_version": 1, "copy_id": earlier_index.name, "files": [], "name": "", "before_update": True,
+            "last_text": {"documents": 3, "thorough": False}})
+    elif state != "clear":
+        raise HTTPException(status_code=404, detail="Unknown state")
+    storage_areas.forget_sizes()
+    return {"state": state}
+
+
 @app.post("/__l31_fixture/downloads/{state}")
 def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict:
     """``chosen``: the models and runtimes were moved to a folder of their own outside the data folder, with a
@@ -11585,6 +12782,24 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     elif state != "restore":
         raise HTTPException(status_code=404, detail="Unknown state")
     return {"state": state, "python_download": python_runtime.size_words()}
+
+
+@app.post("/__notices_fixture/post")
+def notices_post(body: dict, x_fixture_token: str = Header(default="")) -> dict:
+    """A background notice, as a finished workflow raises one: every open page shows it.
+
+    The ones before it are forgotten unless "keep"; without a title there is no new one.
+    """
+    predecessor._authorize(x_fixture_token)
+    from row_bot.application.app_notices import app_notices
+
+    if not body.get("keep"):
+        app_notices._notices.clear()  # A page opened later would show the ones before it too.
+    if not body.get("title"):
+        return {}
+    notice = app_notices.post(title=str(body["title"]), message=str(body["message"]), source="workflow",
+                              requested=True)
+    return {"id": notice.id}
 
 
 if __name__ == "__main__":

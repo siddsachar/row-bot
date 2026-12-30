@@ -1,5 +1,7 @@
 import type { Page, Request } from '@playwright/test';
 import { expect, test, writeEvidence } from './evidence';
+import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
+import { fixtureHeaders } from './surface-helpers';
 import {
   composer,
   fixtureState,
@@ -27,12 +29,28 @@ const OPEN_BUDGET = 41;
 // open conversation (the spec's order checks fail there).
 const FIRST_SCREEN_BUDGET = 24;
 // API requests during one scripted reply (four model steps, each with a tool
-// step and a picture or video), from Send until idle: measured 40-42 locally
-// (45 before). A slower CI runner can split the same live updates into one
-// more batch, which re-reads the conversation and its workspace once more and
-// acks twice more: 47 seen on #966 with no change to what the client asks for.
-// The margin covers that; a real extra request per step still trips it.
-const REPLY_BUDGET = 50;
+// step and a picture or video), from Send until idle, counted per what the
+// live stream delivered rather than in one total:
+// - Acknowledgements are paced, at most one a second while updates flow
+//   (acknowledgements.ts): a slower reply sends more. Counted on their own,
+//   within the reply's seconds.
+// - A saved step the client sees on its own (transcript.checkpoint or
+//   .settled) is a reset: it subscribes again for the server's snapshot, opens
+//   its stream, retires the old subscription and re-reads the conversation and
+//   its workspace (five requests, beside its acknowledgement). Steps saved
+//   close together arrive as one snapshot, so a slower runner sees more resets
+//   for the same reply: measured 2 locally, 3 on a CI runner.
+// - The rest: measured 27-28 locally, 31-32 when a finished generation was
+//   seen on its own rather than within a reset's snapshot (one more re-read of
+//   the workspace, with the queue and composer reads that follow it). A real
+//   extra request per step still trips it.
+const REPLY_BUDGET = 34;
+// Resets during the reply: one per saved step at most (four steps and the
+// settled answer).
+const REPLY_RESET_BUDGET = 5;
+const PER_RESET = 5;
+const ACK = /^PUT \/api\/v1\/subscriptions\/[^/]+\/ack$/;
+const SUBSCRIBE = /^POST \/api\/v1\/conversations\/[^/]+\/subscriptions$/;
 // Of those, reads of the sidebar's list: the turn starting and its end, a
 // burst each. Measured 2-3 (3 before, with 4 reads of the waits beside them).
 const REPLY_LIST_BUDGET = 4;
@@ -81,6 +99,7 @@ function counter(page: Page) {
   return {
     paths,
     timed,
+    lastAt: () => last,
     reset() {
       paths.length = 0;
       timed.length = 0;
@@ -132,6 +151,7 @@ test('opening the app and one reply stay within their request budgets', async ({
 
   // One scripted reply: four model steps, each with a tool step and media.
   requests.reset();
+  const sent = Date.now();
   await composer(page).fill('turn steps fixture');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const log = page.getByRole('log', { name: 'Conversation' });
@@ -155,8 +175,13 @@ test('opening the app and one reply stay within their request budgets', async ({
     ),
   ).toBeVisible();
   await requests.idle();
-  const reply = [...requests.paths];
+  const all = [...requests.paths];
+  const seconds = Math.ceil((requests.lastAt() - sent) / 1000);
   requests.stop();
+  const acks = all.filter((path) => ACK.test(path)).length;
+  const resets = all.filter((path) => SUBSCRIBE.test(path)).length;
+  const reply = all.filter((path) => !ACK.test(path));
+  const rest = reply.length - PER_RESET * resets;
   const listReads = reply.filter((path) => path === LIST).length;
 
   await writeEvidence(info, 'request-budget', {
@@ -167,10 +192,14 @@ test('opening the app and one reply stay within their request budgets', async ({
       paths: tally(opening),
     },
     reply: {
-      count: reply.length,
+      count: all.length,
+      acks,
+      seconds,
+      resets,
+      rest,
       listReads,
       buddyTimer: requests.timed.length,
-      paths: tally(reply),
+      paths: tally(all),
     },
   });
   // The first screen's own reads went first: the list and the open conversation.
@@ -190,8 +219,151 @@ test('opening the app and one reply stay within their request budgets', async ({
   expect(opening.length, JSON.stringify(tally(opening))).toBeLessThanOrEqual(
     OPEN_BUDGET,
   );
-  expect(reply.length, JSON.stringify(tally(reply))).toBeLessThanOrEqual(
-    REPLY_BUDGET,
-  );
+  const reported = JSON.stringify({ acks, seconds, resets, paths: tally(all) });
+  expect(resets, reported).toBeLessThanOrEqual(REPLY_RESET_BUDGET);
+  // One a second while updates flow, and one as each subscription opens.
+  expect(acks, reported).toBeLessThanOrEqual(seconds + resets + 1);
+  expect(rest, reported).toBeLessThanOrEqual(REPLY_BUDGET);
   expect(listReads).toBeLessThanOrEqual(REPLY_LIST_BUDGET);
+});
+
+// Reads from 14 taps on a phone, one after the other as fast as each page
+// shows: Chats, five chats and back, Home, Chats, Home. Each chat and Home may
+// read only what it shows: the taps share one allowance, so a read too many on
+// one screen makes the next one wait. Measured 53-58 (102 before the reads of a
+// chat that was left were held back and Home's Knowledge row became one read, 64
+// before that held for its goal, files and Buddy too).
+const TAPS_BUDGET = 64;
+type Clocked = typeof window & {
+  tapped?: { pressed: number; chats: number };
+};
+
+test.describe('a phone tapping on', () => {
+  onPhone(PHONES[1]);
+  test('14 taps stay within their reads, and Chats never waits behind them', async ({
+    page,
+  }, info) => {
+    test.skip(
+      info.project.name !== 'chromium-desktop',
+      'One browser measures the budget.',
+    );
+    test.setTimeout(120_000);
+    const titles = Array.from(
+      { length: 5 },
+      (_, n) => `Tapped ${n + 1} ${info.retry}`,
+    );
+    for (const title of titles) {
+      const made = await page.request.post(
+        `/__p3_fixture/named-conversation/${encodeURIComponent(title)}`,
+        { headers: fixtureHeaders() },
+      );
+      expect(made.ok()).toBe(true);
+    }
+    await asPairedPhone(page);
+    const requests = counter(page);
+    // By the page's own clock: when a finger went down, when Chats came on the
+    // page, and when each read went out.
+    await page.addInitScript(() => {
+      performance.setResourceTimingBufferSize(5_000);
+      const at = ((window as Clocked).tapped = { pressed: 0, chats: 0 });
+      addEventListener(
+        'touchstart',
+        (event) => {
+          at.pressed = event.timeStamp;
+        },
+        { capture: true, passive: true },
+      );
+      let shown = false;
+      new MutationObserver(() => {
+        const now = Boolean(
+          document.querySelector('[aria-label="Conversation library"]'),
+        );
+        if (now && !shown) at.chats = performance.now();
+        shown = now;
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto('/app-v2/');
+    const main = page.getByRole('navigation', { name: 'Main' });
+    const library = page.getByRole('region', {
+      name: 'Conversation library',
+      exact: true,
+    });
+    const home = page.getByRole('textbox', { name: 'Ask Row-Bot' });
+    await expect(home).toBeVisible();
+    await requests.idle();
+    requests.reset();
+
+    const chats = async (go: () => Promise<unknown>) => {
+      const before = requests.paths.length;
+      await go();
+      await expect(
+        library.getByRole('link', { name: new RegExp(`^${titles[0]}`) }),
+      ).toBeVisible();
+      return before;
+    };
+    await chats(() => main.getByRole('link', { name: 'Chats' }).tap());
+    for (const title of titles) {
+      await library.getByRole('link', { name: new RegExp(`^${title}`) }).tap();
+      await expect(composer(page)).toBeVisible();
+      await chats(() => page.goBack());
+    }
+    await main.getByRole('link', { name: 'Home', exact: true }).tap();
+    await expect(home).toBeVisible();
+    const before = await chats(() =>
+      main.getByRole('link', { name: 'Chats' }).tap(),
+    );
+    // Whatever still waits from the pages before, the list is asked for first.
+    await expect
+      .poll(() => requests.paths.slice(before).includes(LIST))
+      .toBe(true);
+    // From when Chats is on the page: until then it asks for no list, so
+    // nothing can make it wait.
+    const ahead = await page.evaluate(
+      async (path) => {
+        const { pressed, chats } = (window as Clocked).tapped!;
+        const sent = () =>
+          performance
+            .getEntriesByType('resource')
+            .map((entry) => ({
+              at: entry.startTime,
+              path: new URL(entry.name).pathname,
+            }))
+            .filter((read) => read.path.startsWith('/api/'))
+            .sort((a, b) => a.at - b.at);
+        const asked = () =>
+          sent().find((read) => read.at >= pressed && read.path === path);
+        // A read is on record once it is answered.
+        for (let n = 0; !asked() && n < 200; n++)
+          await new Promise((next) => setTimeout(next, 50));
+        const list = asked()?.at;
+        if (list === undefined) throw new Error('No list was asked for.');
+        return (
+          sent()
+            .filter((read) => read.at >= chats && read.at < list)
+            .map((read) => read.path)
+            // The live channel has its own allowance.
+            .filter((read) => !/\/(subscriptions|ack|events)$/.test(read))
+        );
+      },
+      LIST.replace('GET ', ''),
+    );
+    await main.getByRole('link', { name: 'Home', exact: true }).tap();
+    await expect(home).toBeVisible();
+    await requests.idle();
+    requests.stop();
+    const reads = requests.paths.filter((path) => path.startsWith('GET '));
+    await writeEvidence(info, 'request-budget-taps', {
+      count: reads.length,
+      ahead,
+      paths: tally(reads),
+    });
+    expect(ahead).toEqual([]);
+    // Buddy's look is asked for only where a Buddy shows: Home shows the last
+    // chat's, and nobody sees those of the chats passed through.
+    const looks = reads.filter((path) => /\/buddy\/packs$/.test(path));
+    expect(looks.length, JSON.stringify(looks)).toBeLessThanOrEqual(1);
+    expect(reads.length, JSON.stringify(tally(reads))).toBeLessThanOrEqual(
+      TAPS_BUDGET,
+    );
+  });
 });

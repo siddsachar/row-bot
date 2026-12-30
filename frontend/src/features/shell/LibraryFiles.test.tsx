@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ConversationView, OutputView } from '../../api/types';
 import { takeWaitingPage } from '../pages/open-page';
+import { OverlayProvider } from '../../ui/overlays';
 import LibraryFiles from './LibraryFiles';
 
 const runtime = vi.hoisted(() => ({
@@ -11,9 +12,11 @@ const runtime = vi.hoisted(() => ({
   outputs: vi.fn(),
   workspaceFor: vi.fn(),
   attachmentThumbnail: vi.fn(),
+  download: vi.fn(),
 }));
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: runtime }),
+  useOptionalRuntime: () => ({ controller: runtime }),
 }));
 
 const chat = (
@@ -171,12 +174,14 @@ function Opened() {
 
 function renderFiles() {
   render(
-    <MemoryRouter initialEntries={['/library?show=files']}>
-      <Routes>
-        <Route path="/library" element={<LibraryFiles />} />
-        <Route path="/conversations/:id" element={<Opened />} />
-      </Routes>
-    </MemoryRouter>,
+    <OverlayProvider>
+      <MemoryRouter initialEntries={['/library?show=files']}>
+        <Routes>
+          <Route path="/library" element={<LibraryFiles />} />
+          <Route path="/conversations/:id" element={<Opened />} />
+        </Routes>
+      </MemoryRouter>
+    </OverlayProvider>,
   );
 }
 
@@ -373,4 +378,39 @@ it('adds older media on Show more, from the next page of the same list', async (
     before: 'page-2',
   });
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+});
+
+it('a text file opens in the viewer over the list, and its conversation from there or its menu', async () => {
+  runtime.outputs.mockResolvedValue({
+    items: [
+      output('trip-notes', 'trip-notes.md', {
+        kind: 'document',
+        mime_type: 'application/octet-stream',
+        size: 20,
+      }),
+    ],
+  });
+  runtime.download.mockResolvedValue(new Blob(['# Trip\n\nPack light']));
+  render(
+    <MemoryRouter initialEntries={['/library?show=files']}>
+      <OverlayProvider>
+        <Routes>
+          <Route path="/library" element={<LibraryFiles />} />
+          <Route path="/conversations/:id" element={<Opened />} />
+        </Routes>
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: /^Trip notes/ }));
+  const viewer = await screen.findByRole('dialog', { name: 'Trip notes' });
+  expect(
+    await within(viewer).findByRole('heading', { name: 'Trip' }),
+  ).toBeVisible();
+  fireEvent.click(
+    within(viewer).getByRole('link', { name: 'Open conversation' }),
+  );
+  expect(
+    await screen.findByText(/^Opened \/conversations\/chat-media/),
+  ).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });

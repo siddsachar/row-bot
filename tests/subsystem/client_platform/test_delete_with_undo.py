@@ -1,6 +1,8 @@
 """A delete with Undo takes effect at once on the server, and Undo restores it (B343)."""
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -77,6 +79,19 @@ def test_the_conversation_is_removed_when_the_window_ends_and_undo_is_then_too_l
         _run(platform, "conversation.restore", "late-restore")
 
 
+def test_a_start_finishes_the_deletes_held_in_a_made_up_large_profile(platform, timers):
+    from row_bot import threads
+    from row_bot.thread_cleanup import finish_held_deletions
+    from scripts.dev import make_large_profile
+
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+        make_large_profile._hold_for_undo(conn, ["conversation-a"])
+    assert "conversation-a" not in _listed(platform)
+    assert finish_held_deletions() == 0  # Undo is still on offer.
+    assert finish_held_deletions(now=_later()) == 1
+    assert "conversation-b" in _listed(platform)
+
+
 def test_a_restart_finishes_the_deletes_it_held(platform, timers):
     from row_bot.thread_cleanup import finish_held_deletions, resume_held_deletions
 
@@ -91,8 +106,11 @@ def test_a_restart_finishes_the_deletes_it_held(platform, timers):
 def test_a_delete_without_undo_removes_the_conversation_at_once(platform, timers):
     receipt = _run(platform, "conversation.delete", "delete")
     assert receipt["status"] == "DeleteCompleted"
-    assert not timers
     assert "conversation-a" not in _listed(platform)
+    from row_bot.thread_cleanup import restore_held_thread
+
+    assert not restore_held_thread("conversation-a")
+    assert timers == [31.0], "what its saves left in the file is overwritten once more"
 
 
 def test_a_conversation_removed_while_the_list_is_read_is_left_out_not_the_whole_list(platform, monkeypatch):

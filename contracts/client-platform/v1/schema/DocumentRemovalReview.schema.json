@@ -1,12 +1,19 @@
 {
   "additionalProperties": false,
   "properties": {
+    "by_name_count": {
+      "default": 0,
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "By Name Count",
+      "type": "integer"
+    },
     "document_id": {
       "anyOf": [
         {
           "maxLength": 128,
           "minLength": 1,
-          "pattern": "^[A-Za-z0-9_-]+$",
+          "pattern": "^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$",
           "type": "string"
         },
         {

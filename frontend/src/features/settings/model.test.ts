@@ -39,8 +39,7 @@ describe('settings navigation metadata', () => {
       'Proactive',
       'Models',
       'Voice',
-      'Memory',
-      'Documents',
+      'Memory & documents',
       'Tracker',
       'Tools',
       'Skills',
@@ -125,6 +124,44 @@ describe('settings navigation metadata', () => {
     ).toBe('/settings/apps?view=advanced');
     // Providers merged into Models: its links land on the connections.
     expect(settingsHref('providers')).toBe('/settings/models#connections');
+    // The search model moved from Documents to Models (A1): its old rows land on it.
+    expect(settingsHref('documents', 'embedding')).toBe(
+      '/settings/models#search-model',
+    );
+    expect(settingsHref('documents', '#search-model-files')).toBe(
+      '/settings/models#search-model-files',
+    );
+    expect(settingsHref('documents', 'embedding.local_model')).toBe(
+      '/settings/models#search-model',
+    );
+    // Memory and Documents are one page (D1); the documents themselves, and
+    // how memories link, are in Knowledge.
+    expect(settingsHref('documents')).toBe('/settings/knowledge#documents');
+    for (const [page, row, view] of [
+      ['documents', 'document-upload', 'documents'],
+      ['documents', '#your-documents', 'documents'],
+      ['knowledge', 'memory-graph', 'activity'],
+      ['memory', 'memory-graph', 'activity'],
+    ])
+      expect(settingsHref(page, row)).toBe(`/?tab=knowledge&view=${view}`);
+    expect(settingsLink('/settings/documents')).toEqual({
+      to: '/settings/knowledge',
+      label: 'Memory & documents',
+    });
+    expect(settingsLink('/settings/documents#document-upload')).toEqual({
+      to: '/?tab=knowledge&view=documents',
+      label: 'Memory & documents › Add documents',
+    });
+    expect(settingsLink('/settings/documents#embedding')).toEqual({
+      to: '/settings/models#search-model',
+      label: 'Models › Search model',
+    });
+    expect(
+      settingsLink('/app-v2/settings/documents#search-model-files'),
+    ).toEqual({
+      to: '/settings/models#search-model-files',
+      label: 'Models › Search model files',
+    });
     // Accounts and channels are apps: their old pages and rows open the app.
     expect(settingsHref('accounts', 'google')).toBe('/settings/apps/google');
     expect(settingsHref('gmail')).toBe('/settings/apps/google');
@@ -193,6 +230,12 @@ describe('settings navigation metadata', () => {
   it('finds settings by the words people use, not only their names', () => {
     const found = (query: string) =>
       searchSettingsRows(query).map((row) => row.label);
+    expect(found('damaged')).toEqual(['Restored data']);
+    // Making or restoring a backup comes before what a restore left.
+    expect(found('restore backup')).toEqual([
+      'Back up and restore',
+      'Restored data',
+    ]);
     expect(found('camera')).toEqual(['Vision model']);
     expect(found('claude')).toEqual(['Subscriptions', 'API providers']);
     expect(found('helper levels')).toEqual(['Limits for long work']);
@@ -234,7 +277,10 @@ describe('settings navigation metadata', () => {
       ['whisper', 'Speech models'],
       ['log level', 'Log detail'],
       ['shell', 'Run commands'],
-      ['memory graph', 'Graph health'],
+      ['graph health', 'How your memories link'],
+      ['wiki vault', 'Markdown copy (Obsidian)'],
+      ['upload', 'Add documents'],
+      ['enable memory', 'Remember and recall'],
     ])
       expect(
         searchSettingsRows(old).map((row) => row.label),

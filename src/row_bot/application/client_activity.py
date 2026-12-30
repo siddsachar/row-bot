@@ -32,7 +32,7 @@ DECIDER_WORDS = {
     "none": "", "person": "You", "reviewer": "The reviewer", "hands_off": "Hands-off", "rule": "Your rule",
     "chat_grant": "Allowed in this chat", "block": "Block level", "policy": "Policy",
 }
-SURFACE_WORDS = {"chat": "Chat", "workflow": "Workflow", "agent": "Helper", "goal": "Goal", "channel": "Channel",
+SURFACE_WORDS = {"chat": "Chat", "workflow": "Workflow", "agent": "Helper", "goal": "Keep going", "channel": "Channel",
                  "proactive": "Proactive", "developer": "Developer"}
 LEVEL_WORDS = {"block": "Block", "approve": "Ask", "auto": "Auto", "full": "Hands-off"}
 
@@ -150,6 +150,8 @@ def export_csv(**filters: Any) -> bytes:
             outcome = OUTCOME_WORDS[entry["outcome"]]
             if entry["outcome"] == "asked" and not entry["pending"]:
                 outcome = _UNANSWERED
+            if entry["tool"] == "approval_level":
+                outcome = "You changed it"
             writer.writerow([_cell(item) for item in (
                 entry["at"], entry["conversation_title"], SURFACE_WORDS[entry["surface"]],
                 entry["title"] or activity_log.tool_words(entry["tool"]),

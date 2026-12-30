@@ -13,12 +13,12 @@ Open **Settings**, then choose **Apps** in the **Connections** group, or search 
 
 ## Find An App
 
-Search by an app's name or by what you want done, such as "send email" or "take meeting notes". Search is instant and local: Row-Bot searches catalog copies kept on this computer, and nothing you type leaves it. Once you have typed a search, **Search online catalogs** also asks the live catalogs, such as Hermes, and sends them your search words.
+Search by an app's name or by what you want done, such as "send email" or "take meeting notes". Search is instant and local: Row-Bot searches catalog copies kept on this computer, and nothing you type leaves it. Once you have typed a search, **Refresh catalogs** gets the latest Hermes and Row-Bot lists and searches again; what you typed isn't sent. It doesn't update the MCP Registry, which has its own **Update** in **Advanced › Catalogs**. If you switch the search's filter to **Skills**, the button becomes **Search online catalogs**, which does send your search words to skill catalogs such as ClawHub.
 
 The page lists:
 
-- **Your apps**: the apps you have added, with anything that needs attention first. Each app is one card, even when you connected it more than one way; its chips name the ways. Each shows its status: **Ready**, **Off**, **Sign in needed**, **Key needed**, **Finish setup**, **Working…**, **Needs attention**, or **Removed** for a package whose saved data was kept. [Troubleshooting](/docs/troubleshooting/#apps-and-skills) says what to do about each.
-- Category chips (Productivity, Developer, Data, Design, Communication, Finance and Local tools), then **Featured**, then **All apps**. **Communication** lists the messaging channels. While you search, the chips and Featured make way for the results.
+- **Your apps**: the apps you have added, with anything that needs attention first. Each app is one card, even when you connected it more than one way; its chips name the ways. Each shows its status: **Ready**, **Off**, **Sign in needed**, **Key needed**, **Finish setup**, **Connecting…**, **Working…**, **Needs attention**, or **Removed** for a package whose saved data was kept. [Troubleshooting](/docs/troubleshooting/#apps-and-skills) says what to do about each.
+- Category chips (Productivity, Developer, Data, Design, Communication, Finance and Local tools), then **Featured**, then **All apps**. **Communication** lists the messaging channels. **Design** lists design apps you can connect; Row-Bot's own [Designs](/docs/designer/) aren't an app and need nothing added. While you search, the chips and Featured make way for the results.
 
 While the app catalog is first being built, the page says **Preparing the app catalog…** and more apps appear in a moment.
 
@@ -46,16 +46,31 @@ Each result says who stands behind it, decided by rule, never by what a listing 
 
 An app with both an official and a reviewed way shows **Official**; its page lists each way with its own label.
 
+### Whether It Is Still Kept Up
+
+A server that is no longer kept up, or isn't open to everyone yet, says so in results, on its card and on its page:
+
+- **Archived**: its source is archived, or its vendor shut it down. It gets no more updates.
+- **Deprecated**: its publisher says not to use it any more.
+- **Moved**: the same server under a new name.
+- **Early access**: its vendor lets only some people in for now.
+
+Archived, deprecated and moved servers come after the others in results. They are never the **Best match**, never **Recommended** and never suggested in a chat. You can still add one from its page with **Install anyway**, which says why not to first. If you ask for one in a chat by its exact package name, Row-Bot says so there and offers the current app first. When something replaces it, **Open the current one** takes you there. See [Switch to what replaces an app](#switch-to-what-replaces-an-app) for one you already have.
+
+Row-Bot knows this from the app list and catalogs on this computer. It never asks a service about the apps you have.
+
 ### Filters
 
-While you search, chips under the search box narrow the results. They apply to everything found, so the counts stay true:
+While you search, chips under the search box narrow the results. Settings › Skills has them before you search too. They apply to everything found, so the counts stay true:
 
 - **Apps**, **Skills** or **Plugins**: what kind of result.
 - **Official & reviewed only**: only results their vendor or Row-Bot stands behind, and built-in ways. Row-Bot remembers this one on this device.
 - **Runs anywhere**, **Hosted** or **On this computer**: where it runs.
 - **No sign-in**: only ways that work without an account or a key.
 
-On a phone the filters are in one **Filters** sheet; its button shows how many are on.
+On a phone the filters are in one **Filters** sheet, opened from the sliders in the search box. A line under the box names the filters that are on, with **✕** to clear them.
+
+The rest of the page's buttons are icons there: **+** is **Add from link or file**, the row of icons is the categories (the chosen one shows its name), and **⋯** in the header holds **Advanced** and, while you search, **Refresh catalogs**.
 
 A result also says how the app connects: **Hosted · Sign-in**, **API key**, **Hosted** or **Runs on this computer**. Package entries from the Hermes catalog say **Checked when you add**; one made for the Hermes app itself can't be added, and its page says why. Logos come only from Row-Bot or its saved copies; browsing never downloads them, and a letter stands in until a logo is ready.
 
@@ -66,7 +81,7 @@ Open an app to see its page (for example `/settings/apps/notion`). The header sh
 The main action is whatever comes next: **Connect**, **Add**, **Set up**, **Sign in**, **Sign in again**, **Add key**, **Continue setup**, **Turn on**, **Fix**, **Retry**, **Try it** or **Delete saved data**. **Try it** opens a new chat with a draft that uses the app; nothing is sent until you send it. The **⋯** menu holds what applies of **Turn off**, **Check for updates** (for a package from GitHub), **Advanced settings** and **Remove…**; for a built-in way to connect it holds **Open its settings**.
 
 - **Overview**: what it does, things to ask, and where your data goes.
-- **Access**: what it may do, grouped as **Looks things up**, **Makes changes** and **Always asks first**, with a count and the choice, such as "8 of 12 actions on · Ask before changes" (or **Custom** once you set actions one by one), and **Choose** to change it in **Change what _app_ can do**, which saves with **Save**. See [Choose what an app can do](#choose-what-an-app-can-do).
+- **Access**: what it may do, grouped as **Looks things up**, **Makes changes**, **Uses credits** and **Always needs approval**, with a count and the choice, such as "8 of 12 actions on · Ask before changes" (or **Custom** once you set actions one by one), and **Choose** to change it in **Change what _app_ can do**, which saves with **Save**. See [Choose what an app can do](#choose-what-an-app-can-do).
 - **Settings**: for a connected app, the account, whether a key is saved (in your system keychain), each setting, and anything it needs on this computer, with **Change settings**. An app that can show its results as an interactive view also has **Show views in chat** here; see [App views](/docs/chat/#app-views). See [Change settings after setup](#change-settings-after-setup). For a built-in way, **Set up** or **Open** opens its own settings.
 - **Ways to connect**: when an app can be connected more than one way, every way, the recommended one first. See [Ways to connect](#ways-to-connect).
 - **Skills for** the app: skills made for it, yours first. An app lets Row-Bot use a service for you; a skill teaches Row-Bot how to do a task, and some work with an app.
@@ -107,13 +122,13 @@ Old links to the Accounts and Channels settings pages open the matching app, for
 1. Choose the main action. A sheet named after it, such as **Connect Notion**, lists what will happen: where requests go, whether you sign in in your browser or paste a key, anything Row-Bot needs to download, and that apps get turned on. **How Row-Bot keeps this safe** explains the protections.
 2. Agree, and Row-Bot does the setup itself, showing each step as it goes.
 3. It pauses only when it needs you: to sign in (your browser opens), to add a key or a setting, to check what it will install, to open a program, or to choose what the app can do.
-4. Choose what the app can do, then **Allow** on **Here's what _app_ can do**, and the app is ready. For an app you sign in to, the **Connect _app_** sheet asks first, **What can _app_ do?**: **Look things up** (the default; where the service offers it, Row-Bot asks it for read access only) or **Look things up and make changes** (changes always ask you first). For other apps the choice is on **Here's what _app_ can do**.
+4. Choose what the app can do, then **Allow** on **Here's what _app_ can do**, and the app is ready. For an app you sign in to, the **Connect _app_** sheet asks first, **What can _app_ do?**: **Look things up** (the default; where the service offers it, Row-Bot asks it for read access only) or **Look things up and make changes** (changes need approval). For other apps the choice is on **Here's what _app_ can do**.
 
 ### What A Setup Can Ask For
 
-- **Add your key** or **Add your settings**: a key or token is kept in your system keychain; a setting such as a workspace, region or folder is saved with the app. **Where do I get this?** opens the service's own page for it. Optional settings can be left empty.
+- **Add your key** or **Add your settings**: a key or token is kept in your system keychain; a setting such as a workspace, region or folder is saved with the app. An address that can hold a password, such as the database address DBHub asks for, is kept in the keychain too. **Where do I get this?** opens the service's own page for it. Optional settings can be left empty.
 - **Sign in to _app_**: when Row-Bot first connects, it checks whether the service asks you to sign in, so an app whose listing doesn't say can still sign in. Row-Bot signs in through your browser with its own published details, or registers itself with the service. A few services, such as GitHub, accept only your own OAuth app: Row-Bot asks for its **Client ID** and, if it has one, **Client secret (optional)**, both kept in the keychain, and shows the callback address to register, `http://127.0.0.1/api/v1/settings/mcp/auth/callback`. If a sign-in expires and can't be renewed, the app says **Sign in needed**.
-- **Get ready to run _app_** and **Install what _app_ needs**: an app that runs on this computer may need Node.js or uv, which Row-Bot sets up for its own use, and an npm package, Python package, container image or bundle, which is installed into its own folder, never system-wide. Before anything installs, Row-Bot shows **Exactly what will be installed**: each package's exact version and checksum, checked again when it installs. Install scripts never run. Python apps use Row-Bot's own uv and Python. Container images need Docker Desktop, already installed, and never get access to your folders, ports or network. If what an app would install changes after you agreed, Row-Bot shows it again and waits.
+- **Get ready to run _app_** and **Install what _app_ needs**: an app that runs on this computer may need Node.js or uv, which Row-Bot sets up for its own use, and an npm package, Python package, container image or bundle, which is installed into its own folder, never system-wide. Before anything installs, Row-Bot shows **Exactly what will be installed**: each package's exact version and checksum, checked again when it installs. For an app with many packages the list shows the first 200 and says how many more there are. If one package isn't exactly the one shown, nothing is installed. **Stop** ends it while it installs and leaves nothing half-installed. Install scripts never run. Python apps use Row-Bot's own uv and Python. Container images need Docker Desktop, already installed, and never get access to your folders, ports or network. If what an app would install changes after you agreed, Row-Bot shows it again and waits.
 - **Open _program_**: apps that work with a program on this computer, such as Blender, check that it is running. Open it, then choose **Check again**.
 
 Searching and reading an app's page never install or run anything; nothing installs until you agree and choose **Install**.
@@ -128,29 +143,44 @@ On the Row-Bot desktop app, an app's sign-in opens the browser on the computer R
 
 A pasted address works once, for the sign-in that gave it. Row-Bot says plainly when it isn't the address, comes from a different sign-in, was already used, or the sign-in has ended; start again for a new link.
 
-**Stop** cancels a setup and keeps what was already done. A setup left waiting for more than 30 minutes stops by itself, also keeping what was done. If Row-Bot can't confirm that a change finished, the page shows **Finishing your last change…** with **Retry**; it checks the result and never repeats the change blindly.
+**Stop** cancels a setup and keeps what was already done. **⋯ › Remove…** works while a setup waits for you too: agreeing to it ends the setup and removes the app. A setup left waiting for more than 30 minutes stops by itself, also keeping what was done. If Row-Bot can't confirm that a change finished, the page shows **Finishing your last change…** with **Retry**; it checks the result and never repeats the change blindly.
 
 ## Choose What An App Can Do
 
 | Choice | What it means |
 | --- | --- |
 | **Read only** | Looks things up. Cannot change anything. |
-| **Ask before changes** | Looks things up and asks you before every change. The default for apps that don't sign in. |
-| **Full access** | Makes routine changes without asking. Risky actions still ask. |
+| **Ask before changes** | Looks things up. Changes need approval. The default for apps that don't sign in. |
+| **Full access** | Makes routine changes without asking. Risky actions still need approval. |
 
-**Customise** sets each action on its own: **Use without asking**, **Ask first**, **Off**, or **As chosen above**. To change it later, use **Choose** in the app's **Access** section.
+When something needs approval, the chat's **Approvals** level decides what happens:
 
-An app you signed in to for reading only says **Read access only** in its **Settings**. Choosing **Ask before changes** or **Full access** later adds a step, **Allow _app_ to make changes**, with one more sign-in so the service grants the wider access.
+| Approvals | What happens |
+| --- | --- |
+| **Ask** | You approve each one. |
+| **Auto** | A reviewer approves what clearly matches what you asked for, and asks you about the rest. New chats start here until you choose another level. |
+| **Hands-off** | It runs. Only payments ask. |
+| **Block** | It doesn't run. |
 
-Some apps overlap with what Row-Bot already does, for example Notion with documents or Slack with channels. Their access step notes it, such as "Row-Bot also has its own Documents tools.", and the choices work as usual. Changes to files and repositories, such as creating a file or a pull request, always ask first.
+To approve every change yourself, set the chat to **Ask**.
 
-:::info Some actions always ask
-Deleting, sending, paying, publishing, running code and anything Row-Bot can't identify always ask first, whatever you choose. Full access only covers routine changes such as creating or editing. Apps connected before this version keep asking before routine changes until you choose otherwise.
+**Customise** sets each action on its own: **Use without asking**, **Needs approval**, **Off**, or **As chosen above**. To change it later, use **Choose** in the app's **Access** section.
+
+An app you signed in to for reading only says **Read access only** in its **Settings**, or **Read access and your credits only** when you allowed those. Choosing **Ask before changes** or **Full access** later adds a step, **Allow _app_ to make changes**, with one more sign-in so the service grants the wider access.
+
+A service can give a sign-in less than Row-Bot asked for: you may leave a permission out on its page, or an administrator may not allow it. The **Access** section then says what is missing, such as "Not allowed: Make speech", with **Sign in again to allow more**. **Allowed when you signed in** lists what the service did allow. Signing in again never asks for less than before. It keeps your access choices, so an app set to **Read only** still can't change anything, and an app that was off stays off. Row-Bot keeps only the names of these permissions. They appear once you sign in with this version, for services that name them.
+
+Some apps charge the credits of your account with them, for example to make speech. Where Row-Bot knows which permissions do that, the **Connect _app_** sheet names them. With **Look things up** they are left out unless you tick them under **Also allow, using your _app_ credits**. An app whose main job is making things, such as ElevenLabs, opens on **Make things** instead: each use of credits is ticked, for you to untick, and nothing that changes your account is asked for unless you choose **Make things and change your account**. An action that uses credits is off in Read only and otherwise asks the first time in each chat, in Full access too; approving it covers that action for the rest of the chat. One that also changes something follows both rules: it asks every time in Ask before changes, its card says it uses credits, and in Full access it asks the first time in each chat. If Row-Bot can't tell what an action does, it asks every time. To let one run without asking, choose **Use without asking** for it under **Customise**. In a conversation other people share, and in a workflow, it asks every time.
+
+Some apps overlap with what Row-Bot already does, for example Notion with documents or Slack with channels. Their access step notes it, such as "Row-Bot also has its own Documents tools.", and the choices work as usual. Changes to files and repositories, such as creating a file or a pull request, always need approval.
+
+:::info Some actions always need approval
+Deleting, sending, paying, publishing, running code and anything Row-Bot can't identify always need approval, whatever you choose. Full access only covers routine changes such as creating or editing. Apps connected before this version keep asking before routine changes until you choose otherwise.
 :::
 
 ### In Chats And Workflows
 
-An app's access applies wherever Row-Bot uses it, together with the chat's or workflow's **Approvals**. Under **Auto**, an action the app's access asks about goes to the reviewer, which approves it only when it clearly matches your request and otherwise asks you (a workflow waits for you); **Hands-off** runs it; **Block** leaves out anything that would ask. Approval cards name the app and the action, such as "Allow Notion to delete page?"; see [Approvals](/docs/chat/tools-approvals-and-terminal#approvals).
+An app's access applies wherever Row-Bot uses it, together with the chat's or workflow's **Approvals**. Under **Auto**, an action the app's access asks about goes to the reviewer, which approves it only when it clearly matches your request and otherwise asks you (a workflow waits for you); **Hands-off** runs it; **Block** leaves out anything that would ask. Approval cards name the app and the action, such as "Allow Notion to delete a page?"; see [Approvals](/docs/chat/tools-approvals-and-terminal#approvals).
 
 ## Change Settings After Setup
 
@@ -161,6 +191,18 @@ A connected app's settings stay editable. Its **Settings** section shows what it
 - An app that was on reconnects with the new settings; one that was off stays off until you turn it on. The page then says **Settings saved.**
 
 A built-in way's settings are changed in its own settings: choose **Open**, or **⋯ › Open its settings**.
+
+## Switch To What Replaces An App
+
+When a server you connected is archived, deprecated or moved, its page says so, and since when if that is known. It keeps working as before; nothing changes by itself.
+
+If Row-Bot can set up what replaces it, choose **Switch**. You see what the new one does and where your requests go before you agree, and you sign in or add a key again if it needs one. It starts from what the old one may do: if that could only look things up, so can the new one until you choose otherwise. Changes ask first, even if the old one made them without asking.
+
+If you ask for the app in a chat before its old server was ever ready, the card there offers **Switch** too, not to finish the old one.
+
+The old one keeps working until the new one is connected and has tools to use. Then Row-Bot removes the old one with any saved key or sign-in. If you cancel, close Row-Bot halfway, or the new one doesn't work, the old one stays.
+
+If setting up the new one stopped halfway, **Finish the new one** opens it. When it is set up, **Open the current one** takes you to it, and you can remove the old one yourself. Home's **Needs you** mentions an old server only when it stops working, or when it works but its vendor stopped its security fixes.
 
 ## Turn Off Or Remove
 
@@ -180,11 +222,27 @@ A bundle is checked as soon as you choose it: Row-Bot reads its manifest, checks
 
 Nothing is downloaded or run until you agree on the item's page.
 
+### Install Links
+
+An app's website can offer an **Add to Row-Bot** link. Your browser asks whether to open Row-Bot, and Row-Bot opens **Add from link or file** with the app's address filled in. Nothing more happens: Row-Bot looks the address up only when you press **Continue**, and you review the app's page before anything is added.
+
+A link carries only an https address and, at most, what kind of thing it is. Row-Bot refuses a link that carries anything else (a command, a sign-in or a key in its address) and says so, and it never writes the link to its logs. You can still paste the app's https address yourself.
+
+On Windows, Setup lets install links open Row-Bot. A Row-Bot that updated itself in the background does the same when it starts, for your Windows account only. It never takes over a link another program or another installed Row-Bot opens.
+
+If you make an app, the link is:
+
+```text
+row-bot://add-app?url=<the app's https address, URL-encoded>
+```
+
+Add `&kind=mcp`, `&kind=skill` or `&kind=plugin` to say what it is; without it, Row-Bot detects it. A key the app needs is asked for during setup, never put in the link.
+
 ## Advanced
 
 **Advanced** on the Apps page (`/settings/apps?view=advanced`) holds:
 
-- **Apps in chats**: **Use apps** lets chats and workflows use your connected apps, with changes asking first; turn it off to stop every app at once, and each keeps its settings. **Show app views in chat** shows interactive views from apps that have them; it is on by default.
+- **Apps in chats**: **Use apps** lets chats and workflows use your connected apps; their changes follow each app's access and the chat's Approvals; turn it off to stop every app at once, and each keeps its settings. **Show app views in chat** shows interactive views from apps that have them; it is on by default.
 - **Catalogs**: see [Update catalogs](#update-catalogs).
 - **On this computer**: **Runtimes**, the Node.js and uv that Row-Bot sets up for apps that run on this computer, with **Check again** and **Install Row-Bot's own** Node.js or uv in its **⋯** menu.
 - **Your own connection**: **Add a custom connection** opens the connection editor for a service that isn't in a catalog.
@@ -207,7 +265,7 @@ Settings no longer has Integrations, MCP, Plugins, Accounts or Channels pages. O
 
 ## Privacy And Safety
 
-Searching, browsing and opening an app page stay on this computer. A catalog is contacted only when you choose **Search online catalogs**, **Update**, or automatic updates; updating the Hermes catalog also reads each new package's manifest, never its code. Once you agree to connect, add or update something, Row-Bot reads it from its source, for example to check its listing again or to download what it installs. Requests to an app go where its page says once you use it. Keys, tokens and OAuth client secrets are kept in your system keychain, never in settings files, logs or what the page shows. Row-Bot's sign-in details are published at `https://row-bot.ai/oauth/client-metadata.json`; they contain no secret and name only this computer as where a sign-in returns. Checking that a program is open looks only at this computer. Apps that run on this computer are not sandboxed, so add only apps you trust.
+Searching, browsing and opening an app page stay on this computer. A catalog is contacted only when you choose **Refresh catalogs**, **Search online catalogs** (for skills), **Update**, or automatic updates; updating the Hermes catalog also reads each new package's manifest, never its code. Once you agree to connect, add or update something, Row-Bot reads it from its source, for example to check its listing again or to download what it installs. Requests to an app go where its page says once you use it. Keys, tokens and OAuth client secrets are kept in your system keychain, never in settings files, logs or what the page shows. Row-Bot's sign-in details are published at `https://row-bot.ai/oauth/client-metadata.json`; they contain no secret and name only this computer as where a sign-in returns. Checking that a program is open looks only at this computer. Apps that run on this computer are not sandboxed, so add only apps you trust.
 
 ## Control-Level Reference
 

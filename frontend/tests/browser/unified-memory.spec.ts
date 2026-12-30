@@ -4,12 +4,14 @@ import { test, expect, distribution, writeEvidence } from './evidence';
 import {
   composer,
   openConversation,
+  revealContextControl,
   seedLargeLibrary,
 } from './unified-helpers';
 import { openFixture, type FixtureWindow } from './fixture';
 
 // Pinning is reviewed in the Manage conversation dialog.
 async function pinOpenConversation(page: Page): Promise<void> {
+  await revealContextControl(page, 'Conversation actions');
   await page
     .getByRole('button', { name: 'Conversation actions', exact: true })
     .click();
@@ -53,9 +55,29 @@ test('twenty warm thousand-row opens and ten-thousand-row retained heap meet bou
     `[role="log"] [data-message-id="${fixture.short_last_message_id}"]`,
   );
   const warm: number[] = [];
+  // The reads each switch makes, and any the server refused (429), recorded apart from the time taken.
+  const reads: { method: string; path: string; status: number; at: number }[] =
+    [];
+  let clickedAt = Date.now();
+  page.on('response', (response) => {
+    const url = new URL(response.url());
+    if (url.pathname.startsWith('/api/'))
+      reads.push({
+        method: response.request().method(),
+        path: url.pathname.replace(
+          /[0-9a-f]{8}-[0-9a-f-]{27,}|p1-browser-a/g,
+          '{id}',
+        ),
+        status: response.status(),
+        // When it came back, in ms from the timed click.
+        at: Date.now() - clickedAt,
+      });
+  });
+  const opens: { requests: number; refused: number; paths: string[] }[] = [];
   const visibleAnchors: { messageId: string; width: number; height: number }[] =
     [];
   for (let index = 0; index < 20; index++) {
+    const before = reads.length;
     await other.click();
     await expect(marker).toHaveCount(0);
     await target.evaluate((element, id) => {
@@ -117,6 +139,7 @@ test('twenty warm thousand-row opens and ten-thousand-row retained heap meet bou
         { once: true, capture: true },
       );
     }, fixture.short_last_message_id);
+    clickedAt = Date.now();
     await target.click();
     await expect(marker).toBeVisible();
     await page.waitForFunction(
@@ -148,10 +171,31 @@ test('twenty warm thousand-row opens and ten-thousand-row retained heap meet bou
     expect(anchor.height).toBeGreaterThanOrEqual(24);
     visibleAnchors.push(anchor);
     await expect(composer(page)).toBeEnabled();
+    const these = reads.slice(before);
+    opens.push({
+      requests: these.length,
+      refused: these.filter((read) => read.status === 429).length,
+      paths: these.map(
+        (read) => `${read.at} ${read.method} ${read.path} ${read.status}`,
+      ),
+    });
   }
+  // The warm opens are recorded before the long-history checks, so they are kept when those fail.
+  await writeEvidence(testInfo, 'PB03-warm-opens', {
+    browser: browser.version(),
+    warm: { samples: warm, ...distribution(warm) },
+    requests: {
+      perSwitch: opens.map((open) => open.requests),
+      refused: opens.reduce((sum, open) => sum + open.refused, 0),
+      each: opens.map((open) => open.paths),
+    },
+  });
   const cdp = await context.newCDPSession(page);
   const renderedShapes = async () => {
     const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    // A chat draws its newest messages first and the ones above them next:
+    // the log is busy until the whole window is drawn.
+    await expect(log).not.toHaveAttribute('aria-busy', 'true');
     // Tool calls and their results fold into one activity row per turn.
     const shapes = {
       toolResults: await log.locator('.activity-row').count(),
@@ -183,12 +227,12 @@ test('twenty warm thousand-row opens and ten-thousand-row retained heap meet bou
       .getByText('History row 10000', { exact: true }),
   ).toBeVisible();
   const hydrationMs = performance.now() - hydrationStart;
+  const shapes10000 = await renderedShapes();
   await cdp.send('HeapProfiler.collectGarbage');
   const large = await cdp.send('Runtime.getHeapUsage');
   const rows10000 = await page
     .locator('[role="log"] [data-message-id]')
     .count();
-  const shapes10000 = await renderedShapes();
   expect(shapes10000).toEqual(shapes1000);
   const delta = large.usedSize - baseline.usedSize;
   await writeEvidence(testInfo, 'PB03-PB07-real-history', {

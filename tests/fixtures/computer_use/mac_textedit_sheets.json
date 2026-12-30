@@ -1,0 +1,566 @@
+{
+ "recorded": "Cua Driver 0.64.4, TextEdit on a GitHub macos-15 runner (macOS 15, Darwin 24.6.0), 21 Dec 2026",
+ "kept": "role, label and in_dialog of each element; no values",
+ "shapes": {
+  "save_sheet": {
+   "window": "Save",
+   "elements": [
+    {
+     "role": "AXSheet",
+     "label": "save",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "Save As:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "tag editor",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "File Format:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "Where:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXDisclosureTriangle",
+     "label": "show more options",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Cancel",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Save",
+     "in_dialog": false
+    }
+   ]
+  },
+  "save_sheet_with_go_to_folder": {
+   "window": "Save",
+   "elements": [
+    {
+     "role": "AXSheet",
+     "label": "save",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "Save As:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "tag editor",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "File Format:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "Where:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXDisclosureTriangle",
+     "label": "show more options",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Cancel",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Save",
+     "in_dialog": false
+    },
+    {
+     "role": "AXSheet",
+     "label": "GoToWindow",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Close",
+     "in_dialog": true
+    },
+    {
+     "role": "AXTextField",
+     "label": "PathTextField",
+     "in_dialog": true
+    },
+    {
+     "role": "AXTable",
+     "label": "_NS:116",
+     "in_dialog": true
+    }
+   ]
+  },
+  "save_sheet_after_folder_typed": {
+   "window": "Save",
+   "elements": [
+    {
+     "role": "AXSheet",
+     "label": "save",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "Save As:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "tag editor",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "File Format:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "Where:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXDisclosureTriangle",
+     "label": "show more options",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Cancel",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Save",
+     "in_dialog": false
+    },
+    {
+     "role": "AXSheet",
+     "label": "GoToWindow",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Close",
+     "in_dialog": true
+    },
+    {
+     "role": "AXTextField",
+     "label": "/Users/runner/sheet-scratch",
+     "in_dialog": true
+    },
+    {
+     "role": "AXTable",
+     "label": "_NS:116",
+     "in_dialog": true
+    },
+    {
+     "role": "AXStaticText",
+     "label": "Users",
+     "in_dialog": true
+    },
+    {
+     "role": "AXStaticText",
+     "label": "runner",
+     "in_dialog": true
+    },
+    {
+     "role": "AXStaticText",
+     "label": "sheet-scratch",
+     "in_dialog": true
+    }
+   ]
+  },
+  "replace_alert_in_document_window": {
+   "window": "Untitled",
+   "elements": [
+    {
+     "role": "AXWindow",
+     "label": "Untitled",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextArea",
+     "label": "Second",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRuler",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRulerMarker",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "typeface",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "style",
+     "in_dialog": false
+    },
+    {
+     "role": "AXComboBox",
+     "label": "font size",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXColorWell",
+     "label": "text color",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXColorWell",
+     "label": "text background color",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXCheckBox",
+     "label": "bold",
+     "in_dialog": false
+    },
+    {
+     "role": "AXCheckBox",
+     "label": "italic",
+     "in_dialog": false
+    },
+    {
+     "role": "AXCheckBox",
+     "label": "underline",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRadioButton",
+     "label": "align left",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRadioButton",
+     "label": "align center",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRadioButton",
+     "label": "align right",
+     "in_dialog": false
+    },
+    {
+     "role": "AXRadioButton",
+     "label": "fully justify",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "line spacing",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuButton",
+     "label": "list style",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuButton",
+     "label": "Edited",
+     "in_dialog": false
+    },
+    {
+     "role": "AXSheet",
+     "label": "save",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "Save As:",
+     "in_dialog": true
+    },
+    {
+     "role": "AXTextField",
+     "label": "tag editor",
+     "in_dialog": true
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "File Format:",
+     "in_dialog": true
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "Where:",
+     "in_dialog": true
+    },
+    {
+     "role": "AXDisclosureTriangle",
+     "label": "show more options",
+     "in_dialog": true
+    },
+    {
+     "role": "AXButton",
+     "label": "Cancel",
+     "in_dialog": true
+    },
+    {
+     "role": "AXButton",
+     "label": "Save",
+     "in_dialog": true
+    },
+    {
+     "role": "AXSheet",
+     "label": "",
+     "in_dialog": true
+    },
+    {
+     "role": "AXStaticText",
+     "label": "“existing.rtf” already exists. Do you want to replace it?",
+     "in_dialog": true
+    },
+    {
+     "role": "AXStaticText",
+     "label": "A file or folder with the same name already exists in the folder “sheet-scratch”. Replacing it will overwrite its current contents.",
+     "in_dialog": true
+    },
+    {
+     "role": "AXButton",
+     "label": "Cancel",
+     "in_dialog": true
+    },
+    {
+     "role": "AXButton",
+     "label": "Replace",
+     "in_dialog": true
+    },
+    {
+     "role": "AXMenuBar",
+     "label": "_NS:813",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "Apple",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "TextEdit",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "File",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "Edit",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "Format",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "View",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "Window",
+     "in_dialog": false
+    },
+    {
+     "role": "AXMenuBarItem",
+     "label": "Help",
+     "in_dialog": false
+    }
+   ]
+  },
+  "keep_or_delete_sheet": {
+   "window": "Save",
+   "elements": [
+    {
+     "role": "AXSheet",
+     "label": "save",
+     "in_dialog": false
+    },
+    {
+     "role": "AXStaticText",
+     "label": "Do you want to keep this new document “Untitled”?",
+     "in_dialog": false
+    },
+    {
+     "role": "AXStaticText",
+     "label": "You can choose to save your changes, or delete this document immediately. You can’t undo this action.",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "Save As:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXTextField",
+     "label": "tag editor",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "File Format:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXPopUpButton",
+     "label": "Where:",
+     "in_dialog": false
+    },
+    {
+     "role": "AXDisclosureTriangle",
+     "label": "show more options",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Delete",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Cancel",
+     "in_dialog": false
+    },
+    {
+     "role": "AXButton",
+     "label": "Save",
+     "in_dialog": false
+    }
+   ]
+  }
+ }
+}

@@ -21,8 +21,9 @@ import {
   type WorkspaceInspectorProps,
 } from './WorkspaceInspector';
 import {
+  requestedWorkspaceFile,
   requestWorkspaceFile,
-  takeWorkspaceFile,
+  settleWorkspaceFile,
 } from './workspace-file-requests';
 import { PHONE_LAYOUT } from '../../ui/use-media';
 
@@ -395,8 +396,94 @@ describe('Developer inspector', () => {
     // Another folder's request waits for that folder's inspector.
     act(() => requestWorkspaceFile({ resourceId: 'other', path: 'AGENTS.md' }));
     expect(options.file).toHaveBeenCalledTimes(2);
-    expect(takeWorkspaceFile('other')).toBe('AGENTS.md');
+    expect(requestedWorkspaceFile('other')).toBe('AGENTS.md');
+    settleWorkspaceFile('other');
   });
+
+  it.each(['reads the folder again', 'is drawn anew'])(
+    'still opens the file asked for when it %s before the file is there',
+    async (interruption) => {
+      const first =
+        pending<Awaited<ReturnType<WorkspaceInspectorProps['file']>>>();
+      const options = props();
+      const answer = options.file;
+      const file = vi.fn(answer).mockReturnValueOnce(first.promise);
+      const view = render(
+        <WorkspaceInspector {...options} file={file} key="one" />,
+      );
+      await screen.findByRole('group', { name: 'Repository status' });
+      act(() =>
+        requestWorkspaceFile({ resourceId: 'workspace', path: 'AGENTS.md' }),
+      );
+      expect(file).toHaveBeenCalledTimes(1);
+
+      // An agent's turn ends, or the window changes between phone and desktop.
+      const anew = interruption === 'is drawn anew';
+      view.rerender(
+        <WorkspaceInspector
+          {...options}
+          file={file}
+          key={anew ? 'two' : 'one'}
+          refreshToken={anew ? undefined : 1}
+        />,
+      );
+
+      expect(
+        await screen.findByRole('region', { name: 'File text' }),
+      ).toBeVisible();
+      expect(file).toHaveBeenLastCalledWith(
+        'AGENTS.md',
+        0,
+        undefined,
+        expect.any(AbortSignal),
+      );
+      expect(requestedWorkspaceFile('workspace')).toBeUndefined();
+    },
+  );
+
+  it.each(['opens', "can't be read", 'gives way to one picked in the panel'])(
+    'asks for the file once: not again after it %s',
+    async (outcome) => {
+      const options = props();
+      const file = vi.fn(options.file);
+      if (outcome === "can't be read")
+        file.mockRejectedValueOnce(new Error('unreadable'));
+      if (outcome === 'gives way to one picked in the panel')
+        file.mockReturnValue(new Promise(() => {}));
+      const view = render(<WorkspaceInspector {...options} file={file} />);
+      await screen.findByRole('group', { name: 'Repository status' });
+      act(() =>
+        requestWorkspaceFile({ resourceId: 'workspace', path: 'AGENTS.md' }),
+      );
+      if (outcome === "can't be read")
+        await screen.findByText('File unavailable');
+      else if (outcome === 'opens')
+        await screen.findByRole('region', { name: 'File text' });
+      else {
+        chooseTab('Changes');
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: 'Show changes in file-1.txt',
+          }),
+        );
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: 'Open file-1.txt in Files',
+          }),
+        );
+        expect(file.mock.lastCall?.[0]).toBe('file-1.txt');
+      }
+      const asked = file.mock.calls.length;
+
+      view.rerender(
+        <WorkspaceInspector {...options} file={file} refreshToken={1} />,
+      );
+      await waitFor(() => expect(options.load).toHaveBeenCalledTimes(2));
+      await screen.findByRole('button', { name: 'Refresh inspector' });
+      await act(async () => {});
+      expect(file).toHaveBeenCalledTimes(asked);
+    },
+  );
 
   it('shows a status strip and opens on Changes when a repository has changes', async () => {
     const options = props();
@@ -411,7 +498,8 @@ describe('Developer inspector', () => {
       screen.getByRole('button', { name: 'Branch fixture. Open Git' }),
     ).toBeInTheDocument();
     expect(strip).toHaveTextContent('1003 changed');
-    expect(strip).toHaveTextContent('Local');
+    // Where commands run, in the place word its popover uses.
+    expect(strip).toHaveTextContent('This computer');
     expect(screen.getByRole('tab', { name: /^Changes/ })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -430,7 +518,7 @@ describe('Developer inspector', () => {
 
   it('says when a networked sandbox is running with its network off, and why', async () => {
     const note =
-      "The sandbox's network is off for now. Row-Bot couldn't start the sandbox's network gate: no python3. Row-Bot tries again with the next command.";
+      "The container's network is off for now. Row-Bot couldn't start the container's network gate: no python3. Row-Bot tries again with the next command.";
     const docker = {
       ...fixture,
       policy: {
@@ -448,7 +536,7 @@ describe('Developer inspector', () => {
     const strip = await screen.findByRole('group', {
       name: 'Repository status',
     });
-    expect(strip).toHaveTextContent('Docker sandbox · network off for now');
+    expect(strip).toHaveTextContent('Container · network off for now');
     expect(
       screen.getByText(note, { selector: '.dev-network-note span' }),
     ).toBeInTheDocument();
@@ -460,7 +548,7 @@ describe('Developer inspector', () => {
     render(<WorkspaceInspector {...running} />);
     expect(
       await screen.findByRole('group', { name: 'Repository status' }),
-    ).toHaveTextContent('Docker sandbox · network on');
+    ).toHaveTextContent('Container · network on');
     expect(screen.queryByText(/network is off for now/)).toBeNull();
   });
 
@@ -499,6 +587,78 @@ describe('Developer inspector', () => {
       'aria-selected',
       'true',
     );
+  });
+
+  it('shows no container in local mode: no container changes, network or paragraph (X9)', async () => {
+    const user = userEvent.setup();
+    render(
+      <WorkspaceInspector
+        {...props()}
+        imports={<p>Saved container changes block</p>}
+      />,
+    );
+    const strip = await screen.findByRole('group', {
+      name: 'Repository status',
+    });
+    expect(strip).toHaveTextContent('This computer');
+    await user.click(screen.getByRole('tab', { name: /^Changes/ }));
+    expect(screen.queryByText('Saved container changes block')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Safety boundaries' }));
+    const popover = await screen.findByRole('dialog', {
+      name: 'Safety boundaries',
+    });
+    expect(popover).toHaveTextContent('Runs in');
+    expect(popover).toHaveTextContent('Approvals');
+    expect(popover).toHaveTextContent('File editsMade without asking');
+    expect(popover).toHaveTextContent('This inspector reads files');
+    expect(popover).not.toHaveTextContent('Container network');
+    expect(popover).not.toHaveTextContent(/In a container|Prepare container/);
+  });
+
+  it('shows the container in container mode, and changes an earlier container saved (X9)', async () => {
+    const user = userEvent.setup();
+    const docker = props();
+    docker.load = vi.fn(async () => ({
+      ...fixture,
+      policy: { ...fixture.policy, execution_mode: 'docker' as const },
+    }));
+    const { unmount } = render(
+      <WorkspaceInspector
+        {...docker}
+        imports={<p>Saved container changes block</p>}
+      />,
+    );
+    await screen.findByRole('group', { name: 'Repository status' });
+    await user.click(screen.getByRole('tab', { name: /^Changes/ }));
+    expect(
+      screen.getByText('Saved container changes block'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Safety boundaries' }));
+    const popover = await screen.findByRole('dialog', {
+      name: 'Safety boundaries',
+    });
+    expect(popover).toHaveTextContent('Container network');
+    expect(popover).toHaveTextContent('Prepare container');
+    unmount();
+
+    // Back on this computer with changes still waiting: they stay in reach.
+    render(
+      <WorkspaceInspector
+        {...props()}
+        repository={
+          {
+            availability: {},
+            sandbox: { execution_mode: 'local', pending_imports: 2 },
+          } as unknown as WorkspaceInspectorProps['repository']
+        }
+        imports={<p>Saved container changes block</p>}
+      />,
+    );
+    await screen.findByRole('group', { name: 'Repository status' });
+    await user.click(screen.getByRole('tab', { name: /^Changes/ }));
+    expect(
+      screen.getByText('Saved container changes block'),
+    ).toBeInTheDocument();
   });
 
   it('keeps clone, install, network and delete boundaries in the safety popover', async () => {
@@ -1622,4 +1782,46 @@ describe('on a phone', () => {
       restore();
     }
   });
+});
+
+it('a Markdown file in Files opens formatted, its source one toggle away; editing works on the source', async () => {
+  const { controller, editable, options } = editingLifetime();
+  const source = '# My notes\n\nSome **bold** words.';
+  controller.workspaceEditableFile.mockResolvedValue({
+    ...editable,
+    relative_path: 'README.md',
+    content: source,
+  });
+  vi.mocked(options.file).mockImplementation(async (path: string) => ({
+    ...(await props().file(path)),
+    text: source,
+  }));
+  render(<WorkspaceInspector {...options} />);
+  await screen.findByRole('tab', { name: /^Changes/ });
+  act(() =>
+    requestWorkspaceFile({ resourceId: 'workspace', path: 'README.md' }),
+  );
+  const file = await screen.findByRole('region', { name: 'File text' });
+  expect(
+    within(file).getByRole('heading', { name: 'My notes' }),
+  ).toBeInTheDocument();
+  expect(within(file).getByText('bold').tagName).toBe('STRONG');
+  const toggle = screen.getByRole('button', { name: 'Show as text' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('region', { name: 'File text' })).toHaveTextContent(
+    '# My notes',
+  );
+  fireEvent.click(toggle);
+  expect(screen.getByRole('heading', { name: 'My notes' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit file' }));
+  expect(
+    await screen.findByRole('textbox', { name: 'File contents' }),
+  ).toHaveValue(source);
+  // Another kind of file has nothing to turn to.
+  act(() => requestWorkspaceFile({ resourceId: 'workspace', path: 'run.py' }));
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Show as text' })).toBeNull(),
+  );
 });

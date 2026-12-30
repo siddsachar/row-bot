@@ -224,6 +224,56 @@ it('leaves out the desktop switch on a hosted Row-Bot, which has no desktop', ()
   }
 });
 
+it('keeps the computer awake while Row-Bot keeps going, with one switch (5.6 K3)', async () => {
+  const mutation = savingMutation();
+  render(
+    <MemoryRouter>
+      <ThemeProvider>
+        <OverlayProvider>
+          <Preferences snapshot={SNAPSHOT} mutation={mutation} />
+        </OverlayProvider>
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+  const group = screen.getByRole('region', { name: 'Keep going' });
+  const awake = within(group).getByRole('switch', {
+    name: 'Keep the computer awake',
+  });
+  expect(awake).toBeChecked();
+  expect(
+    within(group).getByText(/plugged in\. The screen still turns off\./),
+  ).toBeVisible();
+
+  fireEvent.click(awake);
+  await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+  expect(mutation.review).toHaveBeenCalledWith(
+    expect.objectContaining({
+      page: 'preferences',
+      field: 'keep_awake',
+      value: false,
+    }),
+    expect.any(AbortSignal),
+  );
+});
+
+it('has no computer to keep awake on a hosted Row-Bot', () => {
+  setPlace({ kind: 'hosted', host_name: 'PikaPods' });
+  try {
+    render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <OverlayProvider>
+            <Preferences snapshot={SNAPSHOT} mutation={savingMutation()} />
+          </OverlayProvider>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('region', { name: 'Keep going' })).toBeNull();
+  } finally {
+    setPlace(null);
+  }
+});
+
 /** The phone layout (C3): below 768px. */
 function onPhoneWidth() {
   vi.stubGlobal(
@@ -265,7 +315,7 @@ it('on a phone shows the theme first, as one System, Light and Dark control (C3)
   );
 });
 
-it('leaves a link where the Dream Cycle was; its switch and hours are in Memory (audit #9)', async () => {
+it('leaves a link where the Dream Cycle was; its switch and hours are in Memory & documents (audit #9)', async () => {
   const mutation = savingMutation();
   render(
     <MemoryRouter>
@@ -276,7 +326,9 @@ it('leaves a link where the Dream Cycle was; its switch and hours are in Memory 
   );
   expect(screen.queryByRole('switch', { name: /Dream Cycle/ })).toBeNull();
   expect(
-    screen.getByRole('link', { name: 'Open Dream Cycle in Memory' }),
+    screen.getByRole('link', {
+      name: 'Open Dream Cycle in Memory & documents',
+    }),
   ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
   expect(
     screen.getByText(/^On, .+ to .+\. It tidies your memory/),

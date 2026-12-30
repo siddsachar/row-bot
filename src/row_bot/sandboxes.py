@@ -25,6 +25,9 @@ launcher:
   app, which keeps its own sign-in on this computer: Row-Bot never reads or copies a Claude
   credential. Offered, the sandbox runs that app as this Row-Bot does; left off, its Claude stays
   unavailable (``claude_subscription.NOT_OFFERED_ENV``). Anything else signs in inside the sandbox.
+- The sign-ins this computer's own tools keep (GitHub's CLI, Git, cloud tools, Docker, npm) are not
+  its to use: it has settings places of its own for them (``sandbox_places``). The person may lend it
+  their GitHub sign-in, when it is made or later in its row, and take it back there.
 - A person opens it through a one-time sign-in link this Row-Bot asks it for with its launch
   secret, so only that window or browser may change anything there.
 - It shows a "Sandbox" mark.
@@ -55,7 +58,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from row_bot import file_replace
+from row_bot import file_replace, sandbox_lending, sandbox_places
 from row_bot.secret_store import SANDBOX_ENTRIES
 
 logger = logging.getLogger(__name__)
@@ -77,13 +80,16 @@ _FOLDER = "sandboxes"
 _DEFAULT_NAME = {"empty": "Sandbox"}
 # Never passed on: anything that looks like a key, token, password or credential, and Row-Bot's own settings
 # (the sandbox gets its own below).
-_SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION)", re.IGNORECASE)
+_SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|AUTH|COOKIE|SESSION"
+                          r"|(^|_)(PASS|PAT|DSN)$|DATABASE_URL|CONNECTION_STRING)", re.IGNORECASE)
 _LOCK = threading.RLock()
 _PROCESSES: dict[str, subprocess.Popen] = {}
 _SECRETS: dict[str, str] = {}
 # Sign-ins lent rather than copied (SB4): each running sandbox's lending token, in memory only, so stopping or
 # deleting it, or quitting, ends the lending.
-LENT = ("codex", "xai_oauth")
+LENT = sandbox_lending.LENT
+# GitHub is lent too, to the commands it runs: no model provider, and switched on or off in its row at any time.
+GITHUB = sandbox_places.GITHUB
 # The Claude plan: the person's own Claude app with its own sign-in, never copied or lent.
 CLAUDE_PLAN = "claude_subscription"
 LEND_PATH = "/api/launcher/sandbox-sign-in"
@@ -151,12 +157,12 @@ def _save(sandbox: Sandbox, folder: Path | None = None) -> None:
 def _read(path: Path) -> str:
     """The file's text. Windows refuses opening sandbox.json for a moment while a save replaces it (Access is
     denied, or in use): read again then, as a save does (a start's wait read it as gone, and a change made then
-    was dropped)."""
+    was dropped). Opening a file reports that as EACCES with no ``winerror``, unlike a move or a delete."""
     for attempt in range(5):
         try:
             return path.read_text(encoding="utf-8")
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in {5, 32} or attempt == 4:
+        except PermissionError:
+            if sys.platform != "win32" or attempt == 4:
                 raise
             time.sleep(0.05 * (attempt + 1))
     raise AssertionError("unreachable")
@@ -170,7 +176,8 @@ def _load(path: Path) -> Sandbox | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        logger.warning("Couldn't read sandbox %s (winerror %s)", path.parent.name, getattr(exc, "winerror", None))
+        logger.warning("Couldn't read sandbox %s (errno %s, winerror %s)", path.parent.name, exc.errno,
+                       getattr(exc, "winerror", None))
         raise
     try:
         data = json.loads(text)
@@ -235,7 +242,9 @@ def _sign_ins() -> set[str]:
     and a starting point keep them as they are then (X3), so no starting point holds one."""
     from row_bot.profile_restore import SECRET_ENTRIES
 
-    return set(_SIGN_IN) | SECRET_ENTRIES
+    names = set(_SIGN_IN) | SECRET_ENTRIES
+    # And what SQLite keeps beside a database among them: an older one put back beside it would damage it.
+    return names | {name + beside for name in names if name.endswith(".db") for beside in ("-wal", "-shm", "-journal")}
 
 
 # What "Save as starting point" keeps (X3): its data folder and workspace, and what was brought in (X2).
@@ -275,6 +284,7 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
         shutil.rmtree(folder / name, ignore_errors=True)
         (folder / name).mkdir(parents=True, exist_ok=True)
     (folder / _BROUGHT).unlink(missing_ok=True)
+    shutil.rmtree(folder / sandbox_places.FOLDER, ignore_errors=True)  # Made again when it starts.
     if kept.is_dir():
         for item in kept.iterdir():
             file_replace.replace(item, folder / "data" / item.name)
@@ -365,8 +375,8 @@ LOCAL_MODEL_PREFIX = "model:ollama:"
 
 def offered_sign_ins() -> list[dict[str, Any]]:
     """The person's sign-ins a new sandbox may use (SB4), by name and ``how``: providers with an API key saved here,
-    copied; a ChatGPT or Grok sign-in, lent; and the Claude plan while it is ready here, through the person's own
-    Claude app (``own_app``)."""
+    copied; a ChatGPT or Grok sign-in, lent; the Claude plan while it is ready here, through the person's own
+    Claude app (``own_app``); and the GitHub sign-in this Row-Bot uses, lent."""
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
     from row_bot.providers.claude_subscription import claude_plan_status
     from row_bot.providers.selection import provider_display_label
@@ -380,39 +390,37 @@ def offered_sign_ins() -> list[dict[str, Any]]:
         except (SecretStoreError, OSError, ValueError):
             continue
     for provider_id in LENT:
-        if host_sign_in(provider_id, renew=False) is not None:
+        if sandbox_lending.can_lend(provider_id):
             found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "how": "lent"})
     try:
         if claude_plan_status().ready:
             found.append({"provider_id": CLAUDE_PLAN, "name": "Claude (your Claude plan)", "how": "own_app"})
     except Exception:
         logger.debug("Claude Code's status couldn't be checked for a sandbox", exc_info=True)
+    if sandbox_places.can_lend_github():
+        found.append({"provider_id": GITHUB, "name": sign_in_name(GITHUB), "how": "lent"})
     return found
 
 
-def host_sign_in(provider_id: str, *, renew: bool) -> dict[str, Any] | None:
-    """This Row-Bot's own ChatGPT or Grok sign-in as a sandbox may have it: the access token and who it's for, and
-    when it ends, never the refresh or ID token. *renew* renews it first when it's about to end; only this Row-Bot
-    does. None when it isn't signed in."""
-    try:
-        if provider_id == "codex":
-            from row_bot.providers import codex
+def sign_in_name(provider_id: str) -> str:
+    """How a sign-in a sandbox may use is named."""
+    from row_bot.providers.selection import provider_display_label
 
-            found = codex.codex_runtime_credentials(refresh_if_needed=renew)
-            values = {"access_token": found.access_token, "account": found.account_id}
-            metadata: dict[str, Any] = {"expires_at": found.expires_at, "plan_type": found.plan_type}
-        elif provider_id == "xai_oauth":
-            from row_bot.providers import xai_oauth
+    return "GitHub" if provider_id == GITHUB else provider_display_label(provider_id)
 
-            found = xai_oauth.xai_oauth_runtime_credentials(refresh_if_needed=renew)
-            values = {"access_token": found.access_token, "user_id": found.user_id, "account": found.account_id}
-            metadata = {"expires_at": found.expires_at, "scopes": list(found.scopes)}
-        else:
-            return None
-    except Exception:
-        logger.warning("A sign-in couldn't be read to lend it to a sandbox", exc_info=True)
-        return None
-    return {"values": values, "metadata": metadata} if found.access_token else None
+
+def lend_github(sandbox_id: str, on: bool) -> Sandbox:
+    """The person's switch in its row: their GitHub sign-in lent to it from now on, or no longer. It works at once,
+    as a running sandbox asks each time."""
+    with _LOCK:
+        sandbox = get(sandbox_id)
+        if sandbox is None:
+            raise SandboxError("That sandbox is no longer here.")
+        if on and not sandbox_places.can_lend_github():
+            raise SandboxError("Your Row-Bot isn't signed in to GitHub.")
+        others = tuple(item for item in sandbox.sign_ins if item != GITHUB)
+        _set(sandbox_id, sign_ins=(*others, GITHUB) if on else others)
+    return get(sandbox_id)  # type: ignore[return-value]
 
 
 def lend(token: str, provider_id: str) -> dict[str, Any] | None:
@@ -423,15 +431,29 @@ def lend(token: str, provider_id: str) -> dict[str, Any] | None:
         sandbox_id = next((held_by for held_by, held in _LENDS.items()
                            if given and secrets.compare_digest(held.encode("utf-8"), given)), "")
         sandbox = get(sandbox_id) if sandbox_id else None
-    if sandbox is None or provider_id not in LENT or provider_id not in sandbox.sign_ins:
+    if sandbox is None or provider_id not in (*LENT, GITHUB) or provider_id not in sandbox.sign_ins:
         raise SandboxError("That sandbox may not use this sign-in.")
-    return host_sign_in(provider_id, renew=True)
+    if provider_id == GITHUB:
+        return sandbox_places.github_to_lend()
+    return sandbox_lending.current(provider_id)
 
 
 def _key_service(sandbox_id: str) -> str:
     from row_bot.secret_store import service_name_for
 
     return service_name_for(_folder(sandbox_id) / "data")
+
+
+def _unused_name(base: str) -> str:
+    """A name no sandbox has yet, for one the person didn't name: *base*, else "*base* 2", "*base* 3"…
+    A name the person typed is kept as typed."""
+    taken = {item.name.casefold() for item in list_sandboxes()}
+    number = 1
+    name = base
+    while name.casefold() in taken:
+        number += 1
+        name = f"{base[:60 - len(str(number)) - 1]} {number}"
+    return name
 
 
 def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "",
@@ -453,8 +475,9 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     offered = {item["provider_id"] for item in offered_sign_ins()} if chosen else set()
     if not set(chosen) <= offered:
         raise SandboxError("A sandbox can use only your sign-ins listed here.")
+    typed = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
     sandbox = Sandbox(sandbox_id=f"box-{uuid.uuid4().hex[:8]}",
-                      name=re.sub(r"\s+", " ", str(name or "")).strip()[:60] or _DEFAULT_NAME.get(pack, PACKS[pack]),
+                      name=typed or _unused_name(_DEFAULT_NAME.get(pack, PACKS[pack])),
                       pack=pack,
                       created_at=time.time(), approval=_level(approval), sign_ins=tuple(chosen))
     _seed(sandbox)
@@ -485,6 +508,8 @@ def _first_sign_in_model(sign_ins: list[str]) -> str:
     from row_bot.application.client_first_run import suggested_model
 
     for provider_id in sign_ins:
+        if provider_id == GITHUB:
+            continue  # No model comes with it.
         try:
             chosen = suggested_model(provider_id)
         except Exception:
@@ -506,7 +531,8 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
                 lend: str = "") -> dict[str, str]:
     """The sandbox process's environment: this one's minus anything secret and Row-Bot's own settings, plus its
     own data folder, port, workspace and launch secret, updates and install counting off, its mark and the
-    level its new chats start at, and this Row-Bot's models-and-runtimes location (SB1). Given a lending token,
+    level its new chats start at, and this Row-Bot's models-and-runtimes location (SB1). The tools that sign in on
+    this computer are given its own places instead of the person's (``sandbox_places``). Given a lending token,
     where it borrows its lent sign-ins. Without the Claude plan, the flag that keeps its Claude unavailable."""
     from row_bot.app_port import get_app_port
     from row_bot.approval_policy import SANDBOX_LEVEL_ENV
@@ -516,8 +542,11 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
 
     source = dict(os.environ if base is None else base)
     kept = {name: value for name, value in source.items()
-            if not name.upper().startswith("ROW_BOT_") and not _SECRET_NAME.search(name)}
+            if not name.upper().startswith("ROW_BOT_") and not _SECRET_NAME.search(name)
+            and not sandbox_places.dropped(name)}
     folder = _folder(sandbox.sandbox_id)
+    claude = CLAUDE_PLAN in sandbox.sign_ins
+    kept.update(sandbox_places.variables(folder / sandbox_places.FOLDER, claude=claude))
     kept.update({
         "ROW_BOT_DATA_DIR": str(folder / "data"),
         "ROW_BOT_WORKSPACE": str(folder / "workspace"),
@@ -539,7 +568,7 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
     })
     if sandbox.approval:
         kept[SANDBOX_LEVEL_ENV] = sandbox.approval
-    if CLAUDE_PLAN not in sandbox.sign_ins:
+    if not claude:
         kept[NOT_OFFERED_ENV] = "1"
     if lend:
         kept[LENT_ENV] = json.dumps({"url": f"http://127.0.0.1:{get_app_port()}{LEND_PATH}", "token": lend,
@@ -584,8 +613,10 @@ def start(sandbox_id: str) -> Sandbox:
             return sandbox
         _end_left_over(sandbox)  # Never two on one data folder.
         port, secret = _free_port(sandbox.home_port), secrets.token_urlsafe(32)
-        lend = secrets.token_urlsafe(32) if set(sandbox.sign_ins) & set(LENT) else ""
+        # Always, whatever it's lent now: the person may lend it their GitHub sign-in while it runs.
+        lend = secrets.token_urlsafe(32)
         folder = _folder(sandbox_id)
+        sandbox_places.prepare(folder / sandbox_places.FOLDER)
         log = open(folder / "sandbox.log", "ab")  # noqa: SIM115 - the process writes to it while it runs.
         try:
             process = subprocess.Popen(  # noqa: S603 - this Python, Row-Bot's own app module
@@ -595,9 +626,7 @@ def start(sandbox_id: str) -> Sandbox:
             )
         finally:
             log.close()
-        _PROCESSES[sandbox_id], _SECRETS[sandbox_id] = process, secret
-        if lend:
-            _LENDS[sandbox_id] = lend
+        _PROCESSES[sandbox_id], _SECRETS[sandbox_id], _LENDS[sandbox_id] = process, secret, lend
         from row_bot.background_processes import _birth
 
         sandbox.status, sandbox.port, sandbox.home_port, sandbox.problem = "starting", port, port, ""
@@ -997,7 +1026,6 @@ def diagnostics(sandbox_id: str) -> dict[str, Any]:
 
 def view(sandbox: Sandbox) -> dict[str, Any]:
     from row_bot import sandbox_use
-    from row_bot.providers.selection import provider_display_label
     from row_bot.sandbox_packs import PACKS
 
     return {"sandbox_id": sandbox.sandbox_id, "name": sandbox.name, "pack": sandbox.pack,
@@ -1007,8 +1035,12 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "saved_at": sandbox.saved_at or None, "deletes_at": deletes_at(sandbox),
             "row_bot_use": sandbox_use.in_use(sandbox.sandbox_id),
             "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
-                         else provider_display_label(item) + (" (lent)" if item in LENT else "")
-                         for item in sandbox.sign_ins]}
+                         else sign_in_name(item) + (" (lent)" if item in (*LENT, GITHUB) else "")
+                         for item in sandbox.sign_ins],
+            "github": ("on" if GITHUB in sandbox.sign_ins else "off" if sandbox_places.can_lend_github() else "none"),
+            "sign_in_problems": [{"provider_id": item, "name": sign_in_name(item), "why": why}
+                                 for item in sandbox.sign_ins
+                                 if item in LENT and (why := sandbox_lending.why_not(item))]}
 
 
 def called(name: str) -> str:

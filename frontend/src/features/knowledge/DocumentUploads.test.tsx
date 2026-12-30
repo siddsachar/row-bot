@@ -72,7 +72,7 @@ describe('document upload retained staging', () => {
     ).not.toHaveTextContent('second.txt');
     expect(screen.getByRole('button', { name: 'Add only' })).toBeVisible();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Add and process' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add and read' }));
     });
     expect(onAddAndProcess).toHaveBeenCalledWith(
       `client_${commandId.replaceAll('-', '')}`,
@@ -82,12 +82,66 @@ describe('document upload retained staging', () => {
       screen.queryByRole('list', { name: 'Selected documents' }),
     ).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added. Check the details and start processing in Your documents.',
+      '1 document added. Reading starts below, unless a cloud model needs your OK or memory is off.',
     );
-    fireEvent.click(
-      screen.getByRole('button', { name: 'View in Your documents' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show in the list' }));
     expect(onView).toHaveBeenCalledOnce();
+  });
+
+  it('adds to make searchable, names no reader and promises no reading while memory is off', async () => {
+    const { session } = fixture();
+    const onAddAndProcess = vi.fn();
+    render(
+      <DocumentUploads
+        session={session}
+        memoryOff
+        modelControl={<p>Read documents with qwen</p>}
+        onAddAndProcess={onAddAndProcess}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Choose documents'), {
+      target: { files: [source()] },
+    });
+    expect(screen.queryByText(/Read documents with/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add and read' })).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Add and make searchable' }),
+      );
+    });
+    expect(onAddAndProcess).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 document added. Memory is off, so Row-Bot only makes it searchable, below.',
+    );
+  });
+
+  it('is one line to tap when compact, still saying what it reads and how big', () => {
+    const { session } = fixture();
+    render(<DocumentUploads session={session} compact />);
+    expect(screen.getByLabelText('Choose documents')).toBeEnabled();
+    expect(screen.getByText('PDF, Word, EPUB… up to 256 MB')).toBeVisible();
+    expect(screen.queryByText('Choose files…')).toBeNull();
+  });
+
+  it('turns an old Word file away with what to do, and offers only the types it reads', () => {
+    const { transport, session } = fixture();
+    render(<DocumentUploads session={session} />);
+    const input = screen.getByLabelText('Choose documents');
+    expect(input).toHaveAttribute(
+      'accept',
+      '.pdf,.docx,.txt,.md,.html,.htm,.epub',
+    );
+    expect(screen.getByText(/Spreadsheets go in a chat/)).toBeVisible();
+    fireEvent.change(input, {
+      target: { files: [new File(['old'], 'minutes.doc')] },
+    });
+    expect(
+      screen.getByText(/save it as \.docx \(Word Document\)/),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('list', { name: 'Selected documents' }),
+    ).toBeNull();
+    expect(transport.review).not.toHaveBeenCalled();
   });
 
   it('mounts passively and requires selection and review before upload', async () => {
@@ -104,7 +158,7 @@ describe('document upload retained staging', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add documents' }));
     });
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added. It waits, paused, until you process it.',
+      '1 document added. It waits until you start reading it.',
     );
   });
 
@@ -272,7 +326,7 @@ describe('document upload retained staging', () => {
     await session.confirm();
     render(<DocumentUploads session={session} />);
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added (1 already in your documents)',
+      'Nothing new to add (1 already in your documents).',
     );
   });
 });

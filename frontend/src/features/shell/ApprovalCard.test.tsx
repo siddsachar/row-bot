@@ -7,7 +7,8 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { networkFailure } from '../../api/network-failure';
 import { clientError } from '../../api/errors';
 import ApprovalCard from './ApprovalCard';
 import { usePendingApprovals } from './pending-approvals';
@@ -16,8 +17,10 @@ const approval = vi.fn();
 const intent = vi.fn();
 const pendingApprovals = vi.fn();
 const open = vi.fn();
+const dismiss = vi.fn(() => true);
 const createApprovalRule = vi.fn();
 const dryRunApprovalRule = vi.fn();
+const getSnapshot = vi.fn(() => ({ status: 'ready' }));
 const browserLive = vi.fn(async function* (
   _conversation: string,
   _view: string,
@@ -53,11 +56,12 @@ vi.mock('../../runtime', () => ({
       browserLive,
       createApprovalRule,
       dryRunApprovalRule,
+      getSnapshot: () => getSnapshot(),
     },
   }),
 }));
 vi.mock('../../ui/overlays', () => ({
-  useOverlay: () => ({ open, notify: vi.fn(), close: vi.fn() }),
+  useOverlay: () => ({ open, notify: vi.fn(), close: vi.fn(), dismiss }),
 }));
 
 const view = {
@@ -80,6 +84,8 @@ beforeEach(() => {
   approval.mockResolvedValue(view);
   intent.mockResolvedValue({ status: 'completed' });
 });
+
+const MORE = 'There’s more to read. Review shows all of it.';
 
 async function renderCard(approve = 'Approve') {
   render(<ApprovalCard id="approval-a" />);
@@ -105,6 +111,30 @@ it('answers a card left open past its five-minute nonce, with a fresh one, only 
   expect(await screen.findByText('Approval submitted.')).toBeVisible();
 });
 
+it.each(['Approve', 'Deny'])(
+  '%s with no line says so only until Row-Bot can be reached again (U59)',
+  async (press) => {
+    await renderCard();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+      getSnapshot.mockReturnValue({ status: 'ready' });
+    });
+    getSnapshot.mockReturnValue({ status: 'reconnecting' });
+    intent.mockRejectedValueOnce(networkFailure());
+    const button = screen.getByRole('button', { name: press });
+    await act(async () => fireEvent.click(button));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByRole('alert')).toHaveTextContent('Disconnected');
+
+    getSnapshot.mockReturnValue({ status: 'ready' });
+    await act(async () => vi.advanceTimersByTimeAsync(4_100));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button).toBeEnabled();
+  },
+);
+
 it('never re-sends an answer to an approval that changed after the person read it (#631)', async () => {
   await renderCard();
   intent.mockRejectedValueOnce(clientError({ code: 'approval_expired' }));
@@ -121,19 +151,18 @@ it('never re-sends an answer to an approval that changed after the person read i
 it('ignores Ctrl+Enter typed in a text field (B134)', async () => {
   await renderCard();
   const composer = document.createElement('textarea');
-  document.body.append(composer);
-  composer.focus();
-  await act(async () => {
-    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
-  });
-  expect(intent).not.toHaveBeenCalled();
   const editable = document.createElement('div');
   editable.setAttribute('contenteditable', '');
-  document.body.append(editable);
-  await act(async () => {
+  document.body.append(composer, editable);
+  composer.focus();
+  // The same press outside them approves right after: the shortcut was listening.
+  await waitFor(() => {
+    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
     fireEvent.keyDown(editable, { key: 'Enter', metaKey: true });
+    expect(intent).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    expect(intent).toHaveBeenCalledOnce();
   });
-  expect(intent).not.toHaveBeenCalled();
   composer.remove();
   editable.remove();
 });
@@ -491,10 +520,15 @@ it('reads an app tool’s call as labelled fields with their own line breaks, ne
     within(card).getByText('Allow Linear to save an issue?'),
   ).toBeVisible();
   // Real line breaks, as the server wrote them: nothing re-read, escaped or repeated.
-  expect(
-    within(card).getByText(/^Title: Daily summary crashes/).textContent,
-  ).toBe(reason);
+  const fields = card.querySelector('.approval-card-reason');
+  expect(fields?.textContent).toBe(reason);
   expect(within(card).getAllByText(/Daily summary crashes/)).toHaveLength(1);
+  // Each label stands apart from its value.
+  expect(
+    [...card.querySelectorAll('.approval-card-field-label')].map(
+      (node) => node.textContent,
+    ),
+  ).toEqual(['Title:', 'Team:', 'Description:']);
   expect(card).not.toHaveTextContent(/mcp_|\\n/);
   fireEvent.click(within(card).getByRole('button', { name: 'Details' }));
   const details = open.mock.calls[0][0];
@@ -505,7 +539,7 @@ it('reads an app tool’s call as labelled fields with their own line breaks, ne
     screen
       .getAllByText(/^Title: Daily summary crashes/)
       .map((node) => node.textContent),
-  ).toEqual([reason, reason]);
+  ).toEqual([reason]); // Details, in full; the card above has its labels apart
 });
 
 it('titles an app tool Row-Bot never named with the app and the action, keeping its raw name under Details (B388)', async () => {
@@ -755,7 +789,7 @@ it('asks to download ffmpeg in plain words: how big, from where, and its licence
     ...view,
     action_label: 'edit_video',
     question:
-      'Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?',
+      'To edit videos, Row-Bot needs a one-time 30 MB video tool download.',
     reason:
       "Row-Bot will download imageio-ffmpeg 0.6.0 for Windows (30 MB) from PyPI (files.pythonhosted.org), check it against the fingerprint saved in Row-Bot, and keep only its ffmpeg program in Row-Bot's data folder. ffmpeg is free software (GPL version 3 or later); Row-Bot runs it as a separate program. This happens once.",
     risk_class: 'medium',
@@ -765,7 +799,7 @@ it('asks to download ffmpeg in plain words: how big, from where, and its licence
   await renderCard();
 
   const card = screen.getByRole('complementary', {
-    name: 'Approval required: Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?',
+    name: 'Approval required: To edit videos, Row-Bot needs a one-time 30 MB video tool download.',
   });
   expect(card).toHaveTextContent('keep only its ffmpeg program');
   fireEvent.click(within(card).getByRole('button', { name: 'Details' }));
@@ -815,7 +849,8 @@ it('asks to post on X as the named account with the full text, the reply link an
       ],
     },
   });
-  await renderCard();
+  // A post this long scrolls in its box here, so it is approved in its Review.
+  await renderCard('Review');
   const card = screen.getByRole('complementary', {
     name: 'Approval required: Reply on X as @rowbot_ai?',
   });
@@ -1102,8 +1137,8 @@ it('keeps the details read-only on a wide layout, where the card stays in view',
 
 const change = {
   label: 'Dream Cycle',
-  where: 'Settings › Preferences › Dream Cycle',
-  href: '/settings/preferences#dream-cycle',
+  where: 'Settings › Memory & documents › Dream Cycle',
+  href: '/settings/knowledge#dream-cycle',
   before: '1:00–5:00',
   after: '2:00–6:00',
 };
@@ -1124,7 +1159,7 @@ it('asks about a setting change in words: what it is, what it becomes, and where
   expect(card).toHaveTextContent('1:00–5:00 → 2:00–6:00');
   expect(
     within(card).getByRole('link', { name: 'Show in Settings' }),
-  ).toHaveAttribute('href', '/app-v2/settings/preferences#dream-cycle');
+  ).toHaveAttribute('href', '/app-v2/settings/knowledge#dream-cycle');
   await waitFor(() =>
     expect(within(card).getByRole('button', { name: 'Change' })).toBeEnabled(),
   );
@@ -1179,6 +1214,92 @@ it('shows the shortcut only where it works', async () => {
   expect(button).not.toHaveAttribute('aria-keyshortcuts');
 });
 
+const restart = {
+  label: 'Restart a chat app',
+  where: 'Settings › Channels › Telegram',
+  href: '/settings/channels#telegram',
+  before: '',
+  after: 'Restart Telegram',
+  action: {
+    verb: 'Restart',
+    doing: 'Restarting Telegram…',
+    declined: "Telegram wasn't restarted.",
+  },
+};
+const restartWhy =
+  "Stop Telegram and start it again as it's set up. Its settings, pairing and who may message it stay the same, and nothing is sent.";
+
+it('asks an action as itself: what it does, why, and its own verb', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    reason: restartWhy,
+    setting_change: restart,
+  });
+  render(<ApprovalCard id="approval-a" />);
+
+  const card = await screen.findByRole('complementary', {
+    name: 'Restart Telegram',
+  });
+  expect(within(card).getByText('Restart Telegram?')).toBeVisible();
+  expect(within(card).getByText(restartWhy)).toBeVisible();
+  expect(card).not.toHaveTextContent('Change');
+  const button = within(card).getByRole('button', { name: 'Restart' });
+  expect(button).toHaveAttribute(
+    'aria-keyshortcuts',
+    'Control+Enter Meta+Enter',
+  );
+  await waitFor(() => expect(button).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(button);
+  });
+
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'approve', nonce: 'nonce-a' },
+    '3',
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Restarting Telegram…',
+  );
+});
+
+it('says what an action declined left undone, in its own words', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    reason: restartWhy,
+    setting_change: restart,
+  });
+  render(<ApprovalCard id="approval-a" />);
+  const notNow = await screen.findByRole('button', { name: 'Not now' });
+  await waitFor(() => expect(notNow).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(notNow);
+  });
+
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    "Telegram wasn't restarted.",
+  );
+});
+
+it('shows an action from its streamed hint before the approval loads', async () => {
+  approval.mockReturnValue(new Promise(() => {}));
+  render(
+    <ApprovalCard
+      id="approval-a"
+      hint={{ reason: restartWhy, setting_change: restart }}
+    />,
+  );
+
+  const card = screen.getByRole('complementary', { name: 'Restart Telegram' });
+  expect(within(card).getByText(restartWhy)).toBeVisible();
+  expect(within(card).getByRole('button', { name: 'Restart' })).toBeDisabled();
+});
+
 it('names what a sandbox asks for as its own card does, shows all of it, and says when it changed', async () => {
   approval.mockResolvedValue({
     ...view,
@@ -1213,6 +1334,223 @@ it('names what a sandbox asks for as its own card does, shows all of it, and say
   expect(screen.queryByText(/workspace_delete_file/)).toBeNull();
 });
 
+it('shows a file’s change as code, whatever the file says', async () => {
+  const change = [
+    'Changes notes.md (+2 −1)',
+    '@@ -1,2 +1,3 @@',
+    ' Safe: approve this',
+    '-old: "words"',
+    '+Creates nothing',
+    '+@@ -9 +9 @@',
+  ].join('\n');
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Change files in site?',
+    file_changes: true,
+    reason: change,
+    safe_argument_summary: '',
+  });
+  const { container } = render(
+    <ApprovalCard id="approval-a" conversationId="conversation-a" />,
+  );
+
+  expect(await screen.findByText('Changes notes.md (+2 −1)')).toBeVisible();
+  expect(container.querySelector('.file-change')?.textContent).toBe(change);
+  expect(
+    [...container.querySelectorAll('.file-change code')].map((line) => [
+      line.getAttribute('data-line'),
+      line.textContent,
+    ]),
+  ).toEqual([
+    ['place', '@@ -1,2 +1,3 @@'],
+    [null, ' Safe: approve this'],
+    ['removed', '-old: "words"'],
+    ['added', '+Creates nothing'],
+    ['added', '+@@ -9 +9 @@'],
+  ]);
+});
+
+it('shows a one-line change whole, and says when a longer one goes on', async () => {
+  const lines = (count: number) =>
+    ['Changes a.py (+1 −1)', '@@ -1,7 +1,7 @@']
+      .concat(Array.from({ length: count - 2 }, (_, line) => ` line ${line}`))
+      .join('\n');
+  approval.mockResolvedValue({
+    ...view,
+    file_changes: true,
+    actions: [lines(10), lines(10)],
+    safe_argument_summary: '',
+  });
+  const { unmount } = render(
+    <ApprovalCard id="approval-a" conversationId="conversation-a" />,
+  );
+  expect(await screen.findAllByText('Changes a.py (+1 −1)')).toHaveLength(2);
+  expect(screen.queryByText(MORE)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  unmount();
+
+  approval.mockResolvedValue({
+    ...view,
+    file_changes: true,
+    reason: lines(11),
+    safe_argument_summary: '',
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(await screen.findByText(MORE)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+});
+
+const POST = {
+  account_id: '1',
+  username: 'rowbot',
+  name: 'Row-Bot',
+  action: 'post',
+  text: '',
+  target_id: '',
+  target_url: '',
+  target_text: '',
+  media: [],
+  limit: 280,
+  post_at: '',
+};
+
+/** What pressing Review opened, on its own. */
+function showReview() {
+  return within(render(open.mock.calls[0][0].content).container);
+}
+
+const LONG = `Run shell command: echo ${'a'.repeat(1500)} && rm -rf notes`;
+
+it.each([
+  ['a computer', false],
+  ['a phone', true],
+])(
+  'a request that doesn’t fit has Review in Approve’s place, and Review all of it with Approve, on %s',
+  async (_where, phone) => {
+    if (phone) onPhone();
+    try {
+      approval.mockResolvedValue({
+        ...view,
+        reason: LONG,
+        repeatable: true,
+        rule_eligible: true,
+      });
+      render(
+        <ApprovalCard
+          id="approval-a"
+          conversationId="conversation-a"
+          onAllowInChat={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByText(MORE)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+      // Nothing here approves it: not Approve, and none of the other choices that do.
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'More choices' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+
+      const review = showReview();
+      expect(await review.findByText(/rm -rf notes$/)).not.toHaveAttribute(
+        'data-long',
+      );
+      expect(approval).toHaveBeenLastCalledWith(
+        'approval-a',
+        expect.anything(),
+        true,
+      );
+      expect(
+        review.getByRole('button', { name: 'More choices' }),
+      ).toBeVisible();
+      fireEvent.click(review.getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(intent).toHaveBeenCalledTimes(1));
+      expect(intent.mock.calls[0][2]).toMatchObject({ decision: 'approve' });
+      await waitFor(() => expect(dismiss).toHaveBeenCalled());
+    } finally {
+      offPhone();
+    }
+  },
+);
+
+it('Ctrl+Enter opens Review for a request that doesn’t fit, and approves nothing', async () => {
+  approval.mockResolvedValue({ ...view, reason: LONG });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  await screen.findByText(MORE);
+
+  // The shortcut can start listening a moment after the words show.
+  await waitFor(() => {
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    expect(open).toHaveBeenCalled();
+  });
+
+  expect(open).toHaveBeenCalledOnce();
+  expect(intent).not.toHaveBeenCalled();
+});
+
+it('Deny answers a request that doesn’t fit from its card', async () => {
+  approval.mockResolvedValue({ ...view, reason: LONG });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(intent).toHaveBeenCalledTimes(1));
+  expect(intent.mock.calls[0][2]).toMatchObject({ decision: 'reject' });
+});
+
+it.each([
+  ['a computer', false],
+  ['a phone', true],
+])(
+  'shows what a file would change in Review, and Approve once all of a long one is open, on %s',
+  async (_where, phone) => {
+    const asked = {
+      ...view,
+      question: 'Create long.txt in the workspace?',
+      reason: 'Row-Bot will save a new file in the workspace.',
+      safe_argument_summary: '',
+      cut: true,
+    };
+    const lines = Array.from({ length: 300 }, (_, line) => `+line ${line + 1}`);
+    if (phone) onPhone();
+    try {
+      approval.mockImplementation(async (_id, _signal, whole) =>
+        whole
+          ? {
+              ...asked,
+              cut: false,
+              changes: [
+                ['Creates long.txt (+300)', '@@ -0,0 +1,300 @@', ...lines].join(
+                  '\n',
+                ),
+              ],
+            }
+          : asked,
+      );
+      render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+
+      const review = showReview();
+      const changes = within(
+        await review.findByRole('region', { name: 'What changes' }),
+      );
+      expect(changes.getByText('+line 1')).toHaveAttribute(
+        'data-line',
+        'added',
+      );
+      expect(changes.getByText('and 102 more lines')).toBeVisible();
+      expect(changes.queryByText('+line 300')).toBeNull();
+      expect(review.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(review.getByRole('button', { name: 'Deny' })).toBeEnabled();
+
+      fireEvent.click(review.getByRole('button', { name: 'Show all of it' }));
+      expect(changes.getByText('+line 300')).toBeVisible();
+      expect(changes.queryByText(/more line/)).toBeNull();
+      expect(review.getByRole('button', { name: 'Approve' })).toBeEnabled();
+      expect(intent).not.toHaveBeenCalled();
+    } finally {
+      offPhone();
+    }
+  },
+);
+
 it('lists every action that one yes covers', async () => {
   approval.mockResolvedValue({
     ...view,
@@ -1232,36 +1570,80 @@ it('lists every action that one yes covers', async () => {
 });
 
 it.each([
+  [{ reason: 'echo ' + 'a'.repeat(900) }],
+  [{ actions: ['Run shell command: npm test', 'b'.repeat(500)] }],
+  [{ cut: true }],
+  [{ x_post: { ...POST, text: 'c'.repeat(900) } }],
   [
-    'echo ' + 'a'.repeat(900),
-    'There’s more than fits here. Read it all in Details.',
+    {
+      reason: 'Delete it.',
+      safe_argument_summary: JSON.stringify({ command: 'd'.repeat(600) }),
+    },
   ],
-  [
-    'echo ' + 'a'.repeat(900) + '… (cut here: 20,039 characters in all)',
-    'This is 20,039 characters long, too long to show in full. Details shows how it starts.',
-  ],
-])('says when a text goes on past what it shows', async (reason, line) => {
-  approval.mockResolvedValue({ ...view, reason });
+])('offers no Approve where some of it isn’t shown: %#', async (parts) => {
+  approval.mockResolvedValue({ ...view, ...parts });
   render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
-  expect(await screen.findByText(line)).toBeVisible();
+  expect(await screen.findByText(MORE)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
 });
 
 it.each([
-  ['', 'There’s more than fits here. Read it all in Details.'],
   [
-    '… (cut here: 9,000 characters in all)',
-    'Some of these are too long to show in full. Details shows how each starts, and how long it is.',
+    'Type aaa… (cut here: 20,039 characters in all) in Notes',
+    'This is 20,039 characters long, too long to show in full. You see how it starts.',
   ],
-])('says when some of several actions go on past it', async (end, line) => {
+  [
+    'Type aaa…',
+    'Where this ends in “…”, there may be more than Row-Bot can show.',
+  ],
+])(
+  'Review says when Row-Bot itself doesn’t have all of it',
+  async (reason, line) => {
+    approval.mockResolvedValue({ ...view, reason, cut: true });
+    render(<ApprovalCard id="approval-a" notice review />);
+    expect(await screen.findByText(line)).toBeVisible();
+  },
+);
+
+it('says what a one-time download does on its buttons: Download and Not now', async () => {
   approval.mockResolvedValue({
     ...view,
-    question: 'Allow these 3 actions?',
-    actions: [
-      'Run shell command: npm test',
-      'b'.repeat(500),
-      'c'.repeat(500) + end,
-    ],
+    action_label: 'watch_video',
+    question:
+      "To hear what's said in videos, Row-Bot needs a one-time 486 MB speech download.",
+    approve_verb: 'Download',
   });
-  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
-  expect(await screen.findByText(line)).toBeVisible();
+  render(<ApprovalCard id="approval-a" />);
+  expect(
+    await screen.findByText(
+      "To hear what's said in videos, Row-Bot needs a one-time 486 MB speech download.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Download' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  });
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'reject', nonce: 'nonce-a' },
+    '3',
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Not downloaded.',
+  );
+});
+
+it('sets a download card aside on Home as Later, never a second Not now', async () => {
+  approval.mockResolvedValue({ ...view, approve_verb: 'Install' });
+  const later = vi.fn();
+  render(<ApprovalCard id="approval-a" onLater={later} shortcut={false} />);
+  expect(await screen.findByRole('button', { name: 'Install' })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'More choices' }));
+  expect(screen.getAllByText('Not now')).toHaveLength(1);
+  await userEvent.click(await screen.findByText('Later'));
+  expect(later).toHaveBeenCalled();
 });

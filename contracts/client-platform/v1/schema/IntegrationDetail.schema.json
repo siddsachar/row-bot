@@ -1,5 +1,59 @@
 {
   "$defs": {
+    "AppPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "title": "AppPermission",
+      "type": "object"
+    },
+    "AppPermissions": {
+      "additionalProperties": false,
+      "description": "What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token.",
+      "properties": {
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Allowed",
+          "type": "array"
+        },
+        "needed": {
+          "default": true,
+          "title": "Needed",
+          "type": "boolean"
+        },
+        "not_allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Not Allowed",
+          "type": "array"
+        }
+      },
+      "required": [
+        "allowed",
+        "not_allowed"
+      ],
+      "title": "AppPermissions",
+      "type": "object"
+    },
     "AppRef": {
       "additionalProperties": false,
       "properties": {
@@ -88,6 +142,17 @@
     "InstallPlan": {
       "additionalProperties": false,
       "properties": {
+        "blocked_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanBlockedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "consent": {
           "$ref": "#/$defs/PlanConsent"
         },
@@ -128,9 +193,11 @@
             "fix",
             "access",
             "settings",
+            "sign_in",
             "turn_off",
             "remove",
-            "update"
+            "update",
+            "switch"
           ],
           "title": "Intent",
           "type": "string"
@@ -307,10 +374,26 @@
           "title": "Package",
           "type": "string"
         },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppPermissions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "pin": {
           "maxLength": 128,
           "title": "Pin",
           "type": "string"
+        },
+        "plain_http": {
+          "default": false,
+          "title": "Plain Http",
+          "type": "boolean"
         },
         "profiles": {
           "items": {
@@ -357,6 +440,17 @@
           "maxLength": 2048,
           "title": "Source Url",
           "type": "string"
+        },
+        "successor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntegrationSuccessor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "views": {
           "anyOf": [
@@ -486,6 +580,11 @@
           "maxLength": 128,
           "title": "Account Label",
           "type": "string"
+        },
+        "account_unchecked": {
+          "default": false,
+          "title": "Account Unchecked",
+          "type": "boolean"
         },
         "app": {
           "anyOf": [
@@ -638,6 +737,12 @@
         "next_action": {
           "$ref": "#/$defs/IntegrationNextAction"
         },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
+          "type": "string"
+        },
         "parent_id": {
           "anyOf": [
             {
@@ -700,6 +805,17 @@
         "tested_with_row_bot": {
           "title": "Tested With Row Bot",
           "type": "boolean"
+        },
+        "upkeep": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntegrationUpkeep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "verified": {
           "default": false,
@@ -876,6 +992,90 @@
       "title": "IntegrationSignals",
       "type": "object"
     },
+    "IntegrationSuccessor": {
+      "additionalProperties": false,
+      "description": "What replaces an ended way: Switch sets it up, or opens the one already set up.",
+      "properties": {
+        "id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "installed": {
+          "title": "Installed",
+          "type": "boolean"
+        },
+        "method": {
+          "enum": [
+            "hosted_sign_in",
+            "api_key",
+            "hosted",
+            "local",
+            "",
+            "built_in"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "ready": {
+          "title": "Ready",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "method",
+        "installed",
+        "ready"
+      ],
+      "title": "IntegrationSuccessor",
+      "type": "object"
+    },
+    "IntegrationUpkeep": {
+      "additionalProperties": false,
+      "description": "Whether a server is still kept up, from what ships with Row-Bot. Archived, deprecated and moved ones are never\nsuggested; ``no_fixes``: its vendor says it gets no more security fixes.",
+      "properties": {
+        "no_fixes": {
+          "default": false,
+          "title": "No Fixes",
+          "type": "boolean"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Note",
+          "type": "string"
+        },
+        "since": {
+          "default": "",
+          "maxLength": 10,
+          "title": "Since",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "archived",
+            "deprecated",
+            "moved",
+            "early_access"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "IntegrationUpkeep",
+      "type": "object"
+    },
     "IntegrationWay": {
       "additionalProperties": false,
       "description": "One way to connect an app (a hosted endpoint, a local package, an account...), from local catalogs.",
@@ -927,6 +1127,17 @@
         "supported": {
           "title": "Supported",
           "type": "boolean"
+        },
+        "upkeep": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntegrationUpkeep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "verified": {
           "title": "Verified",
@@ -990,6 +1201,28 @@
       "title": "PlanAccess",
       "type": "object"
     },
+    "PlanBlockedBy": {
+      "additionalProperties": false,
+      "description": "The app whose unfinished setup or sign-in this one has to wait for.",
+      "properties": {
+        "item_id": {
+          "maxLength": 512,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 128,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "name"
+      ],
+      "title": "PlanBlockedBy",
+      "type": "object"
+    },
     "PlanConsent": {
       "additionalProperties": false,
       "properties": {
@@ -1023,9 +1256,50 @@
           "title": "Downloads",
           "type": "array"
         },
+        "makes": {
+          "default": false,
+          "title": "Makes",
+          "type": "boolean"
+        },
+        "permissions": {
+          "items": {
+            "$ref": "#/$defs/PlanPermission"
+          },
+          "maxItems": 64,
+          "title": "Permissions",
+          "type": "array"
+        },
+        "replaces": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Replaces",
+          "type": "string"
+        },
         "runs_locally": {
           "title": "Runs Locally",
           "type": "boolean"
+        },
+        "signed_before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanSignedBefore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "signed_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanSignedIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "turns_on_chats": {
           "default": false,
@@ -1036,6 +1310,12 @@
           "default": false,
           "title": "Turns On Mcp",
           "type": "boolean"
+        },
+        "warning": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Warning",
+          "type": "string"
         }
       },
       "required": [
@@ -1080,6 +1360,14 @@
     "PlanInput": {
       "additionalProperties": false,
       "properties": {
+        "choice_labels": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Choice Labels",
+          "type": "array"
+        },
         "choices": {
           "items": {
             "type": "string"
@@ -1195,6 +1483,39 @@
       "title": "PlanLocalApp",
       "type": "object"
     },
+    "PlanPermission": {
+      "additionalProperties": false,
+      "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "reads",
+            "changes",
+            "spends",
+            "account"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "kind"
+      ],
+      "title": "PlanPermission",
+      "type": "object"
+    },
     "PlanReview": {
       "additionalProperties": false,
       "description": "What a step found that nobody could know before it ran (exact packages and their checksums, or\nwhat a recipe runs): shown in place, and the step continues only with this digest.",
@@ -1225,6 +1546,19 @@
           "maxLength": 256,
           "title": "Summary",
           "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
         }
       },
       "required": [
@@ -1369,6 +1703,54 @@
       "title": "PlanSignIn",
       "type": "object"
     },
+    "PlanSignedBefore": {
+      "additionalProperties": false,
+      "description": "What the person chose for the sign-in that ended: signing in again starts from it, never from less.",
+      "properties": {
+        "reads_only": {
+          "title": "Reads Only",
+          "type": "boolean"
+        },
+        "spends": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Spends",
+          "type": "array"
+        }
+      },
+      "required": [
+        "reads_only",
+        "spends"
+      ],
+      "title": "PlanSignedBefore",
+      "type": "object"
+    },
+    "PlanSignedIn": {
+      "additionalProperties": false,
+      "description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+      "properties": {
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Allowed",
+          "type": "array"
+        },
+        "limited": {
+          "title": "Limited",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allowed",
+        "limited"
+      ],
+      "title": "PlanSignedIn",
+      "type": "object"
+    },
     "PlanStep": {
       "additionalProperties": false,
       "properties": {
@@ -1382,6 +1764,11 @@
             }
           ],
           "default": null
+        },
+        "can_stop": {
+          "default": false,
+          "title": "Can Stop",
+          "type": "boolean"
         },
         "id": {
           "pattern": "^[a-z_]{1,32}[0-9]{0,2}$",
@@ -1427,6 +1814,11 @@
           "maxLength": 512,
           "title": "Message",
           "type": "string"
+        },
+        "plain_http": {
+          "default": false,
+          "title": "Plain Http",
+          "type": "boolean"
         },
         "review": {
           "anyOf": [
@@ -1513,6 +1905,11 @@
           "title": "Always Asks",
           "type": "boolean"
         },
+        "beyond_sign_in": {
+          "default": false,
+          "title": "Beyond Sign In",
+          "type": "boolean"
+        },
         "description": {
           "default": "",
           "maxLength": 512,
@@ -1524,7 +1921,8 @@
             "read_only",
             "mutation",
             "interaction",
-            "unknown"
+            "unknown",
+            "spends"
           ],
           "title": "Effect",
           "type": "string"
@@ -1538,6 +1936,7 @@
           "enum": [
             "use",
             "ask",
+            "first",
             "off"
           ],
           "title": "State",
@@ -1547,6 +1946,11 @@
           "maxLength": 128,
           "title": "Title",
           "type": "string"
+        },
+        "uses_credits": {
+          "default": false,
+          "title": "Uses Credits",
+          "type": "boolean"
         },
         "view": {
           "default": false,

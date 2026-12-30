@@ -290,8 +290,9 @@ def test_speech_output_must_be_the_audio_it_declares(tmp_path, monkeypatch, outp
         _service(tts=tts).synthesize("session-b", "Hello")
 
 
-def test_saved_voice_and_speed_apply_to_the_next_spoken_reply(tmp_path, monkeypatch) -> None:
+def test_saved_voice_and_speed_apply_to_the_next_spoken_reply(tmp_path, monkeypatch, request) -> None:
     import row_bot.tts as tts
+    from tests.helpers.kokoro_worker import in_thread
 
     created = []
 
@@ -309,6 +310,7 @@ def test_saved_voice_and_speed_apply_to_the_next_spoken_reply(tmp_path, monkeypa
     settings = tmp_path / "tts_settings.json"
     monkeypatch.setattr(tts, "_SETTINGS_PATH", settings)
     monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=Kokoro))
+    in_thread(monkeypatch, request)
     _save_runtime(monkeypatch, tmp_path)
     service = _service(tts=tts.TTSService())
 
@@ -321,9 +323,10 @@ def test_saved_voice_and_speed_apply_to_the_next_spoken_reply(tmp_path, monkeypa
     assert second.audio[:4] == b"RIFF" and second.audio[8:12] == b"WAVE"
 
 
-def test_a_long_answer_is_spoken_whole_in_pieces_joined_into_one_recording(tmp_path, monkeypatch) -> None:
+def test_a_long_answer_is_spoken_whole_in_pieces_joined_into_one_recording(tmp_path, monkeypatch, request) -> None:
     """VD7: no sentence cap. Every sentence reaches Kokoro, in pieces of about a minute each."""
     import row_bot.tts as tts
+    from tests.helpers.kokoro_worker import in_thread
 
     said: list[str] = []
 
@@ -339,8 +342,8 @@ def test_a_long_answer_is_spoken_whole_in_pieces_joined_into_one_recording(tmp_p
     for path in (tts.model_path(), tts.voices_path()):
         path.write_bytes(b"synthetic model")
     monkeypatch.setattr(tts, "_SETTINGS_PATH", tmp_path / "tts_settings.json")
-    monkeypatch.setattr(tts, "_SHARED_KOKORO", [])
     monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=Kokoro))
+    in_thread(monkeypatch, request)
     _save_runtime(monkeypatch, tmp_path)
     answer = " ".join(f"Sentence number {index} says one more useful thing." for index in range(1, 61))
 

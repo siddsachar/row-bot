@@ -36,6 +36,16 @@ person-facing docs are in `docs-site/docs/voice-and-buddy/`.
    first clause early, never speaks code, and never caps the answer. Each
    piece is synthesised through the selected speech-output provider (Kokoro),
    so saved pronunciations apply, and sent down the socket as 24 kHz PCM.
+   Kokoro loads and speaks in a process of its own (`tts_worker.py`): ONNX
+   Runtime holds the GIL while it builds a session, so its load in a thread
+   stalled the server's event loop for seconds. The server starts it at the
+   first need (or, once voice is set up with Kokoro, right after start-up, so
+   a first Talk starts warm) and ends it, by its own process, ten minutes
+   after its last use or when the server stops; a worker whose server died
+   exits at the end of its input. A worker
+   that closes unexpectedly is `speech_engine_closed` ("Voice stopped: the
+   speech engine closed. Start Talk again."), and the next need starts a
+   fresh one.
 6. Talking over Row-Bot ducks its voice at once. About 200 ms of sustained
    speech with words that are not a backchannel ("mhm", "okay") or its own
    voice heard back (or half a second of speech, when words are slower to make out) is a barge-in: the client flushes its
@@ -301,7 +311,7 @@ libraries contain no provider). On Windows:
   **Switched off:** `row_bot/onnxruntime_telemetry.switch_off()` calls
   `onnxruntime.disable_telemetry_events()` ("Disables platform-specific
   telemetry collection", ONNX Runtime Python API) once per process, before
-  any session: Kokoro's load (`tts.py`), Whisper's load (`voice/__init__.py`,
+  any session: Kokoro's load (`tts_worker.py`, in Kokoro's own process), Whisper's load (`voice/__init__.py`,
   whose voice filter is an ONNX Runtime session), Pipecat's analyzers
   (`pipecat_boundary.prepare`) and the wake word's model (`voice/wake.py`).
   A PR-lane test checks the order on every path. Every event function returns early while `enabled_` is false.

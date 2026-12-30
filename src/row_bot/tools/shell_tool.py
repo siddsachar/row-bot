@@ -10,7 +10,8 @@ Safety
 * **Blocked commands** — patterns that match catastrophic/irreversible
   operations (e.g. ``rm -rf /``, ``format C:``) are refused outright.
 * **Safe commands** — read-only / informational commands (``ls``, ``pwd``,
-  ``git status``, …) execute automatically without user approval.
+  ``git status``, …) execute automatically without user approval, unless they
+  reach outside the workspace and the folder the shell is in (5.6 run_cmd).
 * **Everything else** — triggers a LangGraph ``interrupt()`` so the user
   can approve or deny before execution.
 
@@ -26,9 +27,10 @@ import os
 import platform
 import posixpath
 import re
+import shutil
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -37,13 +39,16 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import normalize_approval_mode
 from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
+from row_bot.headless import commit_name
 from row_bot.data_paths import (
     get_row_bot_data_dir,
     own_workspaces,
     private_data_dirs,
+    sandbox_files,
     shared_data_folder,
     workspace_folder,
 )
@@ -52,7 +57,10 @@ from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
-from row_bot.tools.command_paths import CommandPaths, Reach
+from row_bot.tools.command_paths import CommandPaths, Reach, command_words
+from row_bot.tools.reading_commands import CMD, Word, only_reads, pipeline, shells_here
+from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check, refuse_delete,
+                                            workspace_delete_refusal)
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
@@ -71,6 +79,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 _HISTORY_PATH = DATA_DIR / "shell_history.json"
 # What the model is told about a background process's life (an app quit stops it; a row-bot run leaves it running).
 _WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task it keeps running after the run ends."
+NOT_ISOLATED = ("Not isolated: this computer can't contain background programs, so it runs as an ordinary one. Stopping it "
+                "also ends what it started, except a program that detached itself.")
 # How long run_command waits for a command before it carries on in the background. A build or a test run may ask for
 # up to ten minutes, so it ends in one call instead of starting, then checking again and again (T4, Terminal-Bench).
 DEFAULT_WAIT_MINUTES = 2
@@ -118,134 +128,25 @@ _BLOCKED_PATTERNS: list[re.Pattern] = [
     ]
 ]
 
-# Read-only commands that run without approval, by the command's own name (the first word, not a prefix of
-# it, so "fdisk" is not "fd"). The value lists the options that make the command write a file, delete or
-# run another program; with any of them the command asks like any other. A "--long" option also matches
-# an abbreviation of it, and a one-letter "-x" also matches inside a cluster such as "-Hx".
-# Not here: curl/wget (prompt injection vectors), env/printenv (they print every secret in the environment).
-_SAFE_COMMANDS: dict[str, tuple[str, ...]] = {
-    # Navigation & listing
-    "ls": (), "dir": (), "pwd": (), "cd": (), "pushd": (), "popd": (), "tree": ("-o",),
-    "get-location": (), "set-location": (), "get-childitem": (),
-    # Reading
-    "cat": (), "head": (), "tail": (), "less": ("-o", "--log-file"), "more": (), "type": (),
-    "get-content": (), "select-string": (), "import-csv": (),
-    "wc": (), "file": ("-c", "--compile"), "stat": (), "du": (), "df": (),
-    # Info
-    "echo": (), "whoami": (), "uname": (), "which": (), "where": (), "get-command": (),
-    "write-output": (), "write-host": (),
-    # Search
-    "find": ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"),
-    "grep": (), "rg": ("--pre", "--hostname-bin"), "fd": ("-x", "--exec", "--exec-batch"), "ag": ("--pager",),
-    # System info
-    "systeminfo": (), "ver": (), "lsb_release": (), "ps": (), "tasklist": (),
-    # -ComputerName (or any abbreviation of it) signs in to another computer.
-    "get-process": ("-c",),
-    "ping": (), "nslookup": (), "dig": (), "traceroute": (), "tracert": (),
-}
-# Exact read-only command lines.
-_VERSION_CHECKS = frozenset({
-    ("python", "--version"), ("python3", "--version"), ("node", "--version"), ("npm", "--version"),
-    ("pip", "--version"),
-})
-# Read-only subcommands, and the options that make them write or run another program.
-_READ_ONLY_SUBCOMMANDS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
-    "pip": (frozenset({"list", "show", "freeze"}), ("--log",)),
-    "conda": (frozenset({"list", "info"}), ()),
-}
-# Git subcommands come straight after "git": "git -c core.pager=... log" runs the pager it names.
-_READ_ONLY_GIT = frozenset({"status", "log", "diff", "show"})
-_GIT_WRITING_OPTIONS = ("--output", "--ext-diff", "--textconv")
-_GIT_LISTING_OPTIONS = {
-    "branch": frozenset({"-a", "-r", "-v", "-vv", "-l", "--all", "--remotes", "--list", "--show-current"}),
-    "remote": frozenset({"-v", "--verbose"}),
-    "tag": frozenset({"-l", "--list"}),
-}
-_HOSTNAME_READ_OPTIONS = frozenset({"-s", "-f", "-d", "-i", "-I", "-A", "--short", "--fqdn", "--long", "--domain",
-                                    "--ip-address", "--all-ip-addresses", "--all-fqdns"})
-# PowerShell resolves these to provider-aware cmdlets: a path such as "env:" lists environment variables
-# and "HKLM:" reads the registry, not files.
-_POWERSHELL_PATH_COMMANDS = frozenset({
-    "ls", "dir", "cat", "type", "more", "cd", "pushd",
-    "get-childitem", "get-content", "set-location", "select-string", "import-csv",
-})
-_PROVIDER_PATH = re.compile(r"^(env|variable|function|alias|cert|hklm|hkcu|wsman):|\w::", re.IGNORECASE)
-# \\server\share (or //server/share): reading it connects to that server and, on Windows, signs in to it.
-_NETWORK_PATH = re.compile(r"^(\\\\|//)[^\\/\s]")
-_OPTION_PREFIX = re.compile(r"^--?[\w-]+[=:]")
-
-# Outside quotes, these chain, background, pipe, redirect, open a subshell or script block, or substitute.
-_OPERATOR_CHARACTERS = frozenset(";&|<>(){}`")
-# PowerShell also reads these as quotes, where sh reads them as plain characters.
-_LOOKALIKE_QUOTES = frozenset("\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f")
-# Discarding output is the one redirect a read-only command may use.
-_NULL_REDIRECT = re.compile(r">>?[ \t]*(/dev/null|\$null)(?=[ \t]|$)", re.IGNORECASE)
-_VARIABLE = re.compile(r"\$[\w{(@?:$!#*-]")
-
-
-def _shell_words(line: str) -> list[str] | None:
-    """Split one command line into words, or ``None`` when it does more than run one program.
-
-    The same text must mean the same thing to sh and to PowerShell, so anything either would read as
-    chaining, backgrounding, piping, redirecting (except to the null device), substitution, a script block
-    or a variable returns ``None``, as does quoting the two shells read differently.
-    """
-    words: list[str] = []
-    word: list[str] = []
-    in_word = False
-    i, end = 0, len(line)
-    while i < end:
-        char = line[i]
-        if char in " \t":
-            if in_word:
-                words.append("".join(word))
-                word, in_word = [], False
-            i += 1
-            continue
-        if char.isspace() or char < " " or char == "\x7f" or char in _LOOKALIKE_QUOTES:
-            return None
-        if char == ">" and (null := _NULL_REDIRECT.match(line, i)):
-            if word not in ([], ["1"], ["2"], ["*"]):  # the stream number belongs to the redirect
-                words.append("".join(word))
-            word, in_word = [], False
-            i = null.end()
-            continue
-        if char in _OPERATOR_CHARACTERS or _VARIABLE.match(line, i) or line[i:i + 2] in ("$'", '$"'):
-            return None  # sh reads escapes inside $'…'.
-        if char in "'\"":
-            close = line.find(char, i + 1)
-            if close < 0:
-                return None
-            body = line[i + 1:close]
-            # sh reads \" as an escaped quote and PowerShell as the end of the string; PowerShell reads a
-            # doubled quote as an escaped one and sh as two strings, and ends a string at a lookalike quote.
-            # Inside double quotes both still expand.
-            if line[close + 1:close + 2] == char or not _LOOKALIKE_QUOTES.isdisjoint(body):
-                return None
-            if char == '"' and (body.endswith("\\") or "`" in body or _VARIABLE.search(body)):
-                return None
-            word.append(body)
-            in_word = True
-            i = close + 1
-            continue
-        word.append(char)
-        in_word = True
-        i += 1
-    if in_word:
-        words.append("".join(word))
-    return words
-
-
-# ffmpeg or ffprobe run as a command: first on a line, or after a pipe or a chaining operator.
-_FFMPEG_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:ffmpeg|ffprobe)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# ffmpeg run as a command: first on a line, or after a pipe or a chaining operator.
+_FFMPEG_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)ffmpeg(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# ffprobe the same way: Row-Bot's ffmpeg comes without it, so no download would bring it.
+_FFPROBE_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)ffprobe(?:\.exe)?(?=\s|$)", re.IGNORECASE)
 # Python or pip run as a command, the same way (L3-5).
 _PYTHON_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:python3?|pip3?|py)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# After the program: only its version is asked for, which looks whether it is there and needs no download (U107).
+_VERSION_ONLY = re.compile(r"\s+(?:--version|-VV?|-version)\s*(?=$|[|;&\n]|\d?>)")
+
+
+def _runs(program: re.Pattern[str], command: str) -> bool:
+    """Whether *command* uses *program* for more than asking its version."""
+    return any(not _VERSION_ONLY.match(command, found.end()) for found in program.finditer(command))
 
 
 def _python_missing(command: str, tool: str) -> str:
     """Why *command* can't run when it uses Python, the computer has none and the person didn't let Row-Bot
     install one for their projects (asked once, L3-5); "" when it can (there already, or installed now)."""
-    if not _PYTHON_COMMAND.search(command):
+    if not _runs(_PYTHON_COMMAND, command):
         return ""
     from row_bot import python_runtime
     from row_bot.developer.runtime import command_environment
@@ -255,165 +156,100 @@ def _python_missing(command: str, tool: str) -> str:
                                                                "PATH"), ""))
     return line if installed is None else ""
 
-# What a read-only listing may be piped into: they only sort, pick, count or lay out what they're given. The
-# words of each part go through _shell_words, so no script block, variable or substitution reaches here.
-_PIPE_FILTERS: dict[str, tuple[str, ...]] = {
-    "select-object": (), "select": (), "sort-object": (), "measure-object": (), "measure": (),
-    "group-object": (), "format-table": (), "ft": (), "format-list": (), "fl": (),
-    "convertto-json": (), "convertto-csv": (), "out-string": (),
-    "sort": ("-o", "--output", "--compress-program"),
-    "where-object": (),
-}
 
-# Where-Object with a script block that only compares the item's properties with plain values
-# ("{ $_.LastWriteTime -gt (Get-Date).AddDays(-1) -and $_.Name -like '*.log' }"). A command, a method call, a
-# variable or an expanding string in it could run anything, so those still ask.
-_WHERE_FILTER = re.compile(r"where-object[ \t]+(-filterscript[ \t]+)?\{(?P<body>[^{}]*)\}", re.IGNORECASE)
-_WHERE_TOKEN = re.compile(r"""
-    [ \t]+
-    | \$(_|psitem)(\.[a-z_]\w*)*(?![\w.(\[])
-    | \$(true|false|null)\b
-    | '(?:[^']|'')*'
-    | "[^"$`\\]*"
-    | \(get-date\)(\.add(days|hours|minutes|seconds|months|years)\(-?\d+(\.\d+)?\))?(?![\w.(\[])
-    | -?\d+(\.\d+)?(kb|mb|gb|tb)?\b
-    | -[ic]?(eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin)\b
-    | -(and|or|xor|not)\b
-    | [!(),]
-""", re.IGNORECASE | re.VERBOSE)
+def _missing_note(command: str) -> str:
+    """A line for the model under a command that asked for a program this computer doesn't have, so it neither gives up
+    nor looks for another way (U107): Row-Bot's own ffmpeg has no ffprobe, and Python is offered when it is used."""
+    from row_bot import ffmpeg_runtime, python_runtime
+    from row_bot.developer.runtime import command_environment
+
+    env = command_environment()
+    path = next((value for name, value in env.items() if name.upper() == "PATH"), "")
+    notes = []
+    if _FFPROBE_COMMAND.search(command) and shutil.which("ffprobe", path=path) is None:
+        notes.append("There is no ffprobe here, and none is needed: video, edit_video and watch_video read a file's "
+                     "length and size themselves, and ffmpeg -i FILE prints them.")
+    if _PYTHON_COMMAND.search(command) and python_runtime.on_path(path) is None and python_runtime.installed() is None:
+        notes.append("Python isn't on this computer yet. If the work needs it, run the command that uses it: Row-Bot "
+                     "then asks the person to install it. Otherwise go on without it.")
+    if not _runs(_FFMPEG_COMMAND, command) and _FFMPEG_COMMAND.search(command) and ffmpeg_runtime.find() is None:
+        notes.append("ffmpeg isn't on this computer yet. Row-Bot asks the person to download it when a command or a "
+                     "video tool uses it.")
+    return "\n".join(notes)
 
 
-def _where_filter(part: str) -> bool:
-    match = _WHERE_FILTER.fullmatch(part)
-    if match is None or not _LOOKALIKE_QUOTES.isdisjoint(part):
-        return False
-    body, position = match["body"], 0
-    while position < len(body):
-        token = _WHERE_TOKEN.match(body, position)
-        if token is None:
-            return False
-        position = token.end()
-    return True
+def _parts_words(line: str, shell: str) -> list[list[Word] | None]:
+    """The words of each program on *line*, as *shell* reads them; None when they can't be read from it."""
+    return list(pipeline(line, shell) or [None])
 
 
-def _pipe_parts(line: str) -> list[str] | None:
-    """The parts of a plain pipeline ("ls -t | head -5"), or None when the line has no pipe or isn't one.
+def runs_git(command: str, shells: Iterable[str] | None = None) -> bool:
+    """Whether *command* may run Git, by the words the shell reads and not by how they are typed: a line they can't be
+    read from counts."""
+    def is_git(word: str) -> bool:  # A backslash separates folders, or sh leaves it out.
+        return "git" in {name.lower().removesuffix(".exe") for name in (re.split(r"[\\/]", word)[-1], word.replace("\\", ""))}
+    return any(words is None or (words and is_git(words[0]))
+               for line in command.splitlines() if line.strip() and not line.strip().startswith("#")
+               for shell in shells or shells_here() for words in _parts_words(line, shell))
 
-    A "|" inside quotes is text; "||" chains, so it isn't a pipeline.
-    """
-    parts, start, quote = [], 0, ""
-    for index, char in enumerate(line):
-        if quote:
-            quote = "" if char == quote else quote
-        elif char in "'\"":
-            quote = char
-        elif char == "|":
-            if line[index + 1:index + 2] == "|" or line[index - 1:index] == "|":
-                return None
-            parts.append(line[start:index])
-            start = index + 1
-    if not parts or quote:
+
+_MOVES_FOLDER = frozenset({"cd", "chdir", "sl", "set-location", "pushd", "push-location", "popd", "pop-location"})
+
+
+def _moved(here: Path, words: list[str]) -> Path | None:
+    """The folder that a "cd" of these *words* leads to from *here*, or None when that isn't certain: a "cd" that
+    fails leaves the shell where it was."""
+    follows, options = (({"cd", "chdir", "sl", "set-location", "pushd", "push-location"}, {"--", "-path", "-literalpath"})
+                        if _IS_WINDOWS else ({"cd"}, {"--"}))
+    name = words[0].lower() if _IS_WINDOWS else words[0]
+    places = [word for word in words[1:] if word.lower() not in options]
+    if name not in follows or len(places) != 1 or re.search(r"[*?\[\]$%~`]|^-|^[a-z]:(?![\\/])", places[0], re.IGNORECASE):
         return None
-    parts.append(line[start:])
-    return [part.strip() for part in parts]
+    there = here / places[0]
+    whole = Path(os.path.abspath(there))  # As the shell reads "..", also after a link.
+    return whole if there.is_dir() and whole.is_dir() and os.access(whole, os.X_OK) else None
 
 
-def _read_only_pipeline(line: str) -> bool:
-    """True for a pipeline of read-only programs: a read-only command, then filters or read-only commands.
+def git_reads_a_lookalike(command: str, cwd: str | os.PathLike[str]) -> bool:
+    """Whether a read-only *command*, started in *cwd*, may run Git where it would take ordinary files for its own
+    folder (``finds_a_lookalike``): then it isn't read-only. A "cd" moves the lines after it; one that can't be
+    followed counts."""
+    from row_bot.developer.git_places import finds_a_lookalike
 
-    Each part is checked as it would be alone; a filter only reorders, picks or counts its input. A program
-    that runs its input (sh, iex, xargs, python) or writes (tee) is none of these, so it still asks.
-    """
-    parts = _pipe_parts(line)
-    if not parts:
-        return False
-    for index, part in enumerate(parts):
-        if index and _where_filter(part):
-            continue
-        words = _shell_words(part)
-        if not words:
-            return False
-        name = words[0].lower()
-        if index and name in _PIPE_FILTERS:
-            if _uses_option([word.lower() for word in words[1:]], _PIPE_FILTERS[name]):
-                return False
-        elif not _is_read_only(words):
-            return False
-    return True
-
-
-def _uses_option(args: list[str], options: tuple[str, ...]) -> bool:
-    for arg in args:
-        name = arg.split("=", 1)[0].lower()
-        for option in options:
-            if option.startswith("--"):
-                if len(name) > 2 and name.startswith("--") and (option.startswith(name) or name.startswith(option)):
-                    return True
-            elif len(option) == 2:
-                if name.startswith("-") and not name.startswith("--") and option[1] in name[1:]:
-                    return True
-            elif name == option:
-                return True
-    return False
-
-
-def _names_other_location(name: str, arg: str) -> bool:
-    path = _OPTION_PREFIX.sub("", arg)
-    if _NETWORK_PATH.match(path):
-        return True
-    return name in _POWERSHELL_PATH_COMMANDS and _PROVIDER_PATH.search(path) is not None
-
-
-def _is_read_only_git(args: list[str]) -> bool:
-    if not args:
-        return False
-    subcommand, rest = args[0], args[1:]
-    if subcommand in _GIT_LISTING_OPTIONS:
-        if subcommand == "remote" and rest[:1] in (["show"], ["get-url"]):
+    here: Path | None = Path(cwd)
+    for line in command.splitlines():
+        parts = _parts_words(line, shells_here()[0]) if line.strip() else []
+        moves = any(words and words[0].lower() in _MOVES_FOLDER for words in parts)
+        if runs_git(line) and (here is None or moves or finds_a_lookalike(here)):
             return True
-        if subcommand == "tag" and rest[:1] in (["-l"], ["--list"]):
-            return not any(arg.startswith("-") for arg in rest[1:])
-        return all(arg in _GIT_LISTING_OPTIONS[subcommand] for arg in rest)
-    if args[:2] == ["stash", "list"]:
-        return True
-    return subcommand in _READ_ONLY_GIT and not _uses_option(rest, _GIT_WRITING_OPTIONS)
-
-
-def _is_read_only(words: list[str]) -> bool:
-    """True for a command line that only reads: a safe command without an option that writes or runs."""
-    lowered = [word.lower() for word in words]
-    name, args = lowered[0].removesuffix(".exe"), lowered[1:]
-    if name in _SAFE_COMMANDS:
-        return not _uses_option(args, _SAFE_COMMANDS[name]) and not any(
-            _names_other_location(name, arg) for arg in words[1:])
-    if (name, *args) in _VERSION_CHECKS:
-        return True
-    if name == "git":
-        return _is_read_only_git(args)
-    if name in _READ_ONLY_SUBCOMMANDS:
-        subcommands, writing = _READ_ONLY_SUBCOMMANDS[name]
-        return bool(args) and args[0] in subcommands and not _uses_option(args[1:], writing)
-    if name == "command":
-        return args[:1] == ["-v"]
-    if name == "date":
-        # "date -s", "date --set" and BSD "date 0101..." set the clock.
-        return not _uses_option(args, ("-s", "--set")) and not any(re.fullmatch(r"[\d.]+", arg) for arg in args)
-    if name == "hostname":
-        # A name, "-F file" or "-b" sets it.
-        return all(word in _HOSTNAME_READ_OPTIONS for word in words[1:])
-    if name == "top":
-        return args[:2] == ["-l", "1"]
-    if name == "ip":
-        return args[:1] == ["addr"] and args[1:2] in ([], ["show"], ["list"])
-    if name == "ipconfig":
-        # Windows "/release", "/renew" and "/flushdns", or macOS "set", change the network.
-        return all(arg in ("/all", "/displaydns", "/?") for arg in args) or (
-            bool(args) and (args[0].startswith("get") or args[0] == "ifcount"))
-    if name == "ifconfig":
-        # An interface name followed by anything ("en0 down") changes it.
-        return all(arg in ("-a", "-l", "-s", "-v") for arg in args) or (
-            len(args) == 1 and not args[0].startswith("-"))
+        if moves:
+            here = _moved(here, parts[0]) if here is not None and len(parts) == 1 and parts[0] else None
     return False
+
+
+OLD_GIT_REFUSAL = ("This folder's own files look like a Git repository, and the Git on this computer is too old to leave "
+                   "them alone, so Row-Bot didn't run the command. Git 2.38 or later can.")
+
+
+def unasked_git(lookalike: bool, env: Mapping[str, str]) -> dict[str, str]:
+    """What *env* gets for a command that only reads and that the person didn't approve themself (the reviewer's or
+    Hands-off's yes isn't theirs): the Git it runs, or that a program it runs starts, leaves lookalikes alone. A
+    ValueError says why a command that would use *lookalike* files can't run: a Git too old to be told that."""
+    from row_bot.developer.git_places import git_too_old, only_named_repositories
+
+    if lookalike and git_too_old(env):
+        raise ValueError(OLD_GIT_REFUSAL)
+    return only_named_repositories(env)
+
+
+def _added_to_git(classification: str, reads: bool, lookalike: bool) -> dict[str, str] | None:
+    """``unasked_git`` for a command as just decided; None for one that does more than read, or that the person
+    approved."""
+    from row_bot.developer.runtime import command_environment
+
+    if not reads or (classification != "safe" and approval_gate.decided_by() == "person"):
+        return None
+    return unasked_git(lookalike, command_environment())
 
 
 # Ways a command can name the home folder, so "~/.row-bot" and "$env:USERPROFILE\.row-bot" both match.
@@ -422,13 +258,13 @@ _HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{
 # folder further down a path is not the data folder.
 _DATA_DIR_SEGMENT = re.compile(r"(^|[\s\"'=:])" + re.escape(DEFAULT_DATA_DIR_NAME.lower()) + r"($|[/\s\"'*])")
 PRIVATE_DATA_REFUSAL = (
-    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
     "can't read. The person can allow it, with approval each time, in Settings › System › Advanced. Connected "
     "MCP servers are used through their tools, never through their configuration files."
 )
 SANDBOX_PRIVATE_DATA_REFUSAL = (
-    "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
-    "never does, whatever its settings say."
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys) or a sign-in a "
+    "program keeps on this computer, which a sandbox never does, whatever its settings say."
 )
 
 
@@ -448,7 +284,7 @@ _THIS_COMPUTER = re.compile(
     r"|\[::ffff:127\.[\d.]+\]", re.IGNORECASE)
 _CONTAINERS_COMPUTER = re.compile(r"(?<![\w.-])host\.docker\.internal(?![\w-]|\.\w)", re.IGNORECASE)
 OUTSIDE_REFUSAL = (
-    "BLOCKED: this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
+    f"{BLOCKED_PREFIX}this command reaches the Row-Bot this sandbox belongs to, or another of its sandboxes, which a "
     "sandbox never does, whatever anyone approves. Work with what is in this sandbox."
 )
 
@@ -477,6 +313,13 @@ def outside_refusal(command: str, *, container: bool = False) -> str:
 
 def _slashes(text: str) -> str:
     return re.sub(r"/+", "/", text.lower().replace("\\", "/"))
+
+
+def _folded(path: str) -> str:
+    """*path* as this computer tells folders apart: case is folded only where the file system ignores it (Windows),
+    so on Linux a sibling "row-bot" is never taken for the workspace "Row-Bot". (`_slashes` folds case everywhere:
+    right for the private-data guard, which may only ever match more.)"""
+    return re.sub(r"/+", "/", os.path.normcase(path).replace("\\", "/"))
 
 
 def private_data_reach(command: str, cwd: str | os.PathLike[str] | None = None) -> Reach:
@@ -514,6 +357,9 @@ def _names_private_data(command: str) -> bool:
         start = text.find(folder)
         while start != -1:
             rest = text[start + len(folder):]
+            if re.match(r"[\w-]|\.+[\w-]", rest):
+                start = text.find(folder, start + 1)  # Another folder whose name only starts the same.
+                continue
             inside = re.split(r"[\s\"'*;|&<>]", rest[1:], maxsplit=1)[0] if rest.startswith("/") else ""
             # An own workspace inside a private folder (a sandbox's, or the container's default) is the agent's.
             in_own = ".." not in inside.split("/") and any(
@@ -564,6 +410,37 @@ def _private_place(path: str, folders: list[str], data_dir: str, owns: list[str]
             continue
         return True
     return False
+
+
+# Safe commands that read no file, whatever words they are given.
+_READS_NO_FILES = frozenset({
+    "pwd", "get-location", "echo", "write-output", "write-host", "whoami", "uname", "which", "where", "get-command",
+    "systeminfo", "ver", "lsb_release", "ps", "tasklist", "get-process", "ping", "nslookup", "dig", "traceroute",
+    "tracert", "hostname", "date",
+})
+
+
+def outside_workspace_reach(command: str, cwd: str | os.PathLike[str], *inside: str | os.PathLike[str]) -> bool:
+    """Whether *command*, run in *cwd*, reads or names a place outside the folders *inside*: a path that leads out
+    ("..", "~", another folder or drive), a pattern or search that may, or a *cwd* outside them. A read-only command
+    that does asks, as the file tools do outside the workspace (5.6 run_cmd). *inside* is the workspace and the
+    folder the shell is in, which is the workspace or one the person approved a "cd" to. A sandbox's workspace and
+    media count as inside, as they do for the file tools (SB6)."""
+    names = {words[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+             for _before, words in command_words(command, powershell=_IS_WINDOWS) if words}
+    if names and names <= _READS_NO_FILES:
+        return False  # "echo /usr is a folder" names a path and reads nothing.
+    try:
+        here = str(Path(cwd).expanduser().resolve())
+        roots = {_folded(str(Path(folder).expanduser().resolve())).rstrip("/") for folder in inside}
+    except OSError:
+        return True
+
+    def outside(path: str) -> bool:
+        place = _folded(path).rstrip("/")
+        return not any(place == root or place.startswith(root + "/") for root in roots) and not sandbox_files(path)
+
+    return outside(here) or CommandPaths([], outside, powershell=_IS_WINDOWS).reach(command, here) is not Reach.NO
 
 
 def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
@@ -630,6 +507,10 @@ def classify_command(
     extra_blocked: list[re.Pattern] | None = None,
     *,
     cwd: str | os.PathLike[str] | None = None,
+    files_in: str | os.PathLike[str] | None = None,
+    shells: Iterable[str] | None = None,
+    typed: bool = False,
+    own_folder: str | os.PathLike[str] | None = None,
 ) -> str:
     """Classify a command as ``'safe'``, ``'needs_approval'``, ``'private_data'`` or ``'blocked'``.
 
@@ -642,6 +523,16 @@ def classify_command(
     cwd : str | os.PathLike | None
         The folder it runs in, the shell session's own: a relative path into the data folder from
         there is private data too (F5).
+    files_in : str | os.PathLike | None
+        The folder whose files a wildcard finds, for a caller that checks the folder itself and so gives no *cwd*;
+        "" when it isn't known.
+    shells : Iterable[str] | None
+        The shells that may run it, each of which must read it as harmless for it to be ``'safe'``: this
+        computer's own when not given.
+    typed : bool
+        It is typed into a terminal, where a shell also reads "!" as an earlier command.
+    own_folder : str | os.PathLike | None
+        The code folder whose own chat runs it (``workspace_delete.delete_check``).
 
     Returns
     -------
@@ -649,7 +540,21 @@ def classify_command(
         One of ``'safe'``, ``'needs_approval'``, ``'private_data'`` (it names Row-Bot's data folder),
         ``'blocked'``.
     """
+    # Deleting the workspace, the home folder or a folder holding them: never, at any level (5.6 Shell-b). Read whole:
+    # a "cd" on one line moves the lines after it.
+    if workspace_delete_refusal(command.strip(), cwd, own_folder=own_folder):
+        return "blocked"
+    return classify_apart_from_deletes(command, extra_blocked, cwd=cwd, files_in=files_in, shells=shells, typed=typed)
+
+
+def classify_apart_from_deletes(command: str, extra_blocked: list[re.Pattern] | None = None, *,
+                                cwd: str | os.PathLike[str] | None = None,
+                                files_in: str | os.PathLike[str] | None = None,
+                                shells: Iterable[str] | None = None, typed: bool = False) -> str:
+    """:func:`classify_command` without the check of what the command deletes."""
     cmd = command.strip()
+    shells = tuple(shells or shells_here())
+    files_in = cwd if files_in is None else files_in
     if outside_refusal(cmd):
         return "blocked"
 
@@ -657,16 +562,16 @@ def classify_command(
     if '\n' in cmd:
         severities = {"blocked": 3, "private_data": 2, "needs_approval": 1, "safe": 0}
         worst = "safe"
-        lines = cmd.split('\n')
-        for index, line in enumerate(lines):
+        looked_up = files_in
+        for line in cmd.split('\n'):
             line = line.strip()
-            if not line or line.startswith('#'):
+            if not line or (line.startswith('#') and CMD not in shells):
                 continue
-            line_class = classify_command(line, extra_blocked, cwd=cwd)
-            # A trailing backslash joins the next line onto this one in sh, so "find . -name \" and
-            # "ls -delete" are each safe but together delete.
-            if line_class == "safe" and line.endswith("\\") and index < len(lines) - 1:
-                line_class = "needs_approval"
+            line_class = classify_apart_from_deletes(line, extra_blocked, cwd=cwd, files_in=looked_up, shells=shells,
+                                                     typed=typed)
+            if line_class == "safe" and any(
+                    words and words[0].lower() in _MOVES_FOLDER for words in _parts_words(line, shells[0])):
+                looked_up = ""  # Which files a wildcard on the next lines finds isn't known.
             if severities.get(line_class, 0) > severities.get(worst, 0):
                 worst = line_class
             if worst == "blocked":
@@ -678,6 +583,8 @@ def classify_command(
                 return "private_data"
             if reach is Reach.UNSURE:
                 return "needs_approval"
+        if worst == "safe" and cwd is not None and git_reads_a_lookalike(cmd, cwd):
+            return "needs_approval"
         return worst
 
     # Check built-in blocked patterns
@@ -697,17 +604,11 @@ def classify_command(
     if reach is Reach.UNSURE:
         return "needs_approval"
 
-    # Safe when the line runs one read-only program, or pipes one into read-only filters: no chaining,
-    # backgrounding, redirects or substitution (operators inside quotes are plain text), and no option that
-    # writes or runs.
-    words = _shell_words(cmd)
-    if words and _is_read_only(words):
-        return "safe"
-    # A read-only listing piped into a sort, a pick or a count still only reads ("Get-ChildItem -Recurse |
-    # Sort-Object LastWriteTime | Select-Object -First 20"), so a Block workflow can use it.
-    if words is None and _read_only_pipeline(cmd):
-        return "safe"
-    return "needs_approval"
+    # Safe when the line runs one read-only program, or pipes one into a sort, a pick or a count ("Get-ChildItem
+    # -Recurse | Sort-Object LastWriteTime | Select-Object -First 20"), so a Block workflow can use it.
+    if not only_reads(cmd, shells=shells, folder=files_in or None, typed=typed):
+        return "needs_approval"
+    return "needs_approval" if cwd is not None and git_reads_a_lookalike(cmd, cwd) else "safe"
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -718,14 +619,18 @@ _IS_WINDOWS = platform.system() == "Windows"
 _CWD_MARKER = "___ROW_BOT_CWD___"
 
 
-def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
-    """The platform shell running *command*, as ``run_command`` runs it.
+def shell_argv(command: str, *, cwd: str | os.PathLike[str], own_folder: str | os.PathLike[str] | None = None,
+               report_cwd: bool = True) -> list[str]:
+    """The platform shell running *command* in *cwd*, as ``run_command`` runs it. A command that would delete the
+    workspace or a code folder raises ``DeleteRefused``, whatever was asked before (*own_folder*:
+    ``workspace_delete.delete_check``).
 
     PowerShell starts fresh for every call, so its error list and native status are cleared
     before the command; a native exit code is kept, and any PowerShell error record fails the
     command even when a later statement succeeded. With *report_cwd* the folder the command
     ended in is written last to stderr (``_CWD_MARKER``), so ``cd`` carries over.
     """
+    refuse_delete(command, cwd, own_folder=own_folder)
     if _IS_WINDOWS:
         wrapped = (
             "$global:Error.Clear()\n"
@@ -754,6 +659,19 @@ def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
         if report_cwd else command
     )
     return [os.environ.get("SHELL", "/bin/bash"), "-c", wrapped]
+
+
+# On the card when a recursive delete's target can't be read (5.6 Shell-b).
+UNREAD_DELETE_LINE = "\nRow-Bot can't tell which folder this deletes."
+
+
+def _unread_delete_refusal(unread: bool) -> str:
+    """A recursive delete whose target can't be read is refused on Hands-off, where nobody is asked; on Ask and
+    Auto it asks, and the card says the target couldn't be read (5.6 Shell-b)."""
+    if (unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full"
+            and not approval_gate.card_was_shown()):  # Asked on Ask or Auto: the person's answer decides.
+        return UNREAD_DELETE_REFUSAL
+    return ""
 
 
 def _split_cwd(output: str) -> tuple[str, str]:
@@ -995,6 +913,7 @@ class ShellSession:
 
     def __init__(self, working_dir: str | None = None):
         self.cwd: str = working_dir or os.path.expanduser("~")
+        self.own_folder: str = ""  # The code folder this conversation works in.
         self._lock = threading.Lock()
 
     def run_command(
@@ -1004,8 +923,9 @@ class ShellSession:
         *,
         conversation_id: str = "default",
         background: bool = False,
+        env: dict[str, str] | None = None,
     ) -> dict:
-        """Execute *command* and return a result dict.
+        """Execute *command* and return a result dict. *env*: variables to add to its environment.
 
         Returns
         -------
@@ -1025,11 +945,12 @@ class ShellSession:
             try:
                 outcome = background_processes.run_command(
                     conversation_id,
-                    shell_argv(command),
+                    shell_argv(command, cwd=self.cwd, own_folder=self.own_folder),
                     command=command,
                     folder=self.cwd,
                     timeout=timeout,
                     background=background,
+                    **({"own_env": env} if env else {}),
                 )
             except background_processes.ProcessLimitError as exc:
                 return {"command": command, "output": f"Error: {exc}", "exit_code": -1, "cwd": self.cwd,
@@ -1038,14 +959,15 @@ class ShellSession:
                 if background:
                     raise
                 # Without process containment here (an old Linux kernel), commands still run in the turn.
-                return self._run_plain(command, timeout, start)
+                return self._run_plain(command, timeout, start, env)
             except Exception as exc:
                 return {"command": command, "output": f"Error: {exc}", "exit_code": -1, "cwd": self.cwd,
                         "duration": round(time.time() - start, 2)}
             if not outcome.finished:
                 tail, _earlier = outcome.record.log.tail(8_000)
                 return {"command": command, "output": _split_cwd(tail)[0], "exit_code": None, "cwd": self.cwd,
-                        "duration": round(time.time() - start, 2), "process_id": outcome.record.process_id}
+                        "duration": round(time.time() - start, 2), "process_id": outcome.record.process_id,
+                        "isolated": outcome.record.isolated}
             output, folder = _split_cwd(outcome.output)
             if folder and os.path.isdir(folder):
                 self.cwd = folder
@@ -1067,19 +989,19 @@ class ShellSession:
                 "duration": round(time.time() - start, 2),
             }
 
-    def _run_plain(self, command: str, timeout: int, start: float) -> dict:
+    def _run_plain(self, command: str, timeout: int, start: float, env: dict[str, str] | None = None) -> dict:
         """Run *command* as a plain subprocess (no background continuation): stopped at *timeout*."""
         # Saved keys, Row-Bot's own secrets and its own Python stay out of the command's environment.
         from row_bot.developer.runtime import command_environment
 
         try:
             proc = run_cancellable_subprocess(
-                shell_argv(command),
+                shell_argv(command, cwd=self.cwd, own_folder=self.own_folder),
                 cwd=self.cwd,
                 timeout=timeout,
                 text=True,
                 encoding="utf-8", errors="replace",
-                env=command_environment(),
+                env={**command_environment(), **(env or {})},
             )
             if proc.timed_out:
                 return {"command": command, "output": f"Command timed out after {timeout}s", "exit_code": -1,
@@ -1360,7 +1282,7 @@ class ShellTool(BaseTool):
                 return refused, ""
             mode = normalize_approval_mode(approval_gate.current_approval_mode())
             if mode == "block":
-                return f"BLOCKED: this command reads Row-Bot's private data folder: {command}", ""
+                return f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder: {command}", ""
             # Asked under Ask; under Auto the reviewer approves it only when the person clearly asked
             # for it; Hands-off allows it (the setting above still has to be on).
             outcome, approval = resolve_approval_line(
@@ -1371,15 +1293,6 @@ class ShellTool(BaseTool):
             if outcome != "allow":
                 return with_approval(approval or APPROVAL_DENIED, "Command cancelled by user."), approval
         if classification == "needs_approval":
-            # Determine execution context for background-audit compatibility.
-            # approval_check() below resolves it by the approval level.
-            try:
-                from row_bot.agent import is_background_workflow
-
-                _is_bg = is_background_workflow()
-            except Exception:
-                _is_bg = False
-            logger.debug("Shell command approval required; background=%s", _is_bg)
             blocked, approval = approval_check(
                 payload,
                 risks=risks,
@@ -1390,6 +1303,10 @@ class ShellTool(BaseTool):
                 return blocked, approval
         return None, approval
 
+    def _workspace_root_for(self, runtime_config: RunnableConfig | None) -> str:
+        """The workspace this conversation's shell belongs to: what a read-only command may read without asking."""
+        return self._get_workspace_root(*self._get_shell_context_ids(runtime_config))
+
     def _session_for(self, runtime_config: RunnableConfig | None) -> tuple[str, str, ShellSession]:
         """This conversation's id, its shell session's key and the session (the folder ``cd`` left it in)."""
         thread_id, developer_workspace_id = self._get_shell_context_ids(runtime_config)
@@ -1399,7 +1316,9 @@ class ShellTool(BaseTool):
             if thread_id and thread_id != "default"
             else f"developer:{developer_workspace_id}" if developer_workspace_id else "default"
         )
-        return thread_id, session_key, _session_manager.get_session(session_key, working_dir)
+        session = _session_manager.get_session(session_key, working_dir)
+        session.own_folder = self._get_developer_workspace_root(thread_id, developer_workspace_id) or ""
+        return thread_id, session_key, session
 
     def execute(
         self,
@@ -1418,23 +1337,43 @@ class ShellTool(BaseTool):
 
         # ── Safety classification ────────────────────────────────────────
         extra = self._get_extra_blocked()
-        classification = classify_command(command, extra)
+        own = self._get_developer_workspace_root(*self._get_shell_context_ids(runtime_config)) or ""
+        classification = classify_command(command, extra, own_folder=own)
 
         if classification == "blocked":
-            return outside_refusal(command) or (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+            return outside_refusal(command) or workspace_delete_refusal(command, own_folder=own) or (
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
+        deletes_workspace, unread_delete = delete_check(command, session.cwd, own_folder=own)
+        if deletes_workspace:
+            return deletes_workspace
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
+        # It may only read once its folder's files are known. This look never decides anything else.
+        if classification == "needs_approval" and classify_command(
+                command, extra, files_in=session.cwd, own_folder=own) == "safe":
+            classification = "safe"
+        reads = classification == "safe"
+        lookalike = reads and git_reads_a_lookalike(command, session.cwd)
         if classification != "private_data":
             reach = private_data_reach(command, session.cwd)
             if reach is Reach.YES:
                 classification = "private_data"
             elif reach is Reach.UNSURE:
                 classification = "needs_approval"
+        # A read-only command that reaches outside the workspace asks, as the file tools do (5.6 run_cmd).
+        outside = classification == "safe" and outside_workspace_reach(
+            command, session.cwd, session.cwd, self._workspace_root_for(runtime_config))
+        if outside or (classification == "safe" and lookalike):
+            classification = "needs_approval"
 
-        risks: tuple[str, ...] = (COMMAND_RISK,)
+        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()),
+                                  *((OUTSIDE_WORKSPACE_RISK,) if outside else ()),
+                                  *((GIT_LOOKALIKE_RISK,) if lookalike else ()))
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1449,7 +1388,8 @@ class ShellTool(BaseTool):
             payload={
                 "tool": "run_command",
                 "label": "Run shell command",
-                "description": f"Run shell command: {command}",
+                "description": (f"Run shell command: {command}" + (UNREAD_DELETE_LINE if unread_delete else "")
+                                + (GIT_LOOKALIKE_LINE if lookalike else "")),
                 "approval_reason": approval_reason,
                 "args": {"command": command},
                 # Where it runs, by the folder's name only, as Settings names it (U7).
@@ -1465,7 +1405,7 @@ class ShellTool(BaseTool):
                 f"{command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot run "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot run "
                 f"in Block approval mode: {command}"
             ),
         )
@@ -1473,11 +1413,13 @@ class ShellTool(BaseTool):
             return refusal
         if approval.startswith(REVIEWER_APPROVAL) and _scripts_changed(review_files):
             # Workspace writes don't wait for a review: the script may have changed while it was read (J4).
+            approval_gate.note_changed_since({"tool": "run_command", "label": "Run shell command",
+                                                "description": f"Run shell command: {command}"}, by="reviewer")
             return with_approval(APPROVAL_REVIEWED_SCRIPT_CHANGED,
                                  "Run the command again to have the script reviewed as it is now.")
         # A command using ffmpeg on a computer without one gets Row-Bot's own, asked once (5.3.1 A1): once
         # downloaded it's on every command's PATH.
-        if _FFMPEG_COMMAND.search(command):
+        if _runs(_FFMPEG_COMMAND, command):
             from row_bot import ffmpeg_runtime
 
             if ffmpeg_runtime.find() is None:
@@ -1490,10 +1432,15 @@ class ShellTool(BaseTool):
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
+            added = _added_to_git(classification, reads, lookalike)
+        except ValueError as exc:
+            return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
+        try:
             minutes = _wait_minutes(wait_minutes)
             seconds = _wait_seconds(minutes)
             result = session.run_command(command, timeout=seconds, conversation_id=thread_id,
-                                         background=background)
+                                         background=background,
+                                         env=added)
         except Exception as exc:
             from row_bot.background_processes import ProcessStartError
 
@@ -1522,6 +1469,9 @@ class ShellTool(BaseTool):
 
             parts.append(bounded(output, tool_name="run_command", max_chars=COMMAND_OUTPUT_CHARS))
         parts.append(f"\n[Exit code: {exit_code} | Duration: {duration}s | cwd: {cwd}]")
+        # A command-line run told to commit where Git has no name: how to, as nobody is there to give one.
+        parts += [note for note in (_missing_note(command),
+                                    commit_name.after_command(command, output, exit_code, cwd)) if note]
 
         return with_approval(approval, "\n".join(parts))
 
@@ -1561,21 +1511,44 @@ class ShellTool(BaseTool):
 
         # Classified exactly like run_command; the variables' values count as part of the command.
         whole = "\n".join([command, *variables.values()])
-        classification = classify_command(whole, self._get_extra_blocked(), cwd=where)
+        own = session.own_folder
+        deletes_workspace, unread_delete = delete_check(command, where, own_folder=own)
+        classification = "blocked" if deletes_workspace else classify_apart_from_deletes(
+            whole, self._get_extra_blocked(), cwd=where)
         if classification == "blocked":
-            return outside_refusal(whole) or (
-                f"🚫 BLOCKED: This command matches a blocked pattern and "
+            return outside_refusal(whole) or deletes_workspace or (
+                f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         if classification != "blocked" and is_private_data_path(where):
             classification = "private_data"
+        # The folder it starts in is the model's choice: only the workspace and the shell's own folder are inside.
+        outside = classification == "safe" and outside_workspace_reach(
+            whole, where, session.cwd, self._workspace_root_for(runtime_config))
+        reads = classify_command(whole, files_in=where) == "safe"
+        lookalike = reads and git_reads_a_lookalike(command, where)
+        # Git also takes its folder, its settings and programs from variables.
+        if outside or (classification == "safe" and variables and (
+                runs_git(command) or any(name.upper().startswith("GIT_") for name in variables))):
+            classification = "needs_approval"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
+        unread_refusal = _unread_delete_refusal(unread_delete)
+        if unread_refusal:
+            return unread_refusal
+        payload = start_process_approval(command, str(where), variables, label, approval_reason)
+        if unread_delete:
+            payload["description"] = str(payload.get("description") or "") + UNREAD_DELETE_LINE
+        if lookalike:
+            payload["description"] = str(payload.get("description") or "") + GIT_LOOKALIKE_LINE
         refusal, approval = self._gate(
             command=command,
             classification=classification,
-            payload=start_process_approval(command, str(where), variables, label, approval_reason),
+            payload=payload,
             risks=(
                 COMMAND_RISK,
+                *((UNREAD_DELETE_RISK,) if unread_delete else ()),
+                *((OUTSIDE_WORKSPACE_RISK,) if outside else ()),
+                *((GIT_LOOKALIKE_RISK,) if lookalike else ()),
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
@@ -1584,7 +1557,7 @@ class ShellTool(BaseTool):
                 f"(conversations, settings, keys): {command}"
             ),
             blocked_message=(
-                f"BLOCKED: This command requires approval and cannot start "
+                f"{BLOCKED_PREFIX}This command requires approval and cannot start "
                 f"in Block approval mode: {command}"
             ),
         )
@@ -1594,13 +1567,18 @@ class ShellTool(BaseTool):
         if missing:
             return with_approval(approval, missing)
         try:
+            added = _added_to_git(classification, reads, lookalike)
+        except ValueError as exc:
+            return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
+        try:
             record = processes.start(
                 thread_id,
-                shell_argv(command, report_cwd=False),
+                shell_argv(command, cwd=where, own_folder=own, report_cwd=False),
                 command=command,
                 folder=str(where),
                 kind="process",
                 env=variables,
+                own_env=added,
                 name=label,
             )
         except (processes.ProcessLimitError, processes.ProcessStartError) as exc:
@@ -1610,6 +1588,7 @@ class ShellTool(BaseTool):
         while time.monotonic() < deadline and not record.urls:
             if processes.wait(record, 0.1):
                 break
+        _saw_output(record)
         return with_approval(approval, process_text(record, lines=40, conversation_id=thread_id))
 
     def check_process(
@@ -1629,6 +1608,8 @@ class ShellTool(BaseTool):
         if record is None or record.conversation_id != thread_id:
             return (f"No background process {process_id!r} in this conversation. "
                     "Call check_process without a process_id to list them.")
+        _wait_for_news(record)
+        _saw_output(record)
         return process_text(record, lines=lines, conversation_id=thread_id, spill_full=True)
 
     def stop_process(self, process_id: str, runtime_config: RunnableConfig | None = None) -> str:
@@ -1764,7 +1745,8 @@ class ShellTool(BaseTool):
                 args_schema=_CheckProcessInput,
                 description=(
                     "A background process of this conversation: running or not, exit code, run time, local "
-                    "address and last output lines. Without a process_id, all of them."
+                    "address and last output lines; waits up to 60 s for new output or its end. Without a "
+                    "process_id, all of them."
                 ),
             ),
             StructuredTool.from_function(
@@ -1794,10 +1776,53 @@ class ShellTool(BaseTool):
 # BACKGROUND PROCESS TEXT
 # ═════════════════════════════════════════════════════════════════════════════
 
+OUTSIDE_WORKSPACE_RISK = "reaches files outside the workspace"
+GIT_LOOKALIKE_RISK = "runs Git in a folder whose own files can pass for a repository, with settings of its own"
+GIT_UNKNOWN_FOLDER_RISK = "runs Git in a folder that Row-Bot doesn't know, with the settings kept there"
+GIT_UNKNOWN_FOLDER_LINE = "\nRow-Bot can't tell which folder that terminal is in, so it can't check what Git would use there."
+GIT_LOOKALIKE_LINE = "\nThis folder's own files look like a Git repository, and Git would use the settings in them."
 _BACKGROUND_RISK = "keeps running in the background after this reply, until it ends, is stopped or Row-Bot quits"
 # start_process watches a new process this long for an early failure or its local address.
 START_WATCH_SECONDS = 5.0
 _TAIL_CHARS = 6_000
+# check_process on a running process with no new output since the last look waits for news, as agent_wait waits
+# for its helper: at most agent_wait's own wait a call (its timeout_seconds, 60 s), and at once on new output, the
+# end, or the turn's Stop, which it looks at every CHECK_PROCESS_WAIT_STEP seconds.
+CHECK_PROCESS_WAIT_SECONDS = 60.0
+CHECK_PROCESS_WAIT_STEP = 0.1
+_monotonic = time.monotonic
+# Where each process's output stood when the agent last saw it (start_process or check_process), in memory only.
+_SEEN_OUTPUT: dict[str, int] = {}
+_SEEN_LOCK = threading.Lock()
+
+
+def _saw_output(record) -> None:
+    with _SEEN_LOCK:
+        if record.running:
+            _SEEN_OUTPUT[record.process_id] = record.log.written
+        else:
+            _SEEN_OUTPUT.pop(record.process_id, None)
+
+
+def _wait_for_news(record) -> None:
+    """Wait while *record* runs with nothing new since the agent last saw it: up to CHECK_PROCESS_WAIT_SECONDS."""
+    from row_bot import background_processes as processes
+    from row_bot.cancellation import current_cancellation_scope
+
+    with _SEEN_LOCK:
+        seen = _SEEN_OUTPUT.get(record.process_id)
+    # A process with no tracked handle (still starting, or already retired) has nothing to wait on: answer now
+    # rather than spin.
+    if seen is None or record.tracked is None:
+        return
+    scope = current_cancellation_scope()
+    deadline = _monotonic() + CHECK_PROCESS_WAIT_SECONDS
+    while record.running and record.log.written == seen:
+        remaining = deadline - _monotonic()
+        if remaining <= 0 or (scope is not None and scope.is_cancelled()):
+            return
+        if processes.wait(record, min(CHECK_PROCESS_WAIT_STEP, remaining)):
+            return
 
 
 class _StartProcessInput(BaseModel):
@@ -1873,6 +1898,8 @@ def process_text(record, *, lines: int, conversation_id: str, spill_full: bool =
     parts.append(f"Folder: {record.folder}")
     if record.name:
         parts.append(f"Name: {record.name}")
+    if not record.isolated:
+        parts.append(NOT_ISOLATED)
     if record.env_names:
         parts.append("Environment: " + ", ".join(record.env_names))
     served = processes.addresses(record)
@@ -1934,6 +1961,8 @@ def _carried_on_text(result: dict, *, started: bool, waited_seconds: float, run_
     else:
         lead = f"still running after {waited}, so it carries on in the background"
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
+    if result.get("isolated") is False:
+        parts.append(NOT_ISOLATED)
     output = str(result.get("output") or "").rstrip()
     if output:
         shown = output.splitlines()[-20:]

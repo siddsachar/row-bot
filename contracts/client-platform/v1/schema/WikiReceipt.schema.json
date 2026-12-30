@@ -1,4 +1,37 @@
 {
+  "$defs": {
+    "WikiArticleLeft": {
+      "additionalProperties": false,
+      "description": "An edited article a sync left as it is, and why.",
+      "properties": {
+        "reason": {
+          "enum": [
+            "unreadable",
+            "title",
+            "details",
+            "connection",
+            "both_changed",
+            "changed_meanwhile",
+            "forgotten",
+            "failed"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 256,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "reason"
+      ],
+      "title": "WikiArticleLeft",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "action": {
@@ -43,6 +76,14 @@
       "minimum": 0,
       "title": "Count",
       "type": "integer"
+    },
+    "left": {
+      "items": {
+        "$ref": "#/$defs/WikiArticleLeft"
+      },
+      "maxItems": 50,
+      "title": "Left",
+      "type": "array"
     },
     "status": {
       "enum": [

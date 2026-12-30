@@ -155,18 +155,23 @@ def _default_model_ref() -> str:
 
 
 def model_is_local(model_ref: str) -> bool:
-    """Whether a chat's model runs on this computer (Ollama, a loopback endpoint)."""
+    """Whether a chat's model runs on this computer, so may need its graphics card: not one on another computer
+    of the person's, and not one that Ollama runs in its own cloud."""
 
     ref = str(model_ref or "") or _default_model_ref()
     if not ref:
         return False
     try:
-        from row_bot.learning.spending import is_local_provider
+        from row_bot.browser.addresses import url_host_kind
+        from row_bot.providers.resolution import resolve_provider_config, where_it_runs
         from row_bot.providers.selection import parse_model_ref
 
-        parsed = parse_model_ref(ref)
-        if parsed:
-            return is_local_provider(parsed[0])
+        if parse_model_ref(ref):
+            resolved = resolve_provider_config(ref)
+            # A server here may use the card, also one the person marked remote because it passes words on.
+            return where_it_runs(resolved) == "local" or (
+                resolved.provider_id.startswith("custom_openai_")
+                and url_host_kind(resolved.base_url) == "this_computer")
         from row_bot.models import is_model_local
 
         return bool(is_model_local(ref))

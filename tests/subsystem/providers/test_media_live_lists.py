@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 pytestmark = pytest.mark.subsystem
@@ -31,26 +32,30 @@ def image_tool(monkeypatch):
     return SimpleNamespace(tool=image_gen_tool, models=models, selection=selection)
 
 
-def test_a_new_imagen_model_is_sent_to_the_imagen_api(image_tool, monkeypatch):
-    calls = []
+def test_a_google_key_is_offered_the_picture_models_it_can_use(image_tool, monkeypatch):
+    """Google retired Imagen, and its newest picture models have no "image" in their names."""
+    listed = ["gemini-nano-banana-3", "gemini-3.1-flash-image", "imagen-4.0-generate-001", "gemini-3.5-flash"]
+    monkeypatch.setattr("httpx.get", lambda *_args, **_kwargs: httpx.Response(200, request=httpx.Request("GET", "http://x"), json={
+        "models": [{"name": f"models/{model}", "supportedGenerationMethods": ["generateContent"]} for model in listed]}))
 
-    def generate_images(**request):
-        calls.append(("generate_images", request["model"]))
-        image = SimpleNamespace(image=SimpleNamespace(image_bytes=b"synthetic-image"))
-        return SimpleNamespace(generated_images=[image])
+    image_tool.models._fetch_google_models("synthetic-key")
 
-    def generate_content(**request):
-        calls.append(("generate_content", request["model"]))
-        raise AssertionError("Imagen models don't take generate_content")
+    assert set(image_tool.tool.get_available_image_models()) == {
+        "google/gemini-nano-banana-3", "google/gemini-3.1-flash-image"}
 
-    client = SimpleNamespace(models=SimpleNamespace(generate_images=generate_images, generate_content=generate_content))
+
+def test_a_saved_retired_imagen_model_says_to_choose_another(image_tool, monkeypatch):
+    def refuse(**request):
+        raise RuntimeError(f"models/{request['model']} is not found")
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=refuse))
     monkeypatch.setattr(image_tool.tool, "_get_client", lambda: (client, "Google", "google"))
-    image_tool.selection["value"] = "google/imagen-5.0-generate-001"
+    image_tool.models._cloud_model_cache.update(_listed(("google", "gemini-nano-banana-3")))
+    image_tool.selection["value"] = "google/imagen-4.0-generate-001"
 
-    result = image_tool.tool._generate_image("a lighthouse at dawn")
-
-    assert calls == [("generate_images", "imagen-5.0-generate-001")]
-    assert result.startswith("Image generated successfully. Model: imagen-5.0-generate-001")
+    assert image_tool.tool._generate_image("a lighthouse").endswith(
+        "Google no longer lists imagen-4.0-generate-001, so it may have been retired. "
+        "Choose another image model in Settings › Models.")
 
 
 def _failing_openai(monkeypatch, image_tool):

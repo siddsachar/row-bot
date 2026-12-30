@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type FormEvent,
@@ -13,13 +14,17 @@ import {
   CircleDot,
   LoaderCircle,
   ShieldCheck,
+  TriangleAlert,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
+import { onSignedOut } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import type {
   InstallPlan,
   PlanContinueRequest,
+  PlanPermission,
   PlanStep,
 } from '../../api/types';
 import {
@@ -31,7 +36,9 @@ import {
   Toggle,
 } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
+import { StatusLine } from '../settings/anatomy';
 import AccessSheet from './AccessSheet';
+import { idPath, placedName } from './parts';
 import SignInWait from './SignInWait';
 
 const VERBS: Record<string, string> = {
@@ -43,7 +50,17 @@ const VERBS: Record<string, string> = {
   remove: 'Remove',
   access: 'Save',
   settings: 'Save',
+  sign_in: 'Sign in',
+  switch: 'Switch',
 };
+
+/** Whether the person can stop it now: it waits for something, or the step under way can be stopped. */
+export const canStop = (plan: InstallPlan | null) =>
+  plan?.state === 'paused' ||
+  (plan?.state === 'running' &&
+    Boolean(
+      plan.steps.find((item) => item.id === plan.current_step)?.can_stop,
+    ));
 
 type Target = { itemId: string; revision: string; name: string };
 
@@ -63,13 +80,19 @@ export function usePlan(
   const [notice, setNotice] = useState('');
   // Asked before signing in: look things up only (the default), or make changes too.
   const [readOnly, setReadOnly] = useState(true);
+  // With looking things up only: the permissions that use credits ticked as well.
+  const [spends, setSpends] = useState<string[]>([]);
   // Whether that was asked: the access step then shows what was chosen rather than asking again.
   const [chose, setChose] = useState(false);
+  // Retry checked this plan's last change and still couldn't tell how it ended.
+  const [stuck, setStuck] = useState('');
   const signingIn = useRef(false);
   // This page watched the plan run, and the step it carried on from by itself (G25).
   const watched = useRef(false);
   const carried = useRef('');
   const failures = useRef(0);
+  // A setup found again on coming back: its sign-in page opened when it began, so the person opens it here.
+  const foundAgain = useRef(false);
   const [missed, setMissed] = useState(0);
   const changed = useRef(onChanged);
   changed.current = onChanged;
@@ -94,9 +117,38 @@ export function usePlan(
         cleanup,
       });
       if (action) setLabel(action);
-      if (value.plan_id) setPlan(value);
-      else {
-        setReadOnly(true);
+      if (value.plan_id) {
+        foundAgain.current = true;
+        setPlan(value);
+        // Asked for one change while another is still under way: say so, never a press that does nothing (U71).
+        if (
+          ['turn_off', 'update', 'remove'].includes(intent) &&
+          value.intent !== intent
+        )
+          setError(
+            `${target.name} has a change that isn't finished yet. Finish or stop it, then try again.`,
+          );
+      } else {
+        // Looking things up only, except that signing in again starts from what they chose before, and Switch from
+        // what the current connection may do, so allowing changes isn't lost unnoticed. An app whose reviewed way
+        // says making things is its main job can use credits too, as each ticked box says; nothing that changes the
+        // account, unless the person picks that.
+        const before = value.consent.signed_before;
+        setReadOnly(
+          before
+            ? before.reads_only
+            : !value.consent.replaces ||
+                value.consent.access_preset === 'read_only',
+        );
+        setSpends(
+          before
+            ? before.spends
+            : value.consent.makes
+              ? (value.consent.permissions ?? [])
+                  .filter((item) => item.kind === 'spends')
+                  .map((item) => item.name)
+              : [],
+        );
         setConsent(value);
       }
     });
@@ -112,9 +164,13 @@ export function usePlan(
         consent_token: consent.consent_token ?? '',
         cleanup: consent.consent.cleanup,
         ...(asksAccess(consent)
-          ? { preset: readOnly ? 'read_only' : 'ask' }
+          ? {
+              preset: readOnly ? 'read_only' : 'ask',
+              ...(readOnly && spends.length ? { spends } : {}),
+            }
           : {}),
       });
+      foundAgain.current = false;
       setChose(asksAccess(consent));
       setConsent(null);
       setPlan(started);
@@ -127,6 +183,7 @@ export function usePlan(
         revision: target.revision,
         intent: intent as InstallPlan['intent'],
       });
+      foundAgain.current = Boolean(value.plan_id);
       setPlan(
         value.plan_id
           ? value
@@ -149,9 +206,23 @@ export function usePlan(
     });
   const resume = (body: PlanContinueRequest = {}) =>
     run(async () => {
-      if (plan?.plan_id)
+      if (!plan?.plan_id) return;
+      const again = plan.state === 'uncertain' ? plan.plan_id : '';
+      foundAgain.current = false;
+      try {
         setPlan(await controller.continueInstallPlan(plan.plan_id, body));
+      } finally {
+        setStuck(again);
+      }
     });
+  /** Waiting doesn't settle a change that never confirmed itself; a setup that works does (its plan ends first). */
+  const setUpAgain = async () => {
+    await run(async () => {
+      if (plan?.plan_id) await controller.cancelInstallPlan(plan.plan_id);
+      setPlan(null);
+      await review('', 'Set up again');
+    });
+  };
   const cancel = () =>
     run(async () => {
       if (plan?.plan_id)
@@ -219,6 +290,7 @@ export function usePlan(
   }, [planId, state, pause, plan, controller, missed]);
   return {
     plan,
+    foundAgain,
     consent,
     label,
     busy,
@@ -228,10 +300,14 @@ export function usePlan(
     apply,
     resume,
     cancel,
+    setUpAgain,
+    stuck: Boolean(planId) && stuck === planId,
     finishSignIn,
     notice,
     readOnly,
     setReadOnly,
+    spends,
+    setSpends,
     chose,
     dismissConsent: () => setConsent(null),
     clear: () => {
@@ -256,12 +332,17 @@ const stepIcons = {
 /** Every step type renders the same way: title, state and message. */
 function Stepper({
   steps,
+  app,
   said = '',
 }: {
   steps: PlanStep[];
+  /** The app's name as the steps say it: they show it as its page does ("Files on your server"). */
+  app: string;
   /** The plan's own message, shown below the steps: a step saying the same is not repeated. */
   said?: string;
 }) {
+  const place = usePlace();
+  const shown = placedName(app, place);
   return (
     <ol className="plan-steps" aria-label="Setup steps">
       {steps
@@ -272,10 +353,13 @@ function Stepper({
             <li key={step.id} data-state={step.state}>
               <Icon size={16} aria-hidden />
               <span>
-                <strong>{step.title}</strong>
+                <strong>{step.title.replace(app, () => shown)}</strong>
                 <span className="visually-hidden">: {step.state}</span>
                 {step.message && step.message !== said && (
-                  <small>{step.message}</small>
+                  // A count that moves every second isn't read out each time.
+                  <small aria-live={step.can_stop ? 'off' : undefined}>
+                    {step.message}
+                  </small>
                 )}
                 {step.log && step.log.length > 0 && (
                   <Disclosure summary="What it wrote">
@@ -297,7 +381,7 @@ export function InputsForm({
   submitLabel = 'Continue',
   secondary,
 }: {
-  step: Pick<PlanStep, 'inputs'>;
+  step: Pick<PlanStep, 'inputs' | 'plain_http'>;
   busy: boolean;
   onSubmit: (values: Record<string, string>) => void;
   submitLabel?: string;
@@ -307,6 +391,16 @@ export function InputsForm({
   const [values, setValues] = useState<Record<string, string>>({});
   const place = usePlace();
   const inputs = step.inputs ?? [];
+  const forgetSecrets = useEffectEvent(() =>
+    setValues((typed) =>
+      Object.fromEntries(
+        inputs
+          .filter((input) => !input.secret && input.key in typed)
+          .map((input) => [input.key, typed[input.key]]),
+      ),
+    ),
+  );
+  useEffect(() => onSignedOut(() => forgetSecrets()), []);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSubmit(
@@ -355,13 +449,13 @@ export function InputsForm({
                     {input.required ? 'Choose…' : 'Not set'}
                   </option>
                 )}
-                {choices.map((choice) => (
+                {choices.map((choice, at) => (
                   <option key={choice} value={choice}>
                     {input.format === 'boolean'
                       ? choice === 'true'
                         ? 'Yes'
                         : 'No'
-                      : choice}
+                      : (input.choice_labels?.[at] ?? choice)}
                   </option>
                 ))}
               </Select>
@@ -386,6 +480,16 @@ export function InputsForm({
           </Field>
         );
       })}
+      {secret && step.plain_http && (
+        <p className="app-key-warning" role="note">
+          <TriangleAlert size={15} aria-hidden />
+          <span>
+            This address starts with http://, so your key travels unencrypted
+            and others on the network could read it. Use its https:// address if
+            it has one.
+          </span>
+        </p>
+      )}
       <p className="settings-help">
         {secret && plain
           ? `Keys are saved only ${keptSecret(place)}; other settings stay with this app.`
@@ -415,6 +519,8 @@ function ReviewPanel({
   onContinue: (digest: string) => void;
   secondary?: ReactNode;
 }) {
+  const total = review.total ?? review.items.length;
+  const left = total - review.items.length;
   return (
     <div className="plan-wait stack">
       <p>
@@ -428,7 +534,7 @@ function ReviewPanel({
       {review.items.length > 0 && (
         <Disclosure
           summary="Exactly what will be installed"
-          meta={String(review.items.length)}
+          meta={total.toLocaleString('en')}
         >
           <ul className="plan-review-items">
             {review.items.map((item) => (
@@ -439,6 +545,13 @@ function ReviewPanel({
                 <code>{item.integrity}</code>
               </li>
             ))}
+            {left > 0 && (
+              <li>
+                <span>
+                  And {left.toLocaleString('en')} more, checked the same way
+                </span>
+              </li>
+            )}
           </ul>
         </Disclosure>
       )}
@@ -452,6 +565,42 @@ function ReviewPanel({
           {review.items.length ? 'Install' : 'Continue'}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** A change whose end Row-Bot can't tell. Once Retry didn't settle it, setting the app up again does. */
+export function UnconfirmedBanner({
+  name,
+  still,
+  busy,
+  onRetry,
+  onSetUpAgain,
+}: {
+  name: string;
+  still: boolean;
+  busy: boolean;
+  onRetry: () => void;
+  onSetUpAgain?: () => void;
+}) {
+  const offer = still && onSetUpAgain;
+  return (
+    <div className="app-banner" role="status">
+      <span>
+        {offer
+          ? `Row-Bot still can't confirm it. Set ${name} up again to clear this.`
+          : still
+            ? "Row-Bot still can't confirm your last change. Try again in a minute."
+            : "Row-Bot couldn't confirm your last change."}
+      </span>
+      <Button disabled={busy} onClick={onRetry}>
+        Retry
+      </Button>
+      {offer && (
+        <Button variant="primary" disabled={busy} onClick={onSetUpAgain}>
+          Set up again
+        </Button>
+      )}
     </div>
   );
 }
@@ -475,33 +624,38 @@ export function PlanProgress({
     (step?.sign_in?.delivery ?? 'this_computer') === 'this_computer'
       ? step?.sign_in?.authorization_url
       : '';
+  const { foundAgain } = control;
   useEffect(() => {
-    if (url && opened.current !== url) {
+    if (url && opened.current !== url && !foundAgain.current) {
       opened.current = url;
       void platform.openExternal(url);
     }
-  }, [url, platform]);
+  }, [url, platform, foundAgain]);
   if (!plan) return null;
   if (plan.state === 'uncertain')
     return (
-      <div className="app-banner" role="status">
-        <LoaderCircle size={16} aria-hidden />
-        <span>Finishing your last change…</span>
-        <Button disabled={busy} onClick={() => void control.resume()}>
-          Retry
-        </Button>
-      </div>
+      <UnconfirmedBanner
+        name={name}
+        still={control.stuck}
+        busy={busy}
+        onRetry={() => void control.resume()}
+        onSetUpAgain={
+          plan.kind === 'mcp' &&
+          !['turn_off', 'remove', 'update'].includes(plan.intent)
+            ? () => void control.setUpAgain()
+            : undefined
+        }
+      />
     );
   const done = ['completed', 'failed', 'cancelled', 'expired'].includes(
     plan.state,
   );
   // Stop sits beside whatever the plan waits for, never apart from it.
-  const stop =
-    !done && plan.state !== 'running' ? (
-      <Button disabled={busy} onClick={() => void control.cancel()}>
-        Stop
-      </Button>
-    ) : null;
+  const stop = canStop(plan) ? (
+    <Button disabled={busy} onClick={() => void control.cancel()}>
+      {busy && plan.state === 'running' ? 'Stopping…' : 'Stop'}
+    </Button>
+  ) : null;
   const waits =
     (plan.pause === 'inputs' && step) ||
     plan.pause === 'sign_in' ||
@@ -517,7 +671,7 @@ export function PlanProgress({
       aria-busy={plan.state === 'running'}
     >
       {!saving ? (
-        <Stepper steps={plan.steps} said={plan.message} />
+        <Stepper steps={plan.steps} app={plan.name} said={plan.message} />
       ) : plan.state === 'running' ? (
         <div className="app-banner" role="status">
           <LoaderCircle size={16} aria-hidden />
@@ -605,6 +759,14 @@ export function PlanProgress({
             {plan.state === 'completed' ? 'Done' : 'Close'}
           </Button>
         )}
+        {plan.blocked_by && (
+          <Link
+            className="button secondary"
+            to={idPath('app', plan.blocked_by.item_id)}
+          >
+            Go to {plan.blocked_by.name}
+          </Link>
+        )}
         {(plan.state === 'failed' || plan.state === 'expired') && (
           <Button
             variant="primary"
@@ -643,12 +805,16 @@ function safe(place: PlaceWords) {
   return [
     'Nothing runs or connects until you agree.',
     `Keys are kept ${keptSecret(place)}, never in settings files.`,
-    'Deleting, sending, paying and unknown actions always ask first.',
+    'Deleting, sending, paying and unknown actions always need approval.',
     'You can turn it off or remove it at any time; your data stays unless you choose to delete it.',
   ];
 }
 
+/** Where an app's requests go, in words. Until a region or a company's own address is chosen it is the
+ *  vendor's domain: "elevenlabs.io", or "datadoghq.com or datadoghq.eu" when it has more than one. */
 export function hostOf(place: string) {
+  const open = /^https?:\/\/(\*\..+)$/.exec(place);
+  if (open) return open[1].replaceAll('*.', '');
   try {
     return new URL(place).host || place;
   } catch {
@@ -659,7 +825,7 @@ export function hostOf(place: string) {
 /** Setting up an app that signs in: what it may do is asked first, so its sign-in asks for only that. */
 function asksAccess(plan: InstallPlan) {
   return (
-    ['connect', 'turn_on', 'fix'].includes(plan.intent) &&
+    ['connect', 'turn_on', 'fix', 'switch'].includes(plan.intent) &&
     plan.steps.some(
       (step) =>
         step.type === 'sign_in' && ['pending', 'skipped'].includes(step.state),
@@ -669,6 +835,8 @@ function asksAccess(plan: InstallPlan) {
     )
   );
 }
+
+const LIST = new Intl.ListFormat('en');
 
 function facts(plan: InstallPlan, name: string, place: PlaceWords) {
   const types = new Map(plan.steps.map((step) => [step.id, step.state]));
@@ -682,13 +850,18 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
     lines.push(
       `Downloads the newest version from ${consent.downloads[0] ?? 'its source'} and checks it first.`,
     );
-  if (['connect', 'add', 'fix', 'turn_on'].includes(plan.intent)) {
+  if (plan.intent === 'sign_in')
+    lines.push(
+      `You sign in to ${name} in your browser, and choose what to allow.`,
+      'What you chose for its tools stays as it is.',
+    );
+  if (['connect', 'add', 'fix', 'turn_on', 'switch'].includes(plan.intent)) {
     for (const destination of consent.destinations)
       lines.push(`What you ask goes to ${hostOf(destination)}.`);
     if (consent.runs_locally && plan.kind !== 'skill')
       lines.push(`Runs ${place.on}.`);
     if (consent.downloads.length && plan.intent !== 'turn_on')
-      lines.push(`Downloads ${consent.downloads.join(', ')}.`);
+      lines.push(`Downloads ${LIST.format(consent.downloads)}.`);
     if (types.get('sign_in') === 'pending')
       lines.push(`You sign in to ${name} in your browser.`);
     else if (types.get('sign_in') === 'skipped')
@@ -697,19 +870,201 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
     if (asks?.state === 'pending')
       lines.push(
         asks.inputs?.every((input) => input.secret)
-          ? 'You paste a key. It is kept in your system keychain.'
+          ? asks.title === 'Add your settings' && asks.inputs.length === 1
+            ? // An address that can hold a password (a database's) is kept as a key is.
+              `You add its ${inside(asks.inputs[0].label)}. It is kept in your system keychain.`
+            : 'You paste a key. It is kept in your system keychain.'
           : 'You add a few settings. Any key is kept in your system keychain.',
       );
-    if (types.get('access') === 'pending' && !asksAccess(plan))
-      lines.push('Next, you choose what it can do. Changes ask first.');
+    const signedIn = consent.signed_in;
+    if (signedIn)
+      lines.push(
+        signedIn.limited
+          ? 'You’re signed in already. It can only do what you allowed then; its Access can allow more later.'
+          : 'You’re signed in already.',
+      );
+    if (
+      types.get('access') === 'pending' &&
+      !asksAccess(plan) &&
+      !signedIn?.limited
+    )
+      lines.push('Next, you choose what it can do. Changes need approval.');
     if (plan.kind === 'skill' && plan.intent === 'add')
       lines.push(
         'Adds the skill and turns it on. Scripts in it never run when you add it.',
       );
     if (consent.turns_on_mcp || consent.turns_on_chats)
       lines.push('This also turns on Use apps, so chats can use it.');
+    if (consent.replaces)
+      lines.push(
+        `Your current ${consent.replaces} stays until the new one works. Then it is removed, with any saved key or sign-in.`,
+      );
   }
   return lines;
+}
+
+/** "Make speech" inside a sentence, with a name kept as it is ("API keys"). */
+function inside(label: string) {
+  return /^.\p{Lu}/u.test(label)
+    ? label
+    : label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/** The first three labels as part of a sentence, and how it goes on when there are more. */
+function some(items: PlanPermission[], word: 'and' | 'or', rest: string) {
+  const labels = items.slice(0, 3).map((item) => inside(item.label));
+  if (items.length > 3) return `${labels.join(', ')}, ${word} ${rest}`;
+  return labels.length > 1
+    ? `${labels.slice(0, -1).join(', ')} ${word} ${labels[labels.length - 1]}`
+    : (labels[0] ?? '');
+}
+
+function sentence(text: string) {
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : '';
+}
+
+/** Whether looking things up can ask for less. With no permission just for reading, and no use of credits ticked,
+ * the sign-in asks for them all: staying signed in, or who you are, reads nothing. */
+function splits(permissions: PlanPermission[], spends: string[]) {
+  return permissions.some(
+    (item) => item.kind === 'reads' || spends.includes(item.name),
+  );
+}
+
+/** What the app will and won't do with each choice, from its reviewed way's permissions when it has them. */
+function accessChoices(plan: InstallPlan, name: string, spends: string[]) {
+  const { permissions = [], makes } = plan.consent;
+  const reads = permissions.filter(
+    (item) => item.kind === 'reads' || spends.includes(item.name),
+  );
+  const onlyReads = permissions.filter((item) => item.kind === 'reads');
+  const paid = permissions.filter((item) => item.kind === 'spends');
+  // What uses credits first: it is usually what the app is for.
+  const changes = permissions.filter((item) => item.kind === 'changes');
+  const more = [...paid, ...changes];
+  const cannot = more.filter((item) => !spends.includes(item.name));
+  const ticked = paid.filter((item) => spends.includes(item.name));
+  return [
+    [
+      true,
+      makes && ticked.length ? 'Make things' : 'Look things up',
+      permissions.length
+        ? [
+            sentence(
+              some(makes ? [...ticked, ...onlyReads] : reads, 'and', 'more'),
+            ) || 'Reads and searches.',
+            !splits(permissions, spends)
+              ? `${name}’s sign-in can’t be for reading only, so Row-Bot keeps changes off.`
+              : cannot.length
+                ? `It can’t ${some(cannot, 'or', 'make other changes')}.`
+                : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : `Reads and searches. Where ${name} offers it, Row-Bot asks it for read access only.`,
+    ],
+    [
+      false,
+      makes
+        ? 'Make things and change your account'
+        : 'Look things up and make changes',
+      [
+        makes && changes.length
+          ? `Also ${some(changes, 'and', 'more')}.`
+          : sentence(some(more, 'and', 'more')),
+        'Changes need approval.',
+        paid.length
+          ? `Using your ${name} credits asks the first time in each chat.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    ],
+  ] as const;
+}
+
+const KINDS = {
+  reads: '',
+  changes: 'Makes changes',
+  spends: 'Uses your credits',
+  account: '',
+} as const;
+
+/** What the sign-in asks the service for, in its reviewed way's words. Looking things up leaves out what uses credits unless it is ticked. */
+function SignInAsks({
+  permissions,
+  name,
+  makes,
+  readOnly,
+  busy,
+  spends,
+  onSpends,
+}: {
+  permissions: PlanPermission[];
+  name: string;
+  makes: boolean;
+  readOnly: boolean;
+  busy: boolean;
+  spends: string[];
+  onSpends: (names: string[]) => void;
+}) {
+  if (!permissions.length) return null;
+  const paid = permissions.filter((item) => item.kind === 'spends');
+  const all = !readOnly || !splits(permissions, spends);
+  const asked = permissions.filter(
+    (item) =>
+      all ||
+      item.kind === 'reads' ||
+      item.kind === 'account' ||
+      spends.includes(item.name),
+  );
+  return (
+    <>
+      {readOnly && paid.length > 0 && (
+        <fieldset className="access-presets">
+          <legend>
+            {makes ? 'Using your' : 'Also allow, using your'} {name} credits
+          </legend>
+          {paid.map((item) => (
+            <label key={item.name} className="access-spend">
+              <input
+                type="checkbox"
+                checked={spends.includes(item.name)}
+                disabled={busy}
+                onChange={(event) =>
+                  onSpends(
+                    event.target.checked
+                      ? [...spends, item.name]
+                      : spends.filter((other) => other !== item.name),
+                  )
+                }
+              />
+              {item.label}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {readOnly && spends.length > 0 && (
+        <p className="settings-help">
+          Row-Bot asks you the first time it uses your credits in each chat, and
+          every time if that also changes something or it can’t tell.
+        </p>
+      )}
+      <Disclosure
+        summary={`What Row-Bot asks ${name} for`}
+        meta={String(asked.length)}
+      >
+        <ul className="access-tools">
+          {asked.map((item) => (
+            <li key={item.name}>
+              <strong>{item.label}</strong>
+              {KINDS[item.kind] && <small>{KINDS[item.kind]}</small>}
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
+    </>
+  );
 }
 
 /** One consent per intent: what will happen, then the safety promises once. */
@@ -724,15 +1079,21 @@ export function ConsentSheet({
 }) {
   const { consent, busy } = control;
   const place = usePlace();
-  const verb = consent
-    ? (VERBS[consent.intent] ?? (control.label || 'Continue'))
-    : '';
+  // No longer kept up: its button and title say what the person is choosing.
+  const warning = consent?.consent.warning;
+  const verb = !consent
+    ? ''
+    : warning
+      ? 'Install anyway'
+      : (VERBS[consent.intent] ?? (control.label || 'Continue'));
   const remove = consent?.intent === 'remove';
-  const title = consent
-    ? VERBS[consent.intent]
-      ? `${verb} ${name}`
-      : verb
-    : '';
+  const title = warning
+    ? `Install ${name} anyway?`
+    : consent
+      ? VERBS[consent.intent]
+        ? `${verb} ${consent.intent === 'sign_in' ? 'to ' : ''}${name}`
+        : verb
+      : '';
   return (
     <ModalTask
       open={Boolean(consent)}
@@ -748,6 +1109,7 @@ export function ConsentSheet({
     >
       {consent && (
         <div className="stack">
+          {warning && <StatusLine tone="warning">{warning}</StatusLine>}
           {!consent.supported ? (
             <p role="alert">{consent.unsupported_reason}</p>
           ) : (
@@ -760,40 +1122,55 @@ export function ConsentSheet({
           {consent.supported && asksAccess(consent) && (
             <fieldset className="access-presets">
               <legend>What can {name} do?</legend>
-              {(
-                [
-                  [
-                    true,
-                    'Look things up',
-                    `Reads and searches. Where ${name} offers it, Row-Bot asks it for read access only.`,
-                  ],
-                  [
-                    false,
-                    'Look things up and make changes',
-                    'Changes always ask you first.',
-                  ],
-                ] as const
-              ).map(([value, label, description]) => (
-                <label
-                  key={label}
-                  className="access-preset"
-                  data-selected={control.readOnly === value}
-                >
-                  <input
-                    type="radio"
-                    name="consent-access"
-                    checked={control.readOnly === value}
-                    disabled={busy}
-                    onChange={() => control.setReadOnly(value)}
-                  />
-                  <span>
-                    <strong>{label}</strong>
-                    <small>{description}</small>
-                  </span>
-                </label>
-              ))}
+              {accessChoices(consent, name, control.spends).map(
+                ([value, label, description]) => (
+                  <label
+                    key={label}
+                    className="access-preset"
+                    data-selected={control.readOnly === value}
+                  >
+                    <input
+                      type="radio"
+                      name="consent-access"
+                      checked={control.readOnly === value}
+                      disabled={busy}
+                      onChange={() => control.setReadOnly(value)}
+                    />
+                    <span>
+                      <strong>{label}</strong>
+                      <small>{description}</small>
+                    </span>
+                  </label>
+                ),
+              )}
             </fieldset>
           )}
+          {consent.supported && asksAccess(consent) && (
+            <SignInAsks
+              permissions={consent.consent.permissions ?? []}
+              name={name}
+              makes={Boolean(consent.consent.makes)}
+              readOnly={control.readOnly}
+              busy={busy}
+              spends={control.spends}
+              onSpends={control.setSpends}
+            />
+          )}
+          {consent.supported &&
+            Boolean(consent.consent.signed_in?.allowed.length) && (
+              <Disclosure
+                summary="Allowed when you signed in"
+                meta={String(consent.consent.signed_in!.allowed.length)}
+              >
+                <ul className="access-tools">
+                  {consent.consent.signed_in!.allowed.map((item) => (
+                    <li key={item.name}>
+                      <strong>{item.label}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </Disclosure>
+            )}
           {remove && cleanupOffered && (
             <Field label="Also delete saved keys and data" layout="row">
               <Toggle
@@ -828,7 +1205,7 @@ export function ConsentSheet({
             {consent.supported && (
               <Button
                 data-initial-focus={!remove || undefined}
-                variant={remove ? 'danger' : 'primary'}
+                variant={remove ? 'danger' : warning ? 'secondary' : 'primary'}
                 disabled={busy}
                 onClick={() => void control.confirm()}
               >

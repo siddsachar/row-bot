@@ -89,7 +89,8 @@ def test_the_keychain_sign_in_wins_over_a_file_left_behind(profile, keychain):
     assert not (profile / "gmail/token.json").exists() and not (profile / "calendar/token.json").exists()
 
 
-_MAIL, _CAL = gmail_tool.GMAIL_SCOPES, calendar_tool.CALENDAR_SCOPES
+# The scopes Row-Bot asked for before 5.6: full Gmail and full Calendar, which still serve Google's MCP servers.
+_MAIL, _CAL = ["https://mail.google.com/"], ["https://www.googleapis.com/auth/calendar"]
 
 
 def test_one_sign_in_refreshed_by_gmail_and_calendar_keeps_both_apps_working(profile, keychain):

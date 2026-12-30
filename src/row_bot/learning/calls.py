@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from row_bot.learning.spending import is_local_provider
+from row_bot.learning.spending import is_local_ref
 
 # Providers Learning never calls through (O99: the person's Claude plan runs their own Claude Code).
 NEVER_CALLED = frozenset({"claude_subscription"})
@@ -131,7 +131,7 @@ class LedgerModelClient:
 
     def is_local(self, model_ref: str | None, purpose: str = "learning_test") -> bool:
         try:
-            return is_local_provider(self._resolve(model_ref, purpose)[2])
+            return is_local_ref(self._resolve(model_ref, purpose)[1])
         except Exception:
             return False
 
@@ -148,7 +148,7 @@ class LedgerModelClient:
         estimate = estimate_tokens(messages, tools) - OUTPUT_ALLOWANCE
         input_tokens = int(usage.get("input_tokens") or estimate)
         output_tokens = int(usage.get("output_tokens") or math.ceil(len(text_of(message)) / CHARS_PER_TOKEN))
-        return ModelReply(message, input_tokens, output_tokens, is_local_provider(provider), selection_ref)
+        return ModelReply(message, input_tokens, output_tokens, is_local_ref(selection_ref), selection_ref)
 
 
 class Purposed:

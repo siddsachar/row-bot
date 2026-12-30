@@ -23,10 +23,17 @@ Row-Bot uses semantic versioning:
   `CI / ci-ok` is the one required check; every commit on `main` keeps its own
   completed run.
 - **Nightly** (`nightly.yml`): the whole deterministic suite with the slow tests
-  on Linux, Windows and macOS, the browser nightly set at desktop and phone
-  width, and a Linux package build and install smoke.
+  on Linux, Windows and macOS, the client's unit tests with the clock 7 and
+  60 days ahead (left out with `without_linux`), the browser nightly set at
+  desktop and phone width, and a Linux package build and install smoke.
   Weekly (or `weekly: true` on a manual run): Installer Verify on Windows and
-  macOS and the browser smoke on Firefox and WebKit.
+  macOS and the browser smoke on Firefox and WebKit. A manual run on a branch
+  can leave parts out (`without_linux`, `without_windows`, `without_macos`,
+  `without_browser`, `without_package`), for example
+  `gh workflow run nightly.yml --ref <branch> -f without_macos=true`. It is
+  then called "Nightly, in part", and the release gate doesn't count it.
+  Changes to deleting or moving files, installers and other OS-sensitive code
+  keep Windows and macOS.
 - **Pull requests that touch the image, and every release** (`container.yml`):
   native `linux/amd64` and `linux/arm64` images, each smoked in the Compose
   shape (`scripts/smoke_docker_server.py`) and as a hosting service runs it
@@ -37,15 +44,19 @@ Row-Bot uses semantic versioning:
 - **Release** (`release.yml`): the `release-gate` job checks the lock files,
   checks that the requested version matches `src/row_bot/version.py` and
   `installer/row_bot_setup.iss`, refuses a run that is not from the tag
-  `vX.Y.Z`, refuses release notes for the version that still say `TODO:`, and
-  refuses a commit without a green `CI / ci-ok`. It runs the
+  `vX.Y.Z`, refuses release notes for the version that still say `TODO:`,
+  refuses an app catalog that is incomplete or more than 30 days old, refuses docs
+  reference pages that don't match the code (a dry run only warns), and refuses a
+  commit without a green `CI / ci-ok`. It runs the
   nightly suite once only if that commit has no green nightly run. Nothing else
   is re-tested; each build install-smokes its own package and rehearses a
   background update from the release's own update parts.
 - **Installer Verify** (`installer-verify.yml`): the unsigned dry run of all
   three packages for any branch, with the same install smokes as a release, a
   background update rehearsal, and the 5.1 bridge: each package installed over
-  the real 5.1.0 release the way 5.1's updater installs it.
+  the real 5.1.0 release the way 5.1's updater installs it. On Windows it also
+  installs over the release before this one, while Row-Bot runs and while it is
+  closed, and checks which version opens (`scripts/smoke_setup_over_published.py`).
 
 Every packaging job builds the React client first (`.github/actions/build-client`,
 Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
@@ -70,8 +81,9 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
 
    This rewrites `src/row_bot/version.py`, `installer/row_bot_setup.iss`, the
    `Start Row-Bot.command` fallback, the `release.yml` default, the macOS
-   template `Info.plist`, the bug report version placeholder and the docs
-   screenshot revision (`docs-site/src/components/Screenshot.tsx`). The Linux
+   template `Info.plist`, the bug report version placeholder, the docs
+   screenshot revision (`docs-site/src/components/Screenshot.tsx`) and the docs
+   home's version sentence (`docs-site/docs/index.mdx`). The Linux
    and macOS build scripts, the generated docs reference pages and the release
    gate read `src/row_bot/version.py`, so they need no edit.
 
@@ -96,20 +108,46 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    tag. The release refuses a section that still says `TODO:` (see the
    [Hosting checklist](#hosting-checklist)).
 
-   Refresh the app catalog's quality signals for the Registry snapshot this
-   release ships: run the **Catalog signals** workflow on the release-prep
-   branch (Actions → Catalog signals → Run workflow), download its
-   `registry-signals` artifact and commit it as
-   `src/row_bot/mcp_client/registry_signals.json.xz`. It reads stars, last
-   push, archived, fork parent and licence per repository from GitHub, and
-   first publish and version count per Registry record, with the workflow's own
-   read-only token (`scripts/build_catalog_signals.py`; locally,
-   `GITHUB_TOKEN=$(gh auth token) python scripts/build_catalog_signals.py`).
-   Searches only read the file. Without it, search ranks without stars.
+   Before those, it refreshes the app catalog this release ships: a full read
+   of the MCP Registry (`scripts/build_mcp_registry_snapshot.py --sync`), then
+   the quality signals for exactly those records
+   (`scripts/build_catalog_signals.py`: stars, last push, archived, fork parent
+   and licence per repository, first publish and version count per record), then
+   `scripts/trim_catalog.py`, which leaves out what Row-Bot has no use for and
+   prints how many each rule left out. Of 104,616 records on 24 December 2026
+   it left out 4,925 that Row-Bot can't set up and 857 whose publisher already
+   lists one that connects exactly alike. Then come the directory checks
+   (`scripts/catalog_pack.py check`): every catalog file loads, the snapshot is
+   complete, the signals belong to it, both are at most 14 days old, no featured
+   app's review is older than 120 days, and the Registry is within its budget
+   (size in the installer, index size, processor time and peak memory of building
+   it, and the 250,000 servers the app reads at most: `BUDGET` in the script).
+   The checks warn from 80% of a budget on. Over budget, the cut and the signing
+   stop: leave records out, make them cheaper, or raise the number in a reviewed
+   pull request. The signals are read with `GITHUB_TOKEN`, or the GitHub CLI's
+   token; the script only reads public repositories with it.
+   `--no-catalog` skips all of it. To read the signals in CI instead, run
+   `cut_release.py --no-catalog`, then
+   `uv run python scripts/build_mcp_registry_snapshot.py --sync --no-capture`,
+   commit and push the snapshot, run the **Catalog signals** workflow on the
+   branch, commit its `registry-signals` artifact as
+   `src/row_bot/mcp_client/registry_signals.json.xz`, and run
+   `uv run python scripts/trim_catalog.py` and
+   `uv run python scripts/catalog_pack.py check`. A Windows checkout from before
+   5.6 can still have the catalog files with Windows line endings, which are never
+   signed: `uv run python scripts/catalog_pack.py fix-line-endings` once fixes
+   them all.
 
-   Then sweep the human-facing text: `RELEASE_NOTES.md`, `README.md` and the
-   version sentence on `docs-site/docs/index.mdx` (publish again if you change
-   docs pages). Leave historical release notes alone. The landing page's
+   Look at what changed in the catalog files. The catalog ships unsigned while
+   the app has no catalog key (see [Sign the app catalog](#sign-the-app-catalog)).
+   To release the catalog a candidate was tested with, bring its
+   `registry_snapshot.jsonl.xz` and `registry_signals.json.xz` to the branch and
+   cut with `--no-catalog`; the release takes one up to 30 days old.
+
+   Then sweep the human-facing text: `RELEASE_NOTES.md` and `README.md`
+   (`cut_release.py` has already set the version sentence on
+   `docs-site/docs/index.mdx`; publish again if you change docs pages). Leave
+   historical release notes alone. The landing page's
    download links move only after the release is published (step 7 of Build
    and publish).
 4. Run the checks locally:
@@ -179,8 +217,117 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    `/readyz` and `/`, which must redirect to the React client at `/app-v2/`.
 8. Open the release-prep PR, merge it once `CI / ci-ok` passes, and wait for CI
    on the merge commit. To avoid running the nightly suite inside the release,
-   dispatch `gh workflow run nightly.yml --ref main` on that commit first (or
-   wait for the scheduled run).
+   dispatch `gh workflow run nightly.yml --ref main` on that commit first, with
+   every part (or wait for the scheduled run).
+
+### Sign the app catalog
+
+**Not in use: no step here is needed for a release today.** The catalog ships
+inside the app, which is signed or checked as a whole, and Row-Bot never fetches
+one by itself, so a signature of its own would add little. `PUBLIC_KEYS` in
+`src/row_bot/integrations/pack.py` is empty, and the release checks only that the
+catalog loads, belongs together and is at most 30 days old
+(`scripts/catalog_pack.py verify`). Decide again before Row-Bot fetches catalogs
+between releases. Adding a public key to `PUBLIC_KEYS` turns on everything below,
+and from then on the release refuses an unsigned catalog.
+
+The catalog files (`row_bot.integrations.pack.PARTS`: the app directory, the
+recipes, the Registry snapshot and its signals, icons, skills and broker apps)
+ship as one versioned pack. `src/row_bot/integrations/catalog_pack.json` holds
+each file's size and SHA-256 and an Ed25519 signature. Row-Bot checks it before
+it reads any of them: a pack that is unsigned, changed or signed by another key
+is refused, and the last good one, kept in the data folder, is used instead.
+
+The catalog key is separate from the code signing certificate. It lives on the
+owner's signing machine, encrypted with a passphrase, and never enters CI or
+the repository: `scripts/catalog_pack.py` refuses to make or use it there.
+
+Every step below is the owner's own, in their own terminal on the signing
+machine, from a Row-Bot checkout. The passphrase is typed at a prompt and never
+goes into a chat, a script or an agent's session.
+
+**Once: make the key**, from an up-to-date `main`.
+
+1. Make a private folder, outside every git checkout and every synced folder:
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$HOME\row-bot-signing"
+   ```
+
+2. Make a passphrase in the password manager (12 characters or more), then the
+   key. The command asks for the passphrase twice, and prints one line with the
+   key's **public** half:
+
+   ```powershell
+   uv run python scripts/catalog_pack.py new-key --out "$HOME\row-bot-signing\row-bot-catalog-key.pem"
+   ```
+
+3. Copy the file to a USB stick (here `E:`), check that the copy opens, and keep
+   the stick offline:
+
+   ```powershell
+   Copy-Item "$HOME\row-bot-signing\row-bot-catalog-key.pem" "E:\row-bot-catalog-key.pem"
+   uv run python -c "import getpass, pathlib, sys; from cryptography.hazmat.primitives.serialization import load_pem_private_key as load; load(pathlib.Path(sys.argv[1]).read_bytes(), getpass.getpass('Passphrase: ').encode()); print('The backup opens')" "E:\row-bot-catalog-key.pem"
+   ```
+
+4. Add the printed line to `PUBLIC_KEYS` in `src/row_bot/integrations/pack.py`,
+   in a pull request that says so. Before it merges, compare the line in the pull
+   request with the one the terminal printed: whoever's public half is there can
+   sign catalogs. It must be merged before the first pack is signed.
+
+Signing needs both the file and the passphrase, and nobody can recover either.
+Keep them apart: the passphrase only in the password manager, never on the stick.
+The public half needs no backup.
+
+**Once per version**, and again only when a catalog file changed: after
+`cut_release.py` has refreshed the catalog and before the release-prep pull
+request is opened:
+
+- [ ] Check out the release-prep branch, with the public half in it, and review
+      the catalog's changes.
+- [ ] If the catalog was already signed and a file changed since, run
+      `uv run python scripts/catalog_pack.py develop` first.
+- [ ] Sign it and enter the passphrase. It runs the directory checks again and
+      refuses a catalog that is old, incomplete or not what the app reads:
+
+      ```powershell
+      uv run python scripts/catalog_pack.py sign --key "$HOME\row-bot-signing\row-bot-catalog-key.pem"
+      ```
+
+- [ ] Check it as the release will. It should say "is signed and intact":
+
+      ```powershell
+      uv run python scripts/catalog_pack.py verify
+      ```
+
+- [ ] Commit `src/row_bot/integrations/catalog_pack.json` with the catalog files.
+
+`release.yml` runs `verify` in its `release-gate` before anything builds, and
+refuses a catalog that is not signed for the version it releases, or whose
+Registry snapshot is more than 30 days old (a dry run only warns). A pack is signed
+for the base version, so one signature for 5.6.0 covers 5.6.0-rc.1, every later
+candidate and 5.6.0 itself, but not 5.6.1. If the candidates outlast the 30 days,
+refresh the catalog and sign it again.
+
+**After a release**, the first pull request that changes a catalog file runs
+`uv run python scripts/catalog_pack.py develop`. It marks the catalog as a
+development one until the next release signs it; the tests fail without it.
+
+**If something is lost.** For a lost key file, use the stick. If both copies or
+the passphrase are lost, that key can't sign again. Installed copies keep working,
+since checking a pack needs only the public half; new releases wait until there is
+a new key.
+
+**To change the key**, make a new one under a new file name and add its public
+half to `PUBLIC_KEYS` beside the old one. The catalog ships inside the app with
+the public halves, so the same release can be signed with the new key. Remove the
+old one in a later release.
+
+**If a key may have leaked**, make a new one and replace the old public half at
+once, then release. Updated copies refuse every pack the old key signed, including
+the ones kept in data folders; copies not yet updated still trust it. Row-Bot
+never fetches a catalog pack from the network, so a false one could only arrive by
+changing files on the person's own computer.
 
 ### Hosting checklist
 
@@ -263,7 +410,12 @@ GitHub Actions.
 
 ### Steps
 
-1. Tag the merge commit:
+1. Tag the merge commit. Publishing the docs is the last step before the tag:
+   the reference pages are generated from the code, so if anything was merged
+   after the release-prep pull request's publish, run
+   `python scripts/docs/publish.py` again, merge what it changed, and tag that
+   commit. The release gate refuses a tag whose reference pages don't match its
+   code.
 
    ```bash
    git checkout main

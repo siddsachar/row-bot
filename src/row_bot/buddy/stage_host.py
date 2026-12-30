@@ -4,7 +4,8 @@ While computer use runs, the server asks (through the launcher) for the stage. E
 transparent, always-on-top window that never takes a click or the focus, showing the overlay page as
 ``?surface=stage``: the spark, ghost text, cards and marks, drawn from the presence stream. One small pill
 window (``?surface=pill``) holds Buddy, what Row-Bot is doing and Stop; it never takes the focus either,
-so the app Row-Bot works in keeps its keyboard.
+so the app Row-Bot works in keeps its keyboard. While it asks for the person's OK it may grow, up to a third of the
+display, to show the whole request.
 
 The windows open hidden and show once their page says it has drawn (``stage_ready``), so a page that
 can't load never leaves a blank window up; the pill page asks to move to the display Row-Bot works on, and
@@ -38,6 +39,8 @@ STAGE_TITLE = "Row-Bot stage"
 PILL_TITLE = "Row-Bot pill"
 # The pill's size and its gap from the display's edge, in CSS pixels.
 PILL_WIDTH, PILL_HEIGHT, PILL_MARGIN = 480, 64, 12
+# While it asks for an OK the pill may grow to show the whole request, to this share of the display.
+PILL_SHARE = 1 / 3
 SIDES = ("top", "bottom")
 # How often the pointer is checked while the stage has buttons, and at most how many it may have.
 HIT_POLL_SECONDS = 0.04
@@ -61,11 +64,13 @@ def surface_url(port: int, surface: str, display: ScreenArea, displays: Iterable
     return f"{url}&pet=1" if pet else url
 
 
-def pill_frame(display: ScreenArea, scale: float, side: str) -> Rect:
-    """The pill's frame on a display (screen units), centred at its top or bottom edge."""
+def pill_frame(display: ScreenArea, scale: float, side: str, tall: float = PILL_HEIGHT) -> Rect:
+    """The pill's frame on a display (screen units), centred at its top or bottom edge; *tall* in CSS pixels, never
+    below the pill's own height or above its share of the display."""
 
     scale = scale if scale > 0 else 1.0
-    width, height, margin = PILL_WIDTH * scale, PILL_HEIGHT * scale, PILL_MARGIN * scale
+    tall = max(PILL_HEIGHT, min(tall, display.height / scale * PILL_SHARE))
+    width, height, margin = PILL_WIDTH * scale, tall * scale, PILL_MARGIN * scale
     x = display.x + (display.width - width) / 2
     y = display.y + margin if side == "top" else display.y + display.height - height - margin
     return Rect(round(x), round(y), round(width), round(height))
@@ -165,6 +170,7 @@ class StageHost:
             # pywebview shows a transparent window as its page starts to load, hidden or not, and until
             # ``prepare`` it is a white box: it opens below the screens, and goes to its place once drawn.
             options.update(x=int(display.x), y=int(max(area.bottom for area in self._displays)))
+            options["on_top"] = False  # ``reveal`` puts it on top; WinForms would activate the window to do it.
         try:
             window = self._create_window(**options)
         except Exception as exc:
@@ -238,11 +244,11 @@ class StageHost:
         self._tell_pet("acting", False)
         return True
 
-    def _frame(self, window: Any, surface: str, display: ScreenArea) -> Rect:
+    def _frame(self, window: Any, surface: str, display: ScreenArea, tall: float = PILL_HEIGHT) -> Rect:
         if surface == "stage":
             return Rect(display.x, display.y, display.width, display.height)
         scale = self._native.scale(window) if self._native is not None else 1.0
-        return pill_frame(display, scale, self._side)
+        return pill_frame(display, scale, self._side, tall)
 
     def page(self, window: Any, payload: dict[str, Any]) -> dict[str, Any] | None:
         """A stage or pill page's request through its bridge."""
@@ -262,15 +268,18 @@ class StageHost:
             native.place(window, self._frame(window, surface, display))
             self._on_ui(native.reveal, window)
             return {"accepted": True}
-        if (action == "stage_pill" and surface == "pill" and set(payload) == {"action", "side", "display"}
+        if (action == "stage_pill" and surface == "pill" and set(payload) - {"height"} == {"action", "side", "display"}
                 and payload["side"] in SIDES):
+            tall = payload.get("height", PILL_HEIGHT)
+            if not isinstance(tall, (int, float)) or isinstance(tall, bool) or not math.isfinite(tall):
+                return None
             target = next((area for area in self._displays if _same(area, payload["display"])), None)
             if target is None:
                 return None
             with self._lock:
                 self._side = payload["side"]
                 self._windows[window] = (surface, target)
-            native.place(window, self._frame(window, surface, target))
+            native.place(window, self._frame(window, surface, target, tall))
             return {"accepted": True}
         if (action == "stage_target" and surface == "pill" and set(payload) == {"action", "x", "y"}
                 and all(isinstance(payload[key], (int, float)) and not isinstance(payload[key], bool)

@@ -203,7 +203,7 @@ it('says what keeps computer use from starting and opens its settings', () => {
   ).toHaveAttribute('href', '/app-v2/settings/system#browser-computer-use');
 });
 
-it('shows setup that stopped a turn as its own steps, and the chat carries on once done', () => {
+it('shows setup that stopped a turn as its own steps, and the chat carries on once done', async () => {
   const onSetupDone = vi.fn();
   step(
     snapshot({
@@ -228,7 +228,9 @@ it('shows setup that stopped a turn as its own steps, and the chat carries on on
     within(alert).queryByRole('link', { name: 'Open computer use settings' }),
   ).toBeNull();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Setup steps for conversation-a' }),
+    await screen.findByRole('button', {
+      name: 'Setup steps for conversation-a',
+    }),
   );
   expect(onSetupDone).toHaveBeenCalledTimes(1);
 });

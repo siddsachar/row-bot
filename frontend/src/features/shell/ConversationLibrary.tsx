@@ -1,5 +1,18 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import {
+  Fragment,
+  type MouseEvent as ReactMouseEvent,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -9,7 +22,10 @@ import {
   Download,
   FileDown,
   FileText,
+  FolderInput,
+  FolderMinus,
   Layers,
+  ListFilter,
   MessageSquare,
   MoreHorizontal,
   Palette,
@@ -24,11 +40,17 @@ import {
 } from 'lucide-react';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import type { Command, ConversationView } from '../../api/types';
+import type {
+  Command,
+  CommandReceipt,
+  ConversationView,
+  ProjectView,
+} from '../../api/types';
 import type { CapabilityResult, SavedFile } from '../../platform';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { absoluteTime } from '../../ui/format';
 import { usePhone } from '../../ui/on-your-computer';
+import { useLargeText } from '../../ui/text-size';
 import { useOverlay } from '../../ui/overlays';
 import {
   Button,
@@ -47,8 +69,14 @@ import ConversationActions, {
   type ConversationActionsApi,
 } from '../settings/ConversationActions';
 import { ConversationGlyph } from './ConversationGlyph';
-import { deleteWithUndo, useDeletingConversations } from './delete-with-undo';
+import {
+  DELETE_WORDS,
+  deleteWithUndo,
+  useDeletingConversations,
+} from './delete-with-undo';
+import { listPlace, useListPlace } from './list-place';
 import { useLongPress } from './long-press';
+import { unusedAndEmpty } from './new-chat';
 import {
   CONVERSATION_TYPES,
   groupConversations,
@@ -57,6 +85,10 @@ import {
   type ConversationType,
 } from './conversation-groups';
 import { SearchResults } from './SearchConversations';
+import { useProjectActions } from '../projects/project-actions';
+import { ProjectDot, ProjectMark } from '../projects/ProjectMark';
+import { useProjects } from '../projects/projects-store';
+import { readFirst } from '../../api/read-place';
 
 type FailedDelete = {
   row: ConversationView;
@@ -73,6 +105,8 @@ type PendingRecovery = {
 };
 
 const PAGE_SIZE = 100;
+/** The rows a screen shows at once, and some more: drawn first, the others of the page right after. */
+const FIRST_ROWS = { phone: 20, computer: 40 };
 /**
  * A helper's own thread is reached from the chat that started it, as in the
  * sidebar (U12); one whose chat is gone stays listed so it can be found.
@@ -135,6 +169,28 @@ export type SingleDeleteOutcome =
   | { status: 'deleted'; notice: string }
   | { status: 'not_stopped' | 'failed' | 'uncertain'; message: string };
 
+/** When the answer to a delete is lost, Row-Bot is asked what became of it. */
+const DELETE_CHECKS_MS = [0, 2_000, 6_000];
+async function becameOfDelete(
+  controller: Pick<ClientController, 'receipt'>,
+  key: string,
+  cause: unknown,
+): Promise<CommandReceipt> {
+  const { code } = clientError(cause);
+  if (code !== 'network_unavailable' && code !== 'operation_uncertain')
+    throw cause;
+  for (const pause of DELETE_CHECKS_MS) {
+    await new Promise((resolve) => setTimeout(resolve, pause));
+    try {
+      return await controller.receipt(key);
+    } catch (missing) {
+      if (clientError(missing).code === 'not_found')
+        throw { code: 'network_unavailable' };
+    }
+  }
+  throw { code: 'operation_uncertain' };
+}
+
 /**
  * Delete one conversation with the Library's receipt and recovery rules: an
  * unconfirmed outcome is kept for the Library page to check, never retried.
@@ -163,14 +219,14 @@ export async function restoreConversation(
 }
 
 export async function deleteOneConversation(
-  controller: Pick<ClientController, 'getSnapshot' | 'command'>,
+  controller: Pick<ClientController, 'getSnapshot' | 'command' | 'receipt'>,
   row: Pick<ConversationView, 'id' | 'revision'>,
 ): Promise<SingleDeleteOutcome> {
   const session = controller.getSnapshot().handshake?.client_session_id;
   if (!session)
     return {
       status: 'failed',
-      message: 'The session changed. Reconnect and try again.',
+      message: "Row-Bot can't be reached.",
     };
   const key = crypto.randomUUID();
   const command: Command = {
@@ -187,7 +243,9 @@ export async function deleteOneConversation(
     session,
   });
   try {
-    const receipt = await controller.command(row.id, command, key);
+    const receipt = await controller
+      .command(row.id, command, key)
+      .catch((cause) => becameOfDelete(controller, key, cause));
     clearPendingRecovery(key);
     if (receipt.status !== 'DeleteCompleted')
       return {
@@ -209,7 +267,13 @@ export async function deleteOneConversation(
           'The deletion outcome is unconfirmed. Open the Library to check it before trying again.',
       };
     clearPendingRecovery(key);
-    return { status: 'failed', message: safe.message };
+    return {
+      status: 'failed',
+      message:
+        safe.code === 'network_unavailable'
+          ? "Row-Bot couldn't be reached."
+          : safe.message,
+    };
   }
 }
 
@@ -225,7 +289,9 @@ function PhoneRow({
   checked,
   busy,
   onToggle,
+  onOpen,
   actions,
+  project,
 }: {
   row: ConversationView;
   now: Date;
@@ -233,26 +299,26 @@ function PhoneRow({
   checked: boolean;
   busy: boolean;
   onToggle: () => void;
+  onOpen: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
   actions: MenuAction[];
+  /** The project it is in, when the list shows more than that project. */
+  project?: ProjectView;
 }) {
   const item = useRef<HTMLLIElement>(null);
   const [pressed, setPressed] = useState(false);
-  // The lift that ends a long-press must not also open the chat.
-  const longPressed = useRef(false);
-  useLongPress(
-    item,
-    () => {
-      longPressed.current = true;
-      setPressed(true);
-    },
-    !selecting,
-  );
+  useLongPress(item, () => setPressed(true), !selecting);
   const title = titleOf(row);
   const date = shortTime(row.updated_at, now);
   const body = (
     <>
       <span className="phone-row-title">{title}</span>
       {row.incognito && <span className="sr-only"> (incognito)</span>}
+      {project && (
+        <span className="phone-row-project">
+          <ProjectDot colour={project.colour} />
+          <span className="sr-only">{`, in ${project.name}`}</span>
+        </span>
+      )}
       {date && (
         <time
           className="phone-row-date"
@@ -269,9 +335,6 @@ function PhoneRow({
       ref={item}
       className="phone-row"
       data-selected={checked || pressed || undefined}
-      onTouchStart={() => {
-        longPressed.current = false;
-      }}
       onContextMenu={(event) => {
         if (selecting) return;
         event.preventDefault();
@@ -299,11 +362,7 @@ function PhoneRow({
         <Link
           className="phone-row-main"
           to={`/conversations/${encodeURIComponent(row.id)}`}
-          onClick={(event) => {
-            if (!longPressed.current) return;
-            longPressed.current = false;
-            event.preventDefault();
-          }}
+          onClick={onOpen}
         >
           <span className="phone-row-icon" aria-hidden>
             <ConversationGlyph row={row} size={18} />
@@ -342,24 +401,42 @@ export default function ConversationLibrary({
   initialSelectedId,
   selecting = false,
   onSelectingChange,
+  waiting = false,
+  onListed,
 }: {
   initialSelectedId?: string;
   selecting?: boolean;
   onSelectingChange?: (selecting: boolean) => void;
+  /** Holds the chats back a moment, while what stands above them isn't known. */
+  waiting?: boolean;
+  /** The chats have shown. */
+  onListed?: () => void;
 }) {
   const { controller, platform, conversationActionsOwner } = useRuntime();
   const phone = usePhone();
+  const largeText = useLargeText();
   const deleting = useDeletingConversations();
   // Only the search: token updates elsewhere must not re-render the list.
   const hasSearch = useClientSelector((state) => Boolean(state.search));
   const overlay = useOverlay();
+  const projectActions = useProjectActions();
   const navigate = useNavigate();
-  const [rows, setRows] = useState<ConversationView[] | null>(null);
+  // What this window already knows shows at once, then the read's answer replaces it.
+  const [known] = useState(() => controller.listedLibrary());
+  const [rows, setRows] = useState<ConversationView[] | null>(
+    known.rows.length ? known.rows : null,
+  );
+  // Whether `rows` holds every chat: only then does a count or "nothing here" mean anything.
+  const [whole, setWhole] = useState(known.whole);
   const [error, setError] = useState('');
   const [fresh, setFresh] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<ConversationType>('all');
-  const [page, setPage] = useState(0);
+  // From the first picture on, as the list is read when it opens: a line to refresh it would move the rows.
+  const [refreshing, setRefreshing] = useState(true);
+  // Back returns to where this visit was left.
+  const visit = useLocation().key;
+  const [left] = useState(() => listPlace<ConversationType>(visit));
+  const [filter, setFilter] = useState<ConversationType>(left?.filter ?? 'all');
+  const [page, setPage] = useState(left?.page ?? 0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<'' | 'delete' | 'bulk'>('');
   const [completed, setCompleted] = useState(0);
@@ -368,7 +445,34 @@ export default function ConversationLibrary({
   const [retainedNotices, setRetainedNotices] = useState<string[]>([]);
   const [pendingRecovery, setPendingRecovery] = useState(readPendingRecovery);
   const [recoveryStatus, setRecoveryStatus] = useState('');
-  const [query, setQuery] = useState('');
+  const [params, setParams] = useSearchParams();
+  // One project's chats ('none': chats in no project), from the address so a
+  // project's page can open its search here (5.6 P6).
+  const project = params.get('project') ?? '';
+  const projects = useProjects();
+  const scope = project === 'none' ? undefined : projects.byId(project);
+  const scopeName = scope
+    ? scope.name
+    : project === 'none'
+      ? 'No project'
+      : project
+        ? 'A project'
+        : 'All projects';
+  const [query, setQuery] = useState(() => params.get('q') ?? '');
+  // Opened by a project's Search without words: the box is ready to type in.
+  const [typeAtOnce] = useState(() => params.get('q') === '');
+  // Words a project's page searched for start the search once, then leave the address.
+  useEffect(() => {
+    if (!params.has('q')) return;
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete('q');
+        return next;
+      },
+      { replace: true },
+    );
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [searchedFor, setSearchedFor] = useState('');
   const [searchError, setSearchError] = useState('');
   const cancel = useRef(false);
@@ -379,14 +483,22 @@ export default function ConversationLibrary({
   const initialSelection = useRef(Boolean(initialSelectedId));
   const headingId = useId();
 
-  async function refresh(signal?: AbortSignal) {
+  async function refresh(signal?: AbortSignal, opening = false) {
     setError('');
     setFresh(false);
     setRefreshing(true);
     try {
-      const result = await controller.readConversationLibrary(signal);
+      const result = await controller.readConversationLibrary(
+        signal,
+        whole
+          ? undefined
+          : (sofar) => {
+              if (mounted.current && !signal?.aborted) setRows(sofar);
+            },
+      );
       if (!mounted.current) return;
       setRows(result);
+      setWhole(true);
       setFresh(true);
       if (initialSelection.current && initialSelectedId) {
         initialSelection.current = false;
@@ -396,7 +508,7 @@ export default function ConversationLibrary({
         ).findIndex((row) => row.id === initialSelectedId);
         setPage(index >= 0 ? Math.floor(index / PAGE_SIZE) : 0);
         setSelected(index >= 0 ? new Set([initialSelectedId]) : new Set());
-      } else {
+      } else if (!opening) {
         setPage(0);
       }
       setSelected((previous) => {
@@ -414,7 +526,7 @@ export default function ConversationLibrary({
   useEffect(() => {
     mounted.current = true;
     const abort = new AbortController();
-    void refresh(abort.signal);
+    void refresh(readFirst(abort.signal), true);
     return () => {
       mounted.current = false;
       cancel.current = true;
@@ -443,18 +555,58 @@ export default function ConversationLibrary({
   const now = new Date();
   const matching = inGroupOrder(
     withoutHelpers(rows ?? []).filter(
-      (row) => matchesType(row, filter) && !deleting.has(row.id),
+      (row) =>
+        matchesType(row, filter) &&
+        !deleting.has(row.id) &&
+        // Never used: nothing to go back to, as in the sidebar.
+        !unusedAndEmpty(row, (id) => controller.getDraft(id)) &&
+        (!project ||
+          (project === 'none' ? !row.project_id : row.project_id === project)),
     ),
     now,
   );
   const visible = matching.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  // A full page of rows takes a phone longer to draw than anything else here, and one screen of it
+  // shows. Search, selection and counts go by every chat, drawn or not.
+  const [firstRows] = useState(() =>
+    Math.max(FIRST_ROWS[phone ? 'phone' : 'computer'], (left?.rows ?? 0) + 5),
+  );
+  const everyRow = useDeferredValue(true, false);
+  const drawn = everyRow ? visible : visible.slice(0, firstRows);
+  const list = useRef<HTMLDivElement>(null);
+  const rowsShown = waiting ? 0 : drawn.length;
+  useListPlace(list, visit, { filter, page, rows: rowsShown }, left);
+  const anyShown = rowsShown > 0;
+  useEffect(() => {
+    if (anyShown) onListed?.();
+  }, [anyShown, onListed]);
   const selectedRows = (rows ?? []).filter((row) => selected.has(row.id));
   const allSelected =
     matching.length > 0 && matching.every((row) => selected.has(row.id));
   const someSelected = matching.some((row) => selected.has(row.id));
+  // Ticked chats stay ticked when another project or type is chosen, so the bar says how many aren't in view (U67).
+  const hidden =
+    selectedRows.length - matching.filter((row) => selected.has(row.id)).length;
   const allPinned =
     selectedRows.length > 0 && selectedRows.every((row) => row.pinned);
   const searching = Boolean(searchedFor) && hasSearch;
+
+  // Asks for the chat on the press itself, not once its page has been drawn.
+  // A press that opens a tab or a window of its own leaves this one alone.
+  function openNow(event: ReactMouseEvent<HTMLAnchorElement>, id: string) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    // Pressed twice before its page came: one step, so one Back returns here.
+    if (event.currentTarget.pathname === window.location.pathname)
+      event.preventDefault();
+    else void controller.askForConversation(id);
+  }
 
   // A tick toggles one row; Shift extends from the last ticked row to this
   // one, setting the whole range the way this row goes.
@@ -495,10 +647,32 @@ export default function ConversationLibrary({
     setSearchError('');
     setSearchedFor(text);
     try {
-      await controller.searchLibrary(text, undefined, cursor);
+      await controller.searchLibrary(text, undefined, cursor, project);
     } catch (cause) {
       if (mounted.current) setSearchError(clientError(cause).message);
     }
+  }
+
+  // Another project searches again for the same words, from its first page.
+  const searchedIn = useRef(project);
+  useEffect(() => {
+    if (searchedIn.current === project) return;
+    searchedIn.current = project;
+    if (searchedFor) void runSearch();
+  }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function chooseProject(value: string) {
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete('q');
+        if (value) next.set('project', value);
+        else next.delete('project');
+        return next;
+      },
+      { replace: true },
+    );
+    setPage(0);
   }
 
   // Results follow typing after a short pause; Enter searches at once.
@@ -774,8 +948,7 @@ export default function ConversationLibrary({
     overlay.open({
       kind: 'alert',
       title: `Delete '${title}'?`,
-      description:
-        'This removes the conversation history. Bound designs and workspaces remain. Running work must stop before deletion can finish.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       returnFocusTo: opener,
       onConfirm: () => {
@@ -786,6 +959,16 @@ export default function ConversationLibrary({
     });
   }
 
+  const moveChats = (list: ConversationView[], opener: HTMLElement | null) =>
+    projectActions.moveChats(
+      list.map((row) => ({
+        id: row.id,
+        title: row.title || 'Untitled conversation',
+        project_id: row.project_id,
+      })),
+      opener,
+      () => void refresh(),
+    );
   const rowActions = (row: ConversationView): MenuAction[] => [
     {
       label: row.pinned ? 'Unpin' : 'Pin',
@@ -797,6 +980,16 @@ export default function ConversationLibrary({
       icon: <PencilLine size={16} />,
       onSelect: () => openRename(row),
     },
+    ...(row.incognito
+      ? []
+      : [
+          {
+            label: 'Move to project…',
+            icon: <FolderInput size={16} />,
+            onSelect: (opener: HTMLButtonElement | null) =>
+              moveChats([row], opener),
+          },
+        ]),
     {
       label: 'Delete…',
       icon: <Trash2 size={16} />,
@@ -812,7 +1005,7 @@ export default function ConversationLibrary({
       kind: 'alert',
       title: `Delete ${reviewed.length} conversation${reviewed.length === 1 ? '' : 's'}?`,
       description:
-        'This removes selected conversation histories. Bound designs and workspaces remain. Running work must stop before deletion can finish.',
+        "This deletes their messages and attachments, and stops anything still running in them. Designs and code folders they used stay. You can't undo this.",
       content: (
         <p>
           Selected:{' '}
@@ -982,6 +1175,20 @@ export default function ConversationLibrary({
           <PencilLine size={16} aria-hidden />
         </IconButton>
       )}
+      <IconButton
+        label="Move to project…"
+        disabled={
+          Boolean(busy) || none || selectedRows.every((row) => row.incognito)
+        }
+        onClick={(event) =>
+          moveChats(
+            selectedRows.filter((row) => !row.incognito),
+            event.currentTarget,
+          )
+        }
+      >
+        <FolderInput size={16} aria-hidden />
+      </IconButton>
       <Menu
         label="Export"
         hint="Export as Markdown or PDF"
@@ -1014,6 +1221,64 @@ export default function ConversationLibrary({
       </IconButton>
     </>
   );
+  // The project filter (5.6 P6): every chat, chats in no project, or one
+  // project's, archived ones marked. A computer shows it as a menu button with
+  // the chosen project's name; a phone as a button beside the search (P11).
+  const offerProjects =
+    Boolean(project) || projects.projects.length + projects.archived.length > 0;
+  const projectFilter: MenuAction[] = [
+    {
+      label: 'All projects',
+      icon: <Layers size={16} />,
+      selected: !project,
+      onSelect: () => chooseProject(''),
+    },
+    {
+      label: 'No project',
+      icon: <FolderMinus size={16} />,
+      selected: project === 'none',
+      onSelect: () => chooseProject('none'),
+    },
+    ...[...projects.projects, ...projects.archived].map((item, index) => ({
+      label: item.archived ? `${item.name} (archived)` : item.name,
+      icon: <ProjectDot colour={item.colour} />,
+      selected: project === item.id,
+      separatorBefore: index === 0,
+      onSelect: () => chooseProject(item.id),
+    })),
+  ];
+  const search = (
+    <form
+      className="library-search"
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void runSearch();
+      }}
+    >
+      <Search size={16} aria-hidden />
+      <Input
+        type="search"
+        aria-label={
+          scope ? `Search ${scope.name}` : 'Search titles and messages'
+        }
+        placeholder={
+          largeText
+            ? 'Search'
+            : scope
+              ? `Search ${scope.name}`
+              : 'Search titles and messages'
+        }
+        autoFocus={typeAtOnce}
+        value={query}
+        maxLength={200}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          if (!event.target.value.trim() && searchedFor) clearSearch();
+        }}
+      />
+    </form>
+  );
   return (
     <section
       className="conversation-library"
@@ -1035,28 +1300,28 @@ export default function ConversationLibrary({
       }}
     >
       <div className="library-toolbar">
-        <form
-          className="library-search"
-          role="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void runSearch();
-          }}
-        >
-          <Search size={16} aria-hidden />
-          <Input
-            type="search"
-            aria-label="Search titles and messages"
-            placeholder="Search titles and messages"
-            value={query}
-            maxLength={200}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              if (!event.target.value.trim() && searchedFor) clearSearch();
-            }}
-          />
-        </form>
-        {/* A phone's filters are labelled chips; Refresh is in its ⋯. */}
+        {/* On a phone the search keeps one place, so the projects arriving
+            never move a field being typed in. */}
+        {phone ? (
+          <div className="phone-library-search">
+            {search}
+            {offerProjects && (
+              <Menu
+                label={`Project: ${scopeName}`}
+                hint="Show one project's chats"
+                iconOnly
+                variant="secondary"
+                className="icon-action icon-action-md"
+                actions={projectFilter}
+              >
+                <ListFilter size={20} aria-hidden />
+              </Menu>
+            )}
+          </div>
+        ) : (
+          search
+        )}
+        {/* A phone's chosen filter says its name; Refresh is in its ⋯. */}
         <Segmented
           size="sm"
           className={phone ? 'phone-chips' : 'library-types'}
@@ -1071,10 +1336,26 @@ export default function ConversationLibrary({
             return {
               value: option.value,
               label: option.label,
-              icon: phone ? undefined : <Icon size={15} aria-hidden />,
+              icon: <Icon size={phone ? 18 : 15} aria-hidden />,
             };
           })}
         />
+        {!phone && offerProjects && (
+          <Menu
+            label={`Project: ${scopeName}`}
+            className="library-project"
+            actions={projectFilter}
+          >
+            {scope ? (
+              <ProjectDot colour={scope.colour} />
+            ) : project === 'none' ? (
+              <FolderMinus size={15} aria-hidden />
+            ) : (
+              <Layers size={15} aria-hidden />
+            )}
+            <span className="library-project-name">{scopeName}</span>
+          </Menu>
+        )}
         {!phone && (
           <IconButton
             label="Refresh library"
@@ -1085,6 +1366,19 @@ export default function ConversationLibrary({
           </IconButton>
         )}
       </div>
+      {phone && project && (
+        <p className="library-scope">
+          {scope && <ProjectMark project={scope} />}
+          <span>{scope ? `In ${scope.name}` : scopeName}</span>
+          <IconButton
+            size="sm"
+            label="Show every chat"
+            onClick={() => chooseProject('')}
+          >
+            <X size={16} aria-hidden />
+          </IconButton>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {searchError && <p role="alert">{searchError}</p>}
       {pendingRecovery && (
@@ -1108,12 +1402,15 @@ export default function ConversationLibrary({
         </div>
       )}
       {recoveryStatus && <p role="status">{recoveryStatus}</p>}
-      {rows && !fresh && (
+      {rows && !fresh && !refreshing && (
         <p role="status">Refresh the library before reviewing deletion.</p>
       )}
       {searching ? (
         <div className="library-search-results">
-          <SearchResults onContinue={(cursor) => void runSearch(cursor)} />
+          <SearchResults
+            words={searchedFor}
+            onContinue={(cursor) => void runSearch(cursor)}
+          />
         </div>
       ) : !rows ? (
         error && !refreshing ? (
@@ -1156,6 +1453,12 @@ export default function ConversationLibrary({
                     {selected.size
                       ? `${selected.size.toLocaleString()} selected`
                       : 'Tap chats to select'}
+                    {hidden > 0 && (
+                      <>
+                        <span className="visually-hidden">, </span>
+                        <small>{hidden.toLocaleString()} hidden</small>
+                      </>
+                    )}
                   </span>
                   <span className="library-bar-spacer" />
                   {bulkActions}
@@ -1180,7 +1483,7 @@ export default function ConversationLibrary({
                   />
                 </label>
                 <span className="library-count" aria-live="polite">
-                  {selected.size.toLocaleString()} selected
+                  {`${selected.size.toLocaleString()} selected${hidden ? ` · ${hidden.toLocaleString()} hidden by the filter` : ''}`}
                 </span>
                 <ToolbarSeparator />
                 {bulkActions}
@@ -1196,7 +1499,9 @@ export default function ConversationLibrary({
               </Toolbar>
             ) : (
               <p className="library-summary">
-                {count(matching.length)} · newest first
+                {whole
+                  ? `${count(matching.length)} · newest first`
+                  : 'Loading conversations…'}
               </p>
             )}
           </div>
@@ -1242,14 +1547,27 @@ export default function ConversationLibrary({
               )}
             </div>
           )}
-          {matching.length === 0 ? (
-            <p>Nothing in this filter.</p>
+          {waiting || (matching.length === 0 && !whole) ? (
+            <ListSkeleton
+              label="Loading all conversations"
+              rows={phone ? 9 : 14}
+              className="library-list-loading"
+            />
+          ) : matching.length === 0 ? (
+            <p>
+              {filter !== 'all'
+                ? 'Nothing in this filter.'
+                : project && project !== 'none'
+                  ? 'No chats in this project yet.'
+                  : 'No chats yet.'}
+            </p>
           ) : (
             <div
+              ref={list}
               className={phone ? 'phone-chat-list' : 'library-list'}
               data-selecting={showBar || undefined}
             >
-              {groupConversations(visible, now).map((group) => (
+              {groupConversations(drawn, now).map((group) => (
                 <Fragment key={group.id}>
                   <h2 id={`${headingId}-${group.id}`} className="library-group">
                     {group.label}
@@ -1266,12 +1584,22 @@ export default function ConversationLibrary({
                             checked={selected.has(row.id)}
                             busy={Boolean(busy)}
                             onToggle={() => toggle(row.id, false)}
+                            onOpen={(event) => openNow(event, row.id)}
                             actions={rowActions(row)}
+                            project={
+                              row.project_id !== project
+                                ? projects.byId(row.project_id)
+                                : undefined
+                            }
                           />
                         );
                       const title = titleOf(row);
                       const date = shortTime(row.updated_at, now);
                       const checked = selected.has(row.id);
+                      const rowProject =
+                        row.project_id !== project
+                          ? projects.byId(row.project_id)
+                          : undefined;
                       return (
                         <li
                           key={row.id}
@@ -1301,6 +1629,7 @@ export default function ConversationLibrary({
                           <Link
                             className="library-row-link"
                             to={`/conversations/${encodeURIComponent(row.id)}`}
+                            onClick={(event) => openNow(event, row.id)}
                             onKeyDown={(event) => {
                               // Space ticks the focused row (Enter opens it).
                               if (event.key !== ' ' || busy) return;
@@ -1311,6 +1640,13 @@ export default function ConversationLibrary({
                             <span className="library-row-title">{title}</span>
                             {row.incognito && (
                               <span className="sr-only"> (incognito)</span>
+                            )}
+                            {rowProject && (
+                              <span className="library-row-project">
+                                <ProjectDot colour={rowProject.colour} />
+                                <span aria-hidden>{rowProject.name}</span>
+                                <span className="sr-only">{`, in ${rowProject.name}`}</span>
+                              </span>
                             )}
                             {date && (
                               <time

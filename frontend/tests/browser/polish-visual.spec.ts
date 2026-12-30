@@ -143,7 +143,6 @@ test('all Settings leaves remain routed and reflow at desktop and phone sizes', 
     'models',
     'voice',
     'knowledge',
-    'documents',
     'tracker',
     'tools',
     'skills',
@@ -156,7 +155,7 @@ test('all Settings leaves remain routed and reflow at desktop and phone sizes', 
   const headings: Record<string, string> = {
     // A phone's header row says Buddy & Proactive (C3).
     buddy: 'Buddy(?: & Proactive)?',
-    knowledge: 'Memory',
+    knowledge: 'Memory & documents',
     access: 'Devices & remote access',
   };
   for (const viewport of [viewports[0], viewports[3]]) {

@@ -1,5 +1,6 @@
 import { ProviderSettingsSession } from '../settings/provider-settings-sessions';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import BuddyControls, {
   type BuddyControlsProps,
   type BuddyPack,
@@ -38,6 +39,8 @@ export type BuddyPanelTransport = {
   snapshot(signal?: AbortSignal): Promise<BuddySnapshot>;
   packs(cursor?: string): Promise<BuddyPackPage>;
   pack(id: string): Promise<BuddyPack>;
+  /** The first Buddy that shows this session mounted, or the last one went. */
+  observed?(): void;
   review(request: HatchRequest): Promise<HatchReview>;
   execute(command: BuddyCommand): Promise<BuddyReceipt>;
   receipt(commandId: string): Promise<BuddyReceipt>;
@@ -59,9 +62,11 @@ type State = {
   statusError: string;
 };
 
-// The saved view is read every 2 s while it changes or a Hatch runs. An
-// unchanged read doubles the wait, up to 16 s; chat activity or the tab
-// coming back reads it soon again (F19: an idle open chat polled every 2 s).
+// The saved view is read every 2 s while it changes, a Hatch runs or the open
+// chat's turn runs. An unchanged read doubles the wait, up to 16 s; chat
+// activity or the tab coming back reads it soon again (F19: an idle open chat
+// polled every 2 s). A turn holds the fast pace: its status can move several
+// seconds after it starts, and a backed-off read showed it up to 16 s late.
 const POLL_FAST_MS = 2000;
 const POLL_IDLE_MS = 16000;
 
@@ -107,6 +112,8 @@ export function createBuddyPanelSession(
   let timer: ReturnType<typeof setInterval> | null = null;
   let timerDelay = 0;
   let delay = POLL_FAST_MS;
+  // The open chat's turn runs: unchanged reads keep the fast pace.
+  let held = false;
   let observation: AbortController | null = null;
   const emit = (patch: Partial<State>) => {
     state = { ...state, ...patch };
@@ -293,7 +300,7 @@ export function createBuddyPanelSession(
           delay = POLL_FAST_MS;
           emit({ snapshot, selectedPack: pack, statusError: '' });
         } else {
-          delay = Math.min(delay * 2, POLL_IDLE_MS);
+          delay = held ? POLL_FAST_MS : Math.min(delay * 2, POLL_IDLE_MS);
           if (state.statusError) emit({ statusError: '' });
         }
       })
@@ -322,6 +329,7 @@ export function createBuddyPanelSession(
         delay = POLL_FAST_MS;
         schedule();
         document.addEventListener('visibilitychange', onVisible);
+        transport.observed?.();
       }
       let released = false;
       return () => {
@@ -333,8 +341,17 @@ export function createBuddyPanelSession(
           timer = null;
           observation?.abort();
           document.removeEventListener('visibilitychange', onVisible);
+          transport.observed?.();
         }
       };
+    },
+    /** Whether a Buddy that shows this session is on the page. */
+    isObserved: () => observers > 0,
+    /** The open chat's turn runs (or has ended): hold the fast pace meanwhile. */
+    hold(running: boolean) {
+      if (held === running) return;
+      held = running;
+      if (running) session.nudge();
     },
     /** The chat moved on: read the saved view soon, not after an idle wait. */
     nudge() {
@@ -535,6 +552,29 @@ export function createBuddyPanelSession(
         }
       }
     },
+    /** What was typed stays; a change that waited for its answer is let go of, never sent again by itself. */
+    signedOut() {
+      const unsure = state.pending;
+      epoch += 1;
+      operation = null;
+      observation?.abort();
+      observation = null;
+      reviewed = null;
+      currentAttempt = null;
+      cancellation = null;
+      cancellationJob = null;
+      attempts.clear();
+      hatchEditor.set('review', null);
+      hatchEditor.set('busy', false);
+      preferencesEditor.set('busy', false);
+      emit({
+        result: null,
+        pending: false,
+        busy: false,
+        error: unsure ? MAY_BE_SAVED : '',
+        statusError: '',
+      });
+    },
     purge() {
       epoch += 1;
       if (timer) clearInterval(timer);
@@ -693,12 +733,16 @@ export default function BuddyPanel(props: BuddyPanelProps) {
         }
         // The sidebar and rail have room for a few words only: the card says
         // it in place of Buddy's status, and the poll tries again (G3).
+        // Reconnecting shows at once, with the app's banner, not only when
+        // Buddy's own slower poll fails: until then it said Ready (R12).
         statusNotice={
-          state.statusError && !props.settingsOpen
-            ? props.reconnecting
+          props.settingsOpen
+            ? undefined
+            : props.reconnecting
               ? 'Reconnecting…'
-              : "Couldn't refresh"
-            : undefined
+              : state.statusError
+                ? "Couldn't refresh"
+                : undefined
         }
       />
       {state.statusError && props.settingsOpen && (

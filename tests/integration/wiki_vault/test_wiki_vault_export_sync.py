@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from tests.fixtures.memory_stack import chat_turn
+
 
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem]
 
@@ -90,6 +92,7 @@ def test_wiki_vault_config_export_search_read_delete_and_stats(wiki_stack: dict[
     assert wiki_vault.get_vault_path() == vault.resolve()
 
     entity = _entity()
+    wiki_stack["kg"].restore_entities([entity])  # Row-Bot reads only the articles of memories it has.
     md_path = wiki_vault.export_entity(entity)
     assert md_path is not None
     assert md_path.exists()
@@ -129,6 +132,36 @@ def test_wiki_vault_config_export_search_read_delete_and_stats(wiki_stack: dict[
 
     wiki_vault.delete_entity_md(entity)
     assert not md_path.exists()
+
+
+def test_an_exported_conversation_replaces_only_its_own_earlier_export(wiki_stack: dict[str, Any]) -> None:
+    wiki_vault = wiki_stack["wiki_vault"]
+    wiki_vault.set_enabled(True)
+    first = [{"role": "user", "content": "Hello"}]
+    more = [*first, {"role": "assistant", "content": "Hi there"}]
+
+    path = wiki_vault.export_conversation("thread-1", first, "Plans")
+    assert wiki_vault.export_conversation("thread-1", more, "Plans") == path
+    assert "Hi there" in path.read_text(encoding="utf-8")
+
+    # Another conversation of the same name.
+    other = wiki_vault.export_conversation("thread-2", first, "Plans")
+    assert other.name == "Plans (2).md" and "thread-1" in path.read_text(encoding="utf-8")
+
+    # A page of the person's own, and an export they wrote in.
+    page = path.with_name("Garden.md")
+    page.write_text("My own notes", encoding="utf-8")
+    assert wiki_vault.export_conversation("thread-1", first, "Garden").name == "Garden (2).md"
+    assert page.read_text(encoding="utf-8") == "My own notes"
+    path.write_text(path.read_text(encoding="utf-8") + "\nMy remark", encoding="utf-8")
+    kept = path.read_text(encoding="utf-8")
+    assert wiki_vault.export_conversation("thread-1", more, "Plans").name == "Plans (3).md"
+    assert path.read_text(encoding="utf-8") == kept
+
+    # An export with messages the chat no longer has.
+    assert wiki_vault.export_conversation("thread-1", first, "Plans").name == "Plans (4).md"
+    assert "Hi there" in path.with_name("Plans (3).md").read_text(encoding="utf-8")
+    assert not list(path.parent.glob("*.part"))
 
 
 def test_wiki_vault_indexes_rebuild_and_orphan_cleanup(wiki_stack: dict[str, Any]) -> None:
@@ -270,6 +303,40 @@ def test_the_sync_check_rehashes_only_files_whose_size_or_time_moved(wiki_stack:
     assert read == ["HashCarol.md"], "only the edited file is read again"
 
 
+@pytest.mark.parametrize("order", [sorted, lambda paths: sorted(paths, reverse=True),
+                                   lambda paths: sorted(paths, key=lambda path: path.name[::-1])],
+                         ids=["listed", "backwards", "mixed"])
+def test_search_puts_the_named_article_first_whatever_order_the_disk_lists(
+    wiki_stack: dict[str, Any], monkeypatch: pytest.MonkeyPatch, order: Any,
+) -> None:
+    wiki_vault, kg = wiki_stack["wiki_vault"], wiki_stack["kg"]
+    wiki_vault.set_enabled(True)
+    entities = [_entity(id="bob"), _entity(id="boat", subject="A boat of Bob's", aliases="")]
+    entities += [_entity(id=f"friend-{number:02}", subject=f"Aaron {number:02}", aliases="",
+                         description=f"Aaron {number:02} met Bob at the harbour and they still write.")
+                 for number in range(12)]
+    # A heading in the text is not the article's title.
+    entities.append(_entity(id="notes", subject="Zoe", aliases="", description=(
+        "Zoe wrote this down about the harbour.\n\n# Bob\n\nMet him there, more than once.")))
+    kg.restore_entities(entities)
+    wiki_vault.rebuild_vault()
+    wiki = wiki_stack["vault"] / "wiki"
+    assert "Bob" in (wiki / "person" / "_index.md").read_text(encoding="utf-8")
+    own = wiki / "Boats"
+    own.mkdir()
+    (own / "_index.md").write_text("# My boats\n\nBob mends them.\n", encoding="utf-8")  # The person's own page.
+
+    listed = pathlib.Path.rglob
+    monkeypatch.setattr(pathlib.Path, "rglob", lambda path, pattern: iter(order(list(listed(path, pattern)))))
+
+    everything = [hit["title"] for hit in wiki_vault.search_vault("Bob", max_results=100)]
+    friends = [f"Aaron {number:02}" for number in range(12)]
+    assert everything == ["Bob", "A boat of Bob's", *friends, "My boats", "Zoe"]
+    assert [hit["title"] for hit in wiki_vault.search_vault("Bob")] == everything[:10]
+    assert [hit["entity_id"] for hit in wiki_vault.search_vault("Bob", max_results=1)] == ["bob"]
+    assert wiki_vault.search_vault("Knowledge Base") == []  # Only the list of everything says so.
+
+
 def test_wiki_tool_contract_and_removed_search_tool(wiki_stack: dict[str, Any]) -> None:
     kg = wiki_stack["kg"]
     wiki_vault = wiki_stack["wiki_vault"]
@@ -283,15 +350,19 @@ def test_wiki_tool_contract_and_removed_search_tool(wiki_stack: dict[str, Any]) 
     langchain_tools = tool.as_langchain_tools()
     names = {t.name for t in langchain_tools}
 
-    assert names == {"wiki_read", "wiki_rebuild", "wiki_stats", "wiki_export_conversation"}
+    # Rebuilding the vault and its numbers are in Settings › Memory & documents and row_bot_status 'memory' (D7).
+    assert names == {"wiki_read", "wiki_export_conversation"}
     assert "wiki_search" not in names
     assert "Found" in tool.execute("WikiToolBob")
+    assert "memory search finds them" in tool.execute("zzzz-no-hit")  # Not "nothing is saved".
 
     read_tool = next(t for t in langchain_tools if t.name == "wiki_read")
     assert "# WikiToolBob" in read_tool.invoke({"subject": "WikiToolBob"})
 
-    stats_tool = next(t for t in langchain_tools if t.name == "wiki_stats")
-    assert "Wiki Vault Status" in stats_tool.invoke({})
+    from row_bot.tools.row_bot_status_tool import _row_bot_status
+
+    assert "- Wiki vault: " in _row_bot_status("memory") and "(rebuilt from Settings › Memory & documents)" in \
+        _row_bot_status("memory")
 
 
 def test_knowledge_editability_and_hybrid_search(wiki_stack: dict[str, Any]) -> None:
@@ -326,14 +397,15 @@ def test_knowledge_editability_and_hybrid_search(wiki_stack: dict[str, Any]) -> 
     recall_hits = kg.graph_enhanced_recall("NeedleAlias", top_k=10, threshold=0.0)
     assert any(hit["id"] == entity_id for hit in recall_hits)
 
-    update_result = memory_tool._update_memory(
-        entity_id,
-        "HybridKeywordNeedle updated via memory tool.",
-        subject="HybridKeywordNeedleTooled",
-        entity_type="concept",
-        aliases="ToolAlias",
-        tags="tool_tag",
-    )
+    with chat_turn(memory_tool._search_memory("HybridKeywordNeedleRenamed")):
+        update_result = memory_tool._update_memory(
+            entity_id,
+            "HybridKeywordNeedle updated via memory tool.",
+            subject="HybridKeywordNeedleTooled",
+            entity_type="concept",
+            aliases="ToolAlias",
+            tags="tool_tag",
+        )
     assert "updated successfully" in update_result.lower()
     after_tool = kg.get_entity(entity_id)
     assert after_tool["subject"] == "HybridKeywordNeedleTooled"

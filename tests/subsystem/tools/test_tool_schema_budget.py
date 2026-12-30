@@ -24,7 +24,10 @@ OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart
 
 
 def _schema_chars(tool) -> int:
-    return len(json.dumps(convert_to_openai_tool(tool), ensure_ascii=False, sort_keys=True))
+    """A tool's size as the provider is sent it."""
+    from row_bot.providers.tool_schema import provider_tool
+
+    return len(json.dumps(provider_tool(tool), ensure_ascii=False, sort_keys=True))
 
 
 @pytest.fixture

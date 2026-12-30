@@ -1,0 +1,24 @@
+{
+  "additionalProperties": false,
+  "description": "Point the chat at exactly these documents, at all of them, or (neither) at none in particular.",
+  "properties": {
+    "all": {
+      "default": false,
+      "title": "All",
+      "type": "boolean"
+    },
+    "document_ids": {
+      "items": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9:_-]+$",
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Document Ids",
+      "type": "array"
+    }
+  },
+  "title": "ConversationDocumentsRequest",
+  "type": "object"
+}

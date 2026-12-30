@@ -30,6 +30,10 @@ saved from it stay (the dataset still uses it; "Don't learn from this chat" dele
 
 **Payment chats.** Learning records nothing of a chat from the moment a payment is asked about in it
 (``threads.mark_payment_asked``, by incognito's rule): totals, shops, cards and order numbers stay out.
+
+**Google chats (A1).** Nor from the moment a Google tool returns in a chat (``threads.mark_google_content``):
+Google's Workspace AI Tools Addendum bars training or evaluation data built from it. A past chat whose saved
+messages hold a Google tool's result is never read (``row_bot.google_content.brings_google_content``).
 """
 
 from __future__ import annotations
@@ -61,6 +65,7 @@ LEARNING_PAUSED = "learning_paused"
 CHAT_OPTED_OUT = "chat_opted_out"
 INCOGNITO_CHAT = "incognito_chat"
 PAYMENT_CHAT = "payment_chat"
+GOOGLE_CHAT = "google_chat"
 UNKNOWN_SOURCE = "unknown_source"
 BACKGROUND_WORK = "background_work"
 SHARED_CONVERSATION = "shared_conversation"
@@ -105,6 +110,8 @@ class SourceFacts:
     incognito: bool = False
     # A payment was asked about in the conversation (or the one a delegated Agent's thread belongs to).
     payment: bool = False
+    # A Google tool returned in the conversation (or the one a delegated Agent's thread belongs to), A1.
+    google: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,8 @@ def decide(facts: SourceFacts, settings: ScopeSettings, *, opted_out: bool = Fal
         return _deny(INCOGNITO_CHAT)
     if facts.payment:
         return _deny(PAYMENT_CHAT)
+    if facts.google:
+        return _deny(GOOGLE_CHAT)
     if facts.conversation == "background":
         return _deny(BACKGROUND_WORK)
     if facts.conversation not in ("app", "channel", "workflow"):
@@ -184,6 +193,8 @@ class ThreadInfo:
     incognito: bool = False
     # A payment was asked about here: never recorded from then on.
     payment: bool = False
+    # A Google tool returned here: never recorded from then on (A1).
+    google: bool = False
 
 
 class ThreadLookup(Protocol):
@@ -197,6 +208,10 @@ class ThreadLookup(Protocol):
 
     def payment(self, thread_id: str) -> bool:
         """Only :attr:`ThreadInfo.payment` (capture asks it again while a turn runs)."""
+        ...
+
+    def google(self, thread_id: str) -> bool:
+        """Only :attr:`ThreadInfo.google` (capture asks it again while a turn runs)."""
         ...
 
 
@@ -215,6 +230,11 @@ class SavedThreads:
 
         return threads.payment_asked(thread_id)
 
+    def google(self, thread_id: str) -> bool:
+        from row_bot import threads
+
+        return threads.google_content(thread_id)
+
     def thread(self, thread_id: str) -> ThreadInfo:
         from row_bot import threads
 
@@ -223,6 +243,7 @@ class SavedThreads:
             return ThreadInfo(exists=False)
         incognito = self.incognito(thread_id)
         payment = self.payment(thread_id)
+        google = self.google(thread_id)
         thread_type = str(context.get("thread_type") or "")
         parent = ""
         if thread_type == "agent_child":
@@ -244,7 +265,7 @@ class SavedThreads:
             logger.debug("Learning could not read a conversation's channel", exc_info=True)
             # Unknown origin: treat it as a channel conversation we can't classify.
             return ThreadInfo(exists=True, thread_type=thread_type, parent_thread_id=parent,
-                              channel="", shared=None, incognito=incognito, payment=payment)
+                              channel="", shared=None, incognito=incognito, payment=payment, google=google)
         if ref:
             channel = str(ref.get("channel") or "")
             target = str(ref.get("target") or "")
@@ -262,6 +283,7 @@ class SavedThreads:
             shared=shared,
             incognito=incognito,
             payment=payment,
+            google=google,
         )
 
     def owner_identity(self, channel: str) -> str:
@@ -321,7 +343,7 @@ def describe_thread(
     try:
         current = clean
         info = source.thread(current)
-        incognito, payment = info.incognito, info.payment
+        incognito, payment, google = info.incognito, info.payment, info.google
         for _ in range(_MAX_AGENT_DEPTH):
             if not info.exists or info.thread_type != "agent_child":
                 break
@@ -330,6 +352,7 @@ def describe_thread(
             current = info.parent_thread_id
             info = source.thread(current)
             incognito, payment = incognito or info.incognito, payment or info.payment
+            google = google or info.google
         else:
             return SourceFacts("unknown", thread_id=clean, goal=goal, historical=historical)
         if not info.exists or info.thread_type == "agent_child":
@@ -337,7 +360,7 @@ def describe_thread(
                                historical=historical)
         if info.thread_type in BACKGROUND_THREAD_TYPES:
             return SourceFacts("background", thread_id=clean, root_thread_id=current, goal=goal,
-                               historical=historical, incognito=incognito, payment=payment)
+                               historical=historical, incognito=incognito, payment=payment, google=google)
         if info.channel is not None:
             channel = info.channel
             with_owner = (
@@ -356,10 +379,11 @@ def describe_thread(
                 historical=historical,
                 incognito=incognito,
                 payment=payment,
+                google=google,
             )
         conversation: Conversation = "workflow" if info.is_workflow else "app"
         return SourceFacts(conversation, thread_id=clean, root_thread_id=current, goal=goal,
-                           historical=historical, incognito=incognito, payment=payment)
+                           historical=historical, incognito=incognito, payment=payment, google=google)
     except Exception:
         logger.debug("Learning could not classify a conversation; denying", exc_info=True)
         return SourceFacts("unknown", thread_id=clean, goal=goal, historical=historical)
@@ -433,6 +457,14 @@ def is_payment_chat(thread_ids: Iterable[str], *, lookup: ThreadLookup | None = 
     return any(source.payment(thread) for thread in dict.fromkeys(filter(None, thread_ids)))
 
 
+def is_google_chat(thread_ids: Iterable[str], *, lookup: ThreadLookup | None = None) -> bool:
+    """Whether a Google tool returned in any of these conversations (A1): capture asks it again for a turn that
+    is already being written, so the turn that read Google's data records nothing more."""
+
+    source = lookup or SavedThreads()
+    return any(source.google(thread) for thread in dict.fromkeys(filter(None, thread_ids)))
+
+
 def set_chat_opt_out(thread_id: str, opted_out: bool, *, store: LearningStore | None = None) -> int:
     """"Don't learn from this chat": opting out purges what Learning recorded from
     it; opting back in restores nothing. Returns how many records were purged."""
@@ -470,6 +502,7 @@ __all__ = [
     "OWNER_UNKNOWN",
     "PAST_CHATS_OFF",
     "PAYMENT_CHAT",
+    "GOOGLE_CHAT",
     "SHARED_CONVERSATION",
     "SavedThreads",
     "ScopeDecision",
@@ -484,6 +517,7 @@ __all__ = [
     "describe_thread",
     "is_incognito",
     "is_payment_chat",
+    "is_google_chat",
     "resolve",
     "set_chat_opt_out",
 ]

@@ -15,6 +15,7 @@ import httpx
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.brand import WEB_READER_USER_AGENT
 from row_bot.integrations.safe import _Pinned, _public_addresses
 from row_bot.tools.base import BaseTool
@@ -84,7 +85,7 @@ def _local_permission(url: str) -> str | None:
         {**_local.approval_request(origin, tool="read_url"),
          "question": f"Allow Row-Bot to read {label} in this chat?"},
         risks=("reads an address on this computer or your network",),
-        blocked_message=(f"BLOCKED: Reading {label} needs approval, and this chat is on Block. "
+        blocked_message=(f"{BLOCKED_PREFIX}Reading {label} needs approval, and this chat is on Block. "
                          "Ask the person to allow it or change the approval level."),
         cancelled_message=f"The person didn't allow {label}; it wasn't read.",
     )

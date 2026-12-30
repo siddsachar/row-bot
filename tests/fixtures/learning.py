@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import time
 from typing import Any
 
 from row_bot.learning import contracts
@@ -26,7 +27,9 @@ from row_bot.learning.contracts import (
     TestRun,
 )
 
-START = 1_800_000_000.0
+# Fake clocks start 17 days after the real day, at 08:00 UTC. Files a test makes carry the real time, so a fixed
+# date here (15 January 2027 until 5.6) fails their tests from that day on.
+START = float((int(time.time()) // 86_400 + 17) * 86_400 + 8 * 3_600)
 SHA_A = "a" * 64
 SHA_B = "b" * 64
 SHA_C = "c" * 64
@@ -159,6 +162,18 @@ class FakeThreads:
     def payment(self, thread_id: str) -> bool:
         info = self.threads.get(thread_id)
         return bool(info is not None and info.payment)
+
+    def google(self, thread_id: str) -> bool:
+        info = self.threads.get(thread_id)
+        return bool(info is not None and info.google)
+
+    def read_google(self, thread_id: str) -> FakeThreads:
+        """A Google tool returned in the chat (A1)."""
+
+        from dataclasses import replace
+
+        self.threads[thread_id] = replace(self.threads[thread_id], google=True)
+        return self
 
 
 def all_blob_text(root: Path) -> str:

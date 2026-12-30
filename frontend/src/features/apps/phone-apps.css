@@ -1,0 +1,385 @@
+/*
+ * Apps and Skills on a phone, in the look of Chats and Projects: one header
+ * line, a search field with its + and filters, icon categories, flat rows and
+ * a flat page for each app. Below 768px only; the shared rows, filters and
+ * sizes are phone-chats.css's, the background, headings and groups
+ * phone-settings.css's. Sheets keep their own look.
+ */
+@media (max-width: 767px) {
+  /* A page that names itself in Settings' header takes the place of its ‹ and name. */
+  .settings-shell-header:has(> .phone-title-slot:not(:empty))
+    > :is(.settings-back, h1) {
+    display: none;
+  }
+  /* Its ‹ and its name stand exactly where Settings' own do. */
+  .settings-shell-header > .phone-title-slot .phone-place {
+    margin-inline-start: -4px;
+  }
+  /* An app's name shows only here, so large text never cuts it. */
+  .settings-shell[data-mode] .settings-shell-header .phone-place > h1 {
+    white-space: normal;
+    -webkit-line-clamp: none;
+  }
+  .settings-shell-header > .phone-header-slot:empty {
+    display: none;
+  }
+
+  /* What Apps is, in one place: the page's own words, not Settings' line above them too. */
+  .settings-page-content:has(.apps-library, .app-detail, .apps-advanced)
+    > .settings-pane-header {
+    display: none;
+  }
+
+  .apps-library.stack {
+    gap: 4px;
+  }
+  .settings-page-content .apps-library .settings-help {
+    margin: 0;
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .apps-library .phone-memory-toolbar {
+    margin-top: 4px;
+  }
+  .apps-library .phone-memory-toolbar > :first-child {
+    flex: 1;
+  }
+  .settings-page-content .apps-library .phone-memory-search > .input {
+    border-radius: calc(var(--phone-radius-card) + 2px);
+  }
+  .apps-beyond {
+    margin-top: 16px;
+  }
+  .apps-library .segmented.phone-chips {
+    margin-top: 8px;
+  }
+
+  /* Headings, as the days in Chats. */
+  .settings-page-content .apps-library :is(h3, .apps-more h4) {
+    margin: 12px 0 0;
+    padding: 0;
+    color: var(--text-muted);
+    font-size: var(--phone-label);
+    line-height: calc(24 * var(--text-px));
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .apps-results {
+    gap: 0;
+  }
+
+  /* A row: the logo; its name and state; what it does; who made it and how it connects. */
+  .app-grid,
+  .app-rows {
+    gap: 0;
+  }
+  .app-rows > li + li {
+    border-top: 0;
+  }
+  :is(.app-card, .app-row, .app-hero) {
+    display: grid;
+    /* With large text its state takes two lines before a name is broken. */
+    grid-template-columns: 32px minmax(0, 1fr) fit-content(40%);
+    align-items: start;
+    gap: 0 12px;
+    height: auto;
+    margin-inline: -8px;
+    padding: 9px 8px;
+    /* A row is a finger high already: no link's hidden reach above and below it. */
+    margin-block: 0 !important;
+    padding-block: 9px !important;
+    border: 0;
+    border-radius: var(--phone-radius-card);
+    background: none;
+    box-shadow: none;
+    outline-offset: -2px;
+  }
+  :is(.app-card, .app-row, .app-hero):hover {
+    background: none;
+  }
+  :is(.app-card, .app-row, .app-hero):active {
+    background: var(--surface-pressed);
+  }
+  :is(.app-card, .app-row, .app-hero) > .app-icon {
+    grid-area: 1 / 1 / span 3;
+    margin-top: 3px;
+    border-radius: 8px;
+  }
+  .app-card-text,
+  .app-hero-text {
+    display: contents;
+  }
+  .app-card-name,
+  .app-row-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    min-width: 0;
+  }
+  .app-card-name {
+    grid-area: 1 / 2;
+  }
+  .app-card-name > strong,
+  .app-row-name > strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+    font-weight: var(--weight-regular);
+  }
+  :is(.app-card, .app-row) > .status-indicator {
+    grid-area: 1 / 3;
+    color: var(--text-secondary);
+    font-size: var(--phone-label);
+    line-height: var(--phone-row-line);
+    align-items: flex-start;
+  }
+  :is(.app-card, .app-row) > .status-indicator > .status-indicator-label {
+    white-space: normal;
+  }
+  :is(.app-card, .app-row) > .status-indicator > .status-indicator-dot {
+    margin-top: calc((var(--phone-row-line) - 7px) / 2);
+  }
+  .app-card-job,
+  .app-hero-job {
+    grid-area: 2 / 2 / auto / -1;
+    color: var(--text-secondary);
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .app-card-meta {
+    font-size: var(--phone-label);
+    line-height: var(--phone-meta-line);
+  }
+  /* A dot between each two, and none where a line starts: that one is cut off. */
+  :is(.app-card, .app-hero) .app-card-meta {
+    grid-area: 3 / 2 / auto / -1;
+    gap: 0;
+    margin-inline-start: -16px;
+    clip-path: inset(0 0 0 16px);
+  }
+  :is(.app-card, .app-hero) .app-card-meta > * {
+    position: relative;
+    padding-inline-start: 16px;
+  }
+  :is(.app-card, .app-hero) .app-card-meta > ::before {
+    position: absolute;
+    inset-inline-start: 6px;
+    color: var(--text-muted);
+    content: '·';
+  }
+  :where(.settings-page-content) .app-publisher {
+    flex-wrap: wrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .app-row-name .app-publisher,
+  .app-row-meta {
+    font-size: var(--phone-label);
+    line-height: var(--phone-meta-line);
+  }
+  .app-row-text {
+    grid-column: 2;
+  }
+  .app-row:not(:has(> .status-indicator)) .app-row-text {
+    grid-column: 2 / -1;
+  }
+  .app-row-go,
+  .apps-library .app-hero-action {
+    display: none;
+  }
+  /* Who stands behind it, in its own colour, without a tile. */
+  :where(.settings-page-content) .app-label[data-label] {
+    padding: 0;
+    background: none;
+    font-size: var(--phone-label);
+    line-height: var(--phone-meta-line);
+  }
+  :where(.settings-page-content) .app-chip:not(.app-upkeep) {
+    padding-block: 0;
+    padding-inline-end: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--text-muted);
+    font-size: var(--phone-label);
+    white-space: normal;
+  }
+  :where(.settings-page-content) .app-upkeep {
+    font-size: var(--phone-label);
+    line-height: var(--phone-label-line);
+  }
+
+  /* One app's page: flat, with headings. */
+  .app-detail.stack {
+    gap: 16px;
+    padding-top: 8px;
+  }
+  .app-detail-header {
+    gap: 8px 12px;
+  }
+  .app-detail-header > .app-icon {
+    border-radius: 10px;
+  }
+  /* The button stands beside it, and under it once the person's text is large. */
+  .app-detail-header .app-detail-title {
+    flex: 1 1 calc(130 * var(--text-px));
+  }
+  .app-detail-header .app-card-meta {
+    gap: 2px 12px;
+    font-size: var(--phone-meta);
+  }
+  .app-detail-header :is(.app-label, .status-indicator) {
+    font-size: var(--phone-meta);
+  }
+  .app-detail-header .app-detail-actions {
+    display: flex;
+    flex: none;
+  }
+  .app-detail-actions > .button.primary {
+    order: 0;
+    flex: none;
+  }
+  /* Drawn 34px high, and a finger has all 44: the border is see-through. */
+  .app-detail
+    :is(.app-detail-actions, .app-banner, .app-dialog-actions, .plan-wait)
+    > .button,
+  .app-detail .sign-in-steps .button,
+  .apps-advanced :is(.app-section, .button-row, .catalog-list > li) > .button {
+    min-height: var(--phone-tap);
+    padding: 0 16px;
+    border: 5px solid transparent;
+    border-inline-width: 0;
+    border-radius: 17px / 22px;
+    background-clip: padding-box;
+    box-shadow: none;
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+    font-weight: var(--weight-semibold);
+  }
+  .app-detail
+    :is(.app-detail-actions, .app-banner, .app-dialog-actions, .plan-wait)
+    > .button:not(.primary),
+  .app-detail .sign-in-steps .button:not(.primary),
+  .apps-advanced
+    :is(.app-section, .button-row, .catalog-list > li)
+    > .button:not(.primary) {
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+  }
+  :is(.app-detail, .apps-advanced) .button.primary:hover:not(:disabled) {
+    background-clip: padding-box;
+  }
+  /* Advanced: the shared groups, and in them the shared rows' sizes. */
+  .apps-advanced .app-section {
+    padding: 8px 14px;
+  }
+  .apps-advanced .field.is-row {
+    padding-block: 4px;
+  }
+  .apps-advanced :is(.field.is-row > .field-label, .catalog-list strong) {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+    font-weight: var(--weight-regular);
+  }
+  .apps-advanced :is(.field.is-row > small, .catalog-list small) {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  /* A catalog's words give way, so its switch or button stays beside them. */
+  .apps-advanced .catalog-list > li > span:first-child {
+    flex: 1 1 0;
+  }
+  .app-detail :is(.app-banner, .plan-progress) {
+    border-radius: var(--phone-radius-card);
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .app-detail .app-banner {
+    padding: 8px 12px;
+  }
+  .app-detail .plan-progress {
+    padding: 12px;
+  }
+  .app-detail .settings-group-surface {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .app-detail .app-section,
+  .app-detail .app-facts-list,
+  .app-detail .settings-group-surface > .settings-row-status-line {
+    padding: 4px 0;
+  }
+  .app-detail :is(.app-section, .app-facts-list, .disclosure-body) {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .app-detail .app-section > p:first-child:not(.settings-help) {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+  .app-detail :is(.settings-help, .settings-row-status-line) {
+    margin: 0;
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .app-detail .app-facts-list > div {
+    grid-template-columns: minmax(96px, 32%) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .app-detail .disclosure > .disclosure-summary {
+    min-height: var(--phone-tap);
+    padding: 0;
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+    font-weight: var(--weight-regular);
+  }
+  .app-detail .disclosure > .disclosure-body {
+    padding: 0 0 8px 20px;
+  }
+  .app-detail .access-groups {
+    gap: 0;
+  }
+  .app-detail .access-tools strong {
+    color: var(--text-primary);
+    font-weight: var(--weight-medium);
+  }
+  .app-detail .access-tools small {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .app-detail .plan-steps li > svg {
+    margin-top: 1px;
+  }
+  .app-detail .app-other-ways {
+    border: 0;
+    background: none;
+  }
+  .settings-page-content .app-detail .app-other-ways > .disclosure-summary {
+    padding: 0;
+  }
+  .app-detail .app-ways {
+    gap: 0;
+  }
+  .app-detail .app-way {
+    min-height: calc(18px + var(--phone-row-line) + var(--phone-meta-line));
+    margin-inline: -8px;
+    padding: 8px;
+    border-radius: var(--phone-radius-card);
+    box-shadow: none;
+  }
+  .app-detail .app-way:active {
+    background: var(--surface-pressed);
+  }
+  .app-detail .app-way-text strong {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+    font-weight: var(--weight-regular);
+  }
+  .app-detail .app-way-text small {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+}

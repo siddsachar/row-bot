@@ -20,6 +20,7 @@
             "enum": [
               "use",
               "ask",
+              "first",
               "off"
             ],
             "type": "string"

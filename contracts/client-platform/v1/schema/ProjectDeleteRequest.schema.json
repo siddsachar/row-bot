@@ -1,0 +1,13 @@
+{
+  "additionalProperties": false,
+  "description": "Delete a project with Undo on offer; its chats move out, or are deleted too (with Undo).",
+  "properties": {
+    "delete_chats": {
+      "default": false,
+      "title": "Delete Chats",
+      "type": "boolean"
+    }
+  },
+  "title": "ProjectDeleteRequest",
+  "type": "object"
+}

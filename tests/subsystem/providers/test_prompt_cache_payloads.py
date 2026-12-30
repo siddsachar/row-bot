@@ -340,6 +340,68 @@ def test_the_conversation_tail_is_cached_with_top_level_automatic_caching():
     assert len(_markers(body)) == 2
 
 
+def _picture() -> HumanMessage:
+    """The latest picture after a computer action, as the model's next request carries it (request-only)."""
+    return HumanMessage(content=[
+        {"type": "text", "text": "The window after that action."},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ"}},
+    ], additional_kwargs={"ephemeral": True})
+
+
+def _without_markers(messages: list) -> list:
+    return cache_breakpoints._messages_without_markers(messages)
+
+
+def test_a_computer_step_caches_the_tail_before_its_picture():
+    """The picture is gone from the next request: an entry on it would never be read (5.6 S6)."""
+    body = _direct()._get_request_payload(
+        [*with_conversation_cache([_system(), HumanMessage(content="Type hello."), *_tool_round(1)], ttl="1h"),
+         _picture()])
+
+    assert "cache_control" not in body, "no automatic caching on the picture"
+    last = body["messages"][-1]["content"]
+    assert [block["type"] for block in last] == ["tool_result", "text", "image"]
+    assert last[0]["cache_control"] == ONE_HOUR
+    assert len(_markers(body)) == 2  # The system prompt's and the tail's.
+
+
+def test_the_next_computer_step_reads_the_entry_the_previous_one_wrote():
+    model = _direct()
+    history = [_system(), HumanMessage(content="Type hello."), *_tool_round(1)]
+    first = model._get_request_payload([*with_conversation_cache(history, ttl="1h"), _picture()])
+    history += _tool_round(2)
+    second = model._get_request_payload([*with_conversation_cache(history, ttl="1h"), _picture()])
+
+    [(message_index, block_index)] = _message_markers(first)
+    written = _without_markers(first["messages"])[:message_index] + [
+        {**first["messages"][message_index], "content": _without_markers(first["messages"])[message_index]["content"]
+         [:block_index + 1]}]
+    read = _without_markers(second["messages"])[:message_index] + [
+        {**second["messages"][message_index], "content": _without_markers(second["messages"])[message_index]["content"]
+         [:block_index + 1]}]
+    assert read == written, "the second request starts with everything the first one cached"
+    assert (first["system"], first["tools"] if "tools" in first else None) == (
+        second["system"], second["tools"] if "tools" in second else None)
+    assert _message_markers(second) == [(len(second["messages"]) - 1, 0)]
+
+
+def test_a_note_after_the_tail_is_left_out_of_the_cached_tail_too():
+    note = HumanMessage(content="Row-Bot note, not from the person: carry on.", additional_kwargs={"ephemeral": True})
+    body = _direct()._get_request_payload(
+        [*with_conversation_cache([_system(), HumanMessage(content="hello"), *_tool_round(1)], ttl="1h"), note])
+
+    assert "cache_control" not in body
+    assert _message_markers(body) == [(len(body["messages"]) - 1, 0)]
+
+
+def test_a_message_after_the_tail_that_is_not_request_only_gets_no_tail_breakpoint():
+    body = _direct()._get_request_payload(
+        [*with_conversation_cache([_system(), HumanMessage(content="hello")], ttl="1h"), HumanMessage(content="more")])
+
+    assert "cache_control" not in body
+    assert _message_markers(body) == []
+
+
 def test_a_tail_never_outlives_the_system_breakpoint():
     body = _direct()._get_request_payload(
         with_conversation_cache([_system("5m"), HumanMessage(content="hello")], ttl="1h")

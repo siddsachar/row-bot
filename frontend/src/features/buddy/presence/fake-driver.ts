@@ -13,11 +13,21 @@ export const STORYBOARDS = [
   'sheet',
   'paused',
   'approval',
+  'approval-long',
+  'approval-too-long',
   'teach',
   'lapsed',
   'cards',
 ] as const;
 export type StoryboardName = (typeof STORYBOARDS)[number];
+
+const LETTER =
+  "Hi Leah, thanks for the update. I'm free on Friday from two, so let's go through the garden plan then. I'll bring the list of plants and what the volunteers asked for.";
+/** What a storyboard's approval says beside its question (the plain one says no more). */
+export const ASKED: Record<string, string | undefined> = {
+  'approval-long': `Row-Bot will click "Send" in Outlook ("Re: Friday"). To: leah.ortiz@example.com; sam@example.com. Subject: "Re: Friday". It says: "${LETTER}" It can't be unsent.`,
+  'approval-too-long': `Row-Bot will click "Send" in Outlook ("Re: Friday"). To: leah.ortiz@example.com. It says: "${`${LETTER} `.repeat(9)}"`,
+};
 
 const state = (
   value: NonNullable<PresenceEvent['state']>,
@@ -199,6 +209,8 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
         ],
       ];
     case 'approval':
+    case 'approval-long':
+    case 'approval-too-long':
       return [
         [
           0,

@@ -41,7 +41,7 @@ class ApprovalDecision:
 
 _ACTION_LABELS = {
     "read": "read workspace files",
-    "edit": "edit workspace files",
+    "edit": "change files",
     "run_safe_command": "run a read-only command",
     "run_command": "run a command",
     "run_install": "install dependencies",
@@ -78,7 +78,7 @@ def decide_action(mode: ApprovalMode, action: DeveloperAction, *, by_person: boo
     if decision == "allow":
         return ApprovalDecision("allow", f"{mode_label} allows {label}.")
     if decision == "block":
-        return ApprovalDecision("block", f"{mode_label} blocks attempts to {label}.")
+        return ApprovalDecision("block", f"Nothing was changed: this chat is on {mode_label}, so it can't {label}.")
     if normalized == "auto":
         return ApprovalDecision("ask", f"Auto asks the reviewer before it will {label}.")
     if normalized == "full":

@@ -11,6 +11,7 @@ import type { TranscriptRow } from '../../api/types';
 import { loadLocalRuntimeScript } from '../../ui/local-runtime';
 import { IconButton } from '../../ui/primitives';
 import { useResolvedTheme } from '../../ui/theme';
+import { canKeep, KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
 import SafeMarkdown from './chat-parity-markdown';
 import { CodeBlock } from './CodeBlock';
 import {
@@ -236,16 +237,24 @@ function Attachment({
 }: {
   block: Extract<Block, { type: 'attachment' }>;
 }) {
+  const card = showsAsFileCard(block.mime_type);
+  const keep = canKeep(block.name) ? (
+    <KeepInKnowledgeButton reference={block.attachment_ref} name={block.name} />
+  ) : null;
   return (
-    <figure className="rich-block rich-attachment">
+    <figure
+      className="rich-block rich-attachment"
+      data-keep={card && keep ? '' : undefined}
+    >
       {/* A file card already names the file and its size. */}
-      {!showsAsFileCard(block.mime_type) && (
+      {!card && (
         <figcaption className="rich-attachment-caption">
           <strong>{block.name}</strong>
           <span>
             {formatBytes(block.size_bytes)} ·{' '}
             {fileKind(block.mime_type, block.name)}
           </span>
+          {keep}
         </figcaption>
       )}
       {showsAsThumbnail(block.mime_type) ? (
@@ -254,6 +263,8 @@ function Attachment({
           mime={block.mime_type}
           name={block.name}
           size={block.size_bytes}
+          width={block.width ?? undefined}
+          height={block.height ?? undefined}
         />
       ) : (
         <MediaPreview
@@ -262,8 +273,11 @@ function Attachment({
           label={block.name}
           downloadName={block.name}
           size={block.size_bytes}
+          width={block.width ?? undefined}
+          height={block.height ?? undefined}
         />
       )}
+      {card && keep}
     </figure>
   );
 }
@@ -294,9 +308,12 @@ export function TranscriptBlocks({
   copyText,
   conversationId,
   messageId,
+  surfacesAsJson = false,
 }: {
   blocks: TranscriptRow['blocks'];
   copyText?: (value: string) => Promise<boolean>;
+  /** The reply's "Show the JSON" is on: each drawn interface shows as its JSON (F22). */
+  surfacesAsJson?: boolean;
   /** Where a reply button's words are sent: this conversation's composer. */
   conversationId?: string;
   /** The reply these blocks belong to: a reply button's tap names it. */
@@ -306,7 +323,12 @@ export function TranscriptBlocks({
   return (
     <>
       {blocks.map((block, index) => {
-        const key = 'id' in block ? block.id : `stream-${index}`;
+        // Words keep their element by their place: the ones that streamed in have
+        // no ID until they're saved, and with a new key they'd be drawn anew.
+        const key =
+          block.type === 'text' || block.type === 'markdown'
+            ? `words-${index}`
+            : block.id;
         switch (block.type) {
           case 'text':
           case 'markdown':
@@ -367,7 +389,14 @@ export function TranscriptBlocks({
               />
             );
           case 'surface':
-            return (
+            return surfacesAsJson ? (
+              <CodeBlock
+                language="json"
+                text={prettyJson(block.surface_json)}
+                copyText={copyText}
+                key={key}
+              />
+            ) : (
               <SurfaceView
                 json={block.surface_json}
                 blockId={block.id}
@@ -384,6 +413,15 @@ export function TranscriptBlocks({
       })}
     </>
   );
+}
+
+/** A drawn interface's JSON, indented to read; as sent when it isn't JSON. */
+function prettyJson(source: string): string {
+  try {
+    return JSON.stringify(JSON.parse(source), null, 2);
+  } catch {
+    return source;
+  }
 }
 
 export { CodeBlock };

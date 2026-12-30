@@ -76,6 +76,7 @@ function appsController(extra: Record<string, unknown> = {}) {
     })),
     integrationApps: vi.fn(async () => ({ schema_version: 1, items: [] })),
     integrationIcons: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    savedEntities: () => new Promise(() => {}),
     ...extra,
   } as unknown as ClientController;
 }
@@ -136,6 +137,81 @@ it.each(['/settings/mcp', '/settings/plugins'])(
     expect(await screen.findByText('No apps here yet')).toBeVisible();
   },
 );
+
+it('keeps unsaved Say to run words over a lost line and a new sign-in, for the person who typed them only', async () => {
+  const signedIn = (session: string, instance = 'one') => {
+    const handshake = {
+      instance_id: instance,
+      server_epoch: 'epoch',
+      client_session_id: session,
+      authentication_kind: 'local_owner',
+      place: { kind: 'this_computer' },
+    };
+    return { handshake, lastHandshake: handshake as object | null };
+  };
+  let connection: { handshake: object | null; lastHandshake: object | null } =
+    signedIn('first');
+  let state = { conversations: [], selectedConversationId: null };
+  const listeners = new Set<() => void>();
+  const connect = (next: typeof connection) =>
+    act(async () => {
+      connection = next;
+      state = { ...state, ...connection };
+      listeners.forEach((listener) => listener());
+    });
+  state = { ...state, ...connection };
+  const entry = {
+    id: 'skill:trip',
+    kind: 'skill',
+    name: 'Trip planner',
+    description: 'Plans a trip.',
+    app: null,
+    icon: 'letter:T',
+    source: 'user',
+    method: '',
+    installed: true,
+    enabled: true,
+    lifecycle: 'installed',
+    readiness: 'ready',
+    blockers: [],
+    next_action: { kind: 'none', label: '' },
+    attributions: [],
+    children: [],
+  };
+  const about = { files: [], profiles: [], actions: [], requirements: [] };
+  renderAt(
+    '/settings/skills/item?id=skill%3Atrip',
+    appsController({
+      getSnapshot: () => state,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      integrationDetail: vi.fn(async () => ({ entry, about, plan: null })),
+      skill: vi.fn(async () => ({
+        schema_version: 1,
+        library_revision: revision,
+        skill: { id: 'trip', tool_guide: false, say_to_run: ['plan a trip'] },
+      })),
+    }),
+  );
+  const field = () =>
+    screen.findByLabelText('Say to run', { selector: 'input' });
+  fireEvent.change(await field(), { target: { value: 'pack my bag' } });
+
+  await connect({ ...connection, handshake: null });
+  expect(await field()).toHaveValue('pack my bag');
+
+  // Row-Bot refuses the page, then the same person signs in again.
+  await connect({ handshake: null, lastHandshake: null });
+  await connect(signedIn('second'));
+  expect(await field()).toHaveValue('pack my bag');
+  expect(screen.getByRole('button', { name: 'Save Say to run' })).toBeEnabled();
+
+  await connect({ handshake: null, lastHandshake: null });
+  await connect(signedIn('third', 'another'));
+  await waitFor(async () => expect(await field()).toHaveValue('plan a trip'));
+});
 
 it('Apps › Advanced shows the catalogs, their schedule and chat access', async () => {
   const controller = appsController({
@@ -342,4 +418,85 @@ it('says the settings could not be read after a restart, not loading bars for ev
   expect(await screen.findByText('Saved Settings unavailable')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(settingsSnapshot).toHaveBeenCalledTimes(3));
+});
+
+function WhereWithRow() {
+  const location = useLocation();
+  return (
+    <output aria-label="Row">
+      {location.pathname}
+      {location.hash}
+    </output>
+  );
+}
+
+it.each([
+  ['/settings/documents#embedding', '/settings/models#search-model'],
+  [
+    '/settings/documents#search-model-files',
+    '/settings/models#search-model-files',
+  ],
+  [
+    '/settings/documents#embedding.auto_unload',
+    '/settings/models#search-model',
+  ],
+  ['/settings/documents', '/settings/knowledge#documents'],
+  [
+    '/settings/documents#processing_model',
+    '/settings/knowledge#processing_model',
+  ],
+  ['/settings/memory', '/settings/knowledge'],
+])(
+  'an old link to Documents or Memory opens where it is now (A1, D1): %s',
+  async (path, row) => {
+    const controller = appsController();
+    render(
+      <RuntimeContext.Provider
+        value={{ controller, platform: {} as ClientPlatform } as never}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="settings/:setting/*"
+              element={
+                <>
+                  <SettingRoute />
+                  <WhereWithRow />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </RuntimeContext.Provider>,
+    );
+    expect(await screen.findByLabelText('Row')).toHaveTextContent(row);
+  },
+);
+
+it.each([
+  ['/settings/documents#document-upload', 'documents'],
+  ['/settings/documents#your-documents', 'documents'],
+  ['/settings/knowledge#memory-graph', 'activity'],
+])('the old %s link lands on Knowledge › %s (C1, D1)', async (path, view) => {
+  const state = { conversations: [], selectedConversationId: null };
+  const controller = {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    settingsSnapshot: () => new Promise(() => {}),
+  } as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider
+      value={{ controller, platform: {} as ClientPlatform }}
+    >
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<Where />} />
+          <Route path="settings/:setting/*" element={<SettingRoute />} />
+        </Routes>
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  expect(await screen.findByLabelText('Location')).toHaveTextContent(
+    `/?tab=knowledge&view=${view}`,
+  );
 });

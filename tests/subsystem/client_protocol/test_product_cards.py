@@ -145,6 +145,33 @@ def test_the_interface_names_products_by_id_and_compares_two_to_four():
     assert not {"a", "b", "c", "d"} & set(refused)
 
 
+@pytest.mark.parametrize(("budget", "kept"), [
+    ({"amount": 150, "currency": "GBP"}, {"amount": "150", "currency": "GBP"}),
+    ({"amount": "149.50", "currency": " gbp "}, {"amount": "149.5", "currency": "GBP"}),
+    ({"amount": "£150", "currency": "GBP"}, None),
+    ({"amount": 150, "currency": "£"}, None),
+    ({"amount": 150, "currency": "POUNDS"}, None),
+    ({"amount": 0, "currency": "GBP"}, None),
+    ({"amount": True, "currency": "GBP"}, None),
+    ({"amount": "NaN", "currency": "GBP"}, None),
+    ("under £150", None),
+])
+def test_a_budget_the_person_gave_goes_with_the_card_and_anything_else_is_dropped_never_the_card(budget, kept):
+    """Fx: a budget is an amount above 0 and an ISO 4217 code; one Row-Bot can't read is left off, and the card
+    and its comparison are still drawn."""
+    from row_bot.application import surfaces
+
+    tree = surfaces.read_surface(json.dumps({"title": "Jackets", "surfaceId": "jackets", "components": [
+        {"id": "root", "component": "Column", "children": ["a", "b"]},
+        {"id": "a", "component": "Product", "product": "prod-0123456789", "budget": budget},
+        {"id": "b", "component": "Compare", "products": ["prod-0123456789", "prod-abcdef0123"], "budget": budget}]}))
+    drawn = {component["id"]: component for component in tree["components"]}
+
+    assert drawn["a"]["product"] == "prod-0123456789"
+    assert drawn["b"]["products"] == ["prod-0123456789", "prod-abcdef0123"]
+    assert drawn["a"].get("budget") == kept and drawn["b"].get("budget") == kept
+
+
 def test_product_cards_written_but_left_out_of_the_tree_are_still_drawn():
     from row_bot.application import surfaces
 
@@ -186,3 +213,43 @@ def test_an_untitled_product_interface_is_named_by_the_product_not_its_link(monk
     assert steps["title"] == "1. Preheat the oven"
     linked = untitled({"id": "a", "component": "Text", "text": "See [the recipe](https://cook.example/r) first"})
     assert linked["title"] == "See the recipe first"
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+def test_show_me_pictures_in_a_chat_with_products_carries_no_media_turn_note(service, monkeypatch, read_first):
+    """F1: after products are read, "Show me pictures." means their photos, which the card shows. The turn
+    leaves no media tool out, so no note about media tools sends the model off to fetch pictures."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from langchain_core.messages import AIMessage
+
+    from row_bot.tools import registry
+    from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
+    from tests.subsystem.client_protocol.test_protocol_application import _command
+
+    monkeypatch.setattr(registry, "get_enabled_tools",
+                        lambda: [SimpleNamespace(name=name) for name in ("image_gen", "video_gen", "filesystem")])
+    fake = ScriptedAgentStream((CheckpointCommit((AIMessage(id="answer", content="Here they are."),), "answer"),
+                                ("done", None)))
+    seen = []
+
+    def stream(text, enabled, config, *, stop_event=None):
+        seen.append(config["configurable"].get("app_scope"))
+        yield from fake.stream(text, enabled, config, stop_event=stop_event)
+    service.stream_factory = stream
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        created = _command(client, headers, "conversation.create", {"title": "Jackets"})
+        conversation = created.json()["conversation_id"]
+        if read_first:
+            _read(conversation)
+        submitted = _command(client, headers, "conversation.submit", {
+            "submission_id": str(uuid4()), "text": "Show me pictures.", "attachment_refs": [],
+            "model_selection": {"provider_id": "fixture", "model_ref": "fixture::model"}},
+            target=conversation, revision=service.get_conversation(conversation)["revision"])
+        assert submitted.status_code == 202, submitted.text
+        assert service.registry.get(submitted.json()["execution_id"]).producer_done.wait(5)
+
+    left_out = (seen[-1] or {}).get("exclude_tools", [])
+    assert left_out == ([] if read_first else ["video_gen"])

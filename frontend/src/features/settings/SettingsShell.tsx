@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePlace } from '../../api/place';
 import { ChevronLeft, Search, X } from 'lucide-react';
@@ -20,7 +27,10 @@ import {
   SettingsStatusSlot,
   useSettingsAnchor,
 } from './anatomy';
-import { useWorkspaceActions } from '../shell/workspace-actions';
+import {
+  useWorkspaceActions,
+  WorkspaceActionsContext,
+} from '../shell/workspace-actions';
 import { SettingIcon } from './settings-icons';
 import PhoneSettingsList, {
   phoneParent,
@@ -39,8 +49,7 @@ const descriptions: Record<string, string> = {
   models: 'What Row-Bot thinks with, and where it comes from.',
   voice: 'Talk, dictation and read-aloud.',
   knowledge:
-    'Whether Row-Bot remembers, how your memories link, the overnight tidy-up and the wiki vault.',
-  documents: 'Files Row-Bot can search and learn from.',
+    'Whether Row-Bot remembers, what reads your documents, and the overnight tidy-up.',
   tracker: 'Habits, symptoms and health events you track.',
   tools: 'Search, research and built-in tools the assistant can use.',
   apps: 'Services Row-Bot can work in for you. Connect one in about a minute.',
@@ -59,7 +68,6 @@ const descriptions: Record<string, string> = {
 /** A phone's words where its page differs from the computer's (C3). */
 const phoneDescriptions: Record<string, string> = {
   buddy: 'Your companion, and when Row-Bot brings something up before you ask.',
-  knowledge: 'What Row-Bot remembers about you, and how it remembers.',
 };
 
 function typingTarget(target: EventTarget | null) {
@@ -67,6 +75,16 @@ function typingTarget(target: EventTarget | null) {
     target instanceof HTMLElement &&
     (target.isContentEditable ||
       ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
+
+/** A search result's words: its name, and where it is found when that fits whole beside it. */
+function ResultWords({ label, place }: { label: string; place: string }) {
+  return (
+    <span className="settings-search-words" title={`${label} · ${place}`}>
+      <span>{label}</span>
+      <small aria-hidden>{place}</small>
+    </span>
   );
 }
 
@@ -84,7 +102,8 @@ export default function SettingsShell({
   const place = usePlace();
   const navigate = useNavigate();
   const location = useLocation();
-  const compactControls = useWorkspaceActions()?.compactControls;
+  const workspace = useWorkspaceActions();
+  const compactControls = workspace?.compactControls;
   // A phone lists the pages first and opens one at a time, with its way
   // back to the list; the tab bar replaces Close (D6). Its header is one
   // row, "‹ Models", and the app's Search finds settings (D7).
@@ -96,6 +115,20 @@ export default function SettingsShell({
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
+  // An app's page names itself in a phone's header, as a project's does.
+  const [phoneTitleSlot, setPhoneTitleSlot] = useState<HTMLElement | null>(
+    null,
+  );
+  const [phoneHeaderSlot, setPhoneHeaderSlot] = useState<HTMLElement | null>(
+    null,
+  );
+  const pageActions = useMemo(
+    () =>
+      phone && workspace
+        ? { ...workspace, phoneTitleSlot, phoneHeaderSlot }
+        : workspace,
+    [phone, workspace, phoneTitleSlot, phoneHeaderSlot],
+  );
   const [query, setQuery] = useState('');
   // The result Enter opens; arrow keys move it.
   const [active, setActive] = useState(0);
@@ -216,7 +249,13 @@ export default function SettingsShell({
           ) : (
             <h1>Settings</h1>
           )}
+          {mode === 'page' && (
+            <span className="phone-title-slot" ref={setPhoneTitleSlot} />
+          )}
           {compactControls?.commands}
+          {mode === 'page' && (
+            <span className="phone-header-slot" ref={setPhoneHeaderSlot} />
+          )}
           {!phone && (
             <Link
               className="icon-button"
@@ -330,8 +369,10 @@ export default function SettingsShell({
                             onClick={() => setQuery('')}
                           >
                             <SettingIcon id={item.id} size={16} />
-                            <span>{item.label}</span>
-                            <small aria-hidden>{item.category}</small>
+                            <ResultWords
+                              label={item.label}
+                              place={item.category}
+                            />
                           </Link>
                         </li>
                       ))}
@@ -352,8 +393,10 @@ export default function SettingsShell({
                             onClick={() => setQuery('')}
                           >
                             <SettingIcon id={row.leaf} size={16} />
-                            <span>{row.label}</span>
-                            <small aria-hidden>{leafLabel(row.leaf)}</small>
+                            <ResultWords
+                              label={row.label}
+                              place={leafLabel(row.leaf)}
+                            />
                           </Link>
                         </li>
                       ))}
@@ -366,8 +409,10 @@ export default function SettingsShell({
                             onClick={() => setQuery('')}
                           >
                             <SettingIcon id="profiles" size={16} />
-                            <span>{agentProfileLibrary.label}</span>
-                            <small aria-hidden>Agents</small>
+                            <ResultWords
+                              label={agentProfileLibrary.label}
+                              place="Agents"
+                            />
                           </Link>
                         </li>
                       )}
@@ -443,7 +488,10 @@ export default function SettingsShell({
             </header>
             <SettingsHeaderSlot.Provider value={slot}>
               <SettingsStatusSlot.Provider value={statusSlot}>
-                {children}
+                {/* Always here, so turning a phone sideways keeps the page and what is typed in it. */}
+                <WorkspaceActionsContext.Provider value={pageActions}>
+                  {children}
+                </WorkspaceActionsContext.Provider>
               </SettingsStatusSlot.Provider>
             </SettingsHeaderSlot.Provider>
           </div>

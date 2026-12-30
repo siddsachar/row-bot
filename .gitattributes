@@ -36,4 +36,10 @@ docs/llms*.txt linguist-generated=true text eol=lf
 docs/sitemap.xml linguist-generated=true text eol=lf
 # Pages: the vendored chart library is pinned by its sha256, so it never changes line endings.
 static/pages/** text eol=lf
+# The catalog pack's parts are signed byte for byte (row_bot/integrations/pack.py).
+src/row_bot/integrations/*.json text eol=lf
+src/row_bot/mcp_client/recommended_servers.json text eol=lf
+scripts/catalog_health_baseline.json text eol=lf
 *.onnx binary
+# Generated (scripts/generate_client_platform_contracts.py): GitHub collapses its diff in reviews.
+contracts/client-platform/v1/typescript/client.ts linguist-generated=true

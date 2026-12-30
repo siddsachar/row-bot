@@ -15,20 +15,25 @@ import re
 import threading
 from urllib.parse import urlsplit
 
-from row_bot.integrations import apps
+from row_bot.integrations import apps, upkeep
 from row_bot.integrations.safe import public_url
 
 # Blocking code -> (readiness, next action). Order is precedence.
 BLOCKING = {
     "configuration_recovery": ("attention", "retry"),
     "change_unconfirmed": ("attention", "retry"),
+    "checking_files": ("working", "none"),
+    "connecting": ("working", "none"),
     "change_in_progress": ("working", "none"),
     "auth_unsupported": ("needs_setup", "fix"),
     "sign_in_required": ("needs_sign_in", "sign_in"),
     "expired": ("needs_sign_in", "sign_in"),
     "key_required": ("needs_key", "add_key"),
+    "key_refused": ("needs_key", "add_key"),
     "inputs_required": ("needs_setup", "continue_setup"),
     "tools_changed": ("attention", "fix"),
+    "start_stopped": ("attention", "fix"),
+    "start_failed": ("attention", "fix"),
     "connection_failed": ("attention", "fix"),
     "cleanup_incomplete": ("attention", "retry"),
     "source_removed": ("attention", "fix"),
@@ -49,12 +54,13 @@ LABELS = {"connect": "Connect", "add": "Add", "install": "Add", "set_up": "Set u
           "fix": "Fix", "retry": "Retry", "try": "Try it", "delete_data": "Delete saved data", "turn_off": "Turn off",
           "remove": "Remove", "update": "Update", "none": ""}
 _MESSAGES = {
-    "configuration_recovery": "Finishing your last change. Retry if this does not clear.",
-    "change_unconfirmed": "Your last change did not finish. Retry to check it again.",
+    "configuration_recovery": "Row-Bot couldn't confirm your last change. Retry to check it again.",
+    "change_unconfirmed": "Row-Bot couldn't confirm your last change. Retry to check it again.",
     "change_in_progress": "Finishing your last change.",
     "auth_unsupported": "This authentication method is not supported. Review the publisher setup requirements.",
     "sign_in_required": "Connect the account for this connection before testing its tools.",
     "expired": "The saved sign-in no longer works. Sign in again.",
+    "key_refused": "The saved key isn't accepted. Add a new one.",
     "key_required": "Connect the account for this connection before testing its tools.",
     "inputs_required": "Add the settings this connection needs.",
     "connection_failed": "The connection failed or its cleanup needs attention.",
@@ -63,9 +69,19 @@ _MESSAGES = {
     "package_preparation": "Finish the required runtime setup.",
     "tools_not_accepted": "Test the connection and accept its tools.",
     "not_connected": "Connect using the accepted tools.",
+    "connecting": "Row-Bot is connecting to it.",
     "package_setup": "Finish this package's setup and checks.",
     "package_failed": "This package failed to load or its checks failed.",
     "source_removed": "The publisher withdrew this package. Your data is kept.",
+}
+# Why an app didn't start, when Row-Bot knows (the runtime's START_PROBLEMS), and what to do about it.
+START_PROBLEMS = {
+    "files_changed": "Its files aren't the ones you added, so Row-Bot didn't start it. Remove it, then add it again.",
+    "files_unreadable": "Row-Bot couldn't read one of its files to check it, so it didn't start it. Try again.",
+    "check_too_long": "Checking its files took more than 10 minutes, so Row-Bot stopped. Nothing is wrong with it: try "
+                      "again when less is running.",
+    "check_stopped": "You stopped it before it started.",
+    "no_answer": "It didn't answer in time. Try again.",
 }
 _FAILED = {"failed", "error", "sdk_missing", "cleanup_incomplete"}
 _LOCK = threading.RLock()
@@ -88,7 +104,9 @@ def status(kind: str, lifecycle: str, blockers: list[dict]) -> dict:
         readiness, action = None, "delete_data"
     else:
         readiness, action = "ready", "turn_on" if lifecycle == "off" else "try"
-    label = "Sign in again" if blocking and blocking[0]["code"] == "expired" else LABELS[action]
+    label = {"expired": "Sign in again", "key_refused": "Change key",
+             "start_failed": "Try again", "start_stopped": "Try again"}.get(
+        blocking[0]["code"] if blocking else "", LABELS[action])
     return {"lifecycle": lifecycle, "readiness": readiness, "blockers": blocking + [b for b in blockers if b not in blocking],
             "next_action": {"kind": action, "label": label}}
 
@@ -98,13 +116,18 @@ def entry(kind: str, owner_ref: str, name: str, **fields) -> dict:
     row = {"id": kind + ":" + owner_ref, "kind": kind, "owner_ref": owner_ref, "name": str(name)[:256],
         "description": "", "parent_id": None, "source": "local", "publisher": "", "source_url": "", "version": "", "pin": "",
         "license": "", "compatibility": "supported", "installed": True, "enabled": False, "revision": "", "account_label": "",
+        "account_unchecked": False,  # A saved sign-in or token the service hasn't said yes to yet.
         "children": [], "target": None, "attributions": [], "evidence_stage": "listed", "tested_with_row_bot": False,
         "auth_requirement": "unknown", "canonical_identity": "", "app": None, "lifecycle": "installed", "blockers": [],
         # Catalog ranking and dedup: vendor verification, setup tier (0 best), freshness, source signals.
         "verified": False, "featured_rank": None, "setup_tier": 0, "updated_at": 0, "popularity": 0, "signals": None, "identities": [],
         # Search: other names it is known by, whether it needs an account or key, and the quality facts.
         "keywords": [], "sign_in": "unknown", "has_icon": False, "pushed_at": 0, "archived": False, "fork": False,
-        "first_published": 0, "fork_parent": "", "forks": 0, "icon": apps.letter(name)}
+        "first_published": 0, "fork_parent": "", "forks": 0, "icon": apps.letter(name),
+        # A community listing named after a vendor it doesn't belong to: that vendor's app id.
+        "not_made_by": "",
+        # Whether it is still kept up (``upkeep``): archived, deprecated, moved or in early access; None says nothing.
+        "upkeep": None}
     row.update(fields)
     return row
 
@@ -168,6 +191,8 @@ def finish(row: dict) -> dict:
         row["verified"] = row["verified"] or row["app"]["verified"]
         row["icon"] = row["app"]["icon"] if row["icon"].startswith("letter:") else row["icon"]
         row["has_icon"] = row["has_icon"] or not row["app"]["icon"].startswith("letter:")
+    if row["lifecycle"] == "available" and row["next_action"]["kind"] != "none" and upkeep.ended(row):
+        row["next_action"]["label"] = "Install anyway"
     return row
 
 
@@ -194,12 +219,21 @@ def mcp_setup(server: dict, cfg: dict) -> dict:
     if any(item["secret"] for item in declared):
         # A declared secret is kept as a key, whatever the source called its sign-in (a plugin's mcp.json says
         # nothing). A sign-in's tokens would replace that key in the one credential: not supported together.
-        mode = "unsupported" if mode == "oauth" else "api_key" if mode in {"unknown", "none"} else mode
+        # One it can do without (a Redis with no password) is offered, never waited for.
+        needed = any(item["secret"] and item["required"] for item in declared)
+        mode = "unsupported" if mode == "oauth" else "api_key" if mode in {"unknown", "none"} and needed else mode
+    if not local and mode in {"oauth", "unknown"} and not cfg.get("headers") and apps.cannot_sign_in(str(cfg.get("url") or "")):
+        mode = "unsupported"  # Said before anything starts; a key or header of the person's own still connects.
     destination = "Local process"
     if not local:
         try:
-            url = urlsplit(str(cfg.get("url", "")))  # Never its path: a link's path can hold a key.
+            # The person's own choice (a region, a tenant) once made; before that "*.example.com", never a template.
+            chosen = cfg.get("input_values") or {}
+            address = _PLACEHOLDER.sub(lambda found: str(chosen.get(found.group(0)[1:-1]) or "*"), str(cfg.get("url", "")))
+            url = urlsplit(address)  # Never its path: a link's path can hold a key.
             destination = f"{url.scheme}://{url.hostname or ''}" + (f":{url.port}" if url.port else "")
+            if url.hostname == "*":  # A choice between whole hosts, not made yet: each vendor domain it can be.
+                destination = f"{url.scheme}://" + " or ".join(inputs.domains(cfg))
         except ValueError:
             destination = "Invalid connection destination"
     return {"auth_mode": mode, "execution": "local" if local else "hosted", "destination": destination[:2048],
@@ -218,6 +252,12 @@ def _locked_package(cfg: dict) -> bool:
     return found == "npm" or (found is not None and cfg.get("environment_mode") == "minimal")
 
 
+def checking(progress: tuple[int, int]) -> str:
+    """What an app does while its files are checked, with how far it is once that is known."""
+    done, total = progress
+    return "Checking its files before it starts" + (f" ({done:,} of {total:,})" if total else "")
+
+
 def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     """What stands between a saved MCP connection and use, from typed facts only."""
     found = []
@@ -225,15 +265,24 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     if setup["auth_mode"] == "unsupported":
         found.append(blocker("auth_unsupported"))
     elif setup["auth_mode"] in {"oauth", "api_key"} and not setup["credential_configured"]:
-        found.append(blocker("sign_in_required" if setup["auth_mode"] == "oauth" else "key_required"))
+        from row_bot.integrations import inputs
+        secret = [item for item in setup["inputs"] if item["secret"] and item["required"]]
+        address = len(secret) == len(setup["bindings"]) and any(map(inputs.an_address, secret))
+        found.append(blocker("sign_in_required" if setup["auth_mode"] == "oauth" else
+                             "inputs_required" if address else "key_required"))
     elif setup["credential_configured"] and state in _FAILED | {"disconnected"} and runtime.get("sign_in_failed"):
-        found.append(blocker("expired"))
-    if setup.get("inputs_missing"):
+        found.append(blocker("key_refused" if setup["auth_mode"] == "api_key" else "expired"))
+    if setup.get("inputs_missing") and not any(b["code"] == "inputs_required" for b in found):
         found.append(blocker("inputs_required"))
+    if state == "connecting" and runtime.get("checking") is not None:
+        found.append(blocker("checking_files", checking(runtime["checking"])))
+    problem = START_PROBLEMS.get(runtime.get("start_problem") or "", "")
     if state == "error" and runtime.get("tools_changed"):
         found.append(blocker("tools_changed", _tools_changed(runtime["tools_changed"])))
     elif state in _FAILED and not runtime.get("sign_in_failed"):
-        found.append(blocker("cleanup_incomplete" if state == "cleanup_incomplete" else "connection_failed"))
+        found.append(blocker("cleanup_incomplete") if state == "cleanup_incomplete" else
+                     blocker({"files_changed": "connection_failed", "check_stopped": "start_stopped"}.get(
+                         runtime["start_problem"], "start_failed") if problem else "connection_failed", problem))
     if state == "dependency_missing" or any(not r["available"] for r in setup["requirements"]):
         found.append(blocker("missing_runtime"))
     if setup["package_required"]:
@@ -241,7 +290,8 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     if not setup["catalog_accepted"]:
         found.append(blocker("tools_not_accepted"))
     elif enabled and state != "connected" and not found:
-        found.append(blocker("not_connected"))
+        # Under way by itself, as when Row-Bot opens: nothing to finish, and nothing to do but wait.
+        found.append(blocker("connecting" if state == "connecting" else "not_connected"))
     return found
 
 
@@ -257,20 +307,81 @@ def _requirements(cfg: dict) -> list[dict]:
     return list(requirement_summaries(cfg))
 
 
-def _mcp_refs(cfg: dict) -> list[str]:
-    source = cfg.get("source") or {}
-    if source.get("marketplace") == "official":  # Imported from the Registry: judged by its namespace alone.
+def _record_refs(source: dict) -> list[str]:
+    """What names the app of the catalog record a connection says it was added from."""
+    if source.get("marketplace") == "official":  # The Registry checks who owns a namespace, not where a record points.
         return apps.registry_refs(str(source.get("registry_name") or ""))
-    refs = apps.recipe_refs(cfg)
-    if source.get("marketplace") == "curated" and source.get("id"):
-        refs.insert(0, "curated:" + str(source["id"]).lower())
-    return refs
+    return ["curated:" + str(source["id"]).lower()] if source.get("marketplace") == "curated" and source.get("id") else []
+
+
+def _at_its_record(cfg: dict) -> bool:
+    """Whether a connection still reaches, or runs, what the catalog record it says it was added from does. Its saved
+    word for that record is only text: an edited address, or an edited record, is no longer that app's. The record may
+    have moved since; an address the directory gives the same app is as good."""
+    from row_bot.integrations import index
+    from row_bot.mcp_client import marketplace
+    source = cfg.get("source") or {}
+    app = apps.match(_record_refs(source))
+    if app is not None and app in (apps.match(apps.recipe_refs(cfg)), (apps.way_of({**cfg, "source": {}}) or (None,))[0]):
+        return True
+    if source.get("marketplace") == "official":
+        try:
+            record = index.record(str(source.get("registry_name") or ""))
+        except index.UNREADABLE:
+            record = None  # The local copy of the Registry can't be read: what it says is unknown.
+    else:
+        name = str(source.get("id") or "").lower()
+        record = next((entry for entry in marketplace.CURATED_STARTER_CATALOG if entry.id.lower() == name), None)
+    install = (record.install if record else None) or {}
+    if cfg.get("url") or install.get("url"):
+        return cfg.get("url") == install.get("url")
+    if cfg.get("bundle") or install.get("bundle"):  # A bundle is the record's by its file, checksum included.
+        one, other = ([(given.get("bundle") or {}).get(key) for key in ("url", "sha256")] for given in (cfg, install))
+        return all(one) and one == other and any("{bundle}/" in str(part) for part in (cfg.get("command"), *(cfg.get("args") or [])))
+    runs = apps.recipe_refs(cfg)
+    return bool(runs) and runs == apps.recipe_refs(install)
+
+
+def _in_use(cfg: dict) -> dict:
+    """A connection with only the address it reaches or the command it runs: the other, if one is saved too, is
+    never used, so it says nothing about what the connection is."""
+    from row_bot.mcp_client import config
+    local = config._normalize_transport(cfg.get("transport") or ("streamable_http" if cfg.get("url") else "stdio")) == "stdio"
+    return {key: item for key, item in cfg.items() if key not in ({"url"} if local else {"command", "args", "bundle"})}
+
+
+def _mcp_refs(cfg: dict) -> list[str]:
+    """What says which app a connection is: its own address or package, and the catalog record it was added from
+    while it is still at that record's address."""
+    named = _record_refs(cfg.get("source") or {})
+    if named and named[0].startswith("registry:") and apps.match(named) is None:
+        return named  # Another publisher's record at a vendor's address isn't the vendor's.
+    if named and (named[0].startswith("curated:") and apps.customers_own(cfg) or not _at_its_record(cfg)):
+        named = []
+    return named if named and named[0].startswith("registry:") else [*named, *apps.recipe_refs(cfg)]
+
+
+def _host(cfg: dict) -> str:
+    try:
+        return (urlsplit(str(cfg.get("url") or "")).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _own_name(name: str, cfg: dict, title: str, taken: set[str]) -> str:
+    """What a connection added by link is called when no directory app has its address: the name its server
+    gives itself, and its address only as a last resort. A name the person gave is kept, and so is the
+    address where the server's name says an app it isn't, or another connection's."""
+    if name.lower() != _host(cfg) or not title or apps.plain(title) in taken or apps.says_an_app(title):
+        return name
+    return title
 
 
 def _fingerprint() -> tuple:
     """Changes whenever an owner's stored state changes; cheap to compute."""
     from row_bot import skills
     from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.integrations import index
     from row_bot.mcp_client import config
     from row_bot.application.plugin_commands import _failed_to_load
     from row_bot.skills_hub.provenance import lockfile_path
@@ -288,7 +399,8 @@ def _fingerprint() -> tuple:
     except OSError:
         pass
     return (str(root), skills._client_library_fingerprint(), digest(config.CONFIG_PATH), digest(root / "plugin_state.json"),
-            digest(lockfile_path(create=False)), digest(root / "marketplace_cache.json"), tuple(packages),
+            digest(lockfile_path(create=False)), digest(root / "marketplace_cache.json"),
+            digest(index.pointer_file()), tuple(packages),  # Which address a Registry record gives.
             tuple(sorted(_failed_to_load())))
 
 
@@ -331,15 +443,37 @@ def _static(validate: Callable[[], None]) -> tuple[list[dict], list[dict]]:
     try:
         from row_bot.application.capability_configuration_controls import _revision, _server_id
         saved = config.read_saved_configuration()
+        named = {apps.plain(name) for name in saved.document.get("servers", {})}
         for name, cfg in saved.document.get("servers", {}).items():
             source = cfg.get("source") or {}
-            rows.append(entry("mcp", _server_id(name), name, source=str(source.get("marketplace") or "custom")[:80],
+            origin = str(source.get("marketplace") or "custom")[:80]
+            if origin == "curated" and not _at_its_record(_in_use(cfg)):
+                origin = "custom"  # Reviewed is the recipe, not wherever this connection goes now.
+            rows.append(entry("mcp", _server_id(name), name, source=origin,
                 description="Tools from an external MCP server.", enabled=cfg.get("enabled") is True, revision=_revision(saved),
                 target={"kind": "standalone"}, source_url=public_url(source.get("url")),
-                app=_app(_mcp_refs(cfg)), _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True}))
+                app=identity(cfg), upkeep=upkeep.saved(cfg),
+                _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True, "taken": named}))
     except (OSError, ValueError, KeyError, TypeError):
         errors.append({"source": "mcp", "status": "error", "message": "Row-Bot couldn't read your connections, so they aren't listed.", "fetched_at": None})
     return rows, errors
+
+
+def identity(cfg: dict) -> dict | None:
+    """The small public identity of the directory app a connection is; None for any other. Only an address the
+    directory lists (each region is one) or a reviewed reference makes it that app: another host of the vendor's
+    domain may be any customer's ("x.execute-api.us-east-1.api.aws"). Where each customer has a host of their own,
+    only the reviewed template, path included, is the vendor's."""
+    cfg = _in_use(cfg)
+    if not cfg.get("url") and not cfg.get("command"):
+        return None
+    refs, reviewed = _mcp_refs(cfg), apps.way_of(cfg)
+    app = apps.match(refs) or (reviewed[0] if reviewed else None)
+    if app is None:
+        return None
+    if reviewed and reviewed[1].made_by:  # Known, but someone else's: whatever record it says it was added from.
+        return app.ref()
+    return app.ref(verified=bool(reviewed and reviewed[0] == app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
 
 
 def _app(refs: list[str]) -> dict | None:
@@ -380,7 +514,7 @@ def _package(plugin: dict, validate: Callable[[], None]) -> dict:
                 name, cfg = next(iter(saved.document["servers"].items()))
                 revision = read_mcp_configuration(validate=validate, target=target).revision or ""
                 excluded = get_mcp_child_overrides(plugin["plugin_id"], child["server_key"]).get("enabled") is False
-                row.update(revision=revision, enabled=plugin["enabled"] and cfg.get("enabled") is True,
+                row.update(revision=revision, enabled=plugin["enabled"] and cfg.get("enabled") is True, upkeep=upkeep.saved(cfg),
                     _mcp={"name": name, "cfg": cfg, "active": plugin["enabled"], "excluded": excluded})
             except (OSError, ValueError, KeyError, TypeError, StopIteration):
                 row.update(blockers=[blocker("included_attention", "This included connection is unavailable. Review its setup.")])
@@ -434,9 +568,11 @@ def reconcile_command(owner_id: str, command_id: str, kind: str, validate: Calla
     if str(metadata.get("type", "")).startswith("mcp.auth."):
         from row_bot.application.client_mcp_auth import _settle_recovered, auth_status, cancel_auth
         result = auth_status(owner_id=owner_id, command_id=command_id, validate=validate)
+        if result["state"] in {"starting", "waiting"}:
+            return {"command_id": command_id, "settled": False, "running": True, "message": result["message"]}
         if explicit and result["state"] == "expired":
-            # A sign-in a restart interrupted (or one left past its time) can never finish: Retry ends it,
-            # as its own message asks. Nothing was saved and nothing is sent again.
+            # A sign-in a restart interrupted (or one left past its time) can never finish: Retry ends it, as its
+            # own message asks (or its app connecting does). Nothing was saved and nothing is sent again.
             result = cancel_auth(owner_id=owner_id, command_id=command_id, validate=validate)
         else:
             _settle_recovered(owner_id, command_id, result)
@@ -480,6 +616,59 @@ def settle(row: dict, owner_id: str, mcp_owner_id: str, validate: Callable[[], N
     invalidate()
 
 
+def supersede(target: dict | None, server_id: str, owner_id: str, mcp_owner_id: str, validate: Callable[[], None]) -> None:
+    """This connection was just set up again and works: its earlier changes that never confirmed how they ended
+    are over, so none is shown beside it. One still running, and any other app's, stays as it is."""
+    from row_bot.mcp_client import targets
+    from row_bot.runtime import admissions
+    pending = _unfinished()
+    shared = targets.admission_target(targets.normalize(target))
+    for place in (shared, "settings:mcp-runtime:" + server_id):
+        for command in pending.get(place, []):
+            kind, owner, command_id = command_kind(command["type"]), command["owner_id"], command["command_id"]
+            if kind != "mcp" or not (owner == mcp_owner_id or own(owner, owner_id, mcp_owner_id)):
+                continue
+            about = _servers_of(command)
+            if place == shared and about is not None and server_id not in about:
+                continue
+            try:
+                checked = reconcile_command(owner, command_id, kind, validate, explicit=True)
+            except Exception:  # Not one this can judge: it stays, and the next read says so.
+                continue
+            if (not checked["settled"] and not checked.get("running") and command["type"] in _SAVES
+                    and not admissions.being_run(owner, command_id)):
+                # A save that never confirmed itself; the settings saved since then are what the app runs on.
+                admissions.close_leftovers(place)  # One stopped half-way is put back first.
+                admissions.reject_command(owner, command["key"], "change_superseded")
+
+
+_SAVES = ("mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare")
+
+
+def _servers_of(command: dict) -> list[str] | None:
+    """The connections an unfinished change is about, from its own receipt; None when it doesn't say."""
+    from row_bot.runtime import admissions
+    receipt = admissions.read_command_receipt(command["owner_id"], command["command_id"]) or {}
+    signing, saving = receipt.get("_mcp_auth"), receipt.get("_mcp_configuration")
+    if isinstance(signing, dict) and signing.get("server_id"):
+        return [str(signing["server_id"])]
+    if isinstance(saving, dict) and isinstance(saving.get("server_ids"), list) and saving["server_ids"]:
+        return [str(value) for value in saving["server_ids"]]
+    return None
+
+
+def holding(target: dict | None, server_id: str = "") -> dict | None:
+    """The other connection whose unfinished setup or sign-in keeps the shared settings: its item and name.
+    None when nothing says which, or it isn't one of the installed items (yet)."""
+    from row_bot.mcp_client import targets
+    place = targets.admission_target(targets.normalize(target))
+    about = {ref for command in _unfinished().get(place, []) for ref in _servers_of(command) or []} - {server_id}
+    if not about:
+        return None
+    row = next((r for r in inventory()[0] if r["kind"] == "mcp" and r["owner_ref"] in about), None)
+    return row and {"item_id": row["id"], "name": str((row.get("app") or {}).get("name") or row["name"])[:128]}
+
+
 def _unfinished() -> dict:
     """Unfinished owner commands by admission target, read once per listing."""
     from row_bot.runtime import admissions
@@ -487,14 +676,15 @@ def _unfinished() -> dict:
         pending = admissions.read_unfinished_commands(prefixes=("settings:mcp", "settings:skill:", "settings:plugin:lifecycle:"))
     except admissions.AdmissionError:
         return {"overflow": True}
-    by_target: dict = {"overflow": pending["overflow"], "settled": {}}
+    by_target: dict = {"overflow": pending["overflow"], "settled": {}, "about": {}}
     for command in pending["items"]:
         by_target.setdefault(command["target"], []).append(command)
     return by_target
 
 
-def _reconcile(row: dict, validate: Callable[[], None], pending: dict) -> list[dict]:
-    """Unfinished changes on this item: settled when proven, otherwise one blocker."""
+def _reconcile(row: dict, validate: Callable[[], None], pending: dict, *, connected: bool = False) -> list[dict]:
+    """Unfinished changes on this item: settled when proven, otherwise one blocker. ``connected``: its connection
+    works right now, which also ends a sign-in to it that can never finish."""
     if pending.get("overflow"):
         return [blocker("change_unconfirmed")]
     found = []
@@ -505,10 +695,20 @@ def _reconcile(row: dict, validate: Callable[[], None], pending: dict) -> list[d
                 # Settling package operations stays with the local owner's explicit recovery.
                 found.append(blocker("change_unconfirmed"))
                 continue
+            if target == "settings:mcp":
+                # Every connection's settings are one file: a change to another connection isn't this one's, also
+                # when that one isn't there (Row-Bot closed while adding it).
+                if command["command_id"] not in pending["about"]:
+                    pending["about"][command["command_id"]] = _servers_of(command)
+                about = pending["about"][command["command_id"]]
+                if about is not None and row["owner_ref"] not in about:
+                    continue
             settled = pending["settled"].get(command["command_id"])
             if command["command_id"] not in pending["settled"]:
                 try:
-                    settled = reconcile_command(command["owner_id"], command["command_id"], kind, validate)["settled"]
+                    checked = reconcile_command(command["owner_id"], command["command_id"], kind, validate,
+                                                explicit=connected and command["type"] == "mcp.auth.start")
+                    settled = None if checked.get("running") else checked["settled"]
                 except Exception as error:  # An owner still running reports itself busy.
                     settled = None if getattr(error, "code", str(error)) in {"operation_pending", "skill_install_pending"} else False
                 pending["settled"][command["command_id"]] = settled
@@ -521,6 +721,7 @@ def _reconcile(row: dict, validate: Callable[[], None], pending: dict) -> list[d
 
 def _live(row: dict, statuses: dict, validate: Callable[[], None], pending: dict) -> dict:
     """Apply live runtime state, requirements and unfinished changes to static facts."""
+    from row_bot.mcp_client.safety import server_title
     row = copy.deepcopy(row)
     private = row.pop("_mcp", None)
     if private is not None:
@@ -532,9 +733,19 @@ def _live(row: dict, statuses: dict, validate: Callable[[], None], pending: dict
         row["blockers"] = row["blockers"] + ([] if excluded else mcp_blockers(setup, runtime, enabled=enabled))
         row.update(setup=setup, account_label=str((cfg.get("auth") or {}).get("label", ""))[:128],
                    lifecycle="installed" if enabled else "off", server=private["name"])  # Where its chat tools come from.
+        if row["app"] is None and row["parent_id"] is None:
+            # As accepted with its tools: a later connection never renames it. Until then, as it says now.
+            title = (server_title((cfg.get("tools") or {}).get("server_title")) if setup["catalog_accepted"]
+                     else runtime.get("title", ""))
+            row["name"] = _own_name(private["name"], cfg, title, private.get("taken", set()))
+            row["icon"] = apps.letter(row["name"])
+            if row["name"] != private["name"]:
+                row["description"] = f"A server at {_host(cfg)}, which gives itself this name."
     if row["parent_id"] is None:
         codes = {b["code"] for b in row["blockers"]}
-        row["blockers"] = [b for b in _reconcile(row, validate, pending) if b["code"] not in codes] + row["blockers"]
+        connected = private is not None and enabled and runtime.get("status") == "connected" and bool(runtime.get("tool_count"))
+        row["blockers"] = [b for b in _reconcile(row, validate, pending, connected=connected)
+                           if b["code"] not in codes] + row["blockers"]
     row["children"] = [_live(child, statuses, validate, pending) for child in row["children"]]
     for child in row["children"]:
         reasons = [b["message"] for b in child["blockers"] if b["message"]][:16]

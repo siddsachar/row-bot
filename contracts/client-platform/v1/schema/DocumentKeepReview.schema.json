@@ -1,0 +1,194 @@
+{
+  "$defs": {
+    "DocumentProcessingChat": {
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Connection",
+          "type": "string"
+        },
+        "execution_location": {
+          "enum": [
+            "local",
+            "remote",
+            "cloud",
+            "unknown"
+          ],
+          "title": "Execution Location",
+          "type": "string"
+        },
+        "model_ref": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Model Ref",
+          "type": "string"
+        },
+        "provider_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Provider Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider_id",
+        "model_ref",
+        "execution_location"
+      ],
+      "title": "DocumentProcessingChat",
+      "type": "object"
+    },
+    "DocumentProcessingEmbedding": {
+      "additionalProperties": false,
+      "properties": {
+        "execution_location": {
+          "enum": [
+            "local",
+            "remote"
+          ],
+          "title": "Execution Location",
+          "type": "string"
+        },
+        "provider": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "execution_location"
+      ],
+      "title": "DocumentProcessingEmbedding",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What Keep in Knowledge would do with a chat's file (H2); nothing has happened yet.",
+  "properties": {
+    "action": {
+      "const": "document.keep",
+      "title": "Action",
+      "type": "string"
+    },
+    "attachment_ref": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Attachment Ref",
+      "type": "string"
+    },
+    "chat": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocumentProcessingChat"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "conversation_id": {
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "document_id": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Document Id"
+    },
+    "embedding": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocumentProcessingEmbedding"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "memory_off": {
+      "default": false,
+      "title": "Memory Off",
+      "type": "boolean"
+    },
+    "name": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "reads": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reads"
+    },
+    "review_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Review Id"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "size_bytes": {
+      "maximum": 268435456,
+      "minimum": 1,
+      "title": "Size Bytes",
+      "type": "integer"
+    },
+    "state": {
+      "enum": [
+        "ready",
+        "in_knowledge",
+        "adding",
+        "no_text",
+        "unreadable"
+      ],
+      "title": "State",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "action",
+    "conversation_id",
+    "attachment_ref",
+    "name",
+    "size_bytes",
+    "state",
+    "document_id",
+    "reads",
+    "chat",
+    "embedding",
+    "review_id"
+  ],
+  "title": "DocumentKeepReview",
+  "type": "object"
+}

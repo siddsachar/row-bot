@@ -21,7 +21,7 @@ emailed is one, and losing it could mean emailing someone twice) and a ``self_kn
 a Learning lesson, tested in its exact text). They are never rewritten.
 
 Nothing changes before Apply. Apply first copies memory.db with SQLite's backup (``memory.db.pre-review-
-<timestamp>``) and changes nothing if that fails; it refuses when a memory changed since the review was
+<timestamp>``, deleted after 30 days) and changes nothing if that fails; it refuses when a memory changed since the review was
 made; it writes a receipt holding every removed or changed memory's full row and relations, so Undo puts
 them back exactly, for 30 days. Removal goes through ``delete_entity`` (Learning's lesson marking runs);
 merges through the Dream Cycle's merge (the lesson hand-over kept).
@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import math
 import os
 import re
@@ -52,9 +51,11 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace
+from row_bot import file_replace, kept_copies, memory_backups, memory_traces
+from row_bot.log_redaction import memory_logger
+from row_bot.memory_statements import keeps_all, leaves_out, lost, replaces, without
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 FOLDER = "memory_review"
 LONG_RECORD_CHARS = 1_200  # What the model is shown of a memory (the Dream Cycle's pair bound).
@@ -71,7 +72,7 @@ VIEW_TEXT_CHARS = 2_000
 IDLE_SECONDS = 24 * 3600
 KEEP_SECONDS = 30 * 24 * 3600
 RUNS_HELD = 4
-BACKUP_PREFIX = "memory.db.pre-review-"
+BACKUP_PREFIX = memory_backups.REVIEW_PREFIX
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _BATCH_ID = re.compile(r"[0-9a-f]{32}")
 _now = time.time
@@ -254,7 +255,8 @@ def _model() -> dict | None:
     """The default chat model, named before anything is sent to it."""
     try:
         from row_bot.providers.background import background_model_ref
-        from row_bot.providers.selection import parse_model_ref, provider_display_label
+        from row_bot.providers.resolution import who_reads_it
+        from row_bot.providers.selection import parse_model_ref
 
         reference = background_model_ref("dream")
         parsed = parse_model_ref(reference) if reference else None
@@ -263,9 +265,7 @@ def _model() -> dict | None:
         return None
     if not parsed:
         return None
-    provider, model_id = parsed
-    return {"name": model_id[:200], "provider": provider_display_label(provider)[:120],
-            "on_this_computer": provider in {"ollama", "local"}}
+    return {"name": parsed[1][:200], **who_reads_it(reference)}
 
 
 class ModelUnavailable(RuntimeError):
@@ -350,6 +350,8 @@ def _target(entity: dict) -> dict:
 def _first_pass(entity: dict, by_id: dict[str, dict]) -> dict | None:
     """The proposal the cheap checks settle on their own, or None for the model to read it."""
     found = signals(entity)
+    if _status(entity) == "needs_review":
+        return _proposal(entity, "keep", "keep", "Held for your review; decide on it in Review")
     if _is_user(entity):
         return _proposal(entity, "keep", "person_record", "Your own record")
     if _is_lesson(entity):
@@ -364,6 +366,9 @@ def _first_pass(entity: dict, by_id: dict[str, dict]) -> dict | None:
     status = _status(entity)
     if status == "superseded":
         newer = by_id.get(str(_props(entity).get("superseded_by") or ""))
+        if newer and not replaces(entity.get("description") or "", newer.get("description") or ""):
+            return _proposal(entity, "keep", "keep", f"Replaced by a newer memory, “{newer.get('subject', '')}”, "
+                                                     "which doesn't say all of it")
         reason = (f"Replaced by a newer memory: “{newer.get('subject', '')}”" if newer
                   else "Replaced by a newer memory")
         return _proposal(entity, "remove", "outdated", reason, into=_target(newer) if newer else None)
@@ -436,9 +441,13 @@ def _decided(entity: dict, decision: dict, offered: dict[str, dict],
     if other is not None and (action == "merge" or reason == "duplicate") \
             and not _same_thing_allowed(entity, other, closeness or {}):
         return _proposal(entity, "keep", "keep", "Nothing to change")
+    said = entity.get("description") or ""
     if action == "remove" and reason in REMOVE_REASONS:
+        # A memory goes only when what stays says the rest of it too (U90).
+        if reason == "outdated" and not replaces(said, other.get("description") or "" if other else ""):
+            return _proposal(entity, "keep", "keep", "Nothing to change")
         if reason == "duplicate":
-            if other is None:
+            if other is None or leaves_out(said, other.get("description") or ""):
                 return _proposal(entity, "keep", "keep", "Nothing to change")
             return _proposal(entity, "remove", "duplicate", f"Same as “{other.get('subject', '')}”",
                              into=_target(other))
@@ -446,10 +455,13 @@ def _decided(entity: dict, decision: dict, offered: dict[str, dict],
             return _proposal(entity, "remove", "outdated", f"Replaced by a newer memory: “{other.get('subject', '')}”",
                              into=_target(other))
         return _proposal(entity, "remove", reason, _REMOVE_WORDS[reason])
-    if action == "rewrite" and text and len(text) <= TEXT_LIMIT and text != _norm(entity.get("description")):
+    if (action == "rewrite" and text and len(text) <= TEXT_LIMIT and text != _norm(said)
+            # What a rewrite is for may change: the old name, and a time that needs its date.
+            and keeps_all(_RELATIVE.sub(" ", _OLD_NAME.sub(" ", said)), text)):
         return _proposal(entity, "rewrite", "rewrite", _rewrite_reason(entity), proposed_text=text)
     if (action == "merge" and other is not None and text and len(text) <= TEXT_LIMIT
-            and _family(other) == _family(entity)):
+            and _family(other) == _family(entity)
+            and keeps_all(said, text) and keeps_all(other.get("description") or "", text)):
         return _proposal(entity, "merge", "merge", f"Same as “{other.get('subject', '')}”; the two become one",
                          proposed_text=text, into=_target(other),
                          involved={entity["id"]: str(entity.get("updated_at") or ""),
@@ -544,6 +556,55 @@ def _subject_from(text: str) -> str:
     words = re.sub(r"^(?:the user|user|they|he|she)\s+(?:is|are|has|have|was)?\s*", "", text, flags=re.I).split()
     subject = " ".join(words[:5]).rstrip(".,;:!?")
     return (subject[:1].upper() + subject[1:])[:80] or "About you"
+
+
+def _person_answer():
+    from row_bot.providers.background import json_object, structured_answer
+
+    pair = json_object({"outdated": {"type": "integer"}, "replaced_by": {"type": "integer"}})
+    return structured_answer("memory_review_person", {"replaced": {"type": "array", "items": pair}})
+
+
+def _no_longer_true(user: dict, invoke: Callable[[str], str] | None) -> dict | None:
+    """The person's own record without the sentences a later one replaced ("Works in Leeds. Now works in London."),
+    or None when none did. The model only says which: every other word stays as it is, and a contact detail is never
+    shown to it. Raises ModelUnavailable."""
+    from row_bot.prompts import MEMORY_REVIEW_PERSON_PROMPT
+    from row_bot.providers.background import list_field
+
+    text = user.get("description") or ""
+    sentences = [sentence for sentence in _sentences(text) if not _has_contact(sentence)]
+    if len(sentences) < 2:
+        return None
+    prompt = MEMORY_REVIEW_PERSON_PROMPT.format(
+        sentences="\n".join(f"{number}. {sentence}" for number, sentence in enumerate(sentences, 1)))
+    try:
+        raw = _call(prompt, invoke, answer=None if invoke else _person_answer())
+    except Exception as exc:
+        raise ModelUnavailable(type(exc).__name__) from exc
+    found = list_field(raw, "replaced")
+    if found is None:
+        raise ModelUnavailable("no answer")
+    replaced: dict[int, int] = {}
+    for item in found:
+        old, new = (item.get("outdated"), item.get("replaced_by")) if isinstance(item, dict) else (None, None)
+        # Only an older sentence for a later one, and only one whose place in the record is certain.
+        # The model names whole sentences, also one that says something else too: this decides, not the model (U90).
+        if (type(old) is int and type(new) is int and 1 <= old < new <= len(sentences)
+                and text.count(sentences[old - 1]) == 1 and replaces(sentences[old - 1], sentences[new - 1])):
+            replaced[old] = new
+    if not replaced:
+        return None
+    for old in replaced:
+        text = without(text, sentences[old - 1])
+    first, by = next(iter(replaced.items()))
+    more = f", and {len(replaced) - 1:,} more" if len(replaced) > 1 else ""
+    return _proposal(user, "rewrite", "rewrite", f"“{_short(sentences[first - 1])}” seems replaced by "
+                     f"“{_short(sentences[by - 1])}”{more}; the rest stays as it is", proposed_text=text)
+
+
+def _short(sentence: str) -> str:
+    return sentence if len(sentence) <= 100 else sentence[:99].rstrip() + "…"
 
 
 def _split(user: dict, invoke: Callable[[str], str] | None, step: Callable[[], None], run_id: str) -> dict:
@@ -653,10 +714,16 @@ def _split(user: dict, invoke: Callable[[str], str] | None, step: Callable[[], N
         split_memories.append(entry)
     text = " ".join(kept)
     adds = sum(1 for entry in split_memories if entry["action"] == "add")
+    # The model leaves out what no longer holds, and may leave out more: the person reads what goes before they agree.
+    says = " ".join([text, *(part for entry in split_memories
+                             for part in (entry["new_text"] or entry["text"], entry["saved_text"] or ""))])
+    gone = lost(dict.fromkeys(rest), says)
+    left_out = ("" if not gone else f". Left out: “{_short(gone[0])}”"
+                + (f" and {len(gone) - 1:,} more" if len(gone) > 1 else ""))
     return _proposal(
         user, "split", "split",
         f"Your own record has grown to {len(user.get('description') or ''):,} characters; it becomes a short "
-        f"profile and {adds:,} separate memor{'y' if adds == 1 else 'ies'}. Contact details stay on it",
+        f"profile and {adds:,} separate memor{'y' if adds == 1 else 'ies'}. Contact details stay on it{left_out}",
         proposed_text=text, split={"contacts_kept": len(contacts), "memories": split_memories},
         involved=involved)
 
@@ -679,12 +746,19 @@ def _scope(entities: list[dict], import_batch: str | None) -> list[dict]:
         return entities
     import row_bot.knowledge_graph as kg
 
+    from row_bot.project_memory import Scopes
+
     by_id = {entity["id"]: entity for entity in entities}
     chosen = {entity["id"]: entity for entity in _imported(entities, import_batch)}
+    scopes = Scopes()
     for entity in list(chosen.values()):
         stats: dict = {}
+        place = scopes.place(entity)
         try:
-            hits = kg.semantic_search(kg._entity_text(entity), top_k=NEIGHBOURS + 1, threshold=0.0, stats=stats)
+            # Only a memory it could become one with: another project's never takes that one's place.
+            hits = kg.semantic_search(kg._entity_text(entity), top_k=NEIGHBOURS + 1, threshold=0.0, stats=stats,
+                                      accept=lambda hit, place=place: scopes.place(hit) == place,
+                                      calibrated_min=NEIGHBOUR_CALIBRATED_MIN)
         except Exception:
             logger.info("Memory review: matching by meaning is unavailable; only the imported memories are read")
             break
@@ -722,8 +796,7 @@ def propose(*, import_batch: str | None = None, invoke: Callable[[str], str] | N
             proposals[entity["id"]] = _proposal(entity, "keep", "keep", "Nothing to change")
         else:
             proposals[entity["id"]] = settled
-            if split and settled["reason_code"] == "person_record" \
-                    and len(entity.get("description") or "") > PROFILE_CHARS:
+            if split and settled["reason_code"] == "person_record":
                 user = entity
     try:
         pairs = dream._find_pair_candidates(pool, limit=PAIR_LIMIT) if len(pool) > 1 else []
@@ -736,8 +809,9 @@ def propose(*, import_batch: str | None = None, invoke: Callable[[str], str] | N
         similar[older["id"]], similar[newer["id"]] = newer["id"], older["id"]
         closeness[frozenset((older["id"], newer["id"]))] = float(similarity)
     batches = _batches(pool, pairs)
+    long = user is not None and len(user.get("description") or "") > PROFILE_CHARS
     split_calls = len(_split_chunks([part for part in _sentences(user.get("description"))
-                                     if part.strip()])) + 1 if user else 0
+                                     if part.strip()])) + 1 if long else int(user is not None)
     total = len(batches) + split_calls
     done = 0
     if progress:
@@ -773,9 +847,14 @@ def propose(*, import_batch: str | None = None, invoke: Callable[[str], str] | N
                 progress(done, total)
 
         try:
-            proposals[user["id"]] = _split(user, invoke, step, run_id)
+            if long:
+                proposals[user["id"]] = _split(user, invoke, step, run_id)
+            else:
+                proposals[user["id"]] = _no_longer_true(user, invoke) or proposals[user["id"]]
+                step()
         except ModelUnavailable:
-            warnings.append("Your own record couldn't be split this time; it is kept as it is.")
+            warnings.append(f"Your own record couldn't be {'split' if long else 'checked'} this time; "
+                            "it is kept as it is.")
     ordered = sorted(proposals.values(), key=lambda item: (item["subject"].casefold(), item["memory_id"]))
     return {"proposals": ordered, "warnings": warnings}
 
@@ -790,8 +869,8 @@ def overview(import_batch: str | None = None) -> dict:
     read = sum(1 for entity in scope if _first_pass(entity, by_id) is None)
     if import_batch:
         read = min(len(entities), read * (1 + NEIGHBOURS))
-    users = [entity for entity in scope if _is_user(entity) and len(entity.get("description") or "") > PROFILE_CHARS]
-    split_calls = sum(math.ceil(len(entity.get("description") or "") / SPLIT_CHUNK_CHARS) + 1 for entity in users)
+    lengths = [len(entity.get("description") or "") for entity in scope if _is_user(entity)]
+    split_calls = sum(math.ceil(length / SPLIT_CHUNK_CHARS) + int(length > PROFILE_CHARS) for length in lengths)
     return {
         "memories": len(scope),
         "model_calls": math.ceil(read / BATCH) + split_calls if read or split_calls else 0,
@@ -875,15 +954,8 @@ def _retire(run: _Run) -> None:
         _remove(run.folder / "proposals.json")
 
 
-def _backups() -> list[Path]:
-    import row_bot.knowledge_graph as kg
-
-    folder = Path(kg.DB_PATH).parent
-    return sorted(folder.glob(BACKUP_PREFIX + "*"), key=lambda path: path.name)
-
-
 def sweep() -> None:
-    """Runs let go or abandoned, receipts past their 30 days, and backups older than that but the newest."""
+    """Runs let go or abandoned, and receipts past their 30 days. The backups go with ``memory_backups``."""
     try:
         with _LOCK:
             now = _now()
@@ -897,13 +969,12 @@ def sweep() -> None:
                 if entry.name in _RUNS:
                     continue
                 receipt = _read_json(entry / "receipt.json")
+                if isinstance(receipt, dict) and kept_copies.held_from_before(f"memory_review/{entry.name}"):
+                    continue
                 if not isinstance(receipt, dict) or now - float(receipt.get("applied_ts") or 0) > KEEP_SECONDS:
                     _remove(entry)
                 else:
                     _remove(entry / "proposals.json")
-            for backup in _backups()[:-1]:
-                if now - backup.stat().st_mtime > KEEP_SECONDS:
-                    _remove(backup)
     except OSError:
         logger.warning("Memory reviews could not be swept", exc_info=True)
 
@@ -1022,7 +1093,7 @@ def proposals(session_id: str, run_id: str) -> dict:
 def _backup_path() -> Path:
     import row_bot.knowledge_graph as kg
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = memory_backups.stamp(_now())
     path = Path(kg.DB_PATH).with_name(BACKUP_PREFIX + stamp)
     number = 1
     while path.exists():
@@ -1053,6 +1124,10 @@ def backup() -> Path:
         except OSError:
             pass
         raise _error("review_backup_failed") from exc
+    try:
+        memory_backups.write_date(target)
+    except OSError:  # The next sweep dates it.
+        logger.warning("Memory review: the copy's date could not be written", exc_info=True)
     return target
 
 
@@ -1108,7 +1183,8 @@ def _chosen(run: _Run, choices: list[dict]) -> list[tuple[dict, dict]]:
             raise _error("invalid_command")
         if text is not None:
             text = _norm(text)
-            limit = PROFILE_CHARS if proposal["action"] == "split" else TEXT_LIMIT
+            limit = (PROFILE_CHARS if proposal["action"] == "split" or "person_record" in proposal["marks"]
+                     else TEXT_LIMIT)
             if proposal["action"] not in {"rewrite", "merge", "split"} or not text or len(text) > limit:
                 raise _error("invalid_command")
         picked.append((proposal, {"remove": bool(choice.get("remove")), "text": text}))
@@ -1125,7 +1201,8 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
     import row_bot.memory_evolution as memory_evo
     import row_bot.memory_reconcile as reconcile
 
-    with _LOCK:
+    # Together: the receipt, which Undo needs, is written before anything counts as gone.
+    with _LOCK, memory_traces.together():
         run = _run(session_id, run_id)
         if run.receipt is not None:
             return _receipt_view(run.receipt)
@@ -1156,6 +1233,7 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
             if validate is not None:
                 validate()
             entity = kg.get_entity(proposal["memory_id"])
+            done = len(receipt["changes"])
             try:
                 if choice["remove"] or proposal["action"] == "remove":
                     held = _held([entity["id"]])
@@ -1190,6 +1268,10 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
             except Exception:
                 logger.warning("Memory review: one change could not be made", exc_info=True)
                 receipt["failed"] += 1
+            for change in receipt["changes"][done:]:
+                # What each memory says after it, so an Undo weeks later can tell what was written since.
+                change["after"] = {held["id"]: now_says["description"] for held in change.get("entities") or []
+                                   if (now_says := kg.get_entity(held["id"])) is not None}
         run.receipt = receipt
         run.proposals = None
         _write_json(run.folder / "receipt.json", receipt)
@@ -1220,19 +1302,25 @@ def _apply_split(user: dict, proposal: dict, choice: dict, receipt: dict, run_id
                                      properties={**properties})
         if entry["action"] == "add":
             [outcome] = reconcile.apply([("add", memory, None, entry["subject"])], actor="review")
-            receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
+            if outcome.action == "add":
+                receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
             receipt["added"] += 1
             link = _LINKS.get(entry["category"])
             if link:
                 kg.add_relation(user["id"], outcome.entity_id, link, source="review")
         else:
             target = kg.get_entity(entry["target"])
-            reconcile.apply([("update", memory, target, entry["new_text"])], actor="review")
+            [outcome] = reconcile.apply([("update", memory, target, entry["new_text"])], actor="review")
+            if outcome.action == "add":  # The memory was edited meanwhile: the fact is on its own.
+                receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
+                receipt["added"] += 1
     user_properties = memory_evo.merge_properties(
         user.get("properties"), {"last_reviewed_at": memory_evo.now_iso(), "review_run": run_id},
         source=user.get("source", ""), entity_type=user.get("entity_type", ""), actor="review",
         source_context={"kind": "review", "run_id": run_id})
-    kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties)
+    if kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties,
+                        expected_updated_at=str(user.get("updated_at") or "")) is None:
+        raise RuntimeError("changed")  # The person's record stays whole; the memories made of it stay beside it.
     receipt["split"] += 1
 
 
@@ -1252,7 +1340,7 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
     import row_bot.knowledge_graph as kg
     import row_bot.memory_evolution as memory_evo
 
-    with _LOCK:
+    with _LOCK, memory_traces.together():
         run, folder, receipt = _stored(run_id)
         if receipt.get("status") == "undone":
             return _receipt_view(receipt)
@@ -1265,7 +1353,15 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
                 if kg.get_entity(change["id"]) is not None:
                     kg.delete_entity(change["id"])
                 continue
-            kg.restore_entities(change["entities"], change["relations"],
+            entities = []
+            for held in change["entities"]:
+                now_says = kg.get_entity(held["id"])
+                after = (change.get("after") or {}).get(held["id"])
+                text = held["description"] if now_says is None or after is None else memory_evo.text_undone(
+                    now_says["description"], after, held["description"])
+                if text is not None:  # None: edited since, so what the person wrote stays.
+                    entities.append({**held, "description": text})
+            kg.restore_entities(entities, change["relations"],
                                 remove_relations=change.get("remove_relations") or [],
                                 recall=change.get("recall") or {}, validate=validate)
         receipt["status"] = "undone"

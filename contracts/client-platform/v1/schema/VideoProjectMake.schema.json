@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "description": "Make a version: *voice* \"cloud\" agrees to *characters* going to the person's cloud voice, \"own\" uses Row-Bot's\nown voice for the whole film instead; left out, nothing was asked.",
+  "properties": {
+    "characters": {
+      "default": 0,
+      "maximum": 10000000,
+      "minimum": 0,
+      "title": "Characters",
+      "type": "integer"
+    },
+    "voice": {
+      "default": "",
+      "enum": [
+        "",
+        "cloud",
+        "own"
+      ],
+      "title": "Voice",
+      "type": "string"
+    }
+  },
+  "title": "VideoProjectMake",
+  "type": "object"
+}

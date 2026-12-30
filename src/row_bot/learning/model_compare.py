@@ -736,11 +736,9 @@ class Comparer:
 
     @staticmethod
     def _local(ref: str) -> bool:
-        from row_bot.learning.spending import is_local_provider
-        from row_bot.providers.selection import parse_model_ref
+        from row_bot.learning.spending import is_local_ref
 
-        parsed = parse_model_ref(ref) if ref else None
-        return bool(parsed) and is_local_provider(parsed[0])
+        return is_local_ref(ref)
 
     def _result(self, version: int, state: Any, arms: Sequence[Any], described: list[dict[str, Any]], shown: Any,
                 hidden: Any, *, started: float, base_reason: str | None, base_label: str,
@@ -817,7 +815,7 @@ class Comparer:
         local = shown.local_tokens + (hidden.local_tokens if hidden is not None else 0)
         used = f"Testing used {evaluation._short_tokens(tokens)} tokens"  # noqa: SLF001 - the shared wording
         if local:
-            used += f" (and {evaluation._short_tokens(local)} on this computer)"  # noqa: SLF001
+            used += f" (and {evaluation._short_tokens(local)} on local models)"  # noqa: SLF001
         if any(item.get("cached") for item in described if item["role"] == "main"):
             used += f"; {next(item['label'] for item in described if item['role'] == 'main')}’s results were reused"
         small = shown.small_sample or (hidden.small_sample if hidden is not None else False)
@@ -849,7 +847,7 @@ class Comparer:
 
         from dataclasses import replace
 
-        from row_bot.learning import contracts
+        from row_bot.learning import atomic, contracts
         from row_bot.learning.training import releases
 
         ids = tuple(run for part in (result.get("runs") or {}).values() for run in part.get("test_runs") or ())
@@ -860,7 +858,7 @@ class Comparer:
             self.store.put(updated)
             folder = releases.version_dir(state.version, self._root)
             try:
-                (folder / releases.MANIFEST_FILE).write_text(contracts.to_manifest(updated), encoding="utf-8")
+                atomic.write_text(folder / releases.MANIFEST_FILE, contracts.to_manifest(updated))
                 card = folder / releases.MODEL_CARD_FILE
                 if card.is_file():
                     text = card.read_text(encoding="utf-8")

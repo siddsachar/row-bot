@@ -150,13 +150,16 @@ function AlwaysAskApps({
 }
 
 /** What the saved approvals let this workflow do, in words. */
-function approvalWords(mode: string | null) {
+function approvalWords(mode: string | null, codeFolder: boolean) {
   return {
     block:
       'Approvals: Block. This workflow can only read; anything that would change something is refused.',
-    approve:
-      'Approvals: Ask. This workflow asks you before anything that changes something.',
-    auto: "Approvals: Auto. A reviewer approves what matches this workflow's messages; anything else pauses the run for you.",
+    approve: codeFolder
+      ? 'Approvals: Ask. This workflow edits its code folder without asking, and asks you before other changes.'
+      : 'Approvals: Ask. This workflow asks you before anything that changes something.',
+    auto: codeFolder
+      ? "Approvals: Auto. This workflow edits its code folder without asking. A reviewer approves the rest when it matches the workflow's messages; anything else pauses the run for you."
+      : "Approvals: Auto. A reviewer approves what matches this workflow's messages; anything else pauses the run for you.",
     full: 'Approvals: Hands-off. This workflow makes every change without asking; each one is recorded.',
   }[approvalLevel(mode)];
 }
@@ -168,6 +171,14 @@ const LEVEL_NOTES: Record<ApprovalLevel, string> = {
   auto: "A reviewer approves what matches the workflow's messages; anything else pauses the run for you.",
   full: 'Nothing pauses for approval; every action runs and is recorded. The profile and sandbox limits still apply.',
   block: 'Anything that would change something is refused.',
+};
+
+/** The same for a workflow with a code folder, which it edits without asking at every level but Block. */
+const CODE_FOLDER_LEVEL_NOTES: Record<ApprovalLevel, string> = {
+  ...LEVEL_NOTES,
+  approve:
+    'The run edits its code folder without asking. It pauses and asks you before other changes.',
+  auto: "The run edits its code folder without asking. A reviewer approves the rest when it matches the workflow's messages; anything else pauses the run for you.",
 };
 
 /** What reaches the workflow's channels under each choice (G8). */
@@ -600,7 +611,11 @@ export default function TaskSettingsEditor({
             <SettingRow
               label="Approvals"
               htmlFor={`${inputId}-approval`}
-              description={LEVEL_NOTES[approvalLevel(fields.approval_mode)]}
+              description={
+                (fields.workspace_id ? CODE_FOLDER_LEVEL_NOTES : LEVEL_NOTES)[
+                  approvalLevel(fields.approval_mode)
+                ]
+              }
             >
               <Select
                 id={`${inputId}-approval`}
@@ -793,7 +808,10 @@ export default function TaskSettingsEditor({
           {reviewed && (
             <p role="status" className="home-caption">
               {reviewed.profile_available
-                ? approvalWords(reviewed.effective_approval_mode)
+                ? approvalWords(
+                    reviewed.effective_approval_mode,
+                    !!fields.workspace_id,
+                  )
                 : 'The saved profile is unavailable. Choose an enabled profile and review again.'}
             </p>
           )}

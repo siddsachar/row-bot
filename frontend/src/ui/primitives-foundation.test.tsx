@@ -387,3 +387,27 @@ it('opens a non-modal inspector drawer that focuses its heading and closes on Es
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it('shows a segmented option badge as words for assistive technology, outside the name', () => {
+  render(
+    <Segmented
+      label="Knowledge view"
+      value="memories"
+      onChange={() => undefined}
+      options={[
+        { value: 'memories', label: 'Memories' },
+        {
+          value: 'review',
+          label: 'Review',
+          badge: { text: '3', label: '3 memories need review' },
+        },
+      ]}
+    />,
+  );
+  const review = screen.getByRole('radio', { name: 'Review' });
+  expect(review).toHaveAccessibleDescription('3 memories need review');
+  expect(review).toHaveTextContent('Review3');
+  expect(screen.getByRole('radio', { name: 'Memories' })).not.toHaveAttribute(
+    'aria-description',
+  );
+});

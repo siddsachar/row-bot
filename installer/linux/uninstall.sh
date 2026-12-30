@@ -10,7 +10,7 @@ DESKTOP_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
 
 rm -f "$BIN_HOME/row-bot"
-rm -f "$DESKTOP_HOME/ai.row-bot.RowBot.desktop"
+rm -f "$DESKTOP_HOME/ai.row-bot.RowBot.desktop" "$DESKTOP_HOME/ai.row-bot.RowBot.OpenLink.desktop"
 rm -f "$ICON_HOME/row-bot.png"
 rm -rf "$APP_HOME"
 

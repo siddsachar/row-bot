@@ -50,7 +50,7 @@ def _request(chat, check: str) -> dict:
     current = chat.goals.get_current_goal(CONVERSATION, include_terminal=True)
     return {"conversation_id": CONVERSATION, "goal_id": current["id"] if current else None,
             "revision": str(current["revision"]) if current else "none", "operation": "start",
-            "objective": "Write goal-retest.txt", "max_turns": None, "reason": None, "check_command": check}
+            "objective": "Write goal-retest.txt", "reason": None, "check_command": check}
 
 
 def _start(chat, check: str = "findstr done goal-retest.txt") -> dict:
@@ -106,8 +106,8 @@ def test_the_goal_form_and_the_confirm_name_the_chosen_folder(chat):
 
     assert review["check"]["runs_in"] == "Row-Bot's workspace (~/Work)"
     assert review["disclosures"] == [
-        "Each time Row-Bot thinks the goal is done, it runs `npm test` in Row-Bot's workspace (~/Work). "
-        "The goal counts as done only when it exits 0."]
+        "Each time Row-Bot thinks it's done, it runs `npm test` in Row-Bot's workspace (~/Work). "
+        "It counts as done only when that exits 0."]
     page = chat.commands.read_goals(CONVERSATION, validate=_valid)
     assert page["check_place"]["runs_in"] == "Row-Bot's workspace (~/Work)"
 

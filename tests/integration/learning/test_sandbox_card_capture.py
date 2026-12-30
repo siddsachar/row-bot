@@ -38,8 +38,9 @@ class _Sandbox:
         return {"nonce": uuid.uuid4().hex, "revision": "3", "action_label": "Send an email", "reason": "To a customer",
                 "question": "", "questions": []}
 
-    def resolve(self, approval_id: str, view: dict, *, approve: bool, answers=None) -> None:
+    def resolve(self, approval_id: str, view: dict, *, approve: bool, answers=None, level: str = "") -> None:
         self.resolved.append((approval_id, approve))
+        self.level = level
 
     def follow(self, chat: str, seconds: float = 0) -> Exchange:
         return Exchange(chat, "I won't send it.")
@@ -73,6 +74,7 @@ def test_a_sandboxs_approval_is_the_persons_and_no_decision_of_row_bots_own(lear
     turns.answer(approved, events)  # The person's Approve or Deny on the card, bound to it by the chat
 
     assert chats.resolved == [("appr-1", approved)], "the person's answer went to the sandbox"
+    assert chats.level == "approve", "held to this chat's level"
     assert capture.flush(10)
     store = LearningStore(learning_dir)
     assert store.find("episode"), "the turn itself was captured"

@@ -41,6 +41,7 @@ SCENARIOS = {
     "mcp",
     "plugins",
     "mobile",
+    "projects",
     "full",
 }
 

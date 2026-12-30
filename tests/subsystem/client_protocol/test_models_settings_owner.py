@@ -43,7 +43,7 @@ def _offline(monkeypatch, rows: tuple) -> list:
     monkeypatch.setattr(models, "get_user_context_size", lambda: 131072)
     monkeypatch.setattr(vision_runtime, "get_vision_service",
                         lambda: SimpleNamespace(model="model:ollama:vision",
-                                                enabled=True, camera_index=0))
+                                                enabled=True, camera_index=0, watch_route="frames"))
     monkeypatch.setattr(registry, "get_tool", lambda name: None)
     monkeypatch.setattr(registry, "get_tool_config", lambda name, key, fallback: fallback)
     monkeypatch.setattr(image_gen_tool, "get_available_image_models", lambda: {})
@@ -117,7 +117,7 @@ def test_surface_default_writes_real_owner_and_rejects_unavailable(monkeypatch):
             self.value = value
 
     tool = Tool()
-    vision = SimpleNamespace(model="model:openai:old", enabled=True, camera_index=0)
+    vision = SimpleNamespace(model="model:openai:old", enabled=True, camera_index=0, watch_route="frames")
     calls = []
     monkeypatch.setattr(registry, "get_tool", lambda name: tool)
     monkeypatch.setattr(vision_runtime, "get_vision_service", lambda: vision)

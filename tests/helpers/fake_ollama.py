@@ -3,7 +3,8 @@
     with fake_streaming_ollama(tokens=["Hello", " world"]) as server:
         httpx.post(f"{server.url}/api/chat", json={...})
 
-Serves ``/api/chat`` and ``/api/generate``; ``/api/tags`` lists ``server.model``. Each token is written and
+Serves ``/api/chat`` and ``/api/generate``; ``/api/tags`` lists ``server.installed`` (``server.model`` alone unless
+set). Each token is written and
 flushed as its own chunk, so a client reading the stream sees hundreds of small chunks for a long answer.
 ``tool_calls`` (Ollama's wire form) are sent in one chat chunk before the last, as the real server does.
 ``show`` is what ``/api/show`` answers for ``server.model`` (``details``, ``capabilities``, ``model_info``); without
@@ -42,6 +43,7 @@ class FakeOllama:
     replies: list[dict] = field(default_factory=list)
     hanging: threading.Event = field(default_factory=threading.Event)
     hung_up: threading.Event = field(default_factory=threading.Event)
+    installed: list[str] = field(default_factory=list)
 
     def chat_requests(self) -> list[dict]:
         return [request for request in self.requests if request["path"] == "/api/chat"]
@@ -75,7 +77,7 @@ def fake_streaming_ollama(
 
         def do_GET(self) -> None:
             if self.path == "/api/tags":
-                self._json({"models": [{"name": state.model, "model": state.model}]})
+                self._json({"models": [{"name": name, "model": name} for name in state.installed or [state.model]]})
             else:
                 self.send_error(404)
 

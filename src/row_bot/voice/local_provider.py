@@ -4,6 +4,7 @@ import importlib.util
 import platform
 import re
 import tempfile
+import uuid
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -140,6 +141,14 @@ def sensevoice_runtime_status(
     )
 
 
+def _no_lasting_modelscope_id() -> None:
+    """ModelScope's library names this computer by an ID it makes once, keeps in ``~/.modelscope`` and sends with each
+    request, and it has no switch for that. Row-Bot gives it a new one each time it asks, kept nowhere."""
+    from modelscope_hub.config import HubConfig
+
+    HubConfig.get_session_id = lambda self: uuid.uuid4().hex
+
+
 def install_sensevoice_model(
     *,
     cache_dir: str | Path | None = None,
@@ -160,6 +169,7 @@ def install_sensevoice_model(
     if snapshot_downloader is None:
         from modelscope import snapshot_download
 
+        _no_lasting_modelscope_id()
         snapshot_downloader = snapshot_download
 
     destination = Path(cache_dir or sensevoice_cache_dir())

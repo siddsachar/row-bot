@@ -120,12 +120,17 @@ export function scheduleWords(
       return `Every ${weekday(weekly[1])} at ${clockTime(Number(weekly[2]), Number(weekly[3]))}`;
     const interval = /^interval(_minutes)?:([0-9]+(?:\.[0-9]+)?)$/i.exec(value);
     if (interval && Number(interval[2]) > 0) {
-      const count = Number(interval[2]);
-      if (!interval[1] && count < 1) {
-        const minutes = Math.round(count * 60);
-        return `Every ${minutes} minute${minutes === 1 ? '' : 's'}`;
-      }
-      const unit = interval[1] ? 'minute' : 'hour';
+      // Whole days, else whole hours, else minutes: as a watch's words
+      // (interval_words on the server).
+      const minutes =
+        Math.round(Number(interval[2]) * (interval[1] ? 1 : 60) * 100) / 100;
+      const [size, unit] =
+        minutes >= 1440 && minutes % 1440 === 0
+          ? [1440, 'day']
+          : minutes >= 60 && minutes % 60 === 0
+            ? [60, 'hour']
+            : [1, 'minute'];
+      const count = minutes / size;
       return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
     }
     const cron = /^cron:(.+)$/i.exec(value);

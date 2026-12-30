@@ -107,3 +107,58 @@ it('keeps the first column in view only while the table is wider than its box (R
     client.mockRestore();
   }
 });
+
+it('measures a table when its box or its content changes size, never because the reply around it is drawn again', () => {
+  const watched = new Map<Element, () => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private mine: Element[] = [];
+      constructor(private changed: () => void) {}
+      observe(element: Element) {
+        this.mine.push(element);
+        watched.set(element, this.changed);
+      }
+      disconnect() {
+        this.mine.forEach((element) => watched.delete(element));
+      }
+    },
+  );
+  let width = 200;
+  const scroll = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(() => width);
+  const client = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockReturnValue(309);
+  try {
+    const { container, rerender, unmount } = render(
+      <SafeMarkdown text={BUDGET} />,
+    );
+    const box = container.querySelector('.markdown-table-scroll')!;
+    const changed = (element: Element) => act(() => watched.get(element)!());
+    changed(box);
+    expect(box).not.toHaveAttribute('data-sideways');
+
+    // More rows come in: drawn again and again, nothing is measured until the table has grown.
+    scroll.mockClear();
+    let text = BUDGET;
+    for (let row = 0; row < 5; row++) {
+      text += `\n| A much longer item ${row} | £1 | 1 Dec 2026 |`;
+      rerender(<SafeMarkdown text={text} />);
+    }
+    expect(scroll).not.toHaveBeenCalled();
+    width = 533;
+    changed(screen.getByRole('table'));
+    expect(container.querySelector('.markdown-table-scroll')).toHaveAttribute(
+      'data-sideways',
+      'true',
+    );
+    unmount();
+    expect(watched.size).toBe(0);
+  } finally {
+    scroll.mockRestore();
+    client.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

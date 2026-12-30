@@ -93,6 +93,8 @@ class VideoEdit:
     # or not known): its subtitles and publish kit (C10).
     words: list[tuple[float, float, str]] = field(default_factory=list)
     shape: str = ""
+    # The chat's files it is being made from, while it runs (never saved): none of them may be deleted.
+    reads: frozenset[str] = frozenset()
     done: threading.Event = field(default_factory=threading.Event)
     stop_event: threading.Event = field(default_factory=threading.Event)
 
@@ -123,6 +125,8 @@ class Request:
     check: bool = False
     # It was asked for with no voice, music or effects: having no sound is right, not something to fix.
     silent: bool = False
+    # Made with no sound at all, not even its footage's own (a video project's No sound).
+    mute: bool = False
     # A video project's scenes: what the check knows of each one's footage (``video_check.Footage``), in order.
     footage: list[Any] = field(default_factory=list)
     # Make a looping GIF of the one source video instead (a video project's export).
@@ -313,6 +317,8 @@ def start(request: Request) -> VideoEdit:
             output_name=request.output_name,
             started_at=time.time(),
             status="getting_ffmpeg" if request.download else "preparing",
+            reads=frozenset(ref for media in (*request.sources, *request.covers.values())
+                            for ref in (getattr(media, "ref", ""), *getattr(media, "later_parts", ())) if ref),
         )
         _RECORDS[edit.edit_id] = edit
     _save(edit)
@@ -667,14 +673,15 @@ def measure_file(ffmpeg: Any, path: Path, folder: Path, *, narrated: bool = Fals
         )
     except subprocess.TimeoutExpired:
         raise EditError("Checking took too long: check a shorter part (trim it first).") from None
-    return info, read_measures(done.stderr or "", info, narrated=narrated)
+    return info, read_measures(done.stderr or "", info, narrated=narrated, steps=done.stdout or "")
 
 
 def check_file(ffmpeg: Any, path: Path, folder: Path, *, conversation_id: str, name: str,
-               label: str = "") -> tuple[Any, str]:
-    """The finished check of any video (edit_video's check): one read for its sound and stretches, and one look at
-    a review sheet of frames across it, saved to the chat as *name*, a working file made from the video (*label*).
-    The checks, and the sheet's name ("" none)."""
+               label: str = "", key: str = "") -> tuple[Any, str]:
+    """The finished check of any video (edit_video's check): one read for its sound and stretches, one look at a
+    review sheet of frames across it, saved to the chat as *name*, a working file made from the video (*label*), and
+    one look at the stretches the read flagged, moving. *key*: the video's frame-cache key (``video_watch.video_key``),
+    so a later watch_video of it reuses the frames. The checks, and the sheet's name ("" none)."""
     from row_bot import video_check
     from row_bot.application.attachments import AttachmentError, register_attachment
     from row_bot.contact_sheet import SheetError, make_sheet
@@ -697,6 +704,7 @@ def check_file(ffmpeg: Any, path: Path, folder: Path, *, conversation_id: str, n
         found = video_check.look(sheet)
     except (EditError, OSError, SheetError, AttachmentError, subprocess.SubprocessError):
         logger.info("A checked video's review sheet couldn't be made", exc_info=True)
+    found += video_check.motion(ffmpeg, path, None, measures, info.duration, key=key, folder=folder)
     return video_check.checks(info, measures, found), saved
 
 
@@ -704,8 +712,8 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
                  originals: tuple[list[Any], Any]) -> None:
     """The finished check of a made video (``video_check``): one read by ffmpeg, what its render knows (each
     scene's sharpness, words over the action or faces, safe areas, drift between shots), what its plan does that a
-    good video doesn't (``Plan.review``), and, for a project's video, one look at its review sheet by the person's
-    vision model."""
+    good video doesn't (``Plan.review``), and, for a project's video, one look at its review sheet and one at a few
+    stretches of it moving, by the person's vision model."""
     from row_bot import video_check
 
     _check(edit)
@@ -718,10 +726,14 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
         sheet = _review_sheet(edit, ffmpeg, folder, plan.marks, _lineage(edit, request, "working"))
         if sheet:
             _check(edit)
-            found += video_check.look(sheet, [scene.line or scene.card for scene in step.scenes]
-                                      if step is not None and step.op == "scenes" else [])
+            found += video_check.credited(render, video_check.look(
+                sheet, [scene.line or scene.card for scene in step.scenes]
+                if step is not None and step.op == "scenes" else []))
+        _check(edit)
+        found += video_check.motion(ffmpeg, Path("output.mp4"), render, measures, info.duration, folder=folder)
     checks = video_check.checks(info, measures, found, narrated=plan.narrated, review=plan.review,
-                                target=request.loudness if plan.mix is not None else None, silent=request.silent)
+                                target=request.loudness if plan.mix is not None else None,
+                                silent=request.silent if request.check else None)
     _set(edit, checks=checks.lines, checks_passed=checks.passed, detail="")
 
 
@@ -953,7 +965,8 @@ def _run(edit: VideoEdit, request: Request) -> None:
                 _set(edit, detail="", scene_makes=made)
             plan = build_plan(inputs, steps, "output.mp4", sounds=sounds,
                               graph_option=graph_option_for(ffmpeg.version),
-                              encoder=ffmpeg_runtime.h264_encoder(ffmpeg), loudness=request.loudness, covers=covers)
+                              encoder=ffmpeg_runtime.h264_encoder(ffmpeg), loudness=request.loudness, covers=covers,
+                              mute=request.mute)
             (folder / "graph.txt").write_text(plan.graph, encoding="utf-8", newline="\n")
             if plan.overlay_sheet:
                 (folder / OVERLAYS).write_bytes(plan.overlay_sheet)

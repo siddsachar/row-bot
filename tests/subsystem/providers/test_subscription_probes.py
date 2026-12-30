@@ -29,7 +29,7 @@ def test_actual_401_late_refresh_cannot_replace_disconnected_or_new_account(tran
     from langchain_core.messages import HumanMessage
     provider, model, module, save, token, count = transport
     arrived, release = Event(), Event()
-    def refresh(value):
+    def refresh(value, **_kw):
         assert value == "old-synthetic-refresh"
         arrived.set()
         assert release.wait(5)

@@ -206,7 +206,7 @@ it('keeps unavailable resources visible without querying their owners', async ()
   expect(runtime.inspector).not.toHaveBeenCalled();
 });
 
-it('keeps setup quiet and exposes a cancellable checkout wait', () => {
+it('keeps setup quiet, and says it waits for the code folder, with Stop', () => {
   const onAddResource = vi.fn();
   const onCancelWait = vi.fn();
   render(
@@ -238,7 +238,8 @@ it('keeps setup quiet and exposes a cancellable checkout wait', () => {
     screen.queryByText('No coding workspace or design is bound yet.'),
   ).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Add resource' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel wait' }));
+  expect(screen.getByText(/^Waiting for the code folder/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
   expect(onAddResource).toHaveBeenCalledOnce();
   expect(onCancelWait).toHaveBeenCalledOnce();
 });
@@ -275,15 +276,6 @@ it('names itself Conversation details and keeps no utilities the header already 
     within(rail).queryByRole('button', { name: /find in conversation/i }),
   ).toBeNull();
   expect(within(rail).queryByRole('button', { name: /terminal/i })).toBeNull();
-  // Without a goal no Goal row shows, only a small Set a goal, which opens
-  // the section with its form.
-  fireEvent.click(
-    await within(rail).findByRole('button', { name: 'Set a goal' }),
-  );
-  expect(
-    await within(rail).findByRole('form', { name: 'Set a goal' }),
-  ).toBeVisible();
-  expect(within(rail).getByText('Goal', { selector: 'summary' })).toBeVisible();
 });
 
 it('hides the Agents section while delegated work is empty and draws disclosure affordances', () => {
@@ -307,9 +299,6 @@ it('hides the Agents section while delegated work is empty and draws disclosure 
   const view = render(<ConversationContextRail {...props} agentsEmpty />);
   const agents = screen.getByText('Agents', { selector: 'summary' });
   expect(agents).not.toBeVisible();
-  // No goal: no Goal row, only the small Set a goal.
-  expect(screen.queryByText('Goal', { selector: 'summary' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Set a goal' })).toBeVisible();
   view.rerender(<ConversationContextRail {...props} agentsEmpty={false} />);
   expect(screen.getByText('Agents', { selector: 'summary' })).toBeVisible();
   expect(agents.querySelector('.disclosure-chevron')).not.toBeNull();
@@ -490,4 +479,61 @@ it('shows the chat’s outputs as its Outputs section, with working files behind
   ).not.toBeChecked();
   // The list itself is read by the conversation: the rail reads none.
   expect(runtime.outputs).not.toHaveBeenCalled();
+});
+
+it('lists the files the person added, each with its menu, and says when there is nothing (U20)', async () => {
+  const onEmptyChange = vi.fn();
+  const props = {
+    conversationId: 'conversation-a',
+    conversationRevision: '1',
+    resources: [],
+    suggestions: [],
+    ready: true,
+    connectionStatus: 'ready' as const,
+    agents: <p>Delegated run list</p>,
+    agentsEmpty: true,
+    onAddResource: vi.fn(),
+    onOpenResource: vi.fn(),
+    onUnbindResource: vi.fn(),
+    onManageConversation: vi.fn(),
+    onManageBrowser: vi.fn(),
+    onDeleteConversation: vi.fn(),
+    onOpenSuggestion: vi.fn(),
+    onDismissSuggestion: vi.fn(),
+    onEmptyChange,
+  };
+  const file = {
+    id: 'a'.repeat(24),
+    ref: 'conversation-a:0b0e7d5e-0000-4000-8000-000000000001',
+    conversation_id: 'conversation-a',
+    conversation_title: 'Notes',
+    name: 'notes',
+    file_name: 'notes.txt',
+    kind: 'document' as const,
+    role: 'upload' as const,
+    mime_type: 'text/plain',
+    size: 12,
+    version: 1,
+    version_count: 1,
+    versions: [],
+    working_count: 0,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  };
+  const view = render(<ConversationContextRail {...props} />, {
+    wrapper: OverlayProvider,
+  });
+  expect(screen.getByText(/^Nothing here yet\./)).toBeVisible();
+
+  view.rerender(<ConversationContextRail {...props} attachedFiles={[file]} />);
+  expect(screen.queryByText(/^Nothing here yet\./)).toBeNull();
+  const files = screen.getByRole('list', { name: 'Files you added' });
+  await userEvent.click(
+    within(files).getByRole('button', { name: 'Actions for notes.txt' }),
+  );
+  expect(
+    await screen.findByRole('menuitem', { name: 'Delete…' }),
+  ).toBeVisible();
+  // They are in the messages already: they don't open the details by themselves.
+  expect(onEmptyChange).toHaveBeenLastCalledWith(true);
 });

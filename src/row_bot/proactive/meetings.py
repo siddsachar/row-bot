@@ -93,7 +93,8 @@ class CalendarWatcher(Watcher):
             kind="meeting_prep", key=f"meeting:{event.id}:{int(event.start)}",
             # No "in 14 minutes" in the title: it would still say so when shown later (R3). Each surface says how
             # soon when it shows the moment (``shown_title``; the client counts from ``starts_at``).
-            title=event.title or "A meeting",
+            # With several Google accounts, the meeting names the account whose calendar it is in.
+            title=(event.title or "A meeting") + (f" ({event.account})" if getattr(event, "account", "") else ""),
             summary=(f"A meeting starts at {_clock(event.start, now)} with {people} other "
                      f"{'person' if people == 1 else 'people'}{' and files' if event.has_files else ''}."),
             evidence=(Evidence("event", event.id, event.title, source, seen=str(int(event.start))),),

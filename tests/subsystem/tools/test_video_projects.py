@@ -45,7 +45,7 @@ def studio(platform, monkeypatch):  # noqa: F811
 
     def speak(text, **options):
         said.append(text)
-        voices.append(options)
+        voices.append({key: options[key] for key in ("voice", "speed") if key in options})
         return sound.Speech(wav=_wav(1.5), seconds=1.5, voice="test-voice")
 
     def start(request):
@@ -394,6 +394,50 @@ def test_only_a_video_asked_for_with_no_voice_music_or_effects_may_be_silent(stu
     assert studio["started"][0].silent is silent
 
 
+def test_no_sound_goes_with_the_storyboard_and_keeps_what_would_be_heard(studio):
+    from row_bot import video_projects
+
+    scenes = [{"source": "signup.mp4", "end": 3, "line": "Sign up.", "effects": ["rain"]},
+              {"source": "pricing.mp4", "end": 3}]
+    project = video_projects.create("conversation-a", "Quiet", scenes, music="fit", silent=True)
+    assert video_projects.view(project)["silent"] is True
+    assert "Sound: none, as asked." in video_projects.summary(project)
+    video_projects.make(project, 1)
+    _wait(project.project_id, 1)
+    asked = studio["started"][0]
+    assert (asked.mute, asked.silent, asked.score, studio["said"]) == (True, True, "", [])
+    assert [step.op for step in asked.steps] == ["scenes"], "nothing is laid"
+    assert not any(cut.voice or cut.effects for cut in asked.steps[0].scenes)
+
+    kept = video_projects.get(project.project_id)
+    assert (kept.latest.music, kept.latest.scenes[0].line, kept.latest.scenes[0].effects) == ("fit", "Sign up.",
+                                                                                             ["rain"])
+    assert video_projects.change(kept, by="you", title="Quieter").silent, "it stays with the video"
+    assert not video_projects.change(kept, by="row-bot", music="fit").silent, "asking for music is asking to hear it"
+    assert video_projects.restore(kept, 1, by="you").silent
+
+
+def test_a_wrong_video_id_names_the_videos_of_this_chat(studio, monkeypatch):
+    from row_bot import video_projects
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "_conversation", lambda: "conversation-a")
+    assert video_project_tool._video(action="status", project="film") == (
+        "film isn't a video project in this chat: use action create.")
+    made = video_projects.create("conversation-a", "Harbour", [{"source": "signup.mp4", "end": 3}])
+    assert f'{made.project_id} "Harbour"' in video_project_tool._video(action="status", project="film")
+
+
+def test_a_storyboard_with_nothing_to_hear_says_so_before_it_is_made(studio):
+    from row_bot import video_projects
+
+    silent_ones = [{"source": "signup.mp4", "end": 3}, {"source": "pricing.mp4", "end": 3}]
+    nothing = video_projects.summary(video_projects.create("conversation-a", "Walk", silent_ones))
+    assert "no voice, music or effects planned" in nothing and "silent true" in nothing
+    said = video_projects.create("conversation-a", "Walk", [{**silent_ones[0], "line": "Hello."}, silent_ones[1]])
+    assert "no voice, music" not in video_projects.summary(said)
+
+
 def test_an_export_that_cannot_be_made_says_why_in_the_videos_summary(studio, monkeypatch):
     """R5 (12 Nov): a 9:16 export twice made no file and said nothing; the summary never listed exports."""
     import threading
@@ -625,7 +669,7 @@ def test_making_a_narrated_video_without_rowbots_voice_asks_for_it_first(studio,
     said = video_project_tool._video(action="make", project=project.project_id)
 
     assert said.startswith("The person didn't allow downloading Row-Bot's voice")
-    assert asked == ["Narrating this video needs Row-Bot's voice (Kokoro, about 206 MB) from GitHub. Download it now?"]
+    assert asked == ["To narrate this video, Row-Bot needs a one-time 206 MB voice download."]
     assert video_projects.get(project.project_id, "conversation-a").latest.status != "rendering", "nothing made"
 
 
@@ -670,8 +714,8 @@ def test_a_narrated_video_needing_ffmpeg_and_the_voice_asks_once_for_both(studio
     said = video_project_tool._video(action="make", project=project.project_id)
 
     assert said.startswith("The person didn't allow the downloads")
-    assert asked == [f"Making this video needs ffmpeg (about {ffmpeg_runtime.size_words(wheel.size)}) and Row-Bot's "
-                     "voice (Kokoro, about 206 MB). Download both now?"]
+    assert asked == [f"To make this video, Row-Bot needs two one-time downloads: a video tool "
+                     f"({ffmpeg_runtime.size_words(wheel.size)}) and a voice (206 MB)."]
     assert video_projects.get(project.project_id, "conversation-a").latest.status != "rendering", "nothing made"
 
 
@@ -1406,6 +1450,26 @@ def test_a_recipe_sets_the_words_a_short_has_big_captions_and_a_youtube_video_op
 
 
 
+def test_a_project_is_there_while_it_is_being_saved(studio):
+    """On Windows a file being replaced is gone for a moment: the project is looked for once the save is done."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    from row_bot import video_projects
+
+    project = video_projects.create("conversation-a", "Plans", [dict(SCENES[0])])
+    path = video_projects._path("conversation-a", project.project_id)
+    looks = (lambda: video_projects.get(project.project_id),
+             lambda: video_projects.get(project.project_id, "conversation-a"),
+             lambda: (video_projects.list_projects("conversation-a") or [None])[0])
+    with ThreadPoolExecutor(len(looks)) as pool:
+        with video_projects._LOCK:  # A save half done.
+            aside = path.rename(path.with_suffix(".part"))
+            found = [pool.submit(look) for look in looks]
+            wait(found, timeout=0.3)
+            aside.rename(path)
+        assert [look.result(timeout=10).project_id for look in found] == [project.project_id] * 3
+
+
 # ── Real footage (C4) ───────────────────────────────────────────────────────
 
 TALKING = ((0.8, 1.0, "So,"), (1.1, 1.4, "um,"), (1.5, 1.9, "today"), (1.9, 2.1, "we"), (2.1, 2.4, "open"),
@@ -1514,8 +1578,7 @@ def test_making_a_tidy_video_without_the_speech_model_asks_for_it_first(studio, 
                                      recipe="vlog")
 
     assert said.startswith("The person didn't allow downloading the speech model")
-    assert asked == ["Transcribing needs the speech model (Whisper small, about 486 MB) from Hugging Face. "
-                     "Download it now?"]
+    assert asked == ["To transcribe this, Row-Bot needs a one-time 486 MB speech download."]
     assert video_projects.list_projects("conversation-a")[0].latest.status == "", "nothing made"
 
 
@@ -1664,3 +1727,94 @@ def test_a_scenes_shot_is_kept_until_changed_and_reaches_the_studio(studio, monk
     assert words.startswith("Video project"), words
     assert [scene.shot for scene in video_projects.get(project.project_id).latest.scenes] == ["", ""], \
         "left out by the video tool: none"
+
+
+@pytest.fixture
+def shared_video(studio, monkeypatch):
+    """A storyboard the chat made and the person then edited in the panel: its first line is theirs now."""
+    from row_bot import video_projects
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "_conversation", lambda: "conversation-a")
+    video_project_tool._video(action="create", title="Launch demo", scenes=SCENES)
+    [project] = video_projects.list_projects("conversation-a")
+    ids = [scene.scene_id for scene in project.latest.scenes]
+    mine = [dict(scene, scene_id=scene_id) for scene, scene_id in zip(SCENES, ids, strict=True)]
+    theirs = [dict(mine[0], line="Sign up in a minute."), mine[1]]
+    video_projects.change(project, by="you", base=1, scenes=theirs)
+
+    def chat(action: str, **changes):
+        return video_project_tool._video(action=action, project=project.project_id, **changes)
+
+    def lines() -> list[str]:
+        return [scene.line for scene in video_projects.get(project.project_id).latest.scenes]
+
+    return {"id": project.project_id, "chat": chat, "lines": lines, "mine": mine, "theirs": theirs}
+
+
+def test_a_chat_never_replaces_scenes_the_person_changed_since_it_saw_them(shared_video):
+    chat, lines, mine, theirs = (shared_video[key] for key in ("chat", "lines", "mine", "theirs"))
+    ours = "Then pick the plan that fits."
+
+    for _call in range(2):  # Two calls of one step were both written before the first one's answer.
+        refused = chat("change", scenes=[mine[0], dict(mine[1], line=ours)])
+        assert refused.startswith("This video was changed since you last saw it (it's version 2 now)")
+        assert "action status" in refused and lines() == ["Sign up in a minute.", "Then pick a plan."]
+
+    assert "Sign up in a minute." in chat("status")
+    assert "version 3 of 3" in chat("change", scenes=[theirs[0], dict(theirs[1], line=ours)])
+    assert lines() == ["Sign up in a minute.", ours]
+    # Its own change it knows, so the next one needs no look first.
+    assert "version 4 of 4" in chat("change", scenes=[theirs[0], mine[1]])
+
+
+def test_a_chats_other_changes_land_on_the_persons_scenes_and_dont_count_as_seeing_them(shared_video):
+    chat, lines, mine = shared_video["chat"], shared_video["lines"], shared_video["mine"]
+
+    assert "version 3 of 3" in chat("change", music_volume=0.1, title="Launch")
+    assert lines()[0] == "Sign up in a minute."
+    assert "version 3 now" in chat("change", scenes=mine) and lines()[0] == "Sign up in a minute."
+
+
+def test_a_chat_undoes_only_what_it_has_seen(shared_video):
+    chat, lines = shared_video["chat"], shared_video["lines"]
+
+    assert "version 2 now" in chat("undo") and lines()[0] == "Sign up in a minute."
+    chat("status")
+    assert "version 3 of 3" in chat("undo") and lines()[0] == "First, sign up."
+
+
+def test_looking_at_an_older_version_isnt_seeing_the_newest(shared_video):
+    chat, mine = shared_video["chat"], shared_video["mine"]
+
+    chat("status", version=1)
+    assert "version 2 now" in chat("change", scenes=mine)
+
+
+def test_a_change_of_the_persons_that_leaves_the_scenes_alone_stops_nothing(studio, monkeypatch):
+    from row_bot import video_projects
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "_conversation", lambda: "conversation-a")
+    video_project_tool._video(action="create", title="Launch demo", scenes=SCENES)
+    [project] = video_projects.list_projects("conversation-a")
+    video_projects.change(project, by="you", base=1, music_volume=0.1)
+    scenes = [dict(scene, scene_id=old.scene_id) for scene, old in zip(SCENES, project.latest.scenes, strict=True)]
+    scenes[1]["line"] = "Then pick one."
+
+    assert "version 3 of 3" in video_project_tool._video(action="change", project=project.project_id, scenes=scenes)
+    latest = video_projects.get(project.project_id).latest
+    assert (latest.music_volume, latest.scenes[1].line) == (0.1, "Then pick one.")
+
+
+def test_a_video_made_for_the_chat_shows_it_the_scenes_the_person_changed(shared_video, monkeypatch):
+    from row_bot import ffmpeg_runtime
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "MAKE_SECONDS", 0.0)
+    monkeypatch.setattr(ffmpeg_runtime, "find", lambda: object())
+    chat, theirs = shared_video["chat"], shared_video["theirs"]
+
+    assert "Sign up in a minute." in chat("make")
+    assert "version 3 of 3" in chat("change", scenes=[theirs[0], dict(theirs[1], line="Then pick one.")])
+    assert shared_video["lines"]() == ["Sign up in a minute.", "Then pick one."]

@@ -9,6 +9,7 @@ import json
 import pytest
 
 from row_bot import learning, threads  # noqa: F401 - bind threads to the session's folder first
+from row_bot.application import learning_hugging_face
 from row_bot.learning import runner as runner_module
 from row_bot.learning.remote import hub as hub_module
 from row_bot.learning.remote import training as remote_training
@@ -27,8 +28,10 @@ pytestmark = [pytest.mark.subsystem]
 
 
 @pytest.fixture
-def hf(api, no_channels):
+def hf(api, no_channels, monkeypatch):
     client, headers, data, _ = api
+    # Row-Bot's full install carries Hugging Face's library; the Hub itself is faked below.
+    monkeypatch.setattr(learning_hugging_face, "available", lambda: True)
     _turn_on(client, headers)
     LearningStore(data).create()
     save_learning_settings(data, train_where="hugging_face")
@@ -86,6 +89,15 @@ def test_sign_in_shows_the_code_and_page_and_never_the_token(hf):
     assert json.loads(snapshot)["personal_model"]["hugging_face"]["sign_in"] == {
         "state": "signed_in", "user": "ada", "code": None, "url": None, "failure": None}
     assert FakeSignIn.TOKEN not in snapshot
+
+
+def test_without_hugging_faces_library_sign_in_is_refused_and_nothing_opens(hf, monkeypatch):
+    client, headers, _data, _hub, sign_in, _trainer = hf
+    monkeypatch.setattr(learning_hugging_face, "available", lambda: False)
+
+    _error(_command(client, headers, "hf_sign_in"), "learning_hugging_face_unavailable")
+
+    assert _snapshot(client, headers)["personal_model"]["hugging_face"]["sign_in"]["state"] == "signed_out"
 
 
 def test_the_model_and_the_cap_are_chosen_from_what_is_offered(hf):

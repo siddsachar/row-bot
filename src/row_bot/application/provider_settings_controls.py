@@ -5,7 +5,7 @@ refresh catalogues, or change provider-qualified model selection.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from row_bot.providers import credential_controls as credentials
@@ -25,6 +25,8 @@ class ProviderSettingsSnapshot:
     storage_unavailable: bool
     recovery_available: bool
     runtime_state: Literal["unknown"] = "unknown"
+    # Older keys an import replaced, each still kept as a backup.
+    kept_keys: list[dict] = field(default_factory=list)
 
 
 def read_provider_settings(provider_id: str) -> ProviderSettingsSnapshot:
@@ -34,10 +36,14 @@ def read_provider_settings(provider_id: str) -> ProviderSettingsSnapshot:
     except ProviderConfigError:
         raise credentials.CredentialControlError("provider_settings_unavailable") from None
     definition = PROVIDER_DEFINITIONS.get(provider_id)
+    from row_bot.application.client_migration import read_kept_keys
+    from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV
+
     return ProviderSettingsSnapshot(
         state["schema_version"], provider_id, definition.display_name if definition else provider_id,
         state["revision"], state["configured"], state["source"],
         state["externally_managed"], state["storage_unavailable"], state["recovery_available"],
+        kept_keys=read_kept_keys({PROVIDER_API_KEY_ENV[provider_id]}),
     )
 
 

@@ -7,7 +7,7 @@ import type {
   TranscriptTraceItem,
 } from '../../api/types';
 import TranscriptTrace, { type LiveActivity } from './TranscriptTrace';
-import { writingLabel } from './tool-activity';
+import { readingLabel, writingLabel } from './tool-activity';
 import { answerStreaming } from './transcript-model';
 import { TeachContext } from '../learning/chat-learning';
 
@@ -657,6 +657,105 @@ it.each([
   },
 );
 
+// U69: a file that Block kept from being written read "Used 1 tool", with a green tick, over "Wrote a file".
+it.each([
+  ['block', 'blocked', 'this chat is on Block', 'This chat is on Block'],
+  ['denied', 'cancelled', 'you said no', 'Denied'],
+  [
+    'changed',
+    'cancelled',
+    'it changed after it was approved',
+    'Changed after approval',
+  ],
+  [
+    'nobody',
+    'cancelled',
+    'nobody was there to approve it',
+    'Nobody there to approve it',
+  ],
+  ['policy', 'blocked', 'not allowed', 'Not allowed'],
+] as const)(
+  'says what a step refused by "%s" did not do, closed and opened',
+  (refused, status, why, tag) => {
+    render(
+      <TranscriptTrace
+        conversation="conversation-a"
+        groups={command({
+          call_id: `call-refused-${refused}`,
+          canonical_name: 'developer_write_file',
+          safe_input: '{"path": "plan.txt"}',
+          status,
+          refused,
+          safe_summary: 'Any words a tool may use.',
+        })}
+      />,
+    );
+    expect(row()).toHaveAttribute('data-trace-status', 'skipped');
+    expect(row().querySelector('.activity-summary-text')).toHaveTextContent(
+      `Didn't write a file · ${why}`,
+    );
+    expect(row().querySelector('.activity-summary-icon svg')).toHaveClass(
+      'lucide-ban',
+    );
+    openRow();
+    const step = screen.getByText("Didn't write a file").closest('li')!;
+    expect(within(step).getByText(tag)).toBeVisible();
+    expect(step.querySelector('.activity-node')).toHaveAttribute(
+      'data-state',
+      'skipped',
+    );
+    expect(screen.queryByText('Wrote a file')).toBeNull();
+  },
+);
+
+it('counts the refused steps apart from the ones that ran and the ones that failed', () => {
+  const [group] = command({});
+  const items = (steps: Partial<TranscriptTraceItem>[]) => [
+    {
+      ...group,
+      items: steps.map((step, index) => ({
+        ...group.items[0],
+        item_id: `refused-${index}`,
+        call_id: `refused-${index}`,
+        call_order: index,
+        ...step,
+      })),
+    },
+  ];
+  const line = (steps: Partial<TranscriptTraceItem>[]) => {
+    const view = render(
+      <TranscriptTrace conversation="conversation-a" groups={items(steps)} />,
+    );
+    const said = row().querySelector('.activity-summary-text')!.textContent;
+    const status = row().getAttribute('data-trace-status');
+    view.unmount();
+    return [said, status];
+  };
+  const ran = { status: 'succeeded' } as const;
+  const failed = { status: 'failed' } as const;
+  const block = { status: 'blocked', refused: 'block' } as const;
+  const no = { status: 'cancelled', refused: 'denied' } as const;
+  const stopped = {
+    status: 'cancelled',
+    safe_summary: 'Cancelled: stopped before it finished.',
+  } as const;
+
+  expect(line([ran, block])).toEqual(['Used 1 tool · 1 refused', 'skipped']);
+  expect(line([failed, no])).toEqual([
+    'Used 1 tool · 1 failed · 1 refused',
+    'failed',
+  ]);
+  expect(line([block, block])).toEqual([
+    '2 tools refused · this chat is on Block',
+    'skipped',
+  ]);
+  expect(line([block, no])).toEqual(['2 tools refused', 'skipped']);
+  expect(line([ran, no, stopped])).toEqual([
+    'Used 2 tools · 1 refused · 1 skipped',
+    'skipped',
+  ]);
+});
+
 it('shows no time for a step this client saw only as it finished, never "0.0s"', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(0);
@@ -843,6 +942,55 @@ it('a local model says it waits for the model until its first thought or word (P
   rerender(view({ thinking: true }));
   expect(screen.getByText('Thinking…')).toBeVisible();
   expect(screen.queryByText('Waiting for the model…')).toBeNull();
+});
+
+it('a local model whose server says so is loading, then reading, until its first thought (P1-6c)', () => {
+  const view = (live: Partial<LiveActivity> = {}) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: 0, local: true, ...live }}
+    />
+  );
+  const { rerender } = render(view({ modelWait: 'checking', local: false }));
+  expect(
+    screen.getByText('Checking the model before its first answer…'),
+  ).toBeVisible();
+
+  rerender(view({ modelWait: 'loading' }));
+  expect(screen.getByText('Loading the model…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(/^Loading the model$/);
+  expect(screen.queryByText('Waiting for the model…')).toBeNull();
+
+  rerender(view({ modelWait: 'reading' }));
+  expect(screen.getByText('Reading your message…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(
+    /^Reading your message$/,
+  );
+
+  rerender(view({ modelWait: 'reading', thinking: true }));
+  expect(screen.getByText('Thinking…')).toBeVisible();
+  expect(screen.queryByText('Reading your message…')).toBeNull();
+});
+
+it('says a step waits for the code folder another chat works in, then shows the step again', () => {
+  const view = (folderWait: boolean) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: 0, folderWait }}
+    />
+  );
+  const { rerender } = render(view(true));
+  // Once in the line, and once for a screen reader.
+  expect(
+    screen.getAllByText('Waiting for the code folder: it is in use'),
+  ).toHaveLength(2);
+  expect(screen.getByRole('status')).toHaveTextContent(
+    /^Waiting for the code folder: it is in use$/,
+  );
+  rerender(view(false));
+  expect(screen.queryByText(/code folder/)).toBeNull();
 });
 
 it('a command that scripts a Mac app says macOS may be asking, once it has not returned for a while (T29)', () => {
@@ -1298,6 +1446,49 @@ it('lets a finished turn that used the browser open its pane (U16)', async () =>
   }
 });
 
+it('after a Buy press, says the basket is ready and opens the checkout in Row-Bot’s browser (J7)', async () => {
+  const { onBrowserPaneRequest } = await import('../browser/open-pane');
+  const opened: string[] = [];
+  const stop = onBrowserPaneRequest((conversation) =>
+    opened.push(conversation),
+  );
+  const [group] = browserTurn;
+  const stopped: TranscriptTraceGroup[] = [
+    {
+      ...group,
+      items: [
+        ...group.items,
+        {
+          ...group.items[0],
+          canonical_name: 'Browser Click',
+          safe_summary:
+            'Basket ready at shop.example.\nNot pressed: "Pay now". The person pays themselves.',
+        },
+      ],
+    },
+  ];
+  try {
+    render(
+      <TranscriptTrace
+        conversation="conversation-a"
+        groups={stopped}
+        offerBrowser
+      />,
+    );
+    const checkout = screen.getByRole('button', {
+      name: 'Open checkout: your basket at shop.example is ready',
+    });
+    expect(checkout).toHaveTextContent(
+      'Your basket at shop.example is readyOpen checkout',
+    );
+    expect(screen.queryByText(/Used the browser/)).toBeNull();
+    fireEvent.click(checkout);
+    expect(opened).toEqual(['conversation-a']);
+  } finally {
+    stop();
+  }
+});
+
 it('offers the browser only on the row the turn names, never beside the live step', () => {
   const { rerender } = render(
     <TranscriptTrace conversation="conversation-a" groups={browserTurn} />,
@@ -1336,4 +1527,112 @@ it('a saved step that still waits says what it waits for, as the live line does'
     ),
   );
   expect(screen.queryByText('Waiting for your approval')).toBeNull();
+});
+
+it('names who watched a video on your key and about what it cost, on the step itself (W4, D5)', () => {
+  const watched = (call_id: string, safe_summary: string) =>
+    command({
+      call_id,
+      canonical_name: 'Watch Video',
+      safe_input: '{"video": "clip.mp4", "question": "What is pressed?"}',
+      safe_summary,
+    })[0].items[0];
+  render(
+    <TranscriptTrace
+      conversation="conversation-w4"
+      groups={[
+        {
+          ...command({})[0],
+          counts: { succeeded: 2 },
+          items: [
+            watched(
+              'call-astra',
+              'Astra watched clip.mp4 (2:14, 1920×1080, with sound): 3 reads, about $0.11, sent to OpenAI.\nAstra watched 0:10–0:40 (frames at 1 fps and sound) · about $0.06\nWhat it saw and heard: A blue button.',
+            ),
+            {
+              ...watched(
+                'call-frames',
+                'Watched clip.mp4 (2:14, 1920×1080, with sound) from 0:12 to 0:16 at 1 fps: 4 frames, shown next.',
+              ),
+              item_id: 'item-2',
+              call_order: 1,
+            },
+          ],
+        },
+      ]}
+    />,
+  );
+  openRow();
+
+  const [astra, frames] = screen
+    .getAllByText('Watched a video')
+    .map((verb) => verb.closest('li')!);
+  expect(within(astra).getByText('Astra · about $0.11')).toBeVisible();
+  // Row-Bot's own frames cost nothing and send nothing: no price on their row.
+  expect(frames.querySelector('summary')).not.toHaveTextContent(/\$/);
+});
+
+it('says a watch on the ChatGPT plan used the plan, and a link with no usage costs at least its floor (W8)', () => {
+  const watched = (call_id: string, item_id: string, safe_summary: string) => ({
+    ...command({
+      call_id,
+      canonical_name: 'Watch Video',
+      safe_input: '{"video": "clip.mp4"}',
+      safe_summary,
+    })[0].items[0],
+    item_id,
+  });
+  render(
+    <TranscriptTrace
+      conversation="conversation-w8"
+      groups={[
+        {
+          ...command({})[0],
+          counts: { succeeded: 2 },
+          items: [
+            watched(
+              'call-plan',
+              'item-1',
+              'Astra watched clip.mp4 (0:08, 640×360, no sound): 1 read, uses your ChatGPT plan, sent to OpenAI.\nAstra watched 0:00–0:08 (frames at 1 fps) · uses your ChatGPT plan\nWhat it saw and heard: A red ball.',
+            ),
+            {
+              ...watched(
+                'call-link',
+                'item-2',
+                'Gemini watched the YouTube link: 1 read, at least $0.001, sent to Google.\nGemini watched all of it (picture and sound) · at least $0.001\nWhat it saw and heard: A song.',
+              ),
+              call_order: 1,
+            },
+          ],
+        },
+      ]}
+    />,
+  );
+  openRow();
+
+  const [plan, link] = screen
+    .getAllByText('Watched a video')
+    .map((verb) => verb.closest('li')!);
+  expect(
+    within(plan).getByText('Astra · uses your ChatGPT plan'),
+  ).toBeVisible();
+  expect(within(link).getByText('Gemini · at least $0.001')).toBeVisible();
+});
+
+it('says which section of a document it is reading (H4)', () => {
+  const pending: TranscriptTraceGroup[] = [
+    {
+      ...groups[0],
+      status: 'pending',
+      items: [{ ...groups[0].items[0], status: 'pending' }],
+    },
+  ];
+  render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={pending}
+      live={{ running: true, reading: readingLabel(12, 41) }}
+    />,
+  );
+  expect(within(row()).getByText('Reading section 12 of 41…')).toBeVisible();
 });

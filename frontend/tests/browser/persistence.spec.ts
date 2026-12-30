@@ -1,3 +1,4 @@
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, screenshot, writeEvidence } from './evidence';
 import {
   openFixture,
@@ -150,6 +151,28 @@ test('version-zero layout migrates, clamps obsolete sizes and resets from the co
   });
 });
 
+/**
+ * A chat's row in the sidebar. Earlier specs on this fixture add chats, which
+ * can push it past the preview, and past the first page of the whole list: the
+ * rest comes a page at a time, as it is scrolled.
+ */
+async function chatInSidebar(
+  page: Page,
+  nav: Locator,
+  name: string,
+): Promise<Locator> {
+  const row = nav.getByRole('button', { name, exact: true });
+  const showAll = nav.getByRole('button', { name: 'Show all', exact: true });
+  await expect(row.or(showAll).first()).toBeVisible();
+  if (!(await row.isVisible())) await showAll.click();
+  await nav.hover();
+  await expect(async () => {
+    if (!(await row.isVisible())) await page.mouse.wheel(0, 5_000);
+    await expect(row).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  return row;
+}
+
 test.describe('browser lifecycle', () => {
   // Routing intercepts all WebKit requests internally, including unload keepalive.
   // Actual browser lifecycle checks use the host's strict CSP and observation.
@@ -265,19 +288,11 @@ test.describe('browser lifecycle', () => {
           '/api/v1/conversations/p1-browser-a/subscriptions' &&
         response.status() === 200,
     );
-    // Earlier specs on this fixture add chats, which can push it past the
-    // sidebar's preview: open the whole list when it isn't among the rows.
     const nav = page.getByRole('navigation', {
       name: 'Workspace navigation',
       exact: true,
     });
-    const row = nav.getByRole('button', {
-      name: 'Phase 1 conversation A',
-      exact: true,
-    });
-    const showAll = nav.getByRole('button', { name: 'Show all', exact: true });
-    await expect(row.or(showAll).first()).toBeVisible();
-    if (!(await row.isVisible())) await showAll.click();
+    const row = await chatInSidebar(page, nav, 'Phase 1 conversation A');
     await row.click();
     await expect(
       page.getByRole('heading', {
@@ -308,13 +323,7 @@ test.describe('browser lifecycle', () => {
       await page
         .getByRole('button', { name: 'Toggle navigation', exact: true })
         .click();
-    const other = nav.getByRole('button', {
-      name: 'Phase 1 conversation B',
-      exact: true,
-    });
-    await expect(other.or(showAll).first()).toBeVisible();
-    if (!(await other.isVisible())) await showAll.click();
-    await expect(other).toBeVisible();
+    await chatInSidebar(page, nav, 'Phase 1 conversation B');
     const state = await fixtureState(page);
     expect(state.calls).toEqual(baseline.calls);
     expect(state.external_calls).toBe(baseline.external_calls);

@@ -33,6 +33,7 @@ import {
   Send,
   Smartphone,
   Terminal,
+  Trash2,
   Video,
   Wrench,
   Zap,
@@ -124,6 +125,8 @@ const EXACT: Record<string, Verb> = {
     Calculator,
   ),
   get_current_datetime: verb('Checked the time', 'Checking the time', Clock),
+  // weather reads by its days (the server names it as the tool it replaced); bare, before its arguments.
+  weather: verb('Checked the weather', 'Checking the weather', CloudSun),
   get_current_weather: verb(
     'Checked the weather',
     'Checking the weather',
@@ -140,10 +143,23 @@ const EXACT: Record<string, Verb> = {
     'Checking Row-Bot status',
     Cpu,
   ),
+  // row_bot_status 'docs' (the server names it so), and the guides tool before it.
+  row_bot_docs: verb('Read the guides', 'Reading the guides', BookOpen),
   row_bot_update_setting: verb('Changed a setting', 'Changing a setting', Cpu),
+  // row_bot_proposal reads by its action (the server names it as the tool it replaced).
   row_bot_apply_proposal: verb(
     'Applied a proposed change',
     'Applying a proposed change',
+    Cpu,
+  ),
+  row_bot_reject_proposal: verb(
+    'Turned down a proposed change',
+    'Turning down a proposed change',
+    Cpu,
+  ),
+  row_bot_verify_proposal: verb(
+    'Confirmed a change worked',
+    'Confirming a change worked',
     Cpu,
   ),
   generate_image: verb('Generated an image', 'Generating an image', Image),
@@ -152,6 +168,7 @@ const EXACT: Record<string, Verb> = {
   animate_image: verb('Animated an image', 'Animating an image', Clapperboard),
   generate_video: verb('Generated a video', 'Generating a video', Clapperboard),
   edit_video: verb('Edited a video', 'Editing a video', Scissors),
+  watch_video: verb('Watched a video', 'Watching a video', Clapperboard),
   video: verb('Worked on a video', 'Working on a video', Clapperboard),
   send_file: verb('Sent files', 'Sending files', Send),
   present: verb('Presented the result', 'Presenting the result', BadgeCheck),
@@ -172,6 +189,8 @@ const EXACT: Record<string, Verb> = {
     'Cloning a repository',
     GitBranch,
   ),
+  // code_folder reads by its action (the server names it as the tool it replaced); this is its fallback.
+  code_folder: verb('Used a code folder', 'Using a code folder', FolderCode),
   request_connection: verb('Asked to connect', 'Asking to connect', Plug),
   suggest_apps: verb('Suggested apps', 'Looking for apps', Plug),
   ask_person: verb(
@@ -184,8 +203,14 @@ const EXACT: Record<string, Verb> = {
   page_update: verb('Changed a page', 'Changing a page', LayoutTemplate),
   page_read: verb('Read a page', 'Reading a page', LayoutTemplate),
   save_memory: verb('Saved a memory', 'Saving a memory', Brain),
+  documents: verb(
+    'Looked in your documents',
+    'Looking in your documents',
+    FileText,
+  ),
   search_memory: verb('Searched memory', 'Searching memory', Brain),
   update_memory: verb('Updated a memory', 'Updating a memory', Brain),
+  media_delete: verb('Deleted a file', 'Deleting a file', Trash2),
   delete_memory: verb('Deleted a memory', 'Deleting a memory', Brain),
   link_memories: verb('Linked memories', 'Linking memories', Brain),
   list_memories: verb('Listed memories', 'Listing memories', Brain),
@@ -207,6 +232,42 @@ const EXACT: Record<string, Verb> = {
   send_gmail_message: verb('Sent an email', 'Sending an email', Mail),
   create_gmail_draft: verb('Drafted an email', 'Drafting an email', Mail),
   search_gmail: verb('Searched email', 'Searching email', Mail),
+  drive_search_files: verb('Searched Drive', 'Searching Drive', Folder),
+  drive_read_file: verb('Read a Drive file', 'Reading a Drive file', FileText),
+  drive_create_file: verb('Added a Drive file', 'Adding a Drive file', FilePen),
+  drive_share_file: verb('Shared a Drive file', 'Sharing a Drive file', Send),
+  drive_trash_file: verb('Binned a Drive file', 'Binning a Drive file', Folder),
+  docs_read: verb('Read a document', 'Reading a document', FileText),
+  docs_append_text: verb(
+    'Added to a document',
+    'Adding to a document',
+    FilePen,
+  ),
+  docs_replace_text: verb('Edited a document', 'Editing a document', FilePen),
+  sheets_get_values: verb(
+    'Read a spreadsheet',
+    'Reading a spreadsheet',
+    ChartColumn,
+  ),
+  sheets_update_values: verb(
+    'Changed a spreadsheet',
+    'Changing a spreadsheet',
+    ChartColumn,
+  ),
+  sheets_append_rows: verb(
+    'Added spreadsheet rows',
+    'Adding spreadsheet rows',
+    ChartColumn,
+  ),
+  tasks_list: verb('Checked tasks', 'Checking tasks', BadgeCheck),
+  tasks_list_lists: verb(
+    'Checked task lists',
+    'Checking task lists',
+    BadgeCheck,
+  ),
+  tasks_create: verb('Added a task', 'Adding a task', BadgeCheck),
+  tasks_complete: verb('Completed a task', 'Completing a task', BadgeCheck),
+  tasks_delete: verb('Deleted a task', 'Deleting a task', BadgeCheck),
   outlook_search_mail: verb('Searched email', 'Searching email', Mail),
   outlook_read_mail: verb('Read an email', 'Reading an email', Mail),
   outlook_draft_mail: verb('Drafted an email', 'Drafting an email', Mail),
@@ -308,8 +369,8 @@ const EXACT: Record<string, Verb> = {
   x_post: verb('Posted on X', 'Posting on X', Globe),
   x_read: verb('Read X', 'Reading X', Globe),
   x_engage: verb('Engaged on X', 'Engaging on X', Globe),
-  goal_status: verb('Checked the goal', 'Checking the goal', Zap),
-  goal_update: verb('Updated the goal', 'Updating the goal', Zap),
+  goal_status: verb('Checked its progress', 'Checking its progress', Zap),
+  goal_update: verb('Noted its progress', 'Noting its progress', Zap),
   developer_git_status: verb(
     'Checked git status',
     'Checking git status',
@@ -342,19 +403,21 @@ const EXACT: Record<string, Verb> = {
     GitPullRequest,
   ),
   developer_import_sandbox_changes: verb(
-    'Applied the sandbox changes',
-    'Applying the sandbox changes',
+    'Applied the container changes',
+    'Applying the container changes',
     FilePen,
   ),
   developer_prepare_sandbox: verb(
-    'Prepared the sandbox',
-    'Preparing the sandbox',
+    'Prepared the container',
+    'Preparing the container',
     PackageOpen,
   ),
   developer_read_file: verb('Read a file', 'Reading a file', FileText),
   workspace_read_file: verb('Read a file', 'Reading a file', FileText),
   developer_write_file: verb('Wrote a file', 'Writing a file', FilePen),
   developer_apply_patch: verb('Edited files', 'Editing files', FilePen),
+  // developer_apply_patch's dry run: the server names it so, as it wrote nothing.
+  developer_preview_patch: verb('Checked a patch', 'Checking a patch', FilePen),
   developer_list_files: verb('Listed files', 'Listing files', Folder),
   developer_search: verb('Searched the code', 'Searching the code', Search),
   developer_run_command: verb('Ran a command', 'Running a command', Terminal),
@@ -414,12 +477,31 @@ function describe(name: string): Verb | null {
 /** The app behind a step or approval, and the tool's readable title in it ("Delete page"). */
 type ToolApp = { name: string; tool?: string } | null | undefined;
 
+// A done step whose result says there was nothing to do reads as that, never as done ("Prepared
+// the container" when commands run on this computer). Older chats said "sandbox" (X9).
+const NOTHING_TO_DO: Record<string, [RegExp, string][]> = {
+  developer_prepare_sandbox: [
+    [
+      /^This code folder runs commands on this computer, not in (a container|the Docker sandbox)/i,
+      'No container to prepare',
+    ],
+  ],
+  developer_import_sandbox_changes: [
+    [
+      /^There are no (container|sandbox) changes waiting to import/i,
+      'No container changes to import',
+    ],
+  ],
+};
+
 /** "Searched the web", "Searching the web" or "Web search failed"; an app's tool reads as its own
- * title ("Delete page", shown after the app's name). */
+ * title ("Delete page", shown after the app's name). With the step's result, a step that had
+ * nothing to do says so ("No container to prepare"). */
 export function stepVerb(
   name: string,
   status: StepStatus,
   app?: ToolApp,
+  result?: string,
 ): string {
   const tool = app?.tool;
   if (tool) {
@@ -440,7 +522,12 @@ export function stepVerb(
     return action ? `Couldn't ${action}` : `${fallback} failed`;
   if (status === 'blocked' || status === 'cancelled')
     return action ? `Didn't ${action}` : `${fallback} skipped`;
-  return known?.done ?? fallback;
+  const nothing = result?.trim()
+    ? NOTHING_TO_DO[bareName(name).toLowerCase().replace(/\s+/g, '_')]?.find(
+        ([said]) => said.test(result.trim()),
+      )
+    : undefined;
+  return nothing?.[1] ?? known?.done ?? fallback;
 }
 
 // A denial's result leads with its approval line; older rows kept only the
@@ -454,6 +541,38 @@ export function skipReason(
 ): 'Denied' | 'Stopped' | null {
   if (step.status !== 'cancelled') return null;
   return DENIED.test(step.safe_summary) ? 'Denied' : 'Stopped';
+}
+
+const DENIED_BY_YOU = { why: 'you said no', tag: 'Denied' };
+
+/** Who refused a step, said after what it didn't do, and as its own tag. */
+const REFUSALS: Record<
+  NonNullable<TranscriptTraceItem['refused']>,
+  { why: string; tag: string }
+> = {
+  block: { why: 'this chat is on Block', tag: 'This chat is on Block' },
+  denied: DENIED_BY_YOU,
+  changed: {
+    why: 'it changed after it was approved',
+    tag: 'Changed after approval',
+  },
+  nobody: {
+    why: 'nobody was there to approve it',
+    tag: 'Nobody there to approve it',
+  },
+  policy: { why: 'not allowed', tag: 'Not allowed' },
+};
+
+/**
+ * Why a step was refused, so nothing was done (U69), or null for one that ran, failed or was stopped. Row-Bot says
+ * who refused it; a step saved before it did is read from its status and its approval line.
+ */
+export function refusalOf(
+  step: TranscriptTraceItem,
+): { why: string; tag: string } | null {
+  if (step.refused) return REFUSALS[step.refused];
+  if (step.status === 'blocked') return REFUSALS.policy;
+  return skipReason(step) === 'Denied' ? DENIED_BY_YOU : null;
 }
 
 /**
@@ -516,6 +635,22 @@ export function computerPause(
   };
 }
 
+/**
+ * A video a model watched itself on the person's key or plan (5.6 W4, W8):
+ * the step's row names that model and the watch's approximate cost ("Astra ·
+ * about $0.11", "Gemini · at least $0.002", "Astra · uses your ChatGPT
+ * plan"), read from its result's first line.
+ */
+export function videoWatchCost(name: string, summary: string): string | null {
+  const key = bareName(name).toLowerCase().replace(/\s+/g, '_');
+  if (key !== 'watch_video') return null;
+  const found =
+    /^(\S+) watched .*?: \d+ reads?, ((?:about|under|at least) \$\d+\.\d+|uses your ChatGPT plan), sent to /m.exec(
+      splitApproval(summary).body,
+    );
+  return found ? `${found[1]} · ${found[2]}` : null;
+}
+
 /** "Frobnicate widget" reads "frobnicate widget" mid-sentence; "MCP" stays. */
 function midSentence(label: string) {
   return /^\p{Lu}\p{Ll}/u.test(label)
@@ -530,6 +665,13 @@ function midSentence(label: string) {
 export function writingLabel(name: string, bytes: number): string {
   const size = `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${describe(name)?.running ?? 'Preparing the next step'} · ${size}`;
+}
+
+/** A document read in full, section by section (H4): "Reading section 12 of 41". */
+export function readingLabel(done = 0, total = 0): string {
+  return total > 1
+    ? `Reading section ${done} of ${total}`
+    : 'Reading the document';
 }
 
 export function stepIcon(name: string): LucideIcon {
@@ -589,6 +731,7 @@ const SETTING_NAMES: Record<string, string> = {
   thread_model: "This chat's model",
   default_model: 'Main model',
   vision_model: 'Vision model',
+  video_watch_route: 'Watch videos with',
   name: 'Name',
   personality: 'Personality',
   context_size: 'Reading limit',
@@ -607,18 +750,22 @@ const SETTING_NAMES: Record<string, string> = {
   log_detail: 'Log detail',
   notification_details: 'Notification details',
   desktop_notifications: 'Desktop notifications',
+  keep_awake: 'Keep the computer awake',
 };
 
-export function keyArgument(safeInput: string | undefined): string {
+export function keyArgument(
+  safeInput: string | undefined,
+  limit?: number,
+): string {
   const source = (safeInput ?? '').trim();
   if (!source) return '';
   let parsed: unknown;
   try {
     parsed = JSON.parse(source);
   } catch {
-    return clip(source);
+    return clip(source, limit);
   }
-  if (typeof parsed === 'string') return clip(compactUrl(parsed));
+  if (typeof parsed === 'string') return clip(compactUrl(parsed), limit);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
   const record = parsed as Record<string, unknown>;
   if (typeof record.setting === 'string' && record.setting)
@@ -627,7 +774,7 @@ export function keyArgument(safeInput: string | undefined): string {
   if (typeof record.conversation === 'string' && 'message' in record)
     return /^[\da-f-]{8,}$/i.test(record.conversation.trim())
       ? ''
-      : clip(record.conversation);
+      : clip(record.conversation, limit);
   for (const key of KEY_ARGUMENTS) {
     const value = record[key];
     if (typeof value === 'string' && value.trim())
@@ -637,6 +784,7 @@ export function keyArgument(safeInput: string | undefined): string {
           : key === 'query' || key === 'q'
             ? `“${value.trim()}”`
             : value,
+        limit,
       );
     if (typeof value === 'number') return String(value);
   }
@@ -644,7 +792,7 @@ export function keyArgument(safeInput: string | undefined): string {
     (value): value is string =>
       typeof value === 'string' && Boolean(value.trim()),
   );
-  return strings.length === 1 ? clip(compactUrl(strings[0])) : '';
+  return strings.length === 1 ? clip(compactUrl(strings[0]), limit) : '';
 }
 
 export type ActivitySummary = {
@@ -653,6 +801,10 @@ export type ActivitySummary = {
   failed: number;
   /** Steps that never ran: denied, blocked or cancelled. */
   skipped: number;
+  /** Those of them that were refused, by you, the chat's level or a rule (U69). */
+  refused?: number;
+  /** What the refused steps say when nothing else ran: "Didn't write a file · this chat is on Block". */
+  refusal?: string;
   pending: number;
   /** Distinct tool glyphs in call order, at most four. */
   icons: LucideIcon[];
@@ -703,6 +855,25 @@ export function isAttention(status: StepStatus) {
   return ATTENTION.has(status);
 }
 
+/** "Didn't write a file · this chat is on Block", or "3 tools refused · you said no" when they share why. */
+function refusalLine(steps: TranscriptTraceItem[]): string {
+  const reasons = steps.map((step) => refusalOf(step)!.why);
+  const why = reasons.every((reason) => reason === reasons[0])
+    ? reasons[0]
+    : '';
+  const [step] = steps;
+  const what =
+    steps.length > 1
+      ? `${steps.length} tools refused`
+      : [
+          step.app?.tool ? step.app.name : '',
+          stepVerb(step.canonical_name, step.status, step.app),
+        ]
+          .filter(Boolean)
+          .join(' · ');
+  return why ? `${what} · ${why}` : what;
+}
+
 export function summarizeActivity(
   groups: TranscriptTraceGroup[],
 ): ActivitySummary {
@@ -712,6 +883,7 @@ export function summarizeActivity(
     const icon = stepIcon(step.canonical_name);
     if (!icons.includes(icon) && icons.length < 4) icons.push(icon);
   }
+  const refused = steps.filter((step) => refusalOf(step));
   return {
     total: steps.length,
     failed: steps.filter(
@@ -722,6 +894,8 @@ export function summarizeActivity(
     skipped: steps.filter(
       (step) => step.status === 'blocked' || step.status === 'cancelled',
     ).length,
+    refused: refused.length,
+    refusal: refused.length ? refusalLine(refused) : '',
     pending: steps.filter((step) => step.status === 'pending').length,
     icons,
     current:
@@ -732,9 +906,13 @@ export function summarizeActivity(
   };
 }
 
-/** "Used 3 tools", "Used 2 tools · 1 failed · 1 skipped", "1 tool skipped". */
+/** "Used 3 tools", "Used 2 tools · 1 failed · 1 refused" (of three), "Didn't write a file · you said no", "1 tool skipped". */
 export function activityLabel(summary: ActivitySummary): string {
   const noun = summary.total === 1 ? 'tool' : 'tools';
+  const { refused = 0 } = summary;
+  // Every step was refused: the closed line says what wasn't done, and why (U69).
+  if (summary.total && refused === summary.total && summary.refusal)
+    return summary.refusal;
   // Nothing ran: every step was denied, blocked or cancelled.
   if (summary.total && summary.skipped === summary.total)
     return `${summary.total} ${noun} skipped`;
@@ -747,10 +925,13 @@ export function activityLabel(summary: ActivitySummary): string {
     !summary.pending
   )
     return summary.total === 1 ? 'Asked you a question' : 'Asked you questions';
+  // What was refused never ran, so it isn't among the tools used.
+  const used = summary.total - refused;
   return [
-    `Used ${summary.total} ${noun}`,
+    `Used ${used} ${used === 1 ? 'tool' : 'tools'}`,
     summary.failed ? `${summary.failed} failed` : '',
-    summary.skipped ? `${summary.skipped} skipped` : '',
+    refused ? `${refused} refused` : '',
+    summary.skipped > refused ? `${summary.skipped - refused} skipped` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -796,6 +977,7 @@ const SILENT_E = new Set([
   'explor',
   'generat',
   'mov',
+  'prepar',
   'sav',
   'typ',
   'updat',
@@ -850,6 +1032,8 @@ function withArticle(phrase: string): string {
 /** "Allow Stripe to create a product?" for an app's tool, or "Allow Stripe to use “Balance”?". */
 function appQuestion(app: string, tool: string): string {
   const phrase = midSentence(tool);
+  // A verb alone says nothing about what ("Allow Redis to set?"): the action is named instead.
+  if (!phrase.includes(' ')) return `Allow ${app} to use “${tool}”?`;
   return TOOL_VERBS.has(phrase.split(' ')[0].toLowerCase())
     ? `Allow ${app} to ${withArticle(phrase)}?`
     : `Allow ${app} to use “${tool}”?`;

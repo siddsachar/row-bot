@@ -13,12 +13,14 @@ if TYPE_CHECKING:
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 import json
+import sqlite3
 import re
 from uuid import UUID
 
-from row_bot import knowledge_views
+from row_bot import knowledge_views, project_memory
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.data_paths import get_memory_db_path
 from row_bot.runtime import admissions
@@ -28,8 +30,10 @@ ENTITY_TYPES = ('concept', 'event', 'fact', 'media', 'organisation', 'person', '
                 'preference', 'project', 'self_knowledge', 'skill')
 _FIELDS = {'entity_type': 64, 'subject': 256, 'description': 32768, 'aliases': 4096, 'tags': 4096}
 _COLUMNS = {**_FIELDS, 'id': 128, 'properties': 65536, 'source': 4096, 'created_at': 128, 'updated_at': 128}
-_KINDS = {'knowledge.create', 'knowledge.edit', 'knowledge.archive', 'knowledge.restore', 'knowledge.resolve'}
-_MAINTENANCE_KINDS = {'knowledge.delete', 'knowledge.delete.bulk', 'knowledge.delete_all'}
+_KINDS = {'knowledge.create', 'knowledge.edit', 'knowledge.archive', 'knowledge.restore', 'knowledge.resolve',
+          'knowledge.make_general'}
+_MAINTENANCE_KINDS = {'knowledge.delete', 'knowledge.delete.bulk', 'knowledge.delete_all', 'knowledge.forget_source'}
+_FORGET_KINDS = {'chat', 'document'}
 
 
 def _error(code='knowledge_unavailable'):
@@ -192,6 +196,12 @@ def _review(kind, payload):
         status = _public(entity)['status']
         if (kind == 'knowledge.restore' and status != 'archived') or (kind == 'knowledge.resolve' and status != 'needs_review'):
             raise _error('knowledge_changed')
+        if kind == 'knowledge.make_general':
+            projects = project_memory.Scopes().of(entity)
+            if projects is None:
+                raise _error()
+            if not projects:
+                raise _error('knowledge_changed')
     review = {'schema_version': 1, 'action': kind, 'entity_id': identifier,
               'revision': _digest(entity), 'fields_digest': _digest(fields),
               'reuse_entity_id': entity['id'] if kind == 'knowledge.create' and entity else None}
@@ -282,6 +292,11 @@ def execute_knowledge_command(command: dict, *, owner_id: str, authority_id: str
         elif kind == 'knowledge.edit':
             props = evolution.user_modified_properties(original, source_context={'surface': 'knowledge_client', 'action': 'save'})
             entity = kg.update_entity(original['id'], **fields, properties=props, expected_entity=original, validate=authority)
+        elif kind == 'knowledge.make_general':
+            entity = kg.update_entity(original['id'], original.get('description') or '',
+                                      properties=project_memory.make_general(json.loads(original.get('properties') or '{}'),
+                                                                             original.get('source') or ''),
+                                      expected_entity=original, validate=authority)
         elif kind == 'knowledge.archive':
             entity = evolution.set_status(original['id'], 'archived', reason='Archived from Knowledge UI', actor='manual',
                                           expected_entity=original, validate=authority)
@@ -306,9 +321,24 @@ def execute_knowledge_command(command: dict, *, owner_id: str, authority_id: str
     return public_receipt(result)
 
 
+def _forget_source(value) -> dict:
+    if (not isinstance(value, dict) or set(value) != {'kind', 'id'} or value['kind'] not in _FORGET_KINDS
+            or not isinstance(value['id'], str) or not re.fullmatch(r'[A-Za-z0-9:_.-]{1,128}', value['id'])):
+        raise _error('invalid_knowledge_command')
+    return {'kind': value['kind'], 'id': value['id']}
+
+
 def _maintenance_intent(kind: str, payload: dict) -> dict:
     if kind not in _MAINTENANCE_KINDS or not isinstance(payload, dict):
         raise _error('invalid_knowledge_command')
+    if kind == 'knowledge.forget_source':
+        # Forget by source (5.6 F2): the catalog revision is the selection's, and the source names it.
+        if set(payload) != {'catalog_revision', 'targets', 'source'} or payload.get('targets') != []:
+            raise _error('invalid_knowledge_command')
+        catalog_revision = payload.get('catalog_revision')
+        if not isinstance(catalog_revision, str) or not re.fullmatch(r'[a-f0-9]{64}', catalog_revision):
+            raise _error('invalid_knowledge_command')
+        return {'catalog_revision': catalog_revision, 'targets': [], 'source': _forget_source(payload['source'])}
     if set(payload) != {'catalog_revision', 'targets'}:
         raise _error('invalid_knowledge_command')
     catalog_revision = payload.get('catalog_revision')
@@ -340,6 +370,10 @@ def _maintenance_intent(kind: str, payload: dict) -> dict:
 def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Callable[[], None]) -> dict:
     validate()
     intent = _maintenance_intent(kind, deepcopy(payload))
+    if kind == 'knowledge.forget_source':
+        review = _forget_review(intent)
+        validate()
+        return review
     page = knowledge_views.list_saved_entities(limit=1)
     if page.availability not in {'available', 'missing'} or page.revision != intent['catalog_revision']:
         raise _error('knowledge_changed')
@@ -348,11 +382,17 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
             detail = knowledge_views.read_saved_entity_detail(target['entity_id'])
             if detail.availability != 'available' or detail.revision != target['revision']:
                 raise _error('knowledge_changed')
+    from row_bot import wiki_vault
+
     review = {
         'schema_version': 1,
         'action': kind,
         **intent,
         'entity_count': page.total or 0 if kind == 'knowledge.delete_all' else len(intent['targets']),
+        'vault': _vault_leaves(
+            wiki_vault.saved_entities_read_only() if kind == 'knowledge.delete_all'
+            else [row for row in wiki_vault.saved_entities_read_only()
+                  if row['id'] in {target['entity_id'] for target in intent['targets']}]),
         'side_effects': (
             ['entities', 'relations', 'lexical_index', 'vector_index', 'managed_wiki_files']
             if kind == 'knowledge.delete_all'
@@ -361,6 +401,59 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
     }
     review['action_digest'] = _digest(review)
     validate()
+    return review
+
+
+def _vault_leaves(entities, *, forgotten: bool = False) -> dict | None:
+    """What of the wiki vault stays when these memories go, for the dialog to say; None when nothing does. For
+    memories already *forgotten*, what stays when their copies are deleted now, as that deletion itself tells."""
+    from row_bot import wiki_vault
+
+    failed: list[str] = []
+    try:
+        leaves = wiki_vault.deletion_leaves(entities)
+        if forgotten:
+            left = wiki_vault.copies_left([str(row['id']) for row in entities])
+            leaves, failed = {**leaves, 'unsynced': left.edited, 'whole': left.stay, 'away': left.away}, left.failed
+    except (OSError, ValueError, sqlite3.Error):
+        raise _error() from None  # Never a dialog that says everything goes when it can't be told.
+    if failed:  # In use now: it couldn't be deleted, so nothing is asked.
+        raise _error('knowledge_copy_not_deleted')
+    if not any(leaves.values()):
+        return None
+    return {'folder': wiki_vault.NOTES_FOLDER, **{name: [item[:512] for item in items[:5]] for name, items in leaves.items()},
+            **{f'{name}_count': len(items) for name, items in leaves.items()}}
+
+
+def _forget_review(intent: dict) -> dict:
+    """The count first: what forgetting this chat or document takes, from a passive snapshot. Its catalog revision
+    is the selection's own, so the run forgets exactly this or refuses (``knowledge_changed``)."""
+    source = intent['source']
+    try:
+        availability, selection = knowledge_views.read_source_selection(source['kind'], source['id'])
+    except knowledge_views.KnowledgeViewError as error:
+        raise _error('knowledge_forget_too_many' if error.code == 'knowledge_forget_too_many'
+                     else 'invalid_knowledge_command') from None
+    if availability == 'missing':
+        selection = knowledge_views.SourceSelection(source['kind'], source['id'], (), (), 0, 0,
+                                                    hashlib.sha256(b'missing').hexdigest())
+    elif availability != 'available' or selection is None:
+        raise _error()
+    review = {
+        'schema_version': 1,
+        'action': 'knowledge.forget_source',
+        'catalog_revision': selection.revision,
+        'targets': [],
+        'source': source,
+        'entity_count': len(selection.entities),
+        'link_count': len(selection.links),
+        'kept_elsewhere_count': selection.kept_elsewhere,
+        'unrecorded_count': selection.unrecorded,
+        'subjects': [str(row.get('subject') or '')[:256] for row in selection.entities[:5]],
+        'vault': _vault_leaves(dict(row) for row in selection.entities),
+        'side_effects': ['entities', 'relations', 'lexical_index', 'vector_index', 'managed_wiki_files'],
+    }
+    review['action_digest'] = _digest(review)
     return review
 
 
@@ -383,6 +476,9 @@ def _maintenance_public(saved: dict) -> dict:
         'cleanup': saved.get('cleanup', {}),
         'code': saved.get('code'),
     }
+    if saved.get('action') == 'knowledge.forget_source':
+        result['links_deleted_count'] = int(saved.get('links_deleted') or 0)
+        result['undo_until'] = saved.get('undo_until') if isinstance(saved.get('undo_until'), str) else None
     if result['action'] not in _MAINTENANCE_KINDS:
         raise _error('knowledge_operation_unavailable')
     if not isinstance(result['cleanup'], dict):
@@ -422,9 +518,10 @@ def execute_knowledge_maintenance_command(
     payload = command.get('payload')
     if kind not in _MAINTENANCE_KINDS or not isinstance(payload, dict):
         raise _error('invalid_knowledge_command')
-    if set(payload) != {'catalog_revision', 'targets', 'action_digest', 'review_id'}:
+    names = {'catalog_revision', 'targets'} | ({'source'} if kind == 'knowledge.forget_source' else set())
+    if set(payload) != names | {'action_digest', 'review_id'}:
         raise _error('invalid_knowledge_command')
-    intent = _maintenance_intent(kind, {key: payload[key] for key in ('catalog_revision', 'targets')})
+    intent = _maintenance_intent(kind, {key: payload[key] for key in names})
     if admissions.read_command_metadata(owner_id, command_id) is not None:
         try:
             admissions.claim_command(owner_id, key, command, 'knowledge:maintenance')
@@ -449,12 +546,18 @@ def execute_knowledge_maintenance_command(
     try:
         from row_bot import knowledge_graph as kg
 
-        outcome = kg.delete_reviewed_entities(
-            {item['entity_id']: item['revision'] for item in intent['targets']},
-            catalog_revision=intent['catalog_revision'],
-            delete_all=kind == 'knowledge.delete_all',
-            validate=validate,
-        )
+        if kind == 'knowledge.forget_source':
+            # The kept copy for Undo is named by the command, so its receipt finds it again.
+            outcome = kg.forget_reviewed_source(
+                intent['source']['kind'], intent['source']['id'], selection_revision=intent['catalog_revision'],
+                hold_id=UUID(command_id).hex, validate=validate)
+        else:
+            outcome = kg.delete_reviewed_entities(
+                {item['entity_id']: item['revision'] for item in intent['targets']},
+                catalog_revision=intent['catalog_revision'],
+                delete_all=kind == 'knowledge.delete_all',
+                validate=validate,
+            )
         partial = bool(outcome['stale'] or outcome['missing'] or 'failed' in outcome['cleanup'].values())
         result = {
             'command_id': command_id,
@@ -472,3 +575,75 @@ def execute_knowledge_maintenance_command(
         result = initial
     saved = admissions.complete_command(owner_id, key, result)
     return _maintenance_public(saved)
+
+
+def undo_forget_source(*, command_id: str, validate: Callable[[], None]) -> dict:
+    """Undo a forget-by-source for 30 days: put back exactly what it kept (rows, links and recall stamps). It is
+    found by the forget's command id, from any of the person's windows; twice is once."""
+    validate()
+    command_id = _uuid(command_id)
+    from row_bot import knowledge_graph as kg
+
+    try:
+        result = kg.bring_back_forgotten(UUID(command_id).hex, validate=validate)
+    except ValueError as error:
+        code = str(error)
+        raise _error(code if code in {'knowledge_undo_expired', 'knowledge_operation_unavailable'}
+                     else 'knowledge_operation_unavailable') from None
+    validate()
+    return {'command_id': command_id, **result}
+
+
+def _when(moment: float) -> str:
+    return datetime.fromtimestamp(moment).astimezone().isoformat(timespec='seconds')
+
+
+def read_forget_copies(*, kind: str, source_id: str, validate: Callable[[], None]) -> dict:
+    """What can still be brought back from one chat's or document's forgets: each kept copy's counts and how
+    long it is kept (no dates while a wrong clock makes them nonsense). Never what a copy holds."""
+    validate()
+    from row_bot import knowledge_graph as kg
+    from row_bot.knowledge_views import _FORGET_SOURCE_ID
+
+    if kind not in {'chat', 'document'} or not isinstance(source_id, str) or not _FORGET_SOURCE_ID.fullmatch(
+            source_id):
+        raise _error('invalid_knowledge_query')
+    copies = [{'command_id': str(UUID(item['hold_id'])), 'forgotten_count': item['entity_count'],
+               'link_count': item['link_count'], 'forgotten_at': _when(item['forgotten_at']) if item['dated'] else None,
+               'keep_until': _when(item['undo_until']) if item['dated'] else None} for item in kg.forgotten_copies(kind, source_id)[:50]]
+    validate()
+    return {'schema_version': 1, 'copies': copies}
+
+
+def read_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict:
+    """What stays in the wiki vault when a forget's kept copy is deleted now, for the dialog that asks first."""
+    validate()
+    command_id = _uuid(command_id)
+    from row_bot import knowledge_graph as kg
+
+    try:
+        entities = kg.forgotten_copy_entities(UUID(command_id).hex)
+    except (OSError, ValueError):
+        raise _error() from None
+    if entities is None:
+        raise _error('knowledge_undo_expired')
+    vault = _vault_leaves(entities, forgotten=True)
+    validate()
+    return {'command_id': command_id, 'vault': vault}
+
+
+def delete_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict:
+    """Delete a forget's kept copy now, in the wiki vault too, so what was forgotten is gone today rather than in 30
+    days. Twice is once; Undo of it is then refused (``knowledge_undo_expired``)."""
+    validate()
+    command_id = _uuid(command_id)
+    from row_bot import knowledge_graph as kg
+
+    try:
+        result = kg.delete_forgotten_copy(UUID(command_id).hex)
+    except ValueError as error:  # Still there (a file held open, say): never reported as deleted.
+        code = str(error)
+        raise _error(code if code == 'knowledge_copy_not_deleted' else 'knowledge_operation_unavailable') from None
+    return {'command_id': command_id, 'status': result['status'],
+            **{name: [item[:512] for item in result[name][:5]] for name in ('stays', 'away')},
+            **{f'{name}_count': len(result[name]) for name in ('stays', 'away')}}

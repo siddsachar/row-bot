@@ -46,6 +46,17 @@ PROVIDER_DEFINITIONS: dict[str, ProviderDefinition] = {
         experimental=True,
         icon="C",
     ),
+    # OpenAI's official "Sign in with ChatGPT" programme (C1): beside the Codex sign-in, never instead of it.
+    "chatgpt_siwc": ProviderDefinition(
+        id="chatgpt_siwc",
+        display_name="ChatGPT (official)",
+        auth_methods=(AuthMethod.OAUTH_PKCE,),
+        default_transport=TransportMode.OPENAI_RESPONSES,
+        base_url="https://api.openai.com/v1",
+        risk_label="subscription",
+        experimental=True,
+        icon="C",
+    ),
     "claude_subscription": ProviderDefinition(
         id="claude_subscription",
         display_name="Claude (your Claude plan)",
@@ -228,6 +239,7 @@ def get_provider_definition(provider_id: str) -> ProviderDefinition | None:
 PROVIDER_BILLING: dict[str, str] = {
     "ollama": "local",
     "codex": "subscription",
+    "chatgpt_siwc": "subscription",
     "claude_subscription": "subscription",
     "xai_oauth": "subscription",
     "opencode_go": "subscription",
@@ -245,20 +257,47 @@ PROVIDER_BILLING: dict[str, str] = {
 }
 
 
-def provider_billing(provider_id: str) -> str | None:
-    """"subscription", "pay_per_use", "credits", "local", or None when unknown."""
+def is_own_model_server(provider_id: str) -> bool:
+    """Whether the person runs this provider's server themselves, as far as they told Row-Bot: Ollama, or a
+    custom endpoint they marked Local/private, wherever its address is."""
     provider_id = str(provider_id or "")
-    if provider_id in PROVIDER_BILLING:
-        return PROVIDER_BILLING[provider_id]
-    if provider_id.startswith("custom_openai_"):
-        try:
+    if not provider_id.startswith("custom_openai_"):
+        return PROVIDER_BILLING.get(provider_id) == "local"
+    try:
+        from row_bot.providers.custom import get_custom_endpoint
+
+        endpoint = get_custom_endpoint(provider_id) or {}
+    except Exception:
+        return False
+    location = str(endpoint.get("execution_location") or endpoint.get("privacy") or "")
+    return location == "local" or endpoint.get("risk_label") == "local_private"
+
+
+def provider_billing(provider_id: str, model_id: str = "") -> str | None:
+    """"subscription", "pay_per_use", "credits", "local", or None when unknown.
+
+    "local" (free, and its chats stay with the person) only for a server of theirs on this computer or a
+    private network. A public address says nothing about cost, whatever it is marked, and neither does a
+    model that Ollama runs in its own cloud (``model_id``).
+    """
+    provider_id = str(provider_id or "")
+    if is_own_model_server(provider_id):
+        from row_bot.browser.addresses import url_host_kind
+
+        if provider_id == "ollama":
+            from row_bot.models import _ollama_base_url
+            from row_bot.providers.ollama import is_ollama_cloud_offload_model
+
+            if is_ollama_cloud_offload_model(model_id):
+                return None
+            address = _ollama_base_url()
+        else:
             from row_bot.providers.custom import get_custom_endpoint
 
-            endpoint = get_custom_endpoint(provider_id) or {}
-        except Exception:
-            return None
-        location = str(endpoint.get("execution_location") or endpoint.get("privacy") or "")
-        return "local" if location == "local" or endpoint.get("risk_label") == "local_private" else None
+            address = str((get_custom_endpoint(provider_id) or {}).get("base_url") or "")
+        return None if url_host_kind(address) == "public" else "local"
+    if provider_id in PROVIDER_BILLING:
+        return PROVIDER_BILLING[provider_id]
     return None
 
 
@@ -536,7 +575,7 @@ def classify_model_capabilities(
         default_transport = TransportMode.OPENAI_RESPONSES
         tasks = {ModelTask.RESPONSES.value}
         endpoint_compatibility = {TransportMode.OPENAI_RESPONSES}
-    if provider_id == "codex":
+    if provider_id in {"codex", "chatgpt_siwc"}:
         default_transport = TransportMode.OPENAI_RESPONSES
         tasks = {ModelTask.RESPONSES.value}
         endpoint_compatibility = {TransportMode.OPENAI_RESPONSES}
@@ -611,7 +650,7 @@ def classify_model_capabilities(
         inferred_vision = bool(metadata.get("vision"))
     else:
         inferred_vision = (
-            (provider_id in {"openai", "codex"} and _openai_name_suggests_vision(bare))
+            (provider_id in {"openai", "codex", "chatgpt_siwc"} and _openai_name_suggests_vision(bare))
             or (provider_id == "google" and bare.startswith("gemini"))
             or (provider_id == "anthropic" and bare.startswith(_ANTHROPIC_VISION_PREFIXES))
             or (provider_id.startswith("custom_openai_") and _name_suggests_vision_model(model_id))
@@ -639,7 +678,7 @@ def classify_model_capabilities(
         capabilities = {"text", "embedding"}
         tool_calling = False
     elif any(part in lower for part in ("dall-e", "gpt-image", "imagen", "image-generation")) or (
-        provider_id == "google" and bare.startswith("gemini") and "image" in lower
+        provider_id == "google" and bare.startswith("gemini") and ("image" in lower or "nano-banana" in lower)
     ) or (provider_id in {"xai", "xai_oauth"} and "grok-imagine" in lower and "image" in lower) or (
         # xAI prices image and video models by resolution alike; a video model stays a video model.
         provider_id in {"xai", "xai_oauth"} and isinstance(metadata.get("generation_parameters"), Mapping)

@@ -8,6 +8,24 @@
           "title": "Allow Private Address",
           "type": "boolean"
         },
+        "anthropic_key_header": {
+          "default": "x-api-key",
+          "enum": [
+            "x-api-key",
+            "Authorization"
+          ],
+          "title": "Anthropic Key Header",
+          "type": "string"
+        },
+        "api_format": {
+          "default": "openai",
+          "enum": [
+            "openai",
+            "anthropic"
+          ],
+          "title": "Api Format",
+          "type": "string"
+        },
         "auth_required": {
           "default": false,
           "title": "Auth Required",
@@ -63,6 +81,16 @@
           "maxLength": 16384,
           "title": "Extra Body Json",
           "type": "string"
+        },
+        "model_names": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Model Names",
+          "type": "array"
         },
         "profile": {
           "default": "generic_openai",

@@ -28,6 +28,7 @@ import RunOnThisComputer from './RunOnThisComputer';
 import { DOCKER_COMPUTER, useInDocker } from './useInDocker';
 import { useLocalModelRuntime } from './useLocalModelRuntime';
 import { modelLabel, readsWords, repairWords, sizeWords } from './words';
+import { useLiveUpdate } from '../../live';
 import { shownInLocal } from './local-cards';
 
 /** One status line for Row-Bot's download: what runs, what is downloaded, what it takes on disk. */
@@ -115,6 +116,8 @@ export default function LocalModelsSettings({
   const local = useLocalModelRuntime(true, 0, controller);
   const [reads, setReads] = useState(0);
   const runtimes = useLocalRuntimes(controller, reads);
+  // A server was added, checked or removed, here or in another window.
+  useLiveUpdate(['models'], () => setReads((value) => value + 1));
   // Add a provider › Download with Row-Bot lands here with its row open (G13).
   const asked = useLocation().hash === '#download-with-row-bot';
   const [adding, setAdding] = useState(asked);
@@ -385,8 +388,8 @@ export default function LocalModelsSettings({
   return (
     <SettingsGroup
       title="Local"
-      anchor="local-models"
-      note={`Models that run ${inDocker ? `on ${DOCKER_COMPUTER}` : place.on}: private and free.`}
+      anchor="local-models providers-local"
+      note={`Models that run ${inDocker ? `on ${DOCKER_COMPUTER}` : place.on}${runtimes?.some((card) => card.server_name) ? ' or on a server of yours' : ''}: private and free.`}
       meta={
         <IconButton
           label="Add a way to run models locally"
@@ -403,16 +406,26 @@ export default function LocalModelsSettings({
           label={card.display_name}
           help={
             // What is on the computer; the Catalog counts what is ready.
-            card.model_count != null
-              ? `${card.model_count} installed`
-              : inDocker
-                ? `On ${DOCKER_COMPUTER}`
-                : `On ${place.again}`
+            [
+              card.server_name &&
+                `On ${card.server_name === card.display_name ? 'another computer' : card.server_name}`,
+              card.model_count != null && `${card.model_count} installed`,
+            ]
+              .filter(Boolean)
+              .join(' · ') ||
+            (inDocker ? `On ${DOCKER_COMPUTER}` : `On ${place.again}`)
           }
           icon={<Server size={16} aria-hidden />}
           tone="neutral"
           bind={false}
-          status={<StatusLine tone="success">Connected</StatusLine>}
+          status={
+            // As Your servers says: its last check got no answer.
+            card.last_runtime_probe_ok === false ? (
+              <StatusLine tone="danger">Unavailable</StatusLine>
+            ) : (
+              <StatusLine tone="success">Connected</StatusLine>
+            )
+          }
           control={
             // Its sheet on this page: /settings/providers only led back here (F11).
             <Link

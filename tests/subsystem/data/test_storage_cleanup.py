@@ -46,7 +46,7 @@ def test_of_each_kind_the_newest_three_stay_and_older_ones_past_30_days_go(folde
                for index, age in enumerate((31, 32, 33, 34))]
     asides = [_made(data / f"before-restore-2026010{index}", age, folder=True)
               for index, age in enumerate((90, 91, 92, 93))]
-    copies = [_made(data / f"memory.db.pre-review-{index}", age) for index, age in enumerate((5, 10, 20, 25))]
+    copies = [_made(data / f"memory.db.pre-review-2026010{index}-120000", 400) for index in range(1, 5)]
     parts = [_made(data / "media" / "chat" / f"a{index}.part", age) for index, age in enumerate((1, 2, 3, 45))]
     old_name = [_made(data / f"thoth_app.log{suffix}", 400) for suffix in ("", ".prev")]
     theirs = [_made(workspace / "Backups" / "my notes.zip", 400), _made(data / "crashes.txt", 400),
@@ -58,7 +58,7 @@ def test_of_each_kind_the_newest_three_stay_and_older_ones_past_30_days_go(folde
     assert [path.exists() for path in crashes] == [True, True, True, False, False]
     assert all(path.exists() for path in backups), "the person's backups are theirs: the daily pass leaves them"
     assert [path.exists() for path in asides] == [True, True, True, False]
-    assert all(path.exists() for path in copies), "none past 30 days: all stay"
+    assert all(path.exists() for path in copies), "these go by the date in their name, at the kept copies' sweep"
     assert [path.exists() for path in parts] == [True, True, True, False]
     assert all(path.exists() for path in old_name), "only two: the newest three stay"
     assert all(path.exists() for path in theirs), "never the person's files, Learning's or a sandbox's"

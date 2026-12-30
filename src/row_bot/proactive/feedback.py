@@ -92,7 +92,11 @@ def _open(moment_id: str) -> dict[str, Any]:
 
 def act(moment_id: str, *, now: float, action_id: str = "") -> dict[str, Any]:
     moment = _open(moment_id)
-    store.move(moment_id, "acted", from_states=OPEN_STATES, now=now)
+    if action_id == "open_for_you":  # The brief is read there: it stays until it is closed or runs out.
+        store.move(moment_id, "shown", from_states=OPEN_STATES, now=now, surface="for_you",
+                   shown_at=moment["shown_at"] or now)
+    else:
+        store.move(moment_id, "acted", from_states=OPEN_STATES, now=now)
     store.count(moment["kind"], "acted", now=now)
     store.log("moment", f"You acted on “{moment['title']}”" + (f" ({action_id})" if action_id else "") + ".",
               now=now, moment_id=moment_id)
@@ -151,6 +155,8 @@ def sweep(now: float) -> None:
                                              or now - moment["shown_at"] >= IGNORED_AFTER_SECONDS):
             if moment["surface"] == "brief":  # The brief carried it: the brief itself is what was shown.
                 store.move(moment["id"], "expired", from_states=("shown",), now=now)
+            elif moment["surface"] == "for_you":  # Opened there, and counted then: not left alone.
+                store.move(moment["id"], "acted", from_states=("shown",), now=now)
             elif store.move(moment["id"], "ignored", from_states=("shown",), now=now):
                 _ignored(moment, now)
 

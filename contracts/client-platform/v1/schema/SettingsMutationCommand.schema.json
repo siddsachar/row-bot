@@ -25,7 +25,8 @@
             "accounts",
             "utilities",
             "preferences",
-            "learning"
+            "learning",
+            "models"
           ],
           "title": "Page",
           "type": "string"

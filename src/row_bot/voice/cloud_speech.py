@@ -44,6 +44,8 @@ class CloudSpeechOption:
     describe: Describe = ""
     # Speaking: the languages its model speaks (codes), as the company lists them.
     languages: frozenset[str] = frozenset()
+    # Speaking: makes voice files and narrates videos too, at these speeds (none: Talk, Read aloud and voice notes).
+    file_speeds: tuple[float, float] | None = None
 
     @property
     def speaks(self) -> frozenset[str]:
@@ -85,10 +87,21 @@ CARTESIA_LANGUAGES = frozenset(
 GEMINI_TTS_LANGUAGES = frozenset(
     "en es fr de it pt nl pl sv da no fi cs ro hu el tr ru uk ar he fa hi bn ta zh ja ko vi th id ms sw".split())
 
+# Voice Library voices, which ElevenLabs offers over the API on paid plans only.
 ELEVENLABS_VOICES = (
-    ("EXAVITQu4vr4xnSDxMaL", "Sarah"), ("JBFqnCBsd6RMkjVDRZzb", "George"), ("pFZP5JQG7iQjIQuC4Bku", "Lily"),
-    ("nPczCjzI2devNBz1zQrb", "Brian"), ("Xb7hH8MSUJpSbSDYk0k2", "Alice"), ("onwK4e9ZLuTAKqWW03F9", "Daniel"),
+    ("OZ0L6eISlOejga3XjDFt", "Talia"), ("6WwXjDDEMyNmFG95zycZ", "Eldrin"), ("22N9cF8z0o7y23njdyaY", "Florence"),
+    ("8dEUmyPMdDdK91vboYih", "Sawyer"), ("BFd5oBc2DDna33pSi4Gf", "Alicia"), ("fnYMz3F5gMEDGMWcH1ex", "Finley"),
 )
+# ElevenLabs' Default voices expire on December 31, 2026. A saved one is read as the voice ElevenLabs
+# lists as its replacement.
+REPLACED_VOICES = {
+    "EXAVITQu4vr4xnSDxMaL": "OZ0L6eISlOejga3XjDFt",  # Sarah: Talia
+    "JBFqnCBsd6RMkjVDRZzb": "6WwXjDDEMyNmFG95zycZ",  # George: Eldrin
+    "pFZP5JQG7iQjIQuC4Bku": "22N9cF8z0o7y23njdyaY",  # Lily: Florence
+    "nPczCjzI2devNBz1zQrb": "8dEUmyPMdDdK91vboYih",  # Brian: Sawyer
+    "Xb7hH8MSUJpSbSDYk0k2": "BFd5oBc2DDna33pSi4Gf",  # Alice: Alicia
+    "onwK4e9ZLuTAKqWW03F9": "fnYMz3F5gMEDGMWcH1ex",  # Daniel: Finley
+}
 CARTESIA_VOICES = (
     ("db6b0ed5-d5d3-463d-ae85-518a07d3c2b4", "Skylar"), ("47c38ca4-5f35-497b-b1a3-415245fb35e1", "Daniel"),
     ("9626c31c-bec5-4cca-baa8-f8ba9e84c8bc", "Jacqueline"), ("62ae83ad-4f6a-430b-af41-a9bede9286ca", "Gemma"),
@@ -105,7 +118,7 @@ SPEAK_OPTIONS: tuple[CloudSpeechOption, ...] = (
     # Flash v2.5: $0.04 per 1,000 characters, about a minute of speech.
     CloudSpeechOption("elevenlabs", "speak", "ElevenLabs Flash", "ElevenLabs", "about $0.04 a minute of speech",
                       key_env="ELEVENLABS_API_KEY", key_field="elevenlabs.credential", voices=ELEVENLABS_VOICES,
-                      describe="design", languages=ELEVENLABS_LANGUAGES),
+                      describe="design", languages=ELEVENLABS_LANGUAGES, file_speeds=(0.7, 1.2)),
     # Sonic 3.6: 1 credit a character, about $0.05 per 1,000 characters on the cheapest plan.
     CloudSpeechOption("cartesia", "speak", "Cartesia Sonic", "Cartesia", "about $0.04 a minute of speech",
                       key_env="CARTESIA_API_KEY", key_field="cartesia.credential", voices=CARTESIA_VOICES,
@@ -151,9 +164,14 @@ def key_saved(found: CloudSpeechOption) -> bool:
     return bool(api_key(found))
 
 
+def _saved_voice(found: CloudSpeechOption, settings: VoiceRuntimeSettings) -> str:
+    saved = str(settings.cloud_voices.get(found.id) or "")
+    return REPLACED_VOICES.get(saved, saved) if found.id == "elevenlabs" else saved
+
+
 def chosen_voice(found: CloudSpeechOption, settings: VoiceRuntimeSettings) -> str:
     """The preset voice chosen for *found*, or ElevenLabs' designed voice when it was made and chosen."""
-    picked = str(settings.cloud_voices.get(found.id) or "")
+    picked = _saved_voice(found, settings)
     if found.describe == "design" and picked == DESIGNED_VOICE:
         return str(settings.designed_voices.get(found.id) or "") or found.voices[0][0]
     return picked if picked in {voice for voice, _ in found.voices} else found.voices[0][0]
@@ -205,7 +223,7 @@ def rows(settings: VoiceRuntimeSettings, credential: Any) -> list[dict[str, Any]
             labels = dict(found.voices)
             row["voices"] = [{"value": voice, "label": labels.get(voice, "Your described voice")}
                              for voice in voice_choices(found, settings)]
-            picked = str(settings.cloud_voices.get(found.id) or "")
+            picked = _saved_voice(found, settings)
             row["voice"] = picked if picked in voice_choices(found, settings) else found.voices[0][0]
         if found.describe:
             row["description"] = str(settings.voice_descriptions.get(found.id) or "")

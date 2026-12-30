@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -49,6 +50,11 @@ import {
   StatusDot,
 } from '../../ui/primitives';
 import SubscriptionAccounts from '../settings/SubscriptionAccounts';
+import {
+  CHATGPT_ROUTE_TITLES,
+  ChatGptRoutePicker,
+  type ChatGptRoute,
+} from '../settings/ChatGptRoutes';
 import ClaudePlanSetup, {
   CLAUDE_PLAN_SUMMARY,
   USE_MY_CLAUDE_PLAN,
@@ -57,7 +63,8 @@ import ProviderSettingsPanel from '../settings/ProviderSettingsPanel';
 import { RECOMMENDED_KEY_PROVIDERS } from '../settings/provider-keys';
 import { BillingTag } from './ModelList';
 import { useWorkspaceActions } from './workspace-actions';
-import { markFirstChat } from './first-chat';
+import { importWaiting, keepImportWaiting, markFirstChat } from './first-chat';
+import { modelUsable } from './model-choices';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
 import TryFreePanel, { freeFirst } from './TryFree';
@@ -74,17 +81,7 @@ import {
   modelLabel,
   sizeWords,
 } from '../local-runtime/words';
-
-/** "Set up later" for this window: Home stops opening Setup until next time. */
-export const SETUP_LATER_KEY = 'row-bot:setup-later:v1';
-
-export function setupDeferred(): boolean {
-  try {
-    return sessionStorage.getItem(SETUP_LATER_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+import { deferSetup } from './setup-later';
 
 type Path = 'local' | 'subscription' | 'key' | 'grok' | 'free';
 type Step =
@@ -855,11 +852,7 @@ function ProviderModels({
         );
         if (stopped) return;
         const usable = (page?.items ?? []).filter(
-          (row) =>
-            row.categories.includes('chat') &&
-            row.configured &&
-            row.runtime_ready &&
-            row.installed !== false,
+          (row) => row.categories.includes('chat') && modelUsable(row),
         );
         setRows(free ? freeFirst(usable) : usable);
       } catch (cause) {
@@ -1025,6 +1018,13 @@ function KeyPanel({
 
 type Hosted = 'chatgpt' | 'claude' | 'key' | 'grok' | 'free';
 
+/**
+ * The hosted first run's ChatGPT button: the Codex sign-in, which works on
+ * every plan. OpenAI's "Sign in with ChatGPT" words belong to its official
+ * programme only, which a managed host doesn't offer (C1).
+ */
+export const USE_MY_CHATGPT_PLAN = 'Use my ChatGPT plan';
+
 /** A promise the click that starts ChatGPT's sign-in copies from (U3). */
 function deferred() {
   let resolve: (value: string) => void = () => undefined;
@@ -1051,7 +1051,7 @@ function openSignInPage(url: string | null | undefined): boolean {
 }
 
 /**
- * U3, a hosted first run: two big buttons, "Sign in with ChatGPT" and "Use my
+ * U3, a hosted first run: two big buttons, "Use my ChatGPT plan" and "Use my
  * Claude plan"; "Other ways" holds an API key, your own model server and Grok.
  * Models can't run on the server itself, so there is no local choice: one
  * quiet line says so and points to the desktop app.
@@ -1177,7 +1177,7 @@ function HostedChoices({
   return (
     <section className="first-run first-run-hosted" aria-label="First run">
       <header className="first-run-header">
-        <h1>How should Row-Bot think?</h1>
+        <StepTitle>How should Row-Bot think?</StepTitle>
         <p>
           Sign in with a plan you already have, or try it free. You can add
           others later.
@@ -1195,7 +1195,7 @@ function HostedChoices({
           onClick={() => choose('chatgpt')}
         >
           <LogIn size={20} aria-hidden />
-          <span>Sign in with ChatGPT</span>
+          <span>{USE_MY_CHATGPT_PLAN}</span>
         </button>
         <button
           type="button"
@@ -1248,7 +1248,7 @@ function HostedChoices({
             {signIn('codex')}
             <ChatGptPicturesNote />
           </div>,
-          'Sign in with ChatGPT',
+          USE_MY_CHATGPT_PLAN,
         )}
       {!listed &&
         path === 'claude' &&
@@ -1368,6 +1368,25 @@ function HostedChoices({
 }
 
 /**
+ * A step's title. When the step before it took the focused button away, or the
+ * page just opened, the title takes the focus: it is read out, and Tab goes on
+ * from here instead of from the top of the page (U48).
+ */
+function StepTitle({ children }: { children: ReactNode }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const words = [children].flat().join('');
+  useEffect(() => {
+    if (!document.activeElement || document.activeElement === document.body)
+      title.current?.focus({ preventScroll: true });
+  }, [words]);
+  return (
+    <h1 ref={title} tabIndex={-1}>
+      {children}
+    </h1>
+  );
+}
+
+/**
  * The first run (decision 10): one question, "How should Row-Bot think?".
  * The pick becomes the default, a quick test runs, then Home opens. The only
  * extra step is an import offer when another assistant's data is found.
@@ -1392,12 +1411,27 @@ export default function FirstRun({
   const { cards, reload } = useProviderCards();
   const [path, setPath] = useState<Path | null>(null);
   const [subscription, setSubscription] = useState<Subscription>('codex');
+  // ChatGPT's two ways in (C1), Codex first.
+  const [chatgptRoute, setChatgptRoute] = useState<ChatGptRoute>('codex');
+  const chosen = subscription === 'codex' ? chatgptRoute : subscription;
   const [keyProvider, setKeyProvider] = useState<string | null>(null);
-  const [step, setStep] = useState<Step>({ kind: 'pick' });
+  // A reload at the import question asks it again.
+  const [waitingImport] = useState(importWaiting);
+  const [step, setStep] = useState<Step>(
+    waitingImport ? { kind: 'import' } : { kind: 'pick' },
+  );
   const [checkingClaude, setCheckingClaude] = useState(false);
   // A hosted sign-in whose provider had no model ready to start on: its list.
   const [listed, setListed] = useState<string | null>(null);
-  const importSources = useRef(snapshot.import_sources ?? []);
+  const importSources = useRef(waitingImport ?? snapshot.import_sources ?? []);
+  const asking = step.kind === 'import';
+  // With the question itself, not after it is drawn: an answer comes later.
+  useLayoutEffect(() => {
+    if (!asking) return;
+    keepImportWaiting(importSources.current);
+    // Answered, or the person went elsewhere; a reload doesn't get here.
+    return () => keepImportWaiting(null);
+  }, [asking]);
   const connected = useMemo(
     () =>
       new Set(
@@ -1411,7 +1445,9 @@ export default function FirstRun({
     (card) => card.group === 'custom' && card.configured,
   );
   // Ollama running with models says so; then a model Row-Bot downloaded or is
-  // downloading. With no Ollama here, the model Row-Bot can download itself.
+  // downloading. With no Ollama here, the model Row-Bot can download itself,
+  // and Ollama is named only where it is installed: Row-Bot runs models itself
+  // (E1), so "Ollama isn't installed" would read as something missing.
   const inDocker = useInDocker();
   const ownStatus = inDocker ? undefined : downloadWords(local.view);
   const localStatus =
@@ -1421,7 +1457,11 @@ export default function FirstRun({
           (downloadProgressWords(local.view) ||
             runtime?.state === 'not_installed')
         ? ownStatus
-        : ollamaWords(runtime, inDocker);
+        : inDocker ||
+            runtime?.state === 'running' ||
+            runtime?.state === 'installed'
+          ? ollamaWords(runtime, inDocker)
+          : undefined;
 
   /** A refusal, not the model: a window that isn't signed in can only look. */
   function refused(label: string, cause: unknown) {
@@ -1445,7 +1485,7 @@ export default function FirstRun({
     await verify(label);
   }
 
-  /** The quick test, then Home (or the import offer). */
+  /** The quick test, then the first chat (or the import offer). */
   async function verify(label: string, connected?: string) {
     setStep({ kind: 'testing', label, connected });
     let result: { ok: boolean; detail: string } | null;
@@ -1471,8 +1511,16 @@ export default function FirstRun({
     }
     void controller.refreshChoices().catch(() => undefined);
     if (importSources.current.length) setStep({ kind: 'import' });
-    else if (host && workspace?.newChat) {
-      // Straight into a chat with one suggested first message (U3).
+    else openFirstChat();
+  }
+
+  /**
+   * Straight into a chat with one suggested first message (U3; on the desktop
+   * too, First run P2-2): the "it works" moment.
+   */
+  function openFirstChat() {
+    keepImportWaiting(null);
+    if (workspace?.newChat) {
       markFirstChat();
       workspace.newChat();
     } else navigate('/', { replace: true });
@@ -1506,13 +1554,13 @@ export default function FirstRun({
     return (
       <section className="first-run" aria-label="First run">
         <header className="first-run-header">
-          <h1>
+          <StepTitle>
             {step.kind === 'testing'
               ? 'Checking the model'
               : step.onlyLooks
                 ? 'This window can only look'
                 : 'That model didn’t answer'}
-          </h1>
+          </StepTitle>
         </header>
         {step.kind === 'testing' && step.connected && (
           <p className="first-run-connected" role="status">
@@ -1557,7 +1605,7 @@ export default function FirstRun({
     return (
       <section className="first-run" aria-label="First run">
         <header className="first-run-header">
-          <h1>Bring your {source.label} data along?</h1>
+          <StepTitle>Bring your {source.label} data along?</StepTitle>
           <p>
             Row-Bot found {source.label} {place.on}. Import its memories,
             persona and skills now, or later from Settings › Data.
@@ -1566,13 +1614,16 @@ export default function FirstRun({
         <div className="actions">
           <Button
             variant="primary"
-            onClick={() => navigate('/settings/data#migration')}
+            onClick={() => {
+              keepImportWaiting(null);
+              // The first chat after the import still has its suggestion.
+              markFirstChat();
+              navigate('/settings/data#migration');
+            }}
           >
             Import from {source.label}
           </Button>
-          <Button onClick={() => navigate('/', { replace: true })}>
-            Not now
-          </Button>
+          <Button onClick={openFirstChat}>Not now</Button>
         </div>
       </section>
     );
@@ -1583,11 +1634,7 @@ export default function FirstRun({
       type="button"
       className="first-run-later"
       onClick={() => {
-        try {
-          sessionStorage.setItem(SETUP_LATER_KEY, '1');
-        } catch {
-          /* Private windows simply ask again next time. */
-        }
+        deferSetup(controller.getSnapshot().handshake?.instance_id);
         navigate('/');
       }}
     >
@@ -1642,7 +1689,7 @@ export default function FirstRun({
   return (
     <section className="first-run" aria-label="First run">
       <header className="first-run-header">
-        <h1>How should Row-Bot think?</h1>
+        <StepTitle>How should Row-Bot think?</StepTitle>
         <p>
           Pick one to get started. The model you choose becomes the default; you
           can add others later.
@@ -1685,7 +1732,7 @@ export default function FirstRun({
         <ChoiceCard
           icon={Sparkles}
           title="Try it free"
-          detail="No plan or key. Free models through OpenRouter."
+          detail="Free models with a free OpenRouter account."
           pressed={path === 'free'}
           onClick={() => setPath('free')}
         />
@@ -1714,17 +1761,26 @@ export default function FirstRun({
                 onChange={setSubscription}
                 options={SUBSCRIPTIONS.map((item) => ({ ...item }))}
               />
-              {connected.has(subscription) ? (
+              {subscription === 'codex' && (
+                <ChatGptRoutePicker
+                  value={chatgptRoute}
+                  onChange={setChatgptRoute}
+                  connected={connected}
+                />
+              )}
+              {connected.has(chosen) ? (
                 <ProviderModels
-                  key={subscription}
-                  providerId={subscription}
+                  key={chosen}
+                  providerId={chosen}
                   label={
-                    SUBSCRIPTIONS.find((item) => item.value === subscription)!
-                      .label
+                    chosen === 'chatgpt_siwc'
+                      ? CHATGPT_ROUTE_TITLES.chatgpt_siwc
+                      : SUBSCRIPTIONS.find((item) => item.value === chosen)!
+                          .label
                   }
                   onPick={pick}
                 />
-              ) : subscription === 'claude_subscription' ? (
+              ) : chosen === 'claude_subscription' ? (
                 <div className="stack">
                   <p>{CLAUDE_PLAN_SUMMARY}</p>
                   <ClaudePlanSetup
@@ -1742,9 +1798,9 @@ export default function FirstRun({
                 </div>
               ) : subscriptionAccountsOwner?.get() ? (
                 <SubscriptionAccounts
-                  key={subscription}
+                  key={chosen}
                   compact
-                  initialProvider={subscription}
+                  initialProvider={chosen}
                   initialAction="connect"
                   session={subscriptionAccountsOwner.get()!}
                   load={controller.subscriptionAccounts}
@@ -1763,7 +1819,7 @@ export default function FirstRun({
                   Signing in is available once Row-Bot is connected.
                 </p>
               )}
-              {subscription === 'codex' && <ChatGptPicturesNote />}
+              {chosen === 'codex' && <ChatGptPicturesNote />}
             </div>
           )}
           {path === 'key' && keyPanel}
@@ -1789,7 +1845,7 @@ export default function FirstRun({
       )}
       {endpointModels}
       <footer className="first-run-footer">
-        <Link to="/settings/models?add=custom-endpoint">
+        <Link to="/settings/models?add=custom-endpoint&from=setup">
           Other (custom endpoint)
         </Link>
         <span aria-hidden>·</span>

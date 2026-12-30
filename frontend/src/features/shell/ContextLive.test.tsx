@@ -36,7 +36,7 @@ const WAIT: WaitView = {
   conversation_title: 'Release',
   kind: 'check',
   label: 'CI on PR 590 is green',
-  how: 'checks every 2 min',
+  how: 'checks every 2 minutes',
   until: '2026-10-28T15:00',
   status: 'waiting',
 };
@@ -189,7 +189,9 @@ it('lists what the conversation waits for and what runs for it, each with its St
   const { controller, processes } = setup();
 
   const waiting = await screen.findByRole('region', { name: 'Waiting' });
-  expect(waiting).toHaveTextContent('CI on PR 590 is greenchecks every 2 min');
+  expect(waiting).toHaveTextContent(
+    'CI on PR 590 is greenchecks every 2 minutes',
+  );
   const running = await screen.findByRole('region', { name: 'Running' });
   expect(running).toHaveTextContent('Dev serverRunning');
 
@@ -204,7 +206,7 @@ it('lists what the conversation waits for and what runs for it, each with its St
   await userEvent.click(
     within(waiting).getByRole('button', { name: 'Stop waiting' }),
   );
-  expect(controller.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6');
+  expect(controller.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6', false);
   // A chat is no workflow's: its workflows are never read.
   expect(controller.savedTasks).not.toHaveBeenCalled();
 });
@@ -251,6 +253,21 @@ it('lists the chats this one runs, what each is doing, working ones first, and o
   );
   expect(screen.getByTestId('at')).toHaveTextContent(
     '/conversations/write-the-intro',
+  );
+});
+
+it('says a chat waits for the code folder instead of the step that waits', async () => {
+  setup({
+    chats: [
+      chat('Write the menu', 'working', {
+        step: { tool: 'developer_write_file', detail: '{"path":"menu.html"}' },
+        folder_wait: true,
+      }),
+    ],
+  });
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(within(chats).getByRole('listitem')).toHaveTextContent(
+    /^Write the menuWorkingWaiting for the folder$/,
   );
 });
 
@@ -353,7 +370,7 @@ const EDIT: VideoEditView = {
 };
 
 /** The details panel beside the chat the person is in, reading through the real paced client. */
-async function panelWithVideoEdits() {
+async function panelWithVideoEdits(edit = EDIT) {
   const conversation = await new FixtureTransport().getConversation(
     'conversation-a',
   );
@@ -364,7 +381,7 @@ async function panelWithVideoEdits() {
       !url.includes('/video-edits')
         ? conversation
         : url.includes('stayed')
-          ? { items: [EDIT], running: 1 }
+          ? { items: [edit], running: 1 }
           : { items: [], running: 0 },
   }));
   vi.stubGlobal('fetch', fetcher);
@@ -410,6 +427,33 @@ async function panelWithVideoEdits() {
       fetcher.mock.calls.filter(([url]) => url.includes('/video-edits')),
   };
 }
+
+it.each([
+  [{ progress: 0 }, 'Editing · 0%'],
+  [{ progress: 0.4 }, 'Editing · 40%'],
+  [{ progress: 0.99 }, 'Editing · 99%'],
+  [{ progress: null }, 'Editing…'],
+  [{ status: 'preparing', progress: null }, 'Getting ready…'],
+  [{ status: 'saving', progress: 1 }, 'Saving the video…'],
+  [{ kind: 'frames', progress: null }, 'Taking the stills…'],
+  [
+    {
+      status: 'getting_ffmpeg',
+      progress: 0.4,
+      download_received: 12_000_000,
+      download_total: 30_000_000,
+    },
+    /^Downloading · 1\d MB of \d\d MB$/,
+  ],
+] as [Partial<VideoEditView>, string | RegExp][])(
+  'says how far a video edit is: %j',
+  async (change, words) => {
+    const { pass, show } = await panelWithVideoEdits({ ...EDIT, ...change });
+    await show('stayed');
+    await pass(1000);
+    expect(screen.getByText(words)).toBeVisible();
+  },
+);
 
 it('going quickly through chats spends one read a chat, so opening one never waits', async () => {
   const { fetcher, pass, show, editReads } = await panelWithVideoEdits();

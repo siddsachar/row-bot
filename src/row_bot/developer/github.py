@@ -13,6 +13,7 @@ from pathlib import Path
 
 from row_bot import file_replace
 from row_bot.developer.executables import resolve_github_cli
+from row_bot.developer.git_places import own_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
 
@@ -48,6 +49,7 @@ def _run(args: list[str], *, cwd: str | None = None, timeout: int = 20) -> subpr
         text=True,
         timeout=timeout,
         check=False,
+        env=own_git_environment(cwd, reads=False) if cwd else None,
     )
 
 

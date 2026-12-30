@@ -13,6 +13,7 @@ installed on the capturing computer.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -29,6 +30,7 @@ from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import yaml
 from PIL import Image, ImageStat
@@ -214,8 +216,12 @@ def _real_user_data_dir() -> Path:
     return default_data_dir().expanduser().resolve()
 
 
-def _browser_type(pw):
-    launch_options: dict[str, Any] = {"headless": True}
+def _browser_type(pw, scale: int = 1):
+    # Edge, when it's the browser found, never signs in to the capturing person's Microsoft account by itself.
+    # The browser runs at the scale its pages emulate: when the two differ, Chromium draws a scaled iframe
+    # (a design's slide) only in part, cut off at 1/scale of its size.
+    args = ["--disable-features=msImplicitSignin", f"--force-device-scale-factor={scale}"]
+    launch_options: dict[str, Any] = {"headless": True, "args": args}
     executable = _managed_chromium()
     if executable:
         launch_options["executable_path"] = executable
@@ -223,11 +229,21 @@ def _browser_type(pw):
         return pw.chromium.launch(**launch_options)
     except Exception:
         if executable:
-            return pw.chromium.launch(headless=True)
+            return pw.chromium.launch(headless=True, args=args)
         raise
 
 
-def _seed(data_dir: Path, scenario: str, *, ollama_host: str = "") -> None:
+def _shot_scale(shot: dict[str, Any]) -> int:
+    return DEVICE_SCALE.get(str(shot.get("viewport") or "desktop"), 1)
+
+
+def _seed(
+    data_dir: Path,
+    scenario: str,
+    *,
+    ollama_host: str = "",
+    search_model_cache: Path | None = None,
+) -> None:
     command = [
         sys.executable,
         "scripts/docs/seed_real_app_demo_data.py",
@@ -239,6 +255,8 @@ def _seed(data_dir: Path, scenario: str, *, ollama_host: str = "") -> None:
     if ollama_host:
         # The demo model catalog is read from the display-only runtime.
         command.extend(["--ollama-host", ollama_host])
+    if search_model_cache is not None:
+        command.extend(["--search-model-cache", str(search_model_cache)])
     subprocess.run(command, cwd=str(ROOT), check=True)
 
 
@@ -325,6 +343,7 @@ def _launch_app(
     *,
     real_data: bool = False,
     ollama_host: str = "",
+    search_model_cache: Path | None = None,
 ) -> tuple[subprocess.Popen, str]:
     LOG_ROOT.mkdir(parents=True, exist_ok=True)
     stdout_path = LOG_ROOT / "docs_capture_stdout.log"
@@ -349,10 +368,18 @@ def _launch_app(
         # make UI select hydration look like a user model change.
         "ROW_BOT_DOCS_FAKE_PROVIDERS": "0" if real_data else "1",
         "ROW_BOT_DOCS_REAL_DATA": "1" if real_data else "0",
+        "ROW_BOT_INSTALL_COUNT": "0",  # never counted as an installation
         LAUNCH_SECRET_ENV: launcher_secret,
     }
     if not real_data:
         env["OLLAMA_HOST"] = ollama_host or _start_demo_ollama(stack)
+        # The demo profile's own workspace, never the capturing person's Documents/Row-Bot (a first-run
+        # profile has chosen none yet).
+        env["ROW_BOT_WORKSPACE"] = str(data_dir / "docs-demo-workspace")
+        if search_model_cache is not None:
+            # A search model already on this computer, read where it is and never downloaded.
+            env["HF_HUB_CACHE"] = str(search_model_cache)
+            env["HF_HUB_OFFLINE"] = "1"
         # Remote access shows its not-installed state instead of reading the
         # capturing computer's Tailscale configuration.
         env["PATH"] = os.pathsep.join(
@@ -386,7 +413,7 @@ def _validate_image(path: Path, shot: dict[str, Any]) -> list[str]:
             dimension_policy = str(shot.get("dimension_policy") or "viewport")
             minimum = MINIMUM_VIEWPORTS.get(viewport_name, MINIMUM_VIEWPORTS["desktop"])
             minimum_size = (int(minimum["width"]), int(minimum["height"]))
-            if dimension_policy == "flexible":
+            if dimension_policy in {"flexible", "cropped"}:
                 if width < minimum_size[0] or height < minimum_size[1]:
                     errors.append(
                         f"image dimensions {width}x{height} are below the {viewport_name} "
@@ -517,6 +544,58 @@ def _run_action(page, action: dict[str, Any], base_url: str) -> None:
         raise ValueError(f"Unsupported screenshot action: {action}")
 
 
+def _crop_clip(page, shot: dict[str, Any], width: int, height: int) -> dict[str, float] | None:
+    """The part of the window a shot shows: every ``crop_selector`` match, with ``crop_margin`` around them.
+
+    The text it illustrates stays readable at docs width; such a shot needs ``dimension_policy: cropped``.
+    """
+    selector = str(shot.get("crop_selector") or "")
+    if not selector:
+        return None
+    boxes = [box for box in (item.bounding_box() for item in page.locator(selector).all()) if box]
+    if not boxes:
+        raise RuntimeError(f"crop_selector {selector!r} matched nothing visible")
+    margin = float(shot.get("crop_margin") or 32)
+    left = max(0.0, min(box["x"] for box in boxes) - margin)
+    top = max(0.0, min(box["y"] for box in boxes) - margin)
+    right = min(float(width), max(box["x"] + box["width"] for box in boxes) + margin)
+    bottom = min(float(height), max(box["y"] + box["height"] for box in boxes) + margin)
+    return {"x": left, "y": top, "width": right - left, "height": bottom - top}
+
+
+def _as_connected_phone(route) -> None:
+    """Answer a phone shot's handshake as a connected phone's, not this computer's own window."""
+
+    response = route.fetch()
+    view = response.json()
+    view["application_capabilities"] = [
+        name
+        for name in view.get("application_capabilities") or []
+        if not name.startswith("native:") and name != "computer:interactive"
+    ]
+    view["place"] = {**(view.get("place") or {}), "kind": "server"}
+    view["authentication_kind"] = "session"
+    route.fulfill(response=response, json=view)
+
+
+def _sign_in(page, base_url: str, launcher_secret: str) -> None:
+    """Sign the page in to the demo app as Row-Bot's own window is: without it, a page can only look."""
+
+    request = urllib.request.Request(
+        f"{base_url}/api/launcher/sign-in",
+        data=b"",
+        method="POST",
+        headers={"Authorization": f"Bearer {launcher_secret}"},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        invitation = str(json.loads(response.read())["invitation"])
+    page.goto(f"{base_url}{REACT_BASE}#sign-in={quote(invitation, safe='')}", wait_until="load", timeout=30_000)
+    page.wait_for_function(
+        "async () => (await (await fetch('/api/access/session')).json()).may_act === true",
+        timeout=20_000,
+    )
+
+
 def _capture_one(
     browser,
     port: int,
@@ -524,18 +603,22 @@ def _capture_one(
     shot: dict[str, Any],
     *,
     real_data: bool = False,
+    launcher_secret: str = "",
 ) -> dict[str, Any]:
     if _is_hand_curated(shot):
         return _preserved_record(shot_id, shot)
     viewport_name = str(shot.get("viewport") or "desktop")
     frame = VIEWPORTS.get(viewport_name, VIEWPORTS["desktop"])
-    scale = DEVICE_SCALE.get(viewport_name, 1)
+    scale = _shot_scale(shot)
     page = browser.new_page(
         viewport={"width": frame["width"] // scale, "height": frame["height"] // scale},
         device_scale_factor=scale,
         color_scheme=str(shot.get("color_scheme") or "light"),
         reduced_motion="reduce",
+        **({"is_mobile": True, "has_touch": True} if viewport_name == "mobile" else {}),
     )
+    if viewport_name == "mobile":
+        page.route("**/api/v1/handshake", _as_connected_phone)
     # Per-device client state the capture starts from (for example, notices
     # this device has already shown), set before the page's own scripts run.
     local_storage = shot.get("local_storage") or {}
@@ -553,6 +636,8 @@ def _capture_one(
     try:
         if "/docs-mode/" in route:
             raise RuntimeError("fake docs-mode screenshot routes are forbidden")
+        if launcher_secret:
+            _sign_in(page, base_url, launcher_secret)
         page.goto(base_url + route, wait_until="load", timeout=30_000)
         for action in shot.get("actions") or []:
             if isinstance(action, dict):
@@ -582,11 +667,13 @@ def _capture_one(
             except Exception:
                 pass
         raw_output.parent.mkdir(parents=True, exist_ok=True)
+        clip = _crop_clip(page, shot, frame["width"] // scale, frame["height"] // scale)
         page.screenshot(
             path=str(raw_output),
             animations="disabled",
             full_page=False,
             mask=masks,
+            **({"clip": clip} if clip else {}),
             # A mask hides a value no capture may publish (a local path); its
             # colour can match the field it covers.
             **({"mask_color": str(shot["mask_color"])} if shot.get("mask_color") else {}),
@@ -855,7 +942,10 @@ def capture(
     source_filter: str = "all",
     screenshot_ids: set[str] | None = None,
     authorize_real_data: bool = False,
+    search_model_cache: Path | None = None,
 ) -> dict[str, Any]:
+    if search_model_cache is not None and authorize_real_data:
+        raise RuntimeError("--search-model-cache is for the demo profile only, never a real one")
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     RAW_OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     DOM_ROOT.mkdir(parents=True, exist_ok=True)
@@ -910,6 +1000,7 @@ def capture(
                 seed_demo_data=seed_demo_data,
                 use_temp_data=use_temp_data,
                 authorize_real_data=authorize_real_data,
+                search_model_cache=search_model_cache,
             )
         )
     return _write_report(records, mode="capture")
@@ -918,8 +1009,9 @@ def capture(
 def _seed_profile(shot: dict[str, Any], scenario: str) -> str:
     """The demo profile a screenshot is captured against."""
 
-    if str(shot.get("scenario") or "") == "first-run":
-        return "first-run"
+    own = str(shot.get("scenario") or "")
+    if own in {"first-run", "projects"}:  # Their own world: a first start, or the quiet Projects world.
+        return own
     normalized = str(scenario or "full").strip().lower()
     return "full" if normalized in {"all", "full", "first-run"} else normalized
 
@@ -933,6 +1025,7 @@ def _capture_profile(
     seed_demo_data: bool,
     use_temp_data: bool,
     authorize_real_data: bool,
+    search_model_cache: Path | None = None,
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     data_dir, temp_dir = _safe_capture_data_dir(
@@ -949,13 +1042,14 @@ def _capture_profile(
         with ExitStack() as stack:
             ollama_host = "" if authorize_real_data else _start_demo_ollama(stack)
             if seed_demo_data:
-                _seed(data_dir, scenario, ollama_host=ollama_host)
+                _seed(data_dir, scenario, ollama_host=ollama_host, search_model_cache=search_model_cache)
             proc, launcher_secret = _launch_app(
                 port,
                 data_dir,
                 stack,
                 real_data=authorize_real_data,
                 ollama_host=ollama_host,
+                search_model_cache=search_model_cache,
             )
             _wait_ping(port, proc, timeout, launcher_secret=launcher_secret)
             try:
@@ -966,13 +1060,10 @@ def _capture_profile(
                     for shot_id, shot in manifest.items()
                 ]
             with sync_playwright() as pw:
-                try:
-                    browser = _browser_type(pw)
-                except Exception as exc:
-                    return [
-                        _blocked_record(shot_id, shot, f"Chromium launch failed: {exc}")
-                        for shot_id, shot in manifest.items()
-                    ]
+                # One browser for each scale the captured shots use, started when a shot first needs it;
+                # a scale whose browser would not start blocks only its own shots, without trying again.
+                browsers: dict[int, Any] = {}
+                launch_failures: dict[int, str] = {}
                 try:
                     for shot_id, shot in manifest.items():
                         if not isinstance(shot, dict):
@@ -980,18 +1071,34 @@ def _capture_profile(
                         if shot.get("status") == "deferred":
                             records.append(_blocked_record(shot_id, shot, str(shot.get("reason") or "deferred")))
                             continue
+                        if _is_hand_curated(shot):
+                            records.append(_preserved_record(shot_id, shot))
+                            continue
                         runtime_shot = _real_data_shot(shot) if authorize_real_data else shot
+                        scale = _shot_scale(runtime_shot)
+                        if scale not in browsers and scale not in launch_failures:
+                            try:
+                                browsers[scale] = _browser_type(pw, scale)
+                            except Exception as exc:
+                                launch_failures[scale] = f"Chromium launch failed: {exc}"
+                        if scale in launch_failures:
+                            records.append(_blocked_record(shot_id, shot, launch_failures[scale]))
+                            continue
                         records.append(
                             _capture_one(
-                                browser,
+                                browsers[scale],
                                 port,
                                 shot_id,
                                 runtime_shot,
                                 real_data=authorize_real_data,
+                                # A real profile is only ever looked at.
+                                launcher_secret="" if authorize_real_data else launcher_secret,
                             )
                         )
                 finally:
-                    browser.close()
+                    for browser in browsers.values():
+                        with contextlib.suppress(Exception):
+                            browser.close()
     finally:
         if proc and proc.poll() is None:
             proc.terminate()
@@ -1002,6 +1109,36 @@ def _capture_profile(
         if temp_dir is not None:
             temp_dir.cleanup()
     return records
+
+
+CLIENT_BUILD_COMMAND = "npm --prefix frontend run build"
+
+
+def _client_build_problem(root: Path = ROOT) -> str:
+    """Why the checkout's page build can't be captured, or "": none yet, or older than the client's sources.
+
+    A capture shows the pages in frontend/dist, so an old build shows yesterday's app with today's server. The
+    same comparison as the app's own (``row_bot.client_assets.checkout_client_build``), plus the contracts'
+    TypeScript client the build also reads; done here so the docs tools need no web packages.
+    """
+    frontend = root / "frontend"
+    try:
+        built = (frontend / "dist" / ".vite" / "manifest.json").stat().st_mtime
+    except OSError:
+        return f"There is no client build in frontend/dist. Build it first: {CLIENT_BUILD_COMMAND}"
+    contracts = root / "contracts" / "client-platform" / "v1" / "typescript"
+    sources = [
+        frontend / "index.html",
+        *(path for path in (frontend / "src").rglob("*") if path.is_file() and ".test." not in path.name),
+        *contracts.rglob("*.ts"),
+    ]
+    newest = max((path.stat().st_mtime for path in sources if path.is_file()), default=0.0)
+    if newest > built:
+        return (
+            "frontend/dist is older than the client's sources, so the screenshots would show an old app. "
+            f"Build it first: {CLIENT_BUILD_COMMAND}"
+        )
+    return ""
 
 
 def main() -> int:
@@ -1037,6 +1174,14 @@ def main() -> int:
             "requires --data-dir, --keep-demo-data, and --no-seed-demo-data"
         ),
     )
+    parser.add_argument(
+        "--search-model-cache",
+        default=None,
+        help=(
+            "A Hugging Face cache folder that already holds a local search model; the demo profile uses it "
+            "offline, so Knowledge and Settings show search ready. Nothing is downloaded"
+        ),
+    )
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--timeout", type=float, default=90.0)
     args = parser.parse_args()
@@ -1044,6 +1189,10 @@ def main() -> int:
     if args.validate_only:
         summary = validate_committed(manifest)
     else:
+        problem = _client_build_problem()
+        if problem:
+            print(f"ERROR: {problem}", file=sys.stderr)
+            return 1
         try:
             summary = capture(
                 manifest,
@@ -1055,6 +1204,7 @@ def main() -> int:
                 source_filter=str(args.source_filter or "all"),
                 screenshot_ids=set(args.ids or []) or None,
                 authorize_real_data=bool(args.authorize_real_data_capture),
+                search_model_cache=Path(args.search_model_cache).resolve() if args.search_model_cache else None,
             )
         except RuntimeError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)

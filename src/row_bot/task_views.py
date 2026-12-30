@@ -57,7 +57,23 @@ class TaskSummary:
     next_run: str | None = None
     # "failures": Row-Bot switched it off after failed runs in a row (D5).
     disabled_reason: str = ""
+    # The project its runs land in (5.6 P7), by name; "" for none.
+    project_name: str = ""
 
+
+
+def _project_name(row: dict, names: dict[str, str]) -> str:
+    """The name of the project a workflow's runs land in (``tasks.workflow_project``), "" for none; *names*
+    keeps each project's name for the rest of the page."""
+    from row_bot import chat_projects, tasks
+
+    project_id = tasks.workflow_project(row)
+    if not project_id:
+        return ""
+    if project_id not in names:
+        project = chat_projects.get_project(project_id)
+        names[project_id] = str(project["name"])[:256] if project else ""
+    return names[project_id]
 
 @dataclass(frozen=True)
 class TaskSummaryPage:
@@ -162,6 +178,7 @@ def list_saved_tasks(
     items = []
     total = 0
     default_approval = tasks.get_global_approval_mode()
+    names: dict[str, str] = {}
     rows = tasks.iter_task_summary_snapshot()
     try:
         for row in rows:
@@ -188,6 +205,7 @@ def list_saved_tasks(
                 _recent_runs(row.get("recent_runs_json")),
                 _active_run(row.get("active_run_json")),
                 disabled_reason="failures" if row.get("disabled_reason") == "failures" else "",
+                project_name=_project_name(row, names),
             )
             # The page revision covers saved metadata and run history; the
             # clock-derived next run is left out so paging stays stable.

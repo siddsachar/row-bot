@@ -422,6 +422,31 @@ def test_a_retry_or_resume_outside_the_turn_keeps_the_messages_focus(platform, m
     assert seen[-1]["exclude_servers"] == ["Linear", "Notion"]
 
 
+def test_a_helper_of_a_workflows_run_tried_again_still_works_for_that_run(platform, monkeypatch):  # noqa: F811
+    """A retry starts outside any turn: it is still the run's, and what the workflow always asks about still asks."""
+    from row_bot import agent_orchestrator, agent_runner, threads
+    from row_bot.tools import agent_tool
+    parent = threads.create_thread("⚡ Parent")
+    seen = []
+    monkeypatch.setattr(agent_runner, "_invoke_agent", lambda prompt, tools, config, *, stop_event: (
+        seen.append(config["configurable"]) or "Child done"))
+    rules = {"step": False, "items": ["gmail"]}
+    kept, _delivery = agent_tool._initial_parent_continuation(
+        config={"configurable": {"thread_id": parent, "turn_kind": "workflow", "person_rules": rules}}, runtime={},
+        parent_thread_id=parent, generation_id="turn-1", root_objective="Triage", model_ref="", enabled_tool_names=[])
+    run = agent_runner.spawn_agent_run("Triage the inbox.", parent_thread_id=parent, enabled_tool_names=[],
+                                       wait=True, turn_kind="workflow", person_rules=rules)
+    spawn = agent_runner.spawn_agent_run
+    monkeypatch.setattr(agent_runner, "spawn_agent_run", lambda *args, **kwargs: spawn(
+        *args, **{**kwargs, "orchestration_id": "", "retry_of_run_id": "", "wait": True}))
+    agent_orchestrator._default_retry_executor(
+        {"id": "orchestration-1", "continuation_state_json": kept},
+        {"run_id": run.get("run_id", run.get("id")), "required": True, "attempt": 1}, False)
+    first, again = seen
+    assert (first["turn_kind"], first["person_rules"]) == (again["turn_kind"], again["person_rules"]) == (
+        "workflow", rules)
+
+
 def test_a_built_in_tool_is_named_from_what_a_turn_bound_and_a_read_builds_no_tool(monkeypatch):
     from row_bot.integrations import builtin
     from row_bot.tools import registry

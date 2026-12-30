@@ -45,8 +45,14 @@ export type VoiceCaption = {
   language?: string;
 };
 
-/** The run's waiting approval: its card's title, and `voice` when a spoken yes or no may answer it. */
-export type VoiceApproval = { id: string; title: string; voice: boolean };
+/** The run's waiting approval: its card's title, and `voice` when a spoken yes or no may answer it.
+ * `workflow`: the workflow a Say to run phrase started, when the card is in its run's chat, not this one. */
+export type VoiceApproval = {
+  id: string;
+  title: string;
+  voice: boolean;
+  workflow?: string;
+};
 
 /** The title the approval card shows ("Move a file?"), from the same fields and the same wording. */
 export function cardTitle(card: unknown): string {
@@ -153,6 +159,8 @@ const ERRORS: Record<string, string> = {
     'This chat changed. End voice and start it again to keep talking.',
   generation_active: 'Row-Bot is still working on something here.',
   voice_admission_failed: 'Row-Bot could not take that. Try saying it again.',
+  voice_phrase_gone:
+    'That workflow is no longer there, so its phrase did nothing.',
   microphone: 'Row-Bot can’t use the microphone. Check its permission.',
   no_microphone: 'No microphone was found.',
   microphone_failed: 'The microphone couldn’t start. Try again.',
@@ -167,7 +175,33 @@ const ERRORS: Record<string, string> = {
     'Row-Bot needs a speech model to hear you. Set one up in Voice settings.',
   kokoro_model_missing:
     'Row-Bot needs the Kokoro voice to answer you. Set it up in Voice settings.',
+  speech_engine_closed:
+    'Voice stopped: the speech engine closed. Start Talk again.',
+  voice_start_failed:
+    'Voice couldn’t start. Start Talk again; if it happens again, check Settings › Voice.',
 };
+
+/**
+ * Why voice couldn't start, as the host says on the socket before it closes, where the words differ
+ * from a refused start's (`api/errors.ts`). The other codes it can send use `ERRORS`.
+ */
+const NOT_STARTED: Record<string, string> = {
+  speech_model_missing:
+    'Voice can’t start: the speech model isn’t downloaded. Download it in Settings › Voice, or choose Whisper.',
+  sensevoice_unavailable:
+    'Voice can’t start: SenseVoice isn’t ready. Install it in Settings › Voice, or choose Whisper.',
+  voice_provider_unavailable:
+    'Voice can’t start: the voice service you chose isn’t available. Choose another in Settings › Voice.',
+  voice_output_unavailable:
+    'Voice stopped: Row-Bot’s voice couldn’t be played. Start Talk again.',
+  voice_session_busy:
+    'Voice is in use in another window. Finish it there, then start Talk again.',
+  voice_session_expired: 'This voice session ended. Start Talk again.',
+  action_denied: 'This voice session ended. Start Talk again.',
+};
+
+/** Faults that end voice whenever they come: the bar says why, and the next Talk starts afresh. */
+const ENDING = new Set(['speech_engine_closed']);
 
 /** What the person is told while voice goes on. */
 const NOTICES: Record<string, string> = {
@@ -270,6 +304,8 @@ export class VoiceSession {
   private reported = new Set<number>();
   private ended = false;
   private reconnected = false;
+  /** The host said it is ready on this socket (its models loaded). */
+  private ready = false;
   private wakeLock: { release(): Promise<void> } | null = null;
   private levelAt = 0;
   private share: VoiceShare;
@@ -345,6 +381,7 @@ export class VoiceSession {
   private connect(ticket: string) {
     const socket = this.deps.openSocket();
     this.socket = socket;
+    this.ready = false;
     socket.binaryType = 'arraybuffer';
     socket.onopen = () =>
       socket.send(JSON.stringify({ type: 'hello', ticket }));
@@ -385,6 +422,7 @@ export class VoiceSession {
     }
     switch (event.type) {
       case 'ready':
+        this.ready = true;
         this.audio.setOutputRate(Number(event.output_sample_rate) || 24000);
         this.set({
           pushToTalk: Boolean(event.push_to_talk),
@@ -454,6 +492,10 @@ export class VoiceSession {
       case 'latency':
         this.set({ latency: event as unknown as VoiceLatency });
         break;
+      case 'end':
+        // The person said "End voice": it ends as the End voice button does.
+        void this.end();
+        break;
       case 'approval': {
         if (!event.approval_id) {
           this.set({ approval: null });
@@ -461,14 +503,23 @@ export class VoiceSession {
         }
         const id = String(event.approval_id);
         const title = cardTitle(event.card);
-        this.set({ approval: { id, title, voice: event.voice === true } });
+        const workflow = event.workflow ? String(event.workflow) : undefined;
+        this.set({
+          approval: { id, title, voice: event.voice === true, workflow },
+        });
         // Row-Bot says the title the card shows, in the same words.
         this.send({ type: 'approval_title', approval_id: id, title });
         break;
       }
-      case 'error':
-        this.set({ error: voiceError(String(event.code ?? '')) });
+      case 'error': {
+        const code = String(event.code ?? '');
+        // Before voice is ready an error is why it couldn't start: the host closes next, so voice
+        // ends here with that reason rather than a bare "Voice disconnected."
+        if (!this.ready || ENDING.has(code))
+          this.finish(code || 'disconnected', NOT_STARTED[code]);
+        else this.set({ error: voiceError(code) });
         break;
+      }
       case 'error_over':
         // What went wrong works again; another fault's words stay.
         if (this.snapshot.error === voiceError(String(event.code ?? '')))
@@ -611,7 +662,7 @@ export class VoiceSession {
 
   private stopped: Promise<unknown> = Promise.resolve();
 
-  private finish(code: string) {
+  private finish(code: string, words?: string) {
     if (this.ended) return;
     this.ended = true;
     this.backlog = null;
@@ -637,7 +688,7 @@ export class VoiceSession {
       orb: 'ended',
       notice: '',
       approval: null,
-      error: code ? voiceError(code) : '',
+      error: words ?? (code ? voiceError(code) : ''),
     });
     setBuddyListening(false);
   }

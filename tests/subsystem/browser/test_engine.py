@@ -168,6 +168,28 @@ def test_it_runs_the_persons_browser_with_its_own_profile_and_no_window_proxy_or
     assert engine.status == "running"
 
 
+def _disabled(launch: dict) -> list[str]:
+    return [arg for arg in launch["args"] if arg.startswith("--disable-features")]
+
+
+def test_edge_never_signs_its_profile_in_to_the_persons_microsoft_account_by_itself(chromium):
+    engine = chromium.engine()
+    engine.ensure_started()
+
+    # Both launches (the second presents the browser's own user agent), each with one flag: Chromium keeps the last.
+    assert [launch["channel"] for launch in chromium.launches] == ["msedge", "msedge"]
+    assert [_disabled(launch) for launch in chromium.launches] == [["--disable-features=msImplicitSignin"]] * 2
+
+
+@pytest.mark.parametrize("channel", ["chrome", None])
+def test_chrome_and_row_bots_own_browser_turn_no_feature_off(chromium, monkeypatch, channel):
+    monkeypatch.setattr(service_module, "_installed_channel", lambda: channel)
+    engine = chromium.engine()
+    engine.ensure_started()
+
+    assert chromium.launches and all(_disabled(launch) == [] for launch in chromium.launches)
+
+
 def test_it_presents_the_user_agent_of_the_same_browser_with_a_window_and_remembers_it(chromium):
     engine = chromium.engine()
     engine.ensure_started()

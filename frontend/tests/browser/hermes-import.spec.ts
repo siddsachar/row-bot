@@ -60,7 +60,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await page.getByLabel('Source folder').fill(source);
     await page.getByRole('button', { name: 'Scan folders' }).click();
 
-    const preview = page.getByLabel('Migration preview');
+    const preview = page.getByLabel('Import preview');
     await expect(preview.getByText('Personality from SOUL.md')).toBeVisible();
     await expect(
       preview.getByText(/Becomes Row-Bot's personality: “Calm, direct/),
@@ -96,17 +96,42 @@ for (const appearance of ['light', 'dark'] as const) {
         ),
     ).toBe(0);
     await shoot(page, info, 'a-preview', appearance);
+    // An API key row names its kind in plain words; where the key is kept is
+    // its tooltip. An archive row doesn't say "archive" twice.
+    const key = preview
+      .locator('.migration-item', { hasText: 'API key: ' })
+      .first();
+    await key.scrollIntoViewIfNeeded();
+    await expect(key.locator('small')).toHaveText(/^API key · skipped · /);
+    await expect(key.locator('small')).toHaveAttribute(
+      'title',
+      /api_keys\.json#/,
+    );
+    await expect(
+      preview
+        .locator('.migration-item', { hasText: 'Archive: logs' })
+        .locator('small'),
+    ).toHaveText(
+      "Archive · Not imported. Tick this to copy it into the import's report, with keys and tokens hidden.",
+    );
+    await shoot(page, info, 'a-preview-keys', appearance);
 
     await preview.getByRole('button', { name: 'Clear all' }).click();
     await preview.getByLabel(/Memories from MEMORY\.md: 4 entries/).check();
     await preview.getByLabel(/About you, from USER\.md: 2 entries/).check();
     await chats.check();
-    await expect(preview.getByText(/3 selected/)).toBeVisible();
+    // An archive row ticked is copied into the import's report to look at.
+    await preview.getByLabel('Archive: logs').check();
+    await expect(preview.getByText(/4 selected/)).toBeVisible();
     await preview.getByRole('button', { name: 'Apply selected items' }).click();
-    await page
-      .getByRole('alertdialog', { name: 'Confirm migration' })
-      .getByRole('button', { name: 'Confirm import' })
-      .click();
+    const confirm = page.getByRole('alertdialog', {
+      name: 'Confirm import',
+    });
+    await expect(confirm).toContainText(
+      "1 archive item will be copied into the import's report for you to look at, not imported.",
+    );
+    await confirm.getByRole('button', { name: 'Confirm import' }).click();
+    await expect(page.getByText(/4 brought over; 0 errors/)).toBeVisible();
 
     await expect(
       page.getByText(
@@ -136,22 +161,21 @@ for (const appearance of ['light', 'dark'] as const) {
     ).not.toBeChecked();
     await shoot(page, info, 'c-review', appearance);
 
-    // Leaving the panel keeps them waiting in Settings › Memory › Import
-    // memories, to review later (W13): on the computer, since a phone leaves
-    // import there (B4, D12 A).
+    // Leaving the panel keeps them waiting in Knowledge › Import memories, to
+    // review later (W13): + Add on a computer, the ⋯ menu on a phone.
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await page.goto('/app-v2/settings/memory');
-    if (phone(info)) {
-      await expect(
-        page.getByText('The graph, import and clean-up are on your computer.'),
-      ).toBeVisible();
-      await expect(
-        page.getByRole('button', { name: 'Import memories' }),
-      ).toHaveCount(0);
-      await page.setViewportSize({ width: 1280, height: 800 });
-    }
-    await page.getByRole('button', { name: 'Import memories' }).click();
+    await page.goto('/app-v2/?tab=knowledge');
+    await page
+      .getByRole('button', { name: phone(info) ? 'More' : 'Add', exact: true })
+      .click();
+    await page
+      .getByRole('menuitem', {
+        name: phone(info)
+          ? /^Import memories/
+          : /^Import from another assistant/,
+      })
+      .click();
     const later = page.getByRole('dialog', { name: 'Import memories' });
     const waiting = later.getByRole('list', {
       name: 'Waiting for you to check',

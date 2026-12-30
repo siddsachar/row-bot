@@ -7,8 +7,9 @@ import { dismissNotices } from './unified-helpers';
 /*
  * The Conversation library and the phone's Chats tab while they load: rows in
  * the list's own shape, then the rows in their place with nothing moving
- * (PR "Library and Chats open fast"). The reads are held so the loading state
- * can be seen; nothing leaves the machine.
+ * (PR "Library and Chats open fast"). Chats the window already knows from the
+ * sidebar show at once instead, while the whole list is read. The reads are
+ * held so each state can be seen; nothing leaves the machine.
  */
 
 /**
@@ -37,13 +38,76 @@ async function hold(
   );
   return release;
 }
+/** Every read of the chats: the sidebar's and the Library's. */
+const chatsRead = (url: URL) => url.pathname.endsWith('/api/v1/conversations');
 /** The Library's own read: its largest pages, not the sidebar's first. */
 const libraryRead = (url: URL) =>
-  url.pathname.endsWith('/api/v1/conversations') &&
-  url.searchParams.get('limit') === '200';
+  chatsRead(url) && url.searchParams.get('limit') === '200';
+
+/**
+ * The window knows no chat: the sidebar's first read failed. (The app opens only
+ * once that read has ended, so holding it would show no list at all.)
+ */
+async function knowNoChat(page: Page, info: TestInfo): Promise<void> {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
+      count: 1,
+      owner: 'library-loading.spec.ts',
+      fixture: 'the sidebar read answered with 503',
+    }),
+  });
+  await page.route(
+    (url) => chatsRead(url) && !libraryRead(url),
+    (route: Route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({
+          type: 'about:blank',
+          title: 'Unavailable',
+          status: 503,
+          code: 'dependency_unavailable',
+          request_id: '00000000-0000-4000-8000-000000000503',
+        }),
+      }),
+    { times: 1 },
+  );
+}
+
+/**
+ * The window knows the first two chats and that there are more, as with a
+ * long list. Which two is the server's order: one that another spec pinned
+ * comes before the newest. The sidebar's own next page never comes.
+ */
+async function knowTwoChats(page: Page): Promise<void> {
+  await page.route(
+    (url) => chatsRead(url) && !libraryRead(url),
+    async (route: Route) => {
+      if (new URL(route.request().url()).searchParams.has('cursor')) return;
+      const answer = await route.fetch();
+      const body = await answer.json();
+      await route.fulfill({
+        response: answer,
+        json: {
+          ...body,
+          items: body.items.slice(0, 2),
+          has_more: true,
+          next_cursor: 'stand-in',
+        },
+      });
+    },
+  );
+}
 
 async function seed(page: Page, info: TestInfo, who: string): Promise<void> {
-  for (const title of ['Loading spec trip plans', 'Loading spec budget'])
+  for (const title of [
+    'Loading spec packing list',
+    'Loading spec trip plans',
+    'Loading spec budget',
+  ])
     expect(
       (
         await page.request.post(
@@ -112,10 +176,57 @@ async function loadingRows(page: Page, label: string): Promise<Locator> {
 
 const top = async (locator: Locator) => (await locator.boundingBox())!.y;
 
-test('the Conversation library shows rows in its own shape while it loads, then its rows in their place', async ({
+/** The chats already known show at once; the whole list then arrives around them. */
+async function knownThenWhole(
+  page: Page,
+  info: TestInfo,
+  rowClass: string,
+  name: string,
+): Promise<void> {
+  await knowTwoChats(page);
+  const release = await hold(page, libraryRead);
+  await page.goto('/app-v2/library');
+  const library = page.getByRole('region', {
+    name: 'Conversation library',
+    exact: true,
+  });
+  const rows = library.locator(rowClass);
+  await expect(rows).toHaveCount(2);
+  await expect(
+    page.getByRole('status', { name: 'Loading all conversations' }),
+  ).toHaveCount(0);
+  await expect(library.locator('.skeleton-row')).toHaveCount(0);
+  // How many there are isn't known yet, so nothing says a number.
+  await expect(library.getByText(/\d+ conversations?/)).toHaveCount(0);
+  const chats = () =>
+    rows.evaluateAll((all) =>
+      all.map((row) =>
+        (row.closest('a') ?? row.querySelector('a'))?.getAttribute('href'),
+      ),
+    );
+  const places = async () => [await top(rows.first()), await top(rows.nth(1))];
+  const known = await chats();
+  expect(known).toEqual([
+    expect.stringContaining('/conversations/'),
+    expect.stringContaining('/conversations/'),
+  ]);
+  const before = await places();
+  await views(page, info, `${name}-known`);
+
+  release();
+  await expect(rows.nth(2)).toBeVisible();
+  // The same chats, in the same order and the same place.
+  expect((await chats()).slice(0, 2)).toEqual(known);
+  for (const [n, place] of (await places()).entries())
+    expect(Math.abs(place - before[n])).toBeLessThanOrEqual(2);
+  await views(page, info, `${name}-known-then-whole`);
+}
+
+test('the Conversation library shows rows in its own shape while no chat is known, then its rows in their place', async ({
   page,
 }, info) => {
   await seed(page, info, 'desktop');
+  await knowNoChat(page, info);
   const release = await hold(page, libraryRead);
   await page.goto('/app-v2/library');
   const loading = await loadingRows(page, 'Loading all conversations');
@@ -138,9 +249,24 @@ test('the Conversation library shows rows in its own shape while it loads, then 
   await views(page, info, 'library-loaded');
 });
 
+test('the Conversation library shows the chats it knows at once, and the whole list moves nothing', async ({
+  page,
+}, info) => {
+  await seed(page, info, 'desktop known');
+  await knownThenWhole(page, info, '.library-row', 'library');
+});
+
 for (const phone of PHONES.slice(1))
   test.describe(phone.name, () => {
     onPhone(phone);
+
+    test('Chats shows the chats it knows at once, and the whole list moves nothing', async ({
+      page,
+    }, info) => {
+      await seed(page, info, `${phone.name.replace(' ', '-')} known`);
+      await asPairedPhone(page);
+      await knownThenWhole(page, info, '.phone-row', 'phone-chats');
+    });
 
     test('Chats and Files show rows in their own shape while they load, then their rows in place', async ({
       page,
@@ -148,6 +274,7 @@ for (const phone of PHONES.slice(1))
       const who = phone.name.replace(' ', '-');
       await seed(page, info, who);
       await asPairedPhone(page);
+      await knowNoChat(page, info);
       const chats = await hold(page, libraryRead);
       await page.goto('/app-v2/library');
       const loading = await loadingRows(page, 'Loading all conversations');

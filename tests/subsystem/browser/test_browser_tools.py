@@ -47,7 +47,7 @@ class FakeEngine(BrowserEngine):
         if not self.state.browser:
             raise RuntimeError("Row-Bot's browser couldn't start.")
         self.state.acts.append((chat_id, label))
-        return ActionResult(f"{label}: done")
+        return ActionResult(f"{label}: done", url=self.state.url)
 
     def current_url(self, chat_id="default"):
         return self.state.url
@@ -153,6 +153,108 @@ def test_a_payment_is_the_persons_own_to_approve_under_every_level(browser, leve
     assert result.endswith("done") and len(browser.acts) == 1
 
 
+# ── A product card's Buy press (J7) ───────────────────────────────────────────
+
+
+@pytest.fixture
+def turn():
+    """Sets the running turn's messages, as the agent holds them while one of its tools runs."""
+    from row_bot import agent
+
+    tokens = []
+    yield lambda *messages: tokens.append(agent._current_turn_messages_var.set(tuple(messages)))
+    for token in reversed(tokens):
+        agent._current_turn_messages_var.reset(token)
+
+
+def _person(text: str, **extra):
+    from langchain_core.messages import HumanMessage
+
+    return HumanMessage(content=text, additional_kwargs=extra)
+
+
+@pytest.mark.parametrize("level", ["approve", "auto", "full"])
+def test_a_buy_press_stops_at_the_shops_payment_with_the_basket_ready(browser, turn, level):
+    """With Payments off, a Buy press fills the basket and hands the payment to the person: no payment card, nothing
+    pressed, whatever the level; the step's first line is the one the chat shows with Open checkout."""
+    browser.targets["e9"] = CHECKOUT
+    browser.mode = level
+    turn(_person("Buy the Trail jacket, size M.", buy_press=True))
+
+    result = _tool("browser_click", ref="e9")
+
+    assert result.splitlines()[0] == "Basket ready at homeserve.co.uk."
+    assert 'Not pressed: "Confirm and pay £60"' in result and "Open checkout" in result
+    assert browser.asked == [] and browser.reviewed == [] and browser.acts == []
+    assert browser.engine.pane_state("conversation-a")["waiting"] == ""
+
+
+@pytest.mark.parametrize("checkout", ["https://sauce-demo.myshopify.com/checkouts/cn/abc123",
+                                      "https://shop.example/checkout/"])
+def test_a_buy_press_that_reaches_the_shops_checkout_hands_it_over_there(browser, turn, checkout):
+    """Many checkouts ask for the person's details before any pay button: the basket is ready on the checkout page."""
+    browser.targets["e5"] = {**NEXT, "name": "Check out", "url": "https://shop.example/cart"}
+    browser.url = checkout
+    turn(_person("Buy the Trail jacket, size M.", buy_press=True))
+
+    result = _tool("browser_click", ref="e5")
+
+    site = checkout.split("/")[2]
+    assert result.splitlines()[0] == f"Basket ready at {site}."
+    assert "Open checkout" in result and result.endswith('Clicking button "Check out": done')
+    assert browser.asked == [] and len(browser.acts) == 1
+
+
+@pytest.mark.parametrize("case", ["no buy press", "not a checkout", "payments on"])
+def test_other_steps_on_a_checkout_say_nothing_about_a_basket(browser, turn, monkeypatch, case):
+    import row_bot.payments as payments
+
+    browser.targets["e5"] = {**NEXT, "name": "Check out", "url": "https://shop.example/cart"}
+    browser.url = "https://shop.example/cart" if case == "not a checkout" else "https://shop.example/checkout"
+    turn(_person("Buy the Trail jacket, size M.", buy_press=case != "no buy press"))
+    monkeypatch.setattr(payments, "is_enabled", lambda: case == "payments on")
+
+    result = _tool("browser_click", ref="e5")
+
+    assert "Basket ready" not in result and result == 'Clicking button "Check out": done'
+
+
+def test_a_buy_press_still_asks_before_other_consequential_actions(browser, turn):
+    browser.targets["e4"] = SEND
+    turn(_person("Buy the Trail jacket, size M.", buy_press=True))
+
+    _tool("browser_click", ref="e4")
+
+    [card] = browser.asked
+    assert card["question"].startswith("Send")
+
+
+def test_typed_words_or_a_later_message_get_the_payment_card_as_before(browser, turn):
+    """Only the Buy press hands over: "buy it" typed, or a message after the press, asks the person to pay (PAY0)."""
+    browser.targets["e9"] = CHECKOUT
+    turn(_person("Buy the Trail jacket, size M.", buy_press=True), _person("Go ahead and pay for it."))
+
+    _tool("browser_click", ref="e9")
+
+    [card] = browser.asked
+    assert card["question"] == "Pay on homeserve.co.uk?" and card["person_only"] is True
+
+
+def test_with_payments_on_a_buy_press_pays_on_the_website_as_before(browser, turn, monkeypatch):
+    """The Payments preview's own flow (PAY3) takes the payment: the person's payment card, then the shop's button."""
+    import row_bot.payments as payments
+
+    browser.targets["e9"] = CHECKOUT
+    turn(_person("Buy the Trail jacket, size M.", buy_press=True))
+    monkeypatch.setattr(payments, "is_enabled", lambda: True)
+    paid = []
+    monkeypatch.setattr(browser_tool, "_pay_on_page",
+                        lambda session, thread_id, tool, consequence, url, verb, press: paid.append(tool) or "Paid.")
+
+    assert _tool("browser_click", ref="e9") == "Paid."
+    assert paid == ["browser_click"] and browser.asked == []
+
+
 def test_an_approval_for_another_payment_never_pays_this_one(browser, monkeypatch):
     browser.targets["e9"] = CHECKOUT
     browser.mode = "full"
@@ -248,17 +350,18 @@ def test_without_chrome_or_edge_the_browser_asks_once_to_download_its_own_then_g
 
     monkeypatch.setattr(service_module, "can_start", lambda: browser.browser)
     monkeypatch.setattr(runtime, "install_managed_browser_runtime", install)
+    monkeypatch.setattr(runtime, "browser_download", lambda: runtime.BrowserDownload(322_716_204, about=False))
 
     browser.answer = False
     refused = _tool("browser_click", ref="e2")
     assert "The person didn't allow downloading Row-Bot's browser; nothing was downloaded." in refused
     assert "Settings › System › Browser and computer use" in refused and downloads == []
     [card] = browser.asked
-    assert card["question"] == ("Using websites needs a browser, and this computer has no Chrome or Edge. "
-                                "Download Row-Bot's own (about 300 MB) now?")
+    assert card["question"] == ("To use websites, Row-Bot needs a browser, and this computer has no Chrome or "
+                                "Edge: a one-time download of Row-Bot's own (323 MB).")
     # What it downloads, from where, and the room it takes once unpacked (U29).
     assert card["description"] == ("Row-Bot will download Chromium, the open-source browser Chrome is built on: "
-                                   "about 300 MB from cdn.playwright.dev, about 550 MB once unpacked in Row-Bot's "
+                                   "323 MB from cdn.playwright.dev, about 550 MB once unpacked in Row-Bot's "
                                    "data folder. This happens once.")
 
     browser.mode = "block"
@@ -642,3 +745,15 @@ def test_a_null_for_an_optional_field_is_the_same_as_leaving_it_out(browser):
         tools[name].invoke({**given, **nulls})
         assert browser.acts == left_out and left_out, name
     assert tools["browser_extract"].args_schema.model_validate({"ref": None}).ref == ""
+
+
+def test_a_no_says_what_the_card_asked(browser):
+    """The model and the person reading the chat see what was refused, and a card that asked the wrong thing shows."""
+    browser.targets["e8"] = {**NEXT, "name": "Delete account"}
+    browser.mode, browser.answer = "ask", False
+
+    result = _tool("browser_click", ref="e8")
+
+    [card] = browser.asked
+    assert f'The person said no to "{card["question"]}"' in result
+    assert browser.acts == []

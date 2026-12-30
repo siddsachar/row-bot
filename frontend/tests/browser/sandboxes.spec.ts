@@ -170,6 +170,61 @@ test('a new sandbox lends no sign-in until the person switches it on, and says h
   }
 });
 
+test('GitHub is one more sign-in a sandbox may use, off at first, and its menu lends it or takes it back', async ({
+  page,
+}, info) => {
+  await fixture(page, '/__sb4_fixture/chatgpt-sign-in');
+  await fixture(page, '/__sb4_fixture/github-sign-in');
+  try {
+    await page.setViewportSize(DESKTOP);
+    await page.goto('/app-v2/settings/data#sandboxes');
+    const section = page.getByRole('dialog', { name: 'Sandboxes' });
+    const form = section.getByRole('group', { name: 'New sandbox' });
+    const github = form.getByRole('switch', { name: 'Lend GitHub' });
+    await expect(github).not.toBeChecked();
+    await expect(github).toHaveAccessibleDescription(
+      'Lent while it runs, never copied. What it does on GitHub is real.',
+    );
+    await views(page, info, 'sandboxes-github', github);
+    await page.setViewportSize(PHONE);
+    await views(page, info, 'sandboxes-github-phone', github);
+    await page.setViewportSize(DESKTOP);
+
+    await form.getByLabel('Name').fill('Release trial');
+    await form.getByRole('button', { name: 'New sandbox' }).click();
+    const row = section
+      .getByRole('list', { name: 'Sandboxes' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Release trial' });
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText('GitHub');
+    const more = row.getByRole('button', {
+      name: 'More actions for Release trial',
+    });
+    await more.click();
+    const lend = page.getByRole('menuitem', {
+      name: /Lend your GitHub sign-in/,
+    });
+    await expect(lend).toBeVisible();
+    await screenshot(page, info, 'sandboxes-github-menu-light');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize(PHONE);
+    await more.click();
+    await expect(lend).toBeVisible();
+    await screenshot(page, info, 'sandboxes-github-menu-phone-light');
+    await lend.click();
+    await expect(row).toContainText('Uses your sign-in: GitHub (lent)');
+    await views(page, info, 'sandboxes-github-lent-phone', row);
+    await page.setViewportSize(DESKTOP);
+    await more.click();
+    await page.getByRole('menuitem', { name: /Stop lending GitHub/ }).click();
+    await expect(row).not.toContainText('GitHub');
+  } finally {
+    await fixture(page, '/__sb4_fixture/github-sign-in?on=0');
+    await fixture(page, '/__sb4_fixture/chatgpt-sign-in?on=0');
+  }
+});
+
 test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon actions, and deletes after asking', async ({
   page,
 }, info) => {
@@ -486,6 +541,7 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   page,
   context,
 }, info) => {
+  await fixture(page, '/__p4_fixture/provider-credentials');
   await fixture(page, '/__p4_fixture/tasks/populated');
   await fixture(page, '/__l34_fixture/sandbox-row');
   // The sandbox's own address answers here; nothing leaves this machine.
@@ -583,6 +639,22 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
     .getByRole('combobox', { name: 'Sandbox' })
     .selectOption('new');
   await views(page, info, 'try-in-sandbox-new-phone', agentSheet);
+  // At twice the text size on a short phone, Try it comes after the last words, never on them.
+  await page.setViewportSize({ ...PHONE, height: 568 });
+  const large = await page.addStyleTag({
+    content: ':root { font-size: calc(87.5% * 2) !important }',
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-large-text', '');
+  const last = await agentSheet
+    .getByText('It opens in a new browser tab, signed in.')
+    .boundingBox();
+  const tryIt = await agentSheet
+    .getByRole('button', { name: 'Try it' })
+    .boundingBox();
+  expect(tryIt!.y).toBeGreaterThanOrEqual(last!.y + last!.height);
+  await large.evaluate((style) => (style as Element).remove());
+  await expect(page.locator('html')).not.toHaveAttribute('data-large-text');
+  await page.setViewportSize(PHONE);
   await agentSheet
     .getByRole('combobox', { name: 'Sandbox' })
     .selectOption({ label: 'Café demo (running)' });
@@ -597,7 +669,7 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   await expect(agentSheet).toHaveCount(0);
   await library.getByRole('button', { name: `Delete ${copy}` }).click();
   await library
-    .getByRole('region', { name: 'Goal or profile change review' })
+    .getByRole('region', { name: 'Profile change review' })
     .getByRole('button', { name: 'Confirm removal' })
     .click();
   await expect(

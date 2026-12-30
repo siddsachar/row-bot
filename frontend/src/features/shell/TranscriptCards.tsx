@@ -31,11 +31,17 @@ import {
 } from '../../ui/primitives';
 import { useOptionalRuntime } from '../../runtime';
 import ChatConnect from '../apps/ChatConnect';
-import { ComputerUseSetupCard } from '../settings/ComputerUseSetupCard';
+import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
+import { DeletedFileCard } from './DeletedFile';
 import { RecordingCard } from './RecordingCard';
-import { RecordingIoContext, recordingLive, useRecordings } from './recordings';
+import {
+  RecordingIoContext,
+  recordingKept,
+  recordingLive,
+  useRecordings,
+} from './recordings';
 import { VideoEditIoContext, editLive, useVideoEdits } from './video-edits';
 import { VideoEditCard } from './VideoEditCard';
 import { DeliveryCard } from './DeliveryCard';
@@ -46,6 +52,11 @@ import { PageCard } from '../pages/PageCard';
 import { PinnedSurfaceCard } from './surfaces/HomeBoard';
 import { VideoProjectCard } from '../video/VideoProjectCard';
 import { LinkedConversationCard } from './LinkedConversationCard';
+import {
+  MemoryChangedCard,
+  MemorySavedCard,
+  type MemorySaveAction,
+} from './MemorySavedCard';
 import { MediaPreview } from './MediaPreview';
 import type { GeneratedMedia } from './TranscriptMessage';
 
@@ -101,6 +112,8 @@ export type TranscriptCard =
   | { kind: 'row_bot_sandbox'; sandboxId: string }
   /** What a sandbox said back to a send or answer, quoted under its name (§5). */
   | { kind: 'sandbox_reply'; callId: string; name: string; reply: string }
+  /** A chat's file a step deleted, with Undo for ten minutes (5.6). */
+  | { kind: 'deleted_file'; holdId: string; title: string }
   /** A page a step made or changed, with Open (N5). */
   | { kind: 'page'; pageId: string }
   /** An interface pinned to Home that board_show named: shown live, as on Home (generative UI). */
@@ -120,6 +133,17 @@ export type TranscriptCard =
       messageId: string;
       change: SettingChange;
     }
+  /** A memory a save step saved: Remembered, with Edit and (for a new one) Undo (G1). */
+  | {
+      kind: 'memory';
+      callId: string;
+      messageId: string;
+      memoryId: string;
+      subject: string;
+      action: MemorySaveAction;
+    }
+  /** A memory an update step rewrote: only what it changed unasked, if anything (U92). */
+  | { kind: 'memory_change'; callId: string; memoryId: string; subject: string }
   /** Row-Bot's question, answered (or skipped), collapsed to what was chosen (N4). */
   | {
       kind: 'answer';
@@ -138,6 +162,22 @@ export function cardOf(
   messageId = '',
 ) {
   if (!value) return null;
+  if (value.kind === 'memory_saved' && value.memory_id && value.memory_action)
+    return {
+      kind: 'memory',
+      callId,
+      messageId,
+      memoryId: value.memory_id,
+      subject: value.display_name ?? '',
+      action: value.memory_action,
+    } satisfies TranscriptCard;
+  if (value.kind === 'memory_updated' && value.memory_id)
+    return {
+      kind: 'memory_change',
+      callId,
+      memoryId: value.memory_id,
+      subject: value.display_name ?? '',
+    } satisfies TranscriptCard;
   if (value.kind === 'setting_change' && value.setting_change)
     return {
       kind: 'setting',
@@ -178,6 +218,12 @@ export function cardOf(
     return {
       kind: 'process',
       processId: value.process_id,
+    } satisfies TranscriptCard;
+  if (value.kind === 'file_deleted' && value.hold_id)
+    return {
+      kind: 'deleted_file',
+      holdId: value.hold_id,
+      title: value.display_name ?? '',
     } satisfies TranscriptCard;
   if (value.kind === 'recording' && value.recording_id)
     return {
@@ -252,6 +298,9 @@ export function cardOf(
 
 export function cardKey(card: TranscriptCard) {
   if (card.kind === 'setting') return `setting:${card.callId}`;
+  if (card.kind === 'memory') return `memory:${card.callId}`;
+  if (card.kind === 'memory_change') return `memory_change:${card.callId}`;
+  if (card.kind === 'deleted_file') return `deleted_file:${card.holdId}`;
   if (card.kind === 'computer_use') return `computer_use:${card.callId}`;
   return card.kind === 'resource'
     ? `resource:${card.bindingId}`
@@ -319,6 +368,10 @@ export function liveCards(
     const card = cardOf(
       record.event.payload.specialization,
       record.event.payload.tool_call_id,
+      // A finished step names its result message: Undo on a memory it saved reads it again (G1).
+      record.event.payload.state === 'tool_done'
+        ? record.event.payload.message_id
+        : '',
     );
     if (!card) continue;
     const key = cardKey(card);
@@ -527,7 +580,7 @@ function SettingCard({
   const runtime = useOptionalRuntime();
   const [state, setState] = useState<UndoState>('idle');
   const [note, setNote] = useState('');
-  const { label, before, after, href } = card.change;
+  const { label, before, after, href, action } = card.change;
   const turnedOn = before === 'Off' && after === 'On';
   async function undo() {
     if (!runtime || !conversation || !card.messageId || state === 'busy')
@@ -554,12 +607,25 @@ function SettingCard({
       className="transcript-card"
       data-kind="setting"
       role="group"
-      aria-label={state === 'undone' ? `Undone: ${label}` : `Changed ${label}`}
+      aria-label={
+        state === 'undone'
+          ? `Undone: ${action ? before : label}`
+          : action
+            ? after
+            : `Changed ${label}`
+      }
     >
       <Settings2 className="transcript-card-icon" aria-hidden />
       <div className="transcript-card-text">
         <span>
-          {state === 'undone' ? (
+          {action ? (
+            // An action says what it did, and what undoing it did.
+            state === 'undone' ? (
+              `Undone: ${before}`
+            ) : (
+              after
+            )
+          ) : state === 'undone' ? (
             <>
               Undone: <strong>{label}</strong> is back to {before}
             </>
@@ -583,7 +649,9 @@ function SettingCard({
                 ? 'Changed since: open Settings to change it'
                 : turnedOn
                   ? 'Turn it off again'
-                  : `Undo: back to ${before}`
+                  : action
+                    ? 'Undo'
+                    : `Undo: back to ${before}`
             }
             disabled={
               state === 'busy' ||
@@ -670,8 +738,8 @@ function ConnectCard({
 }
 
 /**
- * Computer use's setup in the chat: Settings' own steps (Cua's notice, turn on
- * and install, check), each the person's click on the reviewed action. Once
+ * Computer use's setup in the chat: Settings' own steps (turn on and install,
+ * check), each the person's click on the reviewed action. Once
  * they finish it here, the chat carries on; a card already set up when it
  * opens sends nothing.
  */
@@ -809,11 +877,72 @@ function workingKey(
   return first ? `${conversation ?? ''}|${first}` : '';
 }
 
+const UNLISTED_AFTER_SECONDS = 5;
+
+/**
+ * A chat's recordings still running, or whose video couldn't be saved and is
+ * kept, that no card in the transcript shows
+ * (the reply that started one isn't loaded, or left no step to show it
+ * under), each with Stop: a recording is never running out of sight in its
+ * chat. `shown` holds the cards the transcript has (`recording:rec-…`).
+ *
+ * With no card to ask for it, a recording that starts after the chat's list
+ * was read would never show: the list is read again when a turn starts or
+ * ends, and every few seconds while one runs (only a turn starts one).
+ */
+export function UnlistedRecordings({
+  conversation,
+  shown,
+  turn,
+  running = false,
+}: {
+  conversation?: string | null;
+  shown: ReadonlySet<string>;
+  /** The chat's latest turn, and whether it still runs. */
+  turn?: string;
+  running?: boolean;
+}) {
+  const io = useContext(RecordingIoContext);
+  // Only a chat's own: never every chat's.
+  const recordings = useRecordings(
+    conversation ? io : null,
+    conversation ?? undefined,
+  );
+  const { refresh } = recordings;
+  useEffect(() => {
+    refresh();
+    if (!running) return;
+    const timer = setInterval(refresh, UNLISTED_AFTER_SECONDS * 1000);
+    return () => clearInterval(timer);
+  }, [refresh, turn, running]);
+  const live = recordings.items.filter(
+    (view) =>
+      !shown.has(`recording:${view.recording_id}`) &&
+      (recordingLive(view)
+        ? // One just started is on its way into the transcript with its step.
+          view.seconds >= UNLISTED_AFTER_SECONDS
+        : recordingKept(view) && !running),
+  );
+  if (!conversation || !live.length) return null;
+  return (
+    <div className="transcript-cards" data-kind="unlisted-recordings">
+      {live.map((view) => (
+        <RecordingCard
+          key={view.recording_id}
+          recordingId={view.recording_id}
+          conversationId={conversation}
+        />
+      ))}
+    </div>
+  );
+}
+
 /**
  * What a reply made on the way (finals first): recordings, edits, frames,
  * contact sheets and screenshots, as one quiet row under its steps,
  * "12 working files". They load only when it is opened. A recording or an
- * edit still running shows above it, with Stop, until it ends.
+ * edit still running shows above it, with Stop, until it ends; so does a
+ * recording whose video couldn't be saved, until it is.
  */
 export function WorkingFilesRow({
   working,
@@ -845,7 +974,7 @@ export function WorkingFilesRow({
   }, [wantRecording, wantEdit, wanted]);
   const running = new Set([
     ...recordings.items
-      .filter(recordingLive)
+      .filter((view) => recordingLive(view) || recordingKept(view))
       .map((view) => `recording:${view.recording_id}`),
     ...edits.items.filter(editLive).map((view) => `video_edit:${view.edit_id}`),
   ]);
@@ -894,6 +1023,8 @@ export function WorkingFilesRow({
                       mime={item.mime}
                       caption={item.caption}
                       label={item.label}
+                      width={item.width}
+                      height={item.height}
                     />
                   ))}
                 </div>
@@ -928,6 +1059,8 @@ function CardView({
       recordingId={card.recordingId}
       conversationId={conversation}
     />
+  ) : card.kind === 'deleted_file' ? (
+    <DeletedFileCard holdId={card.holdId} title={card.title} live={live} />
   ) : card.kind === 'delivery' ? (
     <DeliveryCard deliveryId={card.deliveryId} />
   ) : card.kind === 'sandbox_job' ? (
@@ -942,6 +1075,21 @@ function CardView({
     <AnsweredCard card={card} />
   ) : card.kind === 'setting' ? (
     <SettingCard card={card} conversation={conversation} />
+  ) : card.kind === 'memory' ? (
+    <MemorySavedCard
+      memoryId={card.memoryId}
+      subject={card.subject}
+      action={card.action}
+      messageId={card.messageId}
+      conversation={conversation}
+    />
+  ) : card.kind === 'memory_change' ? (
+    <MemoryChangedCard
+      memoryId={card.memoryId}
+      subject={card.subject}
+      callId={card.callId}
+      conversation={conversation}
+    />
   ) : card.kind === 'page' ? (
     <PageCard pageId={card.pageId} conversationId={conversation} />
   ) : card.kind === 'pinned_surface' ? (

@@ -83,6 +83,39 @@ def test_on_a_mac_esc_stops_once_and_isnt_also_input():
     assert events == [{"event": "stop", "by": "esc"}]
 
 
+class _Graphics:
+    """CoreGraphics' input state as macOS' watch reads it: Esc held in the session's state (0) or the HID system's (1)."""
+
+    def __init__(self, esc_in: set[int], polls: int, stop: threading.Event) -> None:
+        left = [polls]
+
+        def idle(_source: int, _kind: int) -> float:
+            left[0] -= 1
+            if left[0] <= 0:
+                stop.set()
+            return 30.0
+
+        def key(source: int, code: int) -> bool:
+            return code == 53 and source in esc_in
+
+        # Plain functions: the watch sets their ctypes argument types.
+        self.CGEventSourceSecondsSinceLastEventType, self.CGEventSourceKeyState = idle, key
+
+
+@pytest.mark.parametrize(("esc_in", "busy", "stops"), [
+    ({1}, False, True),  # the Mac's own keyboard
+    ({0}, False, True),  # a remote desktop's Esc (DeskIn, Screen Sharing): the session's state only (RC11)
+    ({0}, True, False),  # Row-Bot's own Esc, sent while it acts (the model's escape key)
+])
+def test_on_a_mac_esc_stops_from_the_keyboard_and_a_remote_desktop_but_never_row_bots_own(esc_in, busy, stops):
+    events: list[dict] = []
+    watch, stop = InputWatch(events.append), threading.Event()
+    watch.busy = busy
+    control_bar._watch_macos(watch, stop, graphics=_Graphics(esc_in, 20, stop), interval=0.001)
+
+    assert ({"event": "stop", "by": "esc"} in events) is stops
+
+
 def test_the_persons_mouse_and_keys_count_but_a_nudged_desk_doesnt(watch):
     made, events, now = watch
     made.mouse(WM_MOUSEMOVE, 100, 100, injected=False)
@@ -150,6 +183,83 @@ def test_the_bar_starts_once_hears_stop_and_input_and_quits_when_told():
         {"avoid": [-1200, 901]}]
     assert json.loads(sent[-1]) == {"quit": True} and process.waited
     assert (stops, inputs) == (["esc"], ["key"])
+
+
+def test_on_a_mac_row_bots_own_input_goes_out_only_once_the_bar_has_heard_it_is_row_bots():
+    """The Stop bar's helper marks Row-Bot's own input as the line comes in and says so; the server waits for that, so
+    an Esc the model sends is never read as the person's Stop."""
+
+    heard = threading.Event()
+    ack: list[str] = []
+
+    class Helper:
+        """The helper's side of the pipe: what it says back once it has taken the line."""
+
+        pid, waited = 4243, False
+
+        def __init__(self) -> None:
+            watch = InputWatch(lambda _e: None)
+            self.stdin = self
+            self.watch = watch
+
+        def write(self, text: str) -> int:
+            def said(event: dict) -> None:
+                assert self.watch.busy is json.loads(text)["busy"]  # Marked before it says so.
+                ack.append(json.dumps(event))
+                heard.set()
+
+            command = json.loads(text)
+            threading.Timer(0.05, control_bar.take_busy, (command, self.watch, said)).start()
+            return len(text)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+        @property
+        def stdout(self):
+            heard.wait(5)
+            yield from ack
+
+    helper = Helper()
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: None, launch=lambda: helper, acked=True)
+    bar.busy(True)
+
+    assert helper.watch.busy is True and ack == [json.dumps({"event": "busy", "busy": True})]
+    bar.close()
+
+
+def test_the_bar_leaves_copies_of_the_screen_as_the_line_comes_in_and_never_starts_for_it():
+    class Layers:
+        def __init__(self) -> None:
+            self.told: list[str] = []
+
+        def leave(self) -> None:
+            self.told.append("leave")
+
+        def back(self) -> None:
+            self.told.append("back")
+
+    layers, process = Layers(), _Process([])
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: None, launch=lambda: process)
+    bar.leave_copies(True)
+    assert bar.pid == 0  # No helper, no bar to leave.
+
+    bar.show("Row-Bot is using Notepad")
+    sent: list[str] = []
+    process.stdin.write = sent.append
+    bar.leave_copies(True)
+    bar.leave_copies(False)
+    handled = [control_bar.take_copies(json.loads(line), layers) for line in sent]
+    bar.close()
+
+    assert handled[:2] == [True, True] and layers.told == ["leave", "back"]
+    assert control_bar.take_copies({"words": "Row-Bot is using Notepad"}, layers) is False
 
 
 def test_a_bar_that_cant_start_never_stops_computer_use():
@@ -242,15 +352,43 @@ def test_on_a_mac_going_to_the_pills_stop_isnt_taking_over_but_typing_there_is(w
     assert events[-1] == {"event": "stop", "by": "esc"}
 
 
-def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
-    def window(pid: int, left: int, *, layer: int = 3, width: int = 480) -> dict:
-        return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,
-                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": 64}}
+@pytest.mark.parametrize("height, grown", [(64, False), (66, False), (100, True), (300, True)])
+def test_a_mac_says_whether_this_row_bots_pill_is_grown(monkeypatch, height, grown):
+    import types
 
-    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300)]
+    from row_bot.computer_use import display
+
+    rows = [{"kCGWindowOwnerPID": 900, "kCGWindowLayer": 3, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 480, "Height": 300}},
+            {"kCGWindowOwnerPID": 700, "kCGWindowLayer": 3,
+             "kCGWindowBounds": {"X": 480, "Y": 12, "Width": 480, "Height": height}}]
+    quartz = types.SimpleNamespace(kCGWindowListOptionOnScreenOnly=1, CGWindowListCopyWindowInfo=lambda *_a: rows)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(display.sys, "platform", "darwin")
+    monkeypatch.setattr(display, "row_bot_process", lambda pid: pid == 700)
+    assert display.pill_grown() is grown  # Another program's window of that size is never the pill.
+
+
+def test_the_pill_is_told_from_its_small_shape_at_every_display_scale():
+    from row_bot.computer_use import display
+
+    for scale in (1, 1.25, 1.5, 1.75, 2, 2.25, 3):
+        width, small, grown = round(480 * scale), round(64 * scale), round(82 * scale)
+        assert not display._taller(width, small, 480, 64) and display._taller(width, grown, 480, 64)
+
+
+def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
+    def window(pid: int, left: int, *, layer: int = 3, width: int = 480, height: int = 64) -> dict:
+        return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,
+                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": height}}
+
+    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300),
+              window(700, 9, height=40)]
     assert control_bar.mac_pill_rect([*others, window(700, 100)], (480, 64), lambda pid: pid == 700) == (
         100, 10, 580, 74)
     assert control_bar.mac_pill_rect(others, (480, 64), lambda pid: pid == 700) is None
+    # Grown to show a whole request, it is still the pill: going to its buttons isn't taking over.
+    assert control_bar.mac_pill_rect([*others, window(700, 100, height=250)], (480, 64), lambda pid: pid == 700) == (
+        100, 10, 580, 260)
 
 
 def test_the_bar_shows_on_a_mac_desktop_where_the_pill_doesnt_though_its_page_is_up():

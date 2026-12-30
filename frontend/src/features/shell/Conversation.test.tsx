@@ -8,7 +8,15 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import type {
   ApprovalView,
   AttachmentView,
@@ -23,11 +31,14 @@ import type {
   TranscriptPage,
   TranscriptRow,
 } from '../../api/types';
+import { networkFailure } from '../../api/network-failure';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
 import { commandReceipts } from './command-receipts';
 import { sendPrompt } from './composer-bridge';
 import { ContextHostContext, useContextHostOwner } from './context-host';
 import ConversationView, { isNarrowChat, Media } from './Conversation';
+import { markFirstChat } from './first-chat';
+import { homeDraft, setHomeDraft } from './new-chat';
 import useNewChat from './useNewChat';
 import SearchConversations from './SearchConversations';
 
@@ -64,15 +75,18 @@ const mock = vi.hoisted(() => ({
     suggestions: [],
   },
   version: 0,
-  routeKey: 'conversation-route',
   navigate: vi.fn(),
   intent: vi.fn(),
+  arrivedMeanwhile: vi.fn(),
+  sendingBack: vi.fn(),
+  releaseSending: vi.fn(),
   controlsSettled: vi.fn(),
   workspaceFor: vi.fn(),
   waitingMessages: vi.fn(),
   steering: vi.fn(),
   approval: vi.fn(),
   receipt: vi.fn(),
+  readConversation: vi.fn(),
   showHistory: vi.fn(),
   showLatest: vi.fn(),
   loadEarlier: vi.fn(),
@@ -91,6 +105,7 @@ const mock = vi.hoisted(() => ({
   platformDiscover: vi.fn(),
   drafts: new Map<string, { text: string; attachments: AttachmentView[] }>(),
   setDraft: vi.fn(),
+  draftEdits: new Map<string, number>(),
   upload: vi.fn(),
   attachmentThumbnail: vi.fn(() => new Promise<Blob>(() => undefined)),
   composer: vi.fn(),
@@ -120,7 +135,10 @@ vi.mock('react-router-dom', () => ({
     children?: import('react').ReactNode;
   }) => <a href={to}>{children}</a>,
   useNavigate: () => mock.navigate,
-  useLocation: () => ({ key: mock.routeKey }),
+  useLocation: () => ({
+    pathname: '/conversations/conversation-a',
+    search: '',
+  }),
   useInRouterContext: () => false,
 }));
 vi.mock('../../runtime', () => {
@@ -131,6 +149,7 @@ vi.mock('../../runtime', () => {
       getSnapshot: () => mock.state,
       getSelectionVersion: () => mock.version,
       dictationScope: () => null,
+      voiceControlsScope: () => null,
       dictationCapability: async () => ({
         schema_version: 1,
         browser_dictation_available: false,
@@ -140,6 +159,7 @@ vi.mock('../../runtime', () => {
       getDraft: (id: string) =>
         mock.drafts.get(id) ?? { text: '', attachments: [] },
       setDraft: mock.setDraft,
+      draftEdits: (id: string) => mock.draftEdits.get(id) ?? 0,
       upload: mock.upload,
       attachmentThumbnail: mock.attachmentThumbnail,
       composer: mock.composer,
@@ -153,6 +173,9 @@ vi.mock('../../runtime', () => {
       computerUseCommand: mock.computerUseCommand,
       videoProject: mock.videoProject,
       intent: mock.intent,
+      arrivedMeanwhile: mock.arrivedMeanwhile,
+      sendingBack: mock.sendingBack,
+      releaseSending: mock.releaseSending,
       controlsSettled: mock.controlsSettled,
       workspaceFor: mock.workspaceFor,
       waitingMessages: mock.waitingMessages,
@@ -160,6 +183,7 @@ vi.mock('../../runtime', () => {
       approval: mock.approval,
       pendingApprovals: mock.pendingApprovals,
       waits: async () => ({ schema_version: 1, items: [] }),
+      knowledgeForgetCopies: async () => ({ schema_version: 1, copies: [] }),
       conversationLinks: async () => ({ schema_version: 1, items: [] }),
       outputs: async () => ({
         items: [],
@@ -171,6 +195,7 @@ vi.mock('../../runtime', () => {
         items: [],
       }),
       receipt: mock.receipt,
+      readConversation: mock.readConversation,
       showHistory: mock.showHistory,
       showLatest: mock.showLatest,
       loadEarlier: mock.loadEarlier,
@@ -236,8 +261,9 @@ vi.mock('../../ui/overlays', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
+  setHomeDraft('');
   mock.version = 0;
-  mock.routeKey = 'conversation-route';
   mock.state.selectedConversationId = null;
   mock.state.conversation = null;
   mock.state.projection = null;
@@ -249,7 +275,11 @@ beforeEach(() => {
   mock.state.conversations = [];
   mock.state.loadingConversation = false;
   mock.drafts.clear();
-  mock.setDraft.mockImplementation((id, draft) => mock.drafts.set(id, draft));
+  mock.draftEdits.clear();
+  mock.setDraft.mockImplementation((id, draft) => {
+    mock.drafts.set(id, draft);
+    mock.draftEdits.set(id, (mock.draftEdits.get(id) ?? 0) + 1);
+  });
   mock.state.search = null;
   mock.state.activity = [];
   mock.state.handshake.instance_id = crypto.randomUUID();
@@ -261,6 +291,7 @@ beforeEach(() => {
     value: { kind: 'browser', platform: 'browser', capabilities: [] },
   });
   mock.workspaceFor.mockResolvedValue({ writer_status: '' });
+  mock.readConversation.mockImplementation(async (id: string) => chatAs(id));
   mock.pendingApprovals.mockResolvedValue({
     schema_version: 1,
     items: [],
@@ -295,6 +326,33 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+/** A chat as Row-Bot has it: never used, unless this says otherwise. */
+function chatAs(
+  id: string,
+  { title = 'New conversation', rows = 0, project = '' } = {},
+) {
+  return {
+    conversation: {
+      id,
+      title,
+      revision: '3',
+      pinned: false,
+      ...(project ? { project_id: project } : {}),
+    },
+    history: { rows: Array.from({ length: rows }, () => ({})) },
+    draft: { text: '', attachments: [] },
+    workspace: {
+      resources: [],
+      actions: [{ action: 'send', ready: true }],
+      controls: {
+        model_selection: {
+          provider_id: 'fixture',
+          model_ref: 'fixture/model',
+        },
+      },
+    },
+  };
+}
 function Conversation(props: Parameters<typeof ConversationView>[0]) {
   const owner = useNewChat();
   return (
@@ -303,7 +361,7 @@ function Conversation(props: Parameters<typeof ConversationView>[0]) {
         onClick={() => void owner.newChat()}
         disabled={owner.creatingChat}
       >
-        {owner.pending ? 'Check new chat' : 'New chat'}
+        New chat
       </button>
       <button
         onClick={() =>
@@ -319,9 +377,18 @@ function Conversation(props: Parameters<typeof ConversationView>[0]) {
       >
         New chat with a draft
       </button>
-      {owner.error && <p role="alert">{owner.error}</p>}
-      {owner.canReview && (
-        <button onClick={owner.reviewMissingReceipt}>Stop checking</button>
+      <button
+        onClick={() =>
+          void owner.newChat('Plan my week', undefined, { home: true })
+        }
+      >
+        Ask from Home
+      </button>
+      {owner.error && (
+        <>
+          <p role="alert">{owner.error}</p>
+          <button onClick={() => void owner.tryAgain()}>Try again</button>
+        </>
       )}
       <ConversationView
         {...props}
@@ -431,6 +498,35 @@ function activeConversation(id = 'conversation-a') {
   return commandReceipts.scope(mock.state.handshake.instance_id, id);
 }
 
+it('a chat opened while it waits for the code folder says so, until its turn goes on', async () => {
+  activeConversation();
+  mock.state.conversations = [
+    {
+      id: 'conversation-a',
+      title: 'conversation-a',
+      revision: '1',
+      pinned: false,
+      folder_wait: true,
+    },
+  ] as typeof mock.state.conversations;
+  const view = render(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  const line = () => screen.getByRole('group', { name: 'Activity' });
+  expect(line()).toHaveTextContent('Waiting for the code folder');
+  // The live event is newer than the row.
+  mock.state.activity = [
+    {
+      event: {
+        event_id: 'writer-goes-on',
+        type: 'agent.activity',
+        payload: { run_id: 'chat-run-a', status: 'running', revision: '1' },
+      },
+    },
+  ] as unknown as typeof mock.state.activity;
+  await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+  expect(line()).not.toHaveTextContent('Waiting for the code folder');
+});
+
 it('morphs Send into Stop on one button that keeps its place and focus', () => {
   activeConversation();
   const rendered = render(<Conversation onPanel={vi.fn()} />);
@@ -448,6 +544,39 @@ it('morphs Send into Stop on one button that keeps its place and focus', () => {
   expect(send).toHaveAttribute('data-state', 'send');
   expect(send).toHaveAttribute('type', 'submit');
 });
+
+it('says that Stop found no line only until Row-Bot can be reached again (U59)', async () => {
+  activeConversation();
+  mock.intent.mockRejectedValueOnce(networkFailure());
+  await act(async () => conversation());
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  await press('Stop');
+  expect(screen.getByRole('alert')).toHaveTextContent('Disconnected');
+
+  await act(async () => vi.advanceTimersByTimeAsync(4_100));
+
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it.each([
+  ['the line lost says nothing', networkFailure(), 0],
+  ['Row-Bot refused says why', { code: 'operation_pending' }, 1],
+])(
+  'a read of the message box’s state that %s',
+  async (_name, failure, alerts) => {
+    withCommands();
+    mock.composer.mockRejectedValue(failure);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    await act(async () => conversation());
+
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+
+    expect(mock.composer).toHaveBeenCalled();
+    expect(screen.queryAllByRole('alert')).toHaveLength(alerts);
+  },
+);
 
 it('shows a helper’s approval in the chat that started it, with the helper’s name (B348)', async () => {
   activeConversation();
@@ -637,6 +766,48 @@ it('anchors bounded approval context inline with canonical resolve controls', as
   expect(within(bar).getByRole('status')).toHaveTextContent(
     'Approval submitted.',
   );
+});
+
+it('a second request right after the first begins with Review again', async () => {
+  activeConversation();
+  const waitsOn = (approval_id: string) => {
+    mock.state.projection = {
+      ...mock.state.projection!,
+      generation: {
+        generation_id: 'run-a',
+        quiesced: true,
+        can_stop: true,
+        status: 'waiting_approval',
+        approval_id,
+      },
+    } as unknown as Snapshot;
+  };
+  mock.approval.mockImplementation(async (id: string) => ({
+    id,
+    status: 'pending',
+    revision: '0',
+    policy_revision: '1',
+    nonce: 'n'.repeat(32),
+    sandbox_keep: {
+      kind: 'skill',
+      item: id,
+      name: 'Shop',
+      new: false,
+      changes: [{ label: 'Step 1', before: '', after: 'word '.repeat(60) }],
+    },
+  }));
+  waitsOn('First');
+  const view = conversation();
+  const first = await screen.findByRole('complementary', { name: /First/ });
+  fireEvent.click(within(first).getByRole('button', { name: 'Review' }));
+  expect(within(first).getByRole('button', { name: 'Use it' })).toBeVisible();
+
+  waitsOn('Second');
+  view.rerender(<Conversation onPanel={vi.fn()} />);
+  expect(screen.queryByRole('button', { name: 'Use it' })).toBeNull();
+  const second = await screen.findByRole('complementary', { name: /Second/ });
+  expect(within(second).getByRole('button', { name: 'Review' })).toBeVisible();
+  expect(within(second).queryByRole('button', { name: 'Use it' })).toBeNull();
 });
 
 it('a message sent while Row-Bot waits on one question answers it in those words', async () => {
@@ -1176,6 +1347,106 @@ it('opens the Browser pane by itself once when a turn starts using the browser',
   expect(opened()).toHaveLength(0);
 });
 
+it.each([
+  ['keeps', 'assistant:live:pass:one'],
+  ['draws anew', undefined],
+])(
+  '%s a streamed answer’s message as its saved row replaces it, as the server says (live_row_id)',
+  async (keeps, liveRowId) => {
+    activeConversation();
+    const asked = {
+      id: 'user:submission:asked',
+      message_id: 'asked',
+      role: 'user',
+      blocks: [{ type: 'text', text: 'Show me the clip.' }],
+    };
+    const answer = [{ type: 'text', text: 'Here is the clip.' }];
+    mock.state.projection = {
+      rows: [
+        asked,
+        { id: 'assistant:live:pass:one', role: 'assistant', blocks: answer },
+      ],
+      generation: mock.state.projection?.generation ?? null,
+    } as unknown as Snapshot;
+    let rendered!: ReturnType<typeof conversation>;
+    await act(async () => {
+      rendered = conversation();
+    });
+    const streamed = screen.getByText('Here is the clip.').closest('article');
+
+    mock.state.projection = {
+      rows: [
+        asked,
+        {
+          id: 'assistant:checkpoint:a',
+          message_id: 'a',
+          role: 'assistant',
+          blocks: answer,
+          live_row_id: liveRowId,
+        },
+      ],
+      generation: null,
+    } as unknown as Snapshot;
+    await act(async () => {
+      rendered.rerender(<Conversation onPanel={vi.fn()} />);
+    });
+
+    const saved = screen.getByText('Here is the clip.').closest('article');
+    expect(saved).not.toBeNull();
+    // The same element: what it shows (a video playing in it) carries on.
+    expect(saved === streamed).toBe(keeps === 'keeps');
+  },
+);
+
+it('keeps a saved answer’s message, shown beside its live row for a moment, once the live row goes', async () => {
+  // Drawn anew, a visual in it would load a second time (main's browser smoke, after #1825).
+  activeConversation();
+  const asked = {
+    id: 'user:submission:asked',
+    message_id: 'asked',
+    role: 'user',
+    blocks: [{ type: 'text', text: 'Draw the water cycle.' }],
+  };
+  const live = {
+    id: 'assistant:live:pass:one',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Drawing it…' }],
+  };
+  const saved = {
+    id: 'assistant:checkpoint:a',
+    message_id: 'a',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Here is the water cycle.' }],
+    live_row_id: live.id,
+  };
+  const show = (rows: object[]) => {
+    mock.state.projection = {
+      rows,
+      generation: null,
+    } as unknown as Snapshot;
+  };
+  show([asked, live]);
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  show([asked, saved, live]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  const beside = screen
+    .getByText('Here is the water cycle.')
+    .closest('article');
+  expect(beside).not.toBeNull();
+  show([asked, saved]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  expect(screen.getByText('Here is the water cycle.').closest('article')).toBe(
+    beside,
+  );
+});
+
 it("draws a long turn's first steps once, though they are saved above the rows here", async () => {
   activeConversation();
   const step = (call: string) => ({
@@ -1339,6 +1610,32 @@ it('publishes how far the composer reaches up from the bottom, so notices float 
   expect(clearance()).toBe('');
 });
 
+it('has notices float above the line that says why a press failed', async () => {
+  const drawn = (element: Element) =>
+    element.matches('form') ? 600 : element.matches('.chat-error') ? 540 : null;
+  vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (
+    this: Element,
+  ) {
+    return (drawn(this) === null ? [] : [{}]) as unknown as DOMRectList;
+  });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: Element) {
+      return { top: drawn(this) ?? 0 } as DOMRect;
+    },
+  );
+  activeConversation();
+  mock.intent.mockRejectedValueOnce(networkFailure());
+  await act(async () => conversation());
+  const clearance = () =>
+    document.documentElement.style.getPropertyValue('--composer-clearance');
+  expect(clearance()).toBe(`${window.innerHeight - 600}px`);
+
+  await press('Stop');
+  expect(clearance()).toBe(`${window.innerHeight - 540}px`);
+  await press('Dismiss error');
+  expect(clearance()).toBe(`${window.innerHeight - 600}px`);
+});
+
 it('deletes from the details menu after confirmation: the chat closes and is deleted at once, with Undo (B343)', async () => {
   activeConversation();
   const handshake = mock.state.handshake as { client_session_id?: string };
@@ -1402,14 +1699,7 @@ it('keeps the context rail quiet: empty Working on and Agents sections stay hidd
   expect(
     within(rail).getByText('Agents', { selector: 'summary' }),
   ).not.toBeVisible();
-  // No goal: a small Set a goal, not a Goal row; Find and the terminal live
-  // in the header (B223).
-  expect(
-    within(rail).queryByText('Goal', { selector: 'summary' }),
-  ).not.toBeInTheDocument();
-  expect(
-    within(rail).getByRole('button', { name: 'Set a goal' }),
-  ).toBeVisible();
+  // Find and the terminal live in the header (B223).
   expect(
     within(rail).getByRole('button', { name: 'Add resource' }),
   ).toBeVisible();
@@ -1470,6 +1760,7 @@ function PlacedConversation({
 
 it('opens Conversation details with one tap after moving between a desktop and a phone layout (B402)', async () => {
   idleConversation();
+  withBoundFolder();
   localStorage.removeItem('row-bot.context-hidden.v1');
   let rendered!: ReturnType<typeof render>;
   await act(async () => {
@@ -1582,6 +1873,36 @@ it('stays on the latest row when the layout, not the reader, moves the transcrip
   ).toBeInTheDocument();
 });
 
+it('an empty chat taller than its space fades where it hides more, and has no Latest to go to', async () => {
+  idleConversation();
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 560 : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 480 : 0;
+    },
+  );
+  await act(async () => {
+    conversation();
+  });
+  expect(screen.getByRole('group', { name: 'Example prompts' })).toBeVisible();
+  const log = screen.getByRole('log');
+  expect(log).toHaveAttribute('data-clipped', 'end');
+  // Halfway down, both edges hide some, and there is no Latest pill to cover
+  // the last suggestion.
+  log.scrollTop = 40;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'both');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
+  log.scrollTop = 80;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'start');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
+});
+
 it('preserves an older history position and follows the newest window after leaving history or switching conversation', async () => {
   activeConversation();
   transcriptGeometry();
@@ -1667,6 +1988,26 @@ it('follows media and pane size changes without moving older readers or acceptin
   expect(log.scrollTop).toBe(123);
 });
 
+/** A folder bound to the chat, so its details have something to show. */
+function withBoundFolder() {
+  mock.state.workspace!.resources = [
+    {
+      resource_ref: 'conversation-a:binding',
+      conversation_revision: '1',
+      binding: {
+        binding_id: 'binding',
+        kind: 'workspace',
+        resource_id: 'workspace',
+        role: 'primary',
+        revision: '2',
+      },
+      title: 'Project',
+      resource_revision: '3',
+      available: true,
+    },
+  ] as unknown as ConversationWorkspace['resources'];
+}
+
 function idleConversation() {
   activeConversation();
   mock.state.projection = null;
@@ -1727,6 +2068,26 @@ it('takes a card’s or panel’s words only once a turn has ended, never mid-an
     taken = sendPrompt('conversation-a', 'Compare the Teapot with the others.');
   });
   expect(taken).toBe(true);
+});
+
+it('sends a product card’s Buy as the person’s words marked as a Buy press (J7)', async () => {
+  idleConversation();
+  mock.intent.mockResolvedValue({ status: 'accepted' });
+  render(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  act(() => {
+    sendPrompt('conversation-a', 'Buy the Teapot, size Large.', { buy: true });
+  });
+  await act(async () => {});
+  const submit = mock.intent.mock.calls.find(
+    (call) => call[1] === 'conversation.submit',
+  );
+  expect(submit?.[2]).toMatchObject({
+    text: 'Buy the Teapot, size Large.',
+    buy_press: true,
+  });
+  expect(submit?.[2]).not.toHaveProperty('tapped_choice');
+  expect(submit?.[2]).not.toHaveProperty('surface_action');
 });
 
 function waitingItem(text = 'Waiting follow-up') {
@@ -1812,6 +2173,48 @@ it('drops a send the server refused because a message waits, and offers Send now
     { submission_id: 'submission-waiting', expected_queue_revision: '2' },
     '7',
   );
+});
+
+it('sends a stopped waiting message for exactly what its list showed, by its own button only (U113)', async () => {
+  idleConversation();
+  const stopped = (shown: string, now: string) => ({
+    conversation_id: 'conversation-a',
+    generation_id: '',
+    items: [
+      {
+        ...waitingItem('And then this'),
+        stopped: {
+          reason: 'changed',
+          kind: 'workspace',
+          shown,
+          changes: [{ folder: 'Garden', part: 'network', before: 'off', now }],
+        },
+      },
+    ],
+    has_more: false,
+  });
+  mock.waitingMessages.mockResolvedValue(stopped('as-listed', 'ask'));
+  render(<Conversation onPanel={vi.fn()} />);
+  const waiting = await screen.findByRole('region', {
+    name: 'Waiting messages',
+  });
+  // It changed once more: refused, and the list shows how it is now.
+  mock.waitingMessages.mockResolvedValue(stopped('as-it-is', 'on'));
+  mock.intent.mockRejectedValueOnce({ code: 'resource_target_changed' });
+  await act(async () => {
+    fireEvent.click(within(waiting).getByRole('button', { name: 'Send now' }));
+  });
+  expect(mock.intent.mock.calls.map((call) => call[2].shown)).toEqual([
+    'as-listed',
+  ]);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(/^Your message wasn't sent, because/);
+  expect(within(alert).queryByRole('button', { name: 'Send now' })).toBeNull();
+  await within(waiting).findByText('on');
+  await act(async () => {
+    fireEvent.click(within(waiting).getByRole('button', { name: 'Send now' }));
+  });
+  expect(mock.intent.mock.lastCall![2].shown).toBe('as-it-is');
 });
 
 it('queues a file with the message it was sent with, and leaves the composer empty', async () => {
@@ -2799,6 +3202,35 @@ it('puts a refused send back in the composer, ahead of what was typed since', as
   expect(screen.getByRole('alert')).toBeVisible();
 });
 
+it.each([
+  'message_behind_chat',
+  'message_behind_resource',
+  'message_chat_changed',
+  'message_resource_gone',
+  'resource_target_changed',
+  // As the server says them, should one come through.
+  'revision_conflict',
+  'resource_revision_conflict',
+])(
+  'keeps a message that stayed unsent (%s) and says so (U21, U113)',
+  async (code) => {
+    idleConversation();
+    mock.intent.mockRejectedValue({ code });
+    await act(async () => conversation());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+    expect(mock.drafts.get('conversation-a')?.text).toBe(
+      'Original queued draft',
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^Your message wasn't sent, because .*send it again/,
+    );
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/Load it again/);
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+  },
+);
+
 it('sends a message Entered while the chat is still opening once it has opened, never dropping it (R2)', async () => {
   idleConversation();
   const opened = mock.state.workspace;
@@ -3023,6 +3455,96 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
   expect(mock.drafts.get('conversation-a')?.text).toBe('Old draft');
 });
 
+it.each([
+  ['takes the focus as soon as it shows', () => {}, true],
+  [
+    'still takes the focus from someone who already types',
+    () => fireEvent.keyDown(document.body, { key: 'B' }),
+    true,
+  ],
+  [
+    'leaves the focus to someone who already pressed something in it',
+    () => fireEvent.pointerDown(document.body),
+    false,
+  ],
+  [
+    'leaves the focus to someone who already moved on with Tab',
+    () => fireEvent.keyDown(document.body, { key: 'Tab' }),
+    false,
+  ],
+] as const)(
+  'a new chat’s message field %s',
+  async (_name, meanwhile, takes) => {
+    idleConversation();
+    mock.intent.mockImplementation(
+      async (_target, _type, _payload, _revision, commandId) => ({
+        command_id: commandId,
+        conversation_id: 'made-1',
+        status: 'completed',
+      }),
+    );
+    mock.selectConversation.mockResolvedValue(undefined);
+    let rendered!: ReturnType<typeof conversation>;
+    await act(async () => {
+      rendered = conversation();
+    });
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+    );
+    expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+    await act(async () => meanwhile());
+    // It shows only now, and its own answer isn't here yet.
+    mock.state.selectedConversationId = 'made-1';
+    mock.state.conversation = null;
+    mock.state.loadingConversation = true;
+    await act(async () =>
+      rendered.rerender(<Conversation onPanel={vi.fn()} />),
+    );
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    if (takes) expect(field).toHaveFocus();
+    else expect(field).not.toHaveFocus();
+  },
+);
+
+it('leaves a draft the open chat read back from the server in that chat when New chat opens another', async () => {
+  idleConversation();
+  let finish!: () => void;
+  mock.intent.mockImplementation(
+    (_target, type, _payload, _revision, commandId) =>
+      type === 'conversation.create'
+        ? new Promise((resolve) => {
+            finish = () =>
+              resolve({
+                command_id: commandId,
+                conversation_id: 'made-1',
+                status: 'completed',
+              });
+          })
+        : Promise.resolve({ command_id: commandId, status: 'accepted' }),
+  );
+  await act(async () => conversation());
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+  );
+  // After a page load the open chat's saved draft arrives from the server
+  // while the new chat is on its way: nobody typed it here.
+  mock.drafts.set('conversation-a', {
+    text: 'Folder registration draft',
+    attachments: [],
+  });
+  await act(async () => finish());
+
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+  expect(mock.drafts.get('made-1')?.text ?? '').toBe('');
+  expect(mock.drafts.get('conversation-a')?.text).toBe(
+    'Folder registration draft',
+  );
+  expect(mock.setDraft).not.toHaveBeenCalledWith(
+    'conversation-a',
+    expect.anything(),
+  );
+});
+
 it('opens the chat New chat made and nobody used instead of making another', async () => {
   idleConversation();
   mock.state.selectedConversationId = null;
@@ -3079,6 +3601,41 @@ it('opens the chat New chat made and nobody used instead of making another', asy
   await newChat();
   expect(mock.intent).toHaveBeenCalledTimes(3);
   expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-3');
+});
+
+it('New chat never reopens an unused chat that was moved into a project (5.6)', async () => {
+  idleConversation();
+  mock.state.selectedConversationId = null;
+  mock.state.conversation = null;
+  let made = 0;
+  mock.intent.mockImplementation(
+    async (_target, _type, _payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: `made-${++made}`,
+      status: 'completed',
+    }),
+  );
+  const newChat = () =>
+    act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+    );
+  await act(async () => conversation());
+  await newChat();
+  mock.state.conversations = [
+    {
+      id: 'made-1',
+      title: 'New conversation',
+      revision: '1',
+      pinned: false,
+      updated_at: '2026-12-22',
+      project_id: 'p-writing',
+    } as ConversationRow,
+  ];
+
+  await newChat();
+  expect(mock.intent).toHaveBeenCalledTimes(2);
+  expect(mock.intent.mock.calls[1][1]).toBe('conversation.create');
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-2');
 });
 
 it('opens Find with Ctrl or Cmd+F, so the words meant for it never reach the composer', async () => {
@@ -3233,6 +3790,61 @@ it('sends to the selected workspace from one click with the target fixed in the 
         resource_revision: '3',
       },
     ],
+  });
+});
+
+it.each([
+  ['with the version the person’s own edit just made', 'here', '4'],
+  ['as it was shown when the folder now writes elsewhere', 'elsewhere', '3'],
+])('sends %s (U113)', async (_how, scope, version) => {
+  idleConversation();
+  const resource = {
+    binding: {
+      binding_id: 'binding',
+      kind: 'workspace',
+      resource_id: 'workspace',
+      role: 'primary',
+      revision: '2',
+    },
+    title: 'Project',
+    available: true,
+  };
+  mock.state.workspace!.resources = [
+    { ...resource, resource_revision: '3', write_scope: 'here' },
+  ] as never;
+  mock.drafts.set('conversation-a', { text: 'Now this', attachments: [] });
+  let saved!: () => void;
+  mock.controlsSettled.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        saved = () => {
+          mock.state.workspace = {
+            ...mock.state.workspace!,
+            resources: [
+              { ...resource, resource_revision: '4', write_scope: scope },
+            ],
+          } as never;
+          resolve();
+        };
+      }),
+  );
+  mock.intent.mockImplementation(
+    async (_conversation, _type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: 'conversation-a',
+      submission_id: payload.submission_id,
+      status: 'accepted',
+    }),
+  );
+  await act(async () => conversation());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  expect(mock.intent).not.toHaveBeenCalled();
+  await act(async () => saved());
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.intent.mock.calls[0][2]).toMatchObject({
+    write_targets: [{ binding_id: 'binding', resource_revision: version }],
   });
 });
 
@@ -3707,34 +4319,6 @@ it.each(['throw', 'discard'] as const)(
   },
 );
 
-it('checks an absent New chat receipt without replay and requires explicit review to clear', async () => {
-  const identity = crypto.randomUUID();
-  sessionStorage.setItem(
-    `row-bot.new-chat.${mock.state.handshake.instance_id}`,
-    identity,
-  );
-  mock.receipt.mockRejectedValue({ code: 'not_found' });
-  await act(async () => {
-    conversation();
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check new chat' }));
-  });
-  expect(mock.intent).not.toHaveBeenCalled();
-  expect(
-    sessionStorage.getItem(
-      `row-bot.new-chat.${mock.state.handshake.instance_id}`,
-    ),
-  ).toBe(identity);
-  fireEvent.click(screen.getByRole('button', { name: 'Stop checking' }));
-  expect(mock.open.mock.calls.at(-1)?.[0].confirmLabel).toBe('Stop checking');
-  await act(async () => {
-    mock.open.mock.calls.at(-1)?.[0].onConfirm();
-  });
-  expect(mock.intent).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
-});
-
 it('makes the chat after signing in when New chat was refused while signed out (RM2)', async () => {
   const key = `row-bot.new-chat.${mock.state.handshake.instance_id}`;
   mock.intent.mockRejectedValueOnce({ code: 'sign_in_required' });
@@ -3749,7 +4333,6 @@ it('makes the chat after signing in when New chat was refused while signed out (
     "This window isn't signed in, so it can only look.",
   );
   expect(sessionStorage.getItem(key)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check new chat' })).toBeNull();
   // Signing in loads the page again in the same tab.
   rendered.unmount();
   mock.intent.mockImplementation(async (...args: unknown[]) => ({
@@ -3782,7 +4365,6 @@ it('keeps nothing to check from a window that can only look, even when its answe
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
   });
   expect(sessionStorage.getItem(key)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check new chat' })).toBeNull();
   rendered.unmount();
   mock.state.handshake.may_act = true;
   mock.intent.mockImplementation(async (...args: unknown[]) => ({
@@ -4076,7 +4658,7 @@ it('recovers lost New chat response using the saved command ID across remount wi
     conversation();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check new chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
   });
   expect(mock.receipt).toHaveBeenCalledWith(identity);
   expect(mock.intent).toHaveBeenCalledTimes(1);
@@ -4155,7 +4737,549 @@ it('owns the new draft before navigation while the initial conversation read is 
   expect(mock.intent).toHaveBeenCalledTimes(1);
 });
 
-it('retains late successful New chat receipt without stealing a newer selection', async () => {
+/** An earlier press whose answer never came back to this page. */
+function leftReceipt() {
+  const identity = crypto.randomUUID();
+  const key = `row-bot.new-chat.${mock.state.handshake.instance_id}`;
+  sessionStorage.setItem(key, identity);
+  return { identity, key };
+}
+/** Creates make `made`, and submits are accepted. */
+function answersCommands(made: string) {
+  mock.intent.mockImplementation(
+    async (target, type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target ?? made,
+      ...(type === 'conversation.submit'
+        ? { submission_id: payload.submission_id, status: 'accepted' }
+        : { status: 'completed' }),
+    }),
+  );
+}
+const created = () =>
+  mock.intent.mock.calls.filter(([, type]) => type === 'conversation.create');
+const press = (name: string) =>
+  act(async () => fireEvent.click(screen.getByRole('button', { name })));
+
+it.each([
+  ['at work', chatAs('old-chat', { rows: 2 })],
+  ['named after its first message', chatAs('old-chat', { title: 'Trip' })],
+])(
+  'a message from Home starts its own chat when the one an earlier press made is %s',
+  async (_how, asRowBotHasIt) => {
+    const { identity, key } = leftReceipt();
+    mock.receipt.mockResolvedValue({
+      command_id: identity,
+      status: 'completed',
+      conversation_id: 'old-chat',
+    });
+    mock.readConversation.mockResolvedValue(asRowBotHasIt);
+    mock.drafts.set('old-chat', { text: '', attachments: [] });
+    answersCommands('own-chat');
+    await act(async () => conversation());
+
+    await press('Ask from Home');
+
+    expect(created()).toHaveLength(1);
+    expect(created()[0][4]).not.toBe(identity);
+    expect(mock.navigate).toHaveBeenCalledExactlyOnceWith(
+      '/conversations/own-chat',
+    );
+    expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+    expect(mock.drafts.get('old-chat')?.text).toBe('');
+    expect(sessionStorage.getItem(key)).toBeNull();
+  },
+);
+
+it('a message from Home starts its own chat when this page’s list still shows a chat at work as new', async () => {
+  mock.state.selectedConversationId = null;
+  answersCommands('first-chat');
+  await act(async () => conversation());
+  await press('New chat');
+  mock.state.selectedConversationId = 'conversation-a';
+  mock.state.conversations = [
+    { id: 'first-chat', title: 'New conversation' } as ConversationRow,
+  ];
+  mock.readConversation.mockResolvedValue(chatAs('first-chat', { rows: 1 }));
+  answersCommands('own-chat');
+
+  await press('Ask from Home');
+
+  expect(created()).toHaveLength(2);
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/own-chat');
+  expect(mock.drafts.has('first-chat')).toBe(false);
+});
+
+it('runs a New chat Row-Bot never got under its own id, so a late one can’t make two', async () => {
+  const { identity, key } = leftReceipt();
+  mock.receipt.mockRejectedValue({ code: 'not_found' });
+  answersCommands('own-chat');
+  await act(async () => conversation());
+
+  await press('Ask from Home');
+
+  expect(created().map((call) => call[4])).toEqual([identity]);
+  expect(mock.navigate).toHaveBeenCalledWith('/conversations/own-chat');
+  expect(sessionStorage.getItem(key)).toBeNull();
+});
+
+it('keeps a message on Home with a clear line when its new chat can’t be confirmed, and Try again makes one chat', async () => {
+  setHomeDraft('Plan my week');
+  mock.intent.mockRejectedValueOnce(new TypeError('Fixture lost response'));
+  await act(async () => conversation());
+
+  await press('Ask from Home');
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    "Row-Bot couldn't confirm the new chat was made. Your message is kept on Home.",
+  );
+  expect(mock.navigate).not.toHaveBeenCalled();
+  mock.receipt.mockResolvedValue({
+    command_id: created()[0][4],
+    status: 'completed',
+    conversation_id: 'own-chat',
+  });
+  await press('Try again');
+  expect(created()).toHaveLength(1);
+  expect(mock.navigate).toHaveBeenCalledWith('/conversations/own-chat');
+  expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+/** Asks from Home, goes elsewhere while the chat is made, then lets its answer come. */
+async function leavesWhileMade() {
+  let finish!: () => void;
+  mock.intent.mockImplementationOnce(
+    (_target, _type, _payload, _revision, commandId) =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            command_id: commandId,
+            status: 'completed',
+            conversation_id: 'own-chat',
+          });
+      }),
+  );
+  await act(async () => conversation());
+  await press('Ask from Home');
+  // The address says Chats; the page itself is still being drawn.
+  const before = window.location.href;
+  window.history.pushState(null, '', '/library');
+  onTestFinished(() => window.history.replaceState(null, '', before));
+  await act(async () => finish());
+}
+
+it('sends a message from Home in its own chat when the person goes elsewhere meanwhile, without taking them there', async () => {
+  answersCommands('own-chat');
+  await leavesWhileMade();
+
+  expect(
+    mock.intent.mock.calls.map(([target, type]) => [target, type]),
+  ).toEqual([
+    [null, 'conversation.create'],
+    ['own-chat', 'conversation.submit'],
+  ]);
+  expect(mock.intent.mock.calls[1][2]).toMatchObject({ text: 'Plan my week' });
+  expect(mock.navigate).not.toHaveBeenCalled();
+  expect(mock.notify.mock.calls[0][0]).toBe(
+    'Row-Bot is answering in a new chat',
+  );
+  mock.notify.mock.calls[0][2].onAction();
+  expect(mock.navigate).toHaveBeenCalledWith('/conversations/own-chat');
+  // Nothing is left to open that chat again for a later message.
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('leaves the message waiting in its own chat when it can’t be sent from elsewhere', async () => {
+  const chat = chatAs('own-chat');
+  chat.workspace.actions[0].ready = false;
+  mock.readConversation.mockResolvedValue(chat);
+  answersCommands('own-chat');
+  await leavesWhileMade();
+
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+  expect(mock.notify.mock.calls[0][0]).toBe(
+    'Your message is waiting in a new chat',
+  );
+});
+
+it('keeps an earlier press’s receipt when Row-Bot can’t say what became of it', async () => {
+  const { identity, key } = leftReceipt();
+  mock.receipt.mockRejectedValue({ code: 'action_denied' });
+  answersCommands('own-chat');
+  await act(async () => conversation());
+  act(() => setHomeDraft('Plan my week'));
+
+  await press('Ask from Home');
+
+  expect(created()).toHaveLength(0);
+  expect(sessionStorage.getItem(key)).toBe(identity);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your message is kept on Home.',
+  );
+  expect(homeDraft()).toBe('Plan my week');
+});
+
+it('a message from elsewhere Row-Bot didn’t confirm is in its own chat’s composer', async () => {
+  setHomeDraft('Plan my week');
+  mock.intent.mockImplementation(async () => {
+    throw new TypeError('Fixture lost response');
+  });
+  await leavesWhileMade();
+
+  expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+  expect(homeDraft()).toBe('');
+  expect(mock.notify.mock.calls[0][0]).toBe(
+    "Row-Bot couldn't confirm your message arrived",
+  );
+});
+
+/** Row-Bot can be reached again, and a moment passes. */
+async function comesBack(rendered: ReturnType<typeof conversation>) {
+  await act(async () => {
+    mock.state.status = 'ready';
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(1_100));
+}
+/** Presses while the line drops: the first command never arrives. */
+async function lineDrops(pressed: () => Promise<unknown>) {
+  onTestFinished(() => {
+    mock.state.status = 'ready';
+    vi.useRealTimers();
+  });
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  vi.useFakeTimers();
+  mock.receipt.mockRejectedValue({ code: 'not_found' });
+  mock.intent.mockImplementationOnce(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  await pressed();
+  await act(async () => {
+    mock.state.status = 'reconnecting';
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  return rendered;
+}
+
+const asksFromHome = () => {
+  act(() => setHomeDraft('Plan my week'));
+  return press('Ask from Home');
+};
+
+it('starts the chat of a message from Home by itself once the line is back, under the id of the lost press (U37)', async () => {
+  answersCommands('own-chat');
+  const rendered = await lineDrops(asksFromHome);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'It goes by itself once Row-Bot can be reached again, unless you change it.',
+  );
+
+  await comesBack(rendered);
+
+  const [lost, again] = created();
+  expect(created()).toHaveLength(2);
+  expect(again).toEqual(lost);
+  expect(mock.navigate).toHaveBeenCalledExactlyOnceWith(
+    '/conversations/own-chat',
+  );
+  expect(homeDraft()).toBe('');
+  expect(screen.queryByRole('alert')).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(created()).toHaveLength(2);
+});
+
+it('sends a message from Home that found no line at all once it is back (U37)', async () => {
+  mock.state.status = 'reconnecting';
+  const rendered = await lineDrops(asksFromHome);
+  expect(mock.intent).not.toHaveBeenCalled();
+  mock.intent.mockReset();
+  answersCommands('own-chat');
+
+  await comesBack(rendered);
+
+  expect(created()).toHaveLength(1);
+  expect(mock.navigate).toHaveBeenCalledWith('/conversations/own-chat');
+});
+
+it.each(['', 'Plan my month'])(
+  'leaves a message changed to “%s” meanwhile on Home, for the person to send (U37)',
+  async (changed) => {
+    answersCommands('own-chat');
+    const rendered = await lineDrops(asksFromHome);
+    act(() => setHomeDraft(changed));
+
+    await comesBack(rendered);
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(created()).toHaveLength(1);
+    expect(homeDraft()).toBe(changed);
+  },
+);
+
+it('sends a chat’s message again by itself under the same ids once the line is back (U37)', async () => {
+  const key = idleConversation();
+  answersCommands('unused');
+  const rendered = await lineDrops(() => press('Send'));
+  const claim = commandReceipts.read(key)!;
+  // A page opened after this one would know whose text is in the box.
+  const mine = ['conversation-a', claim.commandId];
+  expect(mock.sendingBack.mock.calls).toEqual([mine]);
+  expect(mock.releaseSending).not.toHaveBeenCalled();
+
+  await comesBack(rendered);
+
+  expect(mock.releaseSending).toHaveBeenCalledWith(...mine);
+  const sends = mock.intent.mock.calls;
+  expect(sends).toHaveLength(2);
+  expect(sends[1].slice(0, 5)).toEqual(sends[0].slice(0, 5));
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+});
+
+it('sends a chat’s message by itself when the line went between the press and its sending (U37)', async () => {
+  idleConversation();
+  answersCommands('unused');
+  const known = mock.state.handshake;
+  onTestFinished(() => void (mock.state.handshake = known));
+  mock.controlsSettled.mockImplementationOnce(async () => {
+    mock.state.status = 'disconnected';
+    mock.state.handshake = null as never;
+  });
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    mock.state.status = 'ready';
+    vi.useRealTimers();
+  });
+  mock.receipt.mockRejectedValue({ code: 'not_found' });
+  await press('Send');
+  expect(mock.intent).not.toHaveBeenCalled();
+
+  mock.state.handshake = known;
+  await comesBack(rendered);
+
+  expect(mock.intent).toHaveBeenCalledOnce();
+  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+});
+
+it.each([
+  [
+    'with Row-Bot open all the time',
+    (ms: number) => vi.advanceTimersByTime(ms),
+  ],
+  [
+    'on a laptop that slept, its timers with it',
+    (ms: number) => vi.setSystemTime(Date.now() + ms),
+  ],
+])(
+  'leaves a message from Home there when the line is back over ten minutes later, %s (U37)',
+  async (_how, passes) => {
+    answersCommands('own-chat');
+    const rendered = await lineDrops(asksFromHome);
+    await act(async () => passes(10 * 60_000 + 1_000));
+
+    await comesBack(rendered);
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(created()).toHaveLength(1);
+    expect(homeDraft()).toBe('Plan my week');
+    const said = screen.getByRole('alert');
+    expect(said).toHaveTextContent('Your message is kept on Home.');
+    expect(said).not.toHaveTextContent('by itself');
+
+    await press('Try again');
+
+    expect(created()).toHaveLength(2);
+    expect(created()[1]).toEqual(created()[0]);
+    expect(mock.navigate).toHaveBeenCalledExactlyOnceWith(
+      '/conversations/own-chat',
+    );
+    expect(homeDraft()).toBe('');
+  },
+);
+
+it('stops promising that a message from Home goes by itself after ten minutes without a line (U37)', async () => {
+  answersCommands('own-chat');
+  await lineDrops(asksFromHome);
+  await act(async () => vi.advanceTimersByTimeAsync(9 * 60_000));
+  expect(screen.getByRole('alert')).toHaveTextContent('It goes by itself');
+
+  await act(async () => vi.advanceTimersByTimeAsync(61_000));
+
+  expect(screen.getByRole('alert')).not.toHaveTextContent('by itself');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+});
+
+it('counts the ten minutes from the press, not from the last try (U37)', async () => {
+  answersCommands('own-chat');
+  const rendered = await lineDrops(asksFromHome);
+  await act(async () => vi.advanceTimersByTimeAsync(9 * 60_000));
+  mock.intent.mockImplementationOnce(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  await comesBack(rendered);
+  expect(created()).toHaveLength(2);
+  await act(async () => {
+    mock.state.status = 'reconnecting';
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(2 * 60_000));
+
+  await comesBack(rendered);
+
+  expect(created()).toHaveLength(2);
+  expect(homeDraft()).toBe('Plan my week');
+});
+
+it('keeps a chat’s message in the box when the line is back over ten minutes later, and Send sends it once (U37)', async () => {
+  const key = idleConversation();
+  const text = mock.drafts.get('conversation-a')!.text;
+  answersCommands('unused');
+  const rendered = await lineDrops(() => press('Send'));
+  await act(async () => vi.advanceTimersByTimeAsync(11 * 60_000));
+
+  await comesBack(rendered);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.drafts.get('conversation-a')?.text).toBe(text);
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('nothing was sent');
+
+  await press('Send');
+
+  expect(mock.intent).toHaveBeenCalledTimes(2);
+  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+});
+
+it.each([
+  ['a reply button’s tap', { message_id: 'reply-1', label: 'Yes' }],
+  ['a card’s Buy', { buy: true as const }],
+])(
+  'sends %s again by itself within ten minutes, and never later (U37)',
+  async (_what, tapped) => {
+    for (const [wait, sends] of [
+      [9 * 60_000, 2],
+      [11 * 60_000, 1],
+    ]) {
+      mock.intent.mockReset();
+      idleConversation();
+      answersCommands('unused');
+      const rendered = await lineDrops(async () => {
+        await act(async () => {
+          expect(sendPrompt('conversation-a', 'Yes please', tapped)).toBe(true);
+        });
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(wait));
+
+      await comesBack(rendered);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+      expect(mock.intent).toHaveBeenCalledTimes(sends);
+      rendered.unmount();
+      vi.useRealTimers();
+      mock.state.status = 'ready';
+    }
+  },
+);
+
+it('never sends a chat’s message again once its text was changed (U37)', async () => {
+  const key = idleConversation();
+  answersCommands('unused');
+  const rendered = await lineDrops(() => press('Send'));
+  mock.drafts.set('conversation-a', {
+    text: 'Something else',
+    attachments: [],
+  });
+
+  await comesBack(rendered);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(commandReceipts.read(key)).not.toBeNull();
+  expect(mock.drafts.get('conversation-a')?.text).toBe('Something else');
+  expect(screen.getByRole('button', { name: 'Stop checking' })).toBeVisible();
+});
+
+it('finds out without a press about a message from before a reload, which Row-Bot was still taking in (U37)', async () => {
+  const key = idleConversation();
+  const claim = {
+    commandId: crypto.randomUUID(),
+    steeringId: crypto.randomUUID(),
+  };
+  commandReceipts.reserve(key, claim);
+  mock.receipt.mockRejectedValueOnce({ code: 'not_found' });
+  mock.receipt.mockResolvedValue({
+    command_id: claim.commandId,
+    conversation_id: 'conversation-a',
+    status: 'accepted',
+  });
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  await act(async () => conversation());
+  expect(
+    screen.getByRole('button', { name: 'Check if it was sent' }),
+  ).toBeVisible();
+
+  await act(async () => vi.advanceTimersByTimeAsync(20_100));
+
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(mock.intent).not.toHaveBeenCalled();
+});
+
+it('doesn’t send the box’s text when it is a message that arrived after all (U37)', async () => {
+  idleConversation();
+  mock.arrivedMeanwhile.mockResolvedValueOnce(true);
+  await act(async () => conversation());
+
+  await press('Send');
+
+  expect(mock.arrivedMeanwhile).toHaveBeenCalledWith('conversation-a');
+  expect(mock.intent).not.toHaveBeenCalled();
+  expect(mock.notify.mock.calls[0][0]).toContain('already arrived');
+});
+
+it('finds a message that did arrive by its receipt, never sending it again (U37)', async () => {
+  const key = idleConversation();
+  const rendered = await lineDrops(() => press('Send'));
+  const { commandId, steeringId } = commandReceipts.read(key)!;
+  mock.receipt.mockResolvedValue({
+    command_id: commandId,
+    conversation_id: 'conversation-a',
+    submission_id: steeringId,
+    status: 'accepted',
+  });
+
+  await comesBack(rendered);
+
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+});
+
+it('says so when New chat is pressed while Row-Bot is out of reach', async () => {
+  const { status } = mock.state;
+  mock.state.status = 'reconnecting';
+  await act(async () => conversation());
+
+  await press('Ask from Home');
+  mock.state.status = status;
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    "Row-Bot isn't connected right now. Your message is kept on Home.",
+  );
+  expect(mock.intent).not.toHaveBeenCalled();
+});
+
+it('opens nothing over the chat the person went to, and New chat opens the one it made next', async () => {
   let finish!: (result: CommandReceipt) => void;
   mock.intent.mockImplementation(
     () =>
@@ -4166,63 +5290,28 @@ it('retains late successful New chat receipt without stealing a newer selection'
   await act(async () => {
     conversation();
   });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
-  });
-  const identity = mock.intent.mock.calls[0][4];
+  await press('New chat');
   mock.version += 2;
   mock.state.selectedConversationId = 'conversation-c';
-  await act(async () => {
-    finish({
-      command_id: identity,
-      status: 'completed',
-      conversation_id: 'created-conversation',
-    });
-  });
-  expect(mock.navigate).not.toHaveBeenCalled();
-  expect(mock.intent).toHaveBeenCalledTimes(1);
-  expect(
-    screen.getByRole('button', { name: 'Check new chat' }),
-  ).toBeInTheDocument();
-  expect(
-    sessionStorage.getItem(
-      `row-bot.new-chat.${mock.state.handshake.instance_id}`,
-    ),
-  ).toBe(identity);
-});
-
-it('retains a late New chat receipt after going Home even when conversation selection stays unchanged', async () => {
-  let finish!: (result: CommandReceipt) => void;
-  mock.intent.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  let rendered!: ReturnType<typeof conversation>;
-  await act(async () => {
-    rendered = conversation();
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
-  });
-  const identity = mock.intent.mock.calls[0][4];
-  mock.routeKey = 'home-route';
-  await act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />));
   await act(async () =>
     finish({
-      command_id: identity,
+      command_id: mock.intent.mock.calls[0][4],
       status: 'completed',
       conversation_id: 'created-conversation',
     }),
   );
   expect(mock.navigate).not.toHaveBeenCalled();
-  expect(mock.selectConversation).not.toHaveBeenCalled();
-  expect(
-    commandReceipts.read(`row-bot.new-chat.${mock.state.handshake.instance_id}`)
-      ?.commandId,
-  ).toBe(identity);
-  expect(screen.getByRole('button', { name: 'Check new chat' })).toBeVisible();
+  mock.state.conversations = [
+    {
+      id: 'created-conversation',
+      title: 'New conversation',
+    } as ConversationRow,
+  ];
+  await press('New chat');
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.navigate).toHaveBeenCalledWith(
+    '/conversations/created-conversation',
+  );
 });
 
 it('admits only one New chat action across rapid shared-owner requests', async () => {
@@ -4376,6 +5465,40 @@ it('says so when an attached image cannot be seen and offers a vision model (dec
   expect(mock.navigate).toHaveBeenCalledWith('/settings/models#vision-model');
 });
 
+it('names the endpoint setting when Row-Bot can’t tell if its model sees images', async () => {
+  idleConversation();
+  mock.state.workspace!.model_status = {
+    state: 'ready',
+    local: true,
+    sees_images: false,
+    vision_endpoint_id: 'my server',
+  };
+  mock.drafts.set('conversation-a', {
+    text: 'What is in this picture?',
+    attachments: [
+      {
+        attachment_ref: 'attachment-photo',
+        name: 'photo.png',
+        mime_type: 'image/png',
+        size_bytes: 1024,
+        revision: '1',
+      },
+    ],
+  } as never);
+  await act(async () => conversation());
+  expect(screen.queryByText(/can't see images/)).toBeNull();
+  expect(
+    screen.getByText(/^Row-Bot can't tell if .+ sees images\. If it does/),
+  ).toHaveTextContent(/turn on Vision input for its endpoint\.$/);
+  expect(
+    screen.getByRole('button', { name: 'Choose a vision model' }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Open endpoint' }));
+  expect(mock.navigate).toHaveBeenCalledWith(
+    '/settings/models?vision-input=my%20server',
+  );
+});
+
 it('offers the fix that matches why the model cannot answer', async () => {
   idleConversation();
   mock.state.workspace!.actions = [{ action: 'send', ready: false }];
@@ -4399,7 +5522,7 @@ it('says why the model cannot answer on Choose another model, too', async () => 
   idleConversation();
   mock.state.workspace!.actions = [{ action: 'send', ready: false }];
   const reason =
-    "Row-Bot hasn't checked this server yet. Probe it in Settings › Models";
+    "This server didn't pass Row-Bot's check. Probe it again in Settings › Models";
   mock.state.workspace!.model_status = {
     state: 'unavailable',
     reason,
@@ -4443,6 +5566,62 @@ it('says why Enter sent nothing, in the refused-send banner with its fix (I15)',
   ).toBeVisible();
   expect(mock.intent).not.toHaveBeenCalled();
   expect(box).toHaveValue('Read example.com');
+});
+
+it('sends the first message while its model is being checked', async () => {
+  idleConversation();
+  markFirstChat();
+  mock.state.workspace!.actions = [{ action: 'send', ready: true }];
+  mock.state.workspace!.model_status = {
+    state: 'checking',
+    reason: 'Row-Bot is checking this model. You can send your message now',
+    fix: null,
+    local: true,
+  };
+  mock.intent.mockImplementation(
+    async (target, _type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target,
+      submission_id: payload.submission_id,
+      status: 'accepted',
+    }),
+  );
+  await act(async () => conversation());
+  expect(
+    screen.queryByRole('button', { name: 'Choose another model' }),
+  ).toBeNull();
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole('button', { name: /What can you do for me/ }),
+    ),
+  );
+  expect(mock.intent).toHaveBeenCalledWith(
+    'conversation-a',
+    'conversation.submit',
+    expect.objectContaining({ text: 'What can you do for me?' }),
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  );
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the first message to press again when it could not go', async () => {
+  idleConversation();
+  markFirstChat();
+  mock.state.workspace!.actions = [{ action: 'send', ready: false }];
+  mock.state.workspace!.model_status = {
+    state: 'unavailable',
+    reason: "Ollama isn't running",
+    fix: 'reconnect',
+    local: true,
+  };
+  await act(async () => conversation());
+  const first = () =>
+    screen.getByRole('button', { name: /What can you do for me/ });
+  await act(async () => fireEvent.click(first()));
+  expect(screen.getByRole('alert')).toHaveTextContent("Ollama isn't running");
+  expect(first()).toBeVisible();
 });
 
 it('sends while the model is unavailable when the backup model answers (#140)', async () => {
@@ -4622,6 +5801,199 @@ it('keeps a message sent with Enter while its file uploads, and says so (T60)', 
   expect(mock.intent.mock.calls[0]?.[1]).toBe('conversation.submit');
 });
 
+it('asks before a message goes without a file that failed to attach (U59)', async () => {
+  idleConversation();
+  mock.upload.mockRejectedValueOnce({
+    code: 'network_unavailable',
+  });
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const { container } = conversation();
+  await act(async () => {
+    fireEvent.drop(container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  const list = screen.getByRole('list', { name: 'Attachments' });
+  expect(
+    within(list).getByText('Not attached. Row-Bot couldn’t be reached.'),
+  ).toBeVisible();
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  const written = mock.drafts.get('conversation-a')!.text;
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  const asked = mock.open.mock.calls.at(-1)![0];
+  expect(asked).toMatchObject({
+    kind: 'alert',
+    title: 'Send without notes.txt?',
+    confirmLabel: 'Send without it',
+  });
+  // Until that is chosen nothing goes, and the message and the tile stay.
+  expect(mock.intent).not.toHaveBeenCalled();
+  expect(mock.drafts.get('conversation-a')?.text).toBe(written);
+  expect(
+    within(list).getByRole('button', { name: 'Retry notes.txt' }),
+  ).toBeVisible();
+
+  await act(async () => asked.onConfirm());
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.intent.mock.calls[0]?.[1]).toBe('conversation.submit');
+  expect(mock.intent.mock.calls[0]?.[2]).toMatchObject({
+    text: written,
+    attachment_refs: [],
+  });
+  expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull();
+});
+
+it('sends without asking once a failed file is retried or removed (U59)', async () => {
+  idleConversation();
+  mock.upload
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockImplementationOnce(async (_id: string, file: File) => uploaded(file));
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const { container } = conversation();
+  await act(async () => {
+    fireEvent.drop(container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Retry notes.txt' })),
+  );
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  expect(mock.open).not.toHaveBeenCalled();
+  expect(mock.intent.mock.calls[0]?.[2]).toMatchObject({
+    attachment_refs: [uploaded(notes).attachment_ref],
+  });
+});
+
+/** A chat Row-Bot answers in, or not, with a file that failed to attach. */
+async function withFailedFile(answering: boolean) {
+  idleConversation();
+  const running = {
+    rows: [],
+    generation: {
+      generation_id: 'run-a',
+      quiesced: false,
+      can_stop: true,
+      status: 'running',
+    },
+  } as unknown as Snapshot;
+  const setAnswering = (now: boolean) => {
+    mock.state.projection = now ? running : null;
+  };
+  setAnswering(answering);
+  mock.intent.mockImplementation(
+    async (target, _type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target,
+      submission_id: payload.steering_id ?? payload.submission_id,
+      status: 'accepted',
+    }),
+  );
+  mock.upload.mockRejectedValueOnce({ code: 'network_unavailable' });
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const rendered = conversation();
+  await act(async () => {
+    fireEvent.drop(rendered.container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  return {
+    enter: () =>
+      act(async () => {
+        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), {
+          key: 'Enter',
+        });
+      }),
+    /** The turn ends, or another begins. */
+    turn: (now: boolean) =>
+      act(async () => {
+        setAnswering(now);
+        rendered.rerender(<Conversation onPanel={vi.fn()} />);
+      }),
+    rerender: () =>
+      act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />)),
+    asked: () => mock.open.mock.calls.at(-1)?.[0],
+    sent: () =>
+      mock.intent.mock.calls.map(([, type, payload]) => [
+        type,
+        payload.text,
+        payload.attachment_refs,
+      ]),
+  };
+}
+
+it.each(['Enter', 'Queue'])(
+  'asks about a failed file while Row-Bot answers too, before the message waits (U59, %s)',
+  async (how) => {
+    const chat = await withFailedFile(true);
+    if (how === 'Enter') await chat.enter();
+    else
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Queue message' })),
+      );
+    expect(chat.asked()).toMatchObject({ title: 'Send without notes.txt?' });
+    // Go back: nothing went, and everything is still here.
+    expect(chat.sent()).toEqual([]);
+    expect(mock.drafts.get('conversation-a')?.text).toBe(
+      'Original queued draft',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Retry notes.txt' }),
+    ).toBeVisible();
+
+    await act(async () => chat.asked().onConfirm());
+    expect(chat.sent()).toEqual([
+      ['conversation.steer', 'Original queued draft', []],
+    ]);
+    expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  },
+);
+
+it('sends without the file as usual when the turn ended while it asked, once the chat is ready (U59)', async () => {
+  const chat = await withFailedFile(true);
+  await chat.enter();
+  // Just after a turn the chat isn't ready to send yet.
+  const action = mock.state.workspace!.actions[0];
+  action.ready = false;
+  await chat.turn(false);
+  await act(async () => chat.asked().onConfirm());
+  expect(chat.sent()).toEqual([]);
+  action.ready = true;
+  await chat.rerender();
+  expect(chat.sent()).toEqual([
+    ['conversation.submit', 'Original queued draft', []],
+  ]);
+  await chat.rerender();
+  expect(chat.sent()).toHaveLength(1);
+});
+
+it('leaves the message waiting when a turn began while it asked (U59)', async () => {
+  const chat = await withFailedFile(false);
+  await chat.enter();
+  await chat.turn(true);
+  await act(async () => chat.asked().onConfirm());
+  expect(chat.sent()).toEqual([
+    ['conversation.steer', 'Original queued draft', []],
+  ]);
+});
+
+it('asks about a failed file for a message Entered while its chat was opening (U59)', async () => {
+  const chat = await withFailedFile(true);
+  const opened = mock.state.workspace;
+  mock.state.workspace = null;
+  mock.state.loadingConversation = true;
+  await chat.turn(false);
+  await chat.enter();
+  expect(chat.asked()).toBeUndefined();
+  // It opens with Row-Bot answering.
+  mock.state.workspace = opened;
+  mock.state.loadingConversation = false;
+  await chat.turn(true);
+  expect(chat.asked()).toMatchObject({ title: 'Send without notes.txt?' });
+  expect(chat.sent()).toEqual([]);
+});
+
 it('cancels an upload when its tile is removed (B232)', async () => {
   idleConversation();
   let signal!: AbortSignal;
@@ -4665,7 +6037,12 @@ function slashCommands() {
     skill_id: null,
   });
   return [
-    command('goal', 'Goal'),
+    // Keep going (5.6 K1): /keepgoing, with /goal as its alias.
+    {
+      ...command('goal', 'Keep going'),
+      token: '/keepgoing',
+      aliases: ['/goal'],
+    },
     command('reasoning', 'Reasoning'),
     command('profile', 'Agent Profile'),
     command('agent', 'Start Agent'),
@@ -4861,13 +6238,12 @@ it('starts a helper at a level this model offers with /agent --reasoning (B386)'
   );
 });
 
-it('starts a goal at once with /goal and no turn limit unless Agent runtime sets one (B243)', async () => {
+function withKeepGoing() {
   withCommands();
   mock.goals.mockResolvedValue({
     conversation_id: 'conversation-a',
     current_goal_id: null,
     current_revision: 'none',
-    default_max_turns: 0,
     items: [],
   });
   mock.reviewGoal.mockImplementation(async (_id: string, payload) => ({
@@ -4875,20 +6251,100 @@ it('starts a goal at once with /goal and no turn limit unless Agent runtime sets
     review_id: 'review-1',
   }));
   mock.executeGoal.mockResolvedValue({ status: 'completed' });
-  await sendText('/goal Draft three posts about tides');
-  expect(mock.reviewGoal).toHaveBeenCalledWith(
-    'conversation-a',
-    expect.objectContaining({
-      operation: 'start',
-      objective: 'Draft three posts about tides',
-      max_turns: null,
+}
+
+it.each(['/keepgoing', '/goal'])(
+  'keeps going at once with %s, with no turn or time limit (5.6 K1)',
+  async (slash) => {
+    withKeepGoing();
+    await sendText(`${slash} Draft three posts about tides`);
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        operation: 'start',
+        objective: 'Draft three posts about tides',
+      }),
+    );
+    expect(mock.reviewGoal.mock.calls[0][1]).not.toHaveProperty('max_turns');
+    expect(mock.executeGoal.mock.calls[0][1]).toMatchObject({
+      type: 'goal.control',
+      payload: { operation: 'start', review_id: 'review-1' },
+    });
+    expect(mock.intent).not.toHaveBeenCalled();
+    expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  },
+);
+
+it('makes the next message the aim with ∞ on, then turns ∞ off (5.6 K1)', async () => {
+  withKeepGoing();
+  mock.drafts.set('conversation-a', {
+    text: 'Fix the two failing tests',
+    attachments: [],
+  });
+  conversation();
+  const infinity = screen.getByRole('button', {
+    name: "Keep going until it's done",
+  });
+  expect(infinity).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(infinity);
+  expect(infinity).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('textbox', { name: /message/i })).toHaveAttribute(
+    'placeholder',
+    expect.stringMatching(/keep going/i),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  await waitFor(() =>
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        operation: 'start',
+        objective: 'Fix the two failing tests',
+      }),
+    ),
+  );
+  // Not sent as an ordinary message: the run's first turn carries it.
+  expect(mock.intent).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: "Keep going until it's done" }),
+    ).toHaveAttribute('aria-pressed', 'false'),
+  );
+});
+
+it('takes the attached files with Keep going and clears them from the message box (U19)', async () => {
+  withKeepGoing();
+  const file = {
+    attachment_ref: 'conversation-a:0b0e7d5e-0000-4000-8000-000000000001',
+    name: 'notes.txt',
+    mime_type: 'text/plain',
+    size_bytes: 12,
+    revision: '1',
+  } as AttachmentView;
+  mock.drafts.set('conversation-a', {
+    text: '/keepgoing Sort the notes by day',
+    attachments: [file],
+  });
+  conversation();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  await waitFor(() =>
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        objective: 'Sort the notes by day',
+        attachment_refs: [file.attachment_ref],
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(mock.drafts.get('conversation-a')).toMatchObject({
+      text: '',
+      attachments: [],
     }),
   );
-  expect(mock.executeGoal.mock.calls[0][1]).toMatchObject({
-    type: 'goal.control',
-    payload: { operation: 'start', review_id: 'review-1' },
-  });
-  expect(mock.drafts.get('conversation-a')?.text).toBe('');
 });
 
 it('asks before /goal … check: starts, saying where the check runs (B3)', async () => {
@@ -4897,13 +6353,12 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
     conversation_id: 'conversation-a',
     current_goal_id: null,
     current_revision: 'none',
-    default_max_turns: 0,
     items: [],
   });
   mock.reviewGoal.mockImplementation(async (_id: string, payload) => ({
     ...payload,
     disclosures: [
-      "Each time Row-Bot thinks the goal is done, it runs `npm run build` in Row-Bot's workspace. The goal counts as done only when it exits 0.",
+      "Each time Row-Bot thinks it's done, it runs `npm run build` in Row-Bot's workspace. It counts as done only when that exits 0.",
     ],
     review_id: 'review-check',
   }));
@@ -4918,7 +6373,7 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
   );
   const asked = mock.open.mock.lastCall?.[0];
   expect(asked).toMatchObject({
-    title: 'Start this goal with a check?',
+    title: 'Keep going with a check?',
     description: 'Ship the docs',
   });
   expect(mock.executeGoal).not.toHaveBeenCalled();
@@ -4928,13 +6383,59 @@ it('asks before /goal … check: starts, saying where the check runs (B3)', asyn
   );
   await act(async () =>
     fireEvent.click(
-      within(shown.container).getByRole('button', { name: 'Start goal' }),
+      within(shown.container).getByRole('button', { name: 'Keep going' }),
     ),
   );
   await waitFor(() => expect(mock.executeGoal).toHaveBeenCalledOnce());
   expect(mock.executeGoal.mock.calls[0][1]).toMatchObject({
     payload: { check_command: 'npm run build', review_id: 'review-check' },
   });
+});
+
+it('turns a skill on when the change before it never reached Row-Bot (U37)', async () => {
+  withCommands();
+  const composer = mock.state.workspace!.composer!;
+  composer.commands = [
+    {
+      ...composer.commands[0],
+      id: 'skill:research',
+      token: '/deep-research',
+      label: 'Deep research',
+      category: 'Skills',
+      handler_kind: 'activate_skill',
+      skill_id: 'deep_research',
+    },
+  ];
+  mock.composer.mockResolvedValue(composer);
+  const lost = { commandId: crypto.randomUUID(), steeringId: null };
+  const key = commandReceipts.scope(
+    mock.state.handshake.instance_id,
+    'conversation-a',
+    'skill',
+  );
+  commandReceipts.reserve(key, lost);
+  mock.receipt.mockRejectedValue({ code: 'not_found' });
+  mock.intent.mockImplementation(
+    async (_id, _type, _payload, _revision, commandId: string) => ({
+      status: 'completed',
+      command_id: commandId,
+    }),
+  );
+  mock.drafts.set('conversation-a', { text: '/deep', attachments: [] });
+  await act(async () => conversation());
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message',
+  });
+  box.setSelectionRange(5, 5);
+  fireEvent.select(box);
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.intent.mock.calls[0][2]).toMatchObject({
+    action: 'activate',
+    skill_id: 'deep_research',
+  });
+  expect(commandReceipts.read(key)).toBeNull();
 });
 
 it('says a skill turned on from an empty message is on, with Undo, and shows none of them (5.5.2)', async () => {
@@ -5016,6 +6517,7 @@ function HostedConversation() {
 
 it('keeps Conversation details open in a wide chat, beside the column, until its toggle hides it (U3)', async () => {
   idleConversation();
+  withBoundFolder();
   localStorage.removeItem('row-bot.context-hidden.v1');
   await act(async () => {
     render(<HostedConversation />);
@@ -5038,6 +6540,240 @@ it('keeps Conversation details open in a wide chat, beside the column, until its
   expect(workspace).toHaveClass('details-open');
   expect(details).toBeVisible();
   expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+it('keeps empty Conversation details out of a wide chat; its toggle still opens them (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const workspace = document.querySelector('.chat-workspace')!;
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  // Nothing bound, nothing running: no card with only ⋯ and Add resource.
+  expect(details).not.toBeVisible();
+  expect(workspace).not.toHaveClass('details-open');
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  // Asked for, they open, with the conversation's actions and Add resource.
+  fireEvent.click(toggle);
+  expect(details).toBeVisible();
+  expect(
+    within(details).getByRole('button', { name: 'Conversation actions' }),
+  ).toBeVisible();
+  expect(
+    within(details).getByRole('button', { name: 'Add resource' }),
+  ).toBeVisible();
+  // …and they say what shows here, never an empty pane (U20).
+  expect(within(details).getByText(/^Nothing here yet\./)).toBeVisible();
+  // Closed again, nothing is remembered as hidden for chats with content.
+  fireEvent.click(toggle);
+  expect(details).not.toBeVisible();
+  expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+function agentsLoadLater() {
+  let loaded: () => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () =>
+      new Promise<DelegatedActivityView>(
+        (resolve) =>
+          (loaded = () =>
+            resolve({
+              conversation_id: 'conversation-a',
+              parent_conversation_id: null,
+              items: [
+                {
+                  run_id: 'run-1',
+                  parent_conversation_id: 'conversation-a',
+                  child_conversation_id: 'child-1',
+                  name: 'Dates check',
+                  status: 'running',
+                  summary: '',
+                  profile_id: '',
+                },
+              ],
+              next_cursor: null,
+              has_more: false,
+            } as unknown as DelegatedActivityView)),
+      ),
+  );
+  return () => loaded();
+}
+
+it('respects a press made while the chat’s details are still loading (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const load = agentsLoadLater();
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  // Pressed before the agents arrive: the details open, and stay open when
+  // the agents then load (they never close under the person's press).
+  fireEvent.click(toggle);
+  expect(details).toBeVisible();
+  await act(async () => load());
+  expect(details).toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(localStorage.getItem('row-bot.context-hidden.v1')).toBeNull();
+});
+
+it('keeps details the person closed closed when something arrives later (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const load = agentsLoadLater();
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  const details = screen.getByRole('complementary', {
+    name: 'Conversation details',
+    hidden: true,
+  });
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(details).not.toBeVisible();
+  // A helper's run arrives: it would open empty-looking details by itself,
+  // but the person closed them in this chat.
+  await act(async () => load());
+  expect(details).not.toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+});
+
+const HELPER_RUNNING = {
+  conversation_id: 'conversation-a',
+  parent_conversation_id: null,
+  items: [
+    {
+      run_id: 'run-1',
+      parent_conversation_id: 'conversation-a',
+      child_conversation_id: 'child-1',
+      name: 'Dates check',
+      status: 'running',
+      summary: '',
+      profile_id: '',
+    },
+  ],
+  next_cursor: null,
+  has_more: false,
+} as unknown as DelegatedActivityView;
+
+it('decides whether the details show as the chat paints, and never opens them after (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  let loaded: (page: DelegatedActivityView) => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>((resolve) => (loaded = resolve)),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const workspace = document.querySelector('.chat-workspace')!;
+  const toggle = screen.getByRole('button', { name: 'Conversation details' });
+  // Known at once: closed, and pressing would open them.
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(toggle).not.toHaveAccessibleDescription();
+  // A helper starts after the chat painted: the column stays where it is, and
+  // the toggle says there is something new.
+  await act(async () => loaded(HELPER_RUNNING));
+  expect(workspace).not.toHaveClass('details-open');
+  expect(
+    screen.getByRole('complementary', {
+      name: 'Conversation details',
+      hidden: true,
+    }),
+  ).not.toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(toggle).toHaveAccessibleDescription('Something new');
+  // Opened, the dot has done its work.
+  fireEvent.click(toggle);
+  expect(workspace).toHaveClass('details-open');
+  expect(toggle).not.toHaveAccessibleDescription();
+});
+
+it('opens the chat with its details when they showed last time, in its first paint (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  mock.delegatedPage.mockResolvedValue(HELPER_RUNNING);
+  const first = await act(async () => render(<HostedConversation />));
+  const toggle = () =>
+    screen.getByRole('button', { name: 'Conversation details' });
+  // First time this session: closed, with the dot.
+  expect(toggle()).toHaveAccessibleDescription('Something new');
+  first.unmount();
+  // Opened again, before its helpers are read: open from the start.
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>(() => undefined),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  expect(document.querySelector('.chat-workspace')).toHaveClass('details-open');
+  expect(
+    screen.getByRole('complementary', { name: 'Conversation details' }),
+  ).toBeVisible();
+  expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('never opens empty details at the next visit only to close them, also when the person had opened them', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const toggle = () =>
+    screen.getByRole('button', { name: 'Conversation details' });
+  const first = await act(async () => render(<HostedConversation />));
+  // The press holds for this visit.
+  fireEvent.click(toggle());
+  await act(async () => undefined);
+  expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+  first.unmount();
+
+  // The next one is closed from its first paint, before anything has loaded.
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>(() => undefined),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+  expect(document.querySelector('.chat-workspace')).not.toHaveClass(
+    'details-open',
+  );
+});
+
+it('closes remembered details that hold nothing any more once they load (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  sessionStorage.setItem(
+    'row-bot.details-shown.v1',
+    JSON.stringify([['conversation-a', true]]),
+  );
+  let loaded: (page: DelegatedActivityView) => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>((resolve) => (loaded = resolve)),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const workspace = document.querySelector('.chat-workspace')!;
+  expect(workspace).toHaveClass('details-open');
+  await act(async () =>
+    loaded({
+      ...HELPER_RUNNING,
+      items: [],
+    } as unknown as DelegatedActivityView),
+  );
+  expect(workspace).not.toHaveClass('details-open');
+  expect(
+    screen.getByRole('button', { name: 'Conversation details' }),
+  ).not.toHaveAccessibleDescription();
 });
 
 const row = (
@@ -5650,6 +7386,7 @@ it('Edit and resend forks before the message, opens the fork and sends the new t
     'conversation.fork',
     { at_message_id: 'u2', mode: 'edit' },
     '1',
+    expect.any(String),
   );
   expect(mock.selectConversation).toHaveBeenCalledWith('fork-1');
   expect(mock.navigate).toHaveBeenCalledWith('/conversations/fork-1');
@@ -5676,6 +7413,88 @@ it('Edit and resend forks before the message, opens the fork and sends the new t
   ).toEqual([]);
 });
 
+/** Edits the message that started Keep going to "Porto" and sends it; `late` says how much later its fork opens. */
+async function resendsKeepGoing(late = 0) {
+  withKeepGoing();
+  const composer = mock.state.workspace!.composer!;
+  forkable();
+  mock.state.projection!.rows = mock.state.projection!.rows.map((row) =>
+    row.message_id === 'u2' ? { ...row, note: 'keep_going' as const } : row,
+  );
+  mock.state.workspace!.composer = composer;
+  const opens = mock.selectConversation.getMockImplementation()!;
+  mock.selectConversation.mockImplementation(async (id: string) => {
+    if (late) {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + late);
+      onTestFinished(() => clock.mockRestore());
+    }
+    return opens(id);
+  });
+  const rendered = render(<Conversation onPanel={vi.fn()} />);
+  const lisbon = screen
+    .getAllByRole('article', { name: 'You message' })
+    .find((item) => item.textContent?.includes('Lisbon'))!;
+  await userEvent.click(
+    within(lisbon).getByRole('button', { name: 'Edit and resend' }),
+  );
+  const field = within(lisbon).getByRole('textbox', {
+    name: 'Edit your message',
+  });
+  await userEvent.clear(field);
+  await userEvent.type(field, 'Porto{Enter}');
+  mock.state.workspace!.composer = { ...composer, conversation_id: 'fork-1' };
+  await act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />));
+}
+
+it('Edit and resend of a message that started Keep going starts it again in the fork (U19)', async () => {
+  await resendsKeepGoing();
+  await waitFor(() =>
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'fork-1',
+      expect.objectContaining({ operation: 'start', objective: 'Porto' }),
+    ),
+  );
+  expect(
+    mock.intent.mock.calls.some(([, type]) => type === 'conversation.submit'),
+  ).toBe(false);
+});
+
+it('Edit and resend of a message that started Keep going waits in the fork, still to keep going on, when the fork opens over ten minutes later', async () => {
+  await resendsKeepGoing(10 * 60_000 + 1_000);
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: /^Keep going/, pressed: true }),
+    ).toBeVisible(),
+  );
+  expect(mock.drafts.get('fork-1')?.text).toBe('Porto');
+  expect(mock.reviewGoal).not.toHaveBeenCalled();
+  expect(
+    mock.intent.mock.calls.some(([, type]) => type === 'conversation.submit'),
+  ).toBe(false);
+});
+
+it('Fork from here pressed again after its answer was lost asks for the same fork (U37)', async () => {
+  forkable();
+  mock.intent.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  render(<Conversation onPanel={vi.fn()} />);
+  const press = () =>
+    userEvent.click(
+      within(
+        screen
+          .getAllByRole('article', { name: 'Row-Bot message' })
+          .find((item) => item.textContent?.includes('Where to?'))!,
+      ).getByRole('button', { name: 'Fork from here' }),
+    );
+  await press();
+  await press();
+
+  const [lost, again] = mock.intent.mock.calls;
+  expect(again).toEqual(lost);
+  expect(mock.navigate).toHaveBeenCalledExactlyOnceWith(
+    '/conversations/fork-1',
+  );
+});
+
 it('Fork from here opens a new conversation from a reply, and its first line links back (B5)', async () => {
   forkable();
   const rendered = render(<Conversation onPanel={vi.fn()} />);
@@ -5691,6 +7510,7 @@ it('Fork from here opens a new conversation from a reply, and its first line lin
     'conversation.fork',
     { at_message_id: 'a1', mode: 'fork' },
     '1',
+    expect.any(String),
   );
   expect(mock.navigate).toHaveBeenCalledWith('/conversations/fork-1');
   mock.state.conversation = {
@@ -5744,6 +7564,175 @@ it('leaves the messages alone while the person types below them', async () => {
     await act(async () => fireEvent.change(box, { target: { value: text } }));
   expect(box).toHaveValue('Hello');
   expect(looks.messages).toBe(0);
+});
+
+describe('a long chat', () => {
+  function longChat() {
+    idleConversation();
+    mock.state.earlierAvailable = false;
+    mock.state.projection = {
+      rows: Array.from({ length: 100 }, (_, index) => ({
+        id: `row-${index}`,
+        message_id: `message-${index}`,
+        role: index % 2 ? 'assistant' : 'user',
+        blocks: [{ type: 'text', text: `Message ${index}` }],
+      })),
+      generation: null,
+    } as unknown as Snapshot;
+  }
+  const drawn = () => screen.getAllByText(/^Message \d+$/).length;
+  const height = (pixels: number) =>
+    vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockReturnValue(pixels);
+  /**
+   * The next frame and the half-second limit, held for the test to run: a
+   * slow first render would otherwise pass the limit and draw them all.
+   */
+  function heldUntil() {
+    const frames: FrameRequestCallback[] = [];
+    const limits: Array<() => void> = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((next) =>
+      frames.push(next),
+    );
+    const timeout = window.setTimeout.bind(window);
+    vi.spyOn(window, 'setTimeout').mockImplementation(((
+      next: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) =>
+      // A negative id: clearing it clears no real timer.
+      ms === 500
+        ? -limits.push(next)
+        : timeout(next, ms, ...rest)) as typeof window.setTimeout);
+    return {
+      frame: () => act(async () => frames.splice(0).forEach((next) => next(0))),
+      limit: () => act(async () => limits.splice(0).forEach((next) => next())),
+    };
+  }
+
+  it('opens with its newest messages, then draws the ones above without announcing them', async () => {
+    longChat();
+    height(5000);
+    const held = heldUntil();
+    await act(async () => conversation());
+    expect(drawn()).toBe(16);
+    expect(screen.getByText('Message 99')).toBeInTheDocument();
+    // The log says it is still being drawn, so nothing reads it half done.
+    expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'true');
+
+    await held.frame();
+    expect(drawn()).toBe(100);
+    expect(screen.getByRole('log')).not.toHaveAttribute('aria-busy');
+    // In order, and apart from what a screen reader reads out as new.
+    expect(
+      screen.getAllByText(/^Message \d+$/).map((each) => each.textContent),
+    ).toEqual(Array.from({ length: 100 }, (_, index) => `Message ${index}`));
+    expect(
+      screen.getByText('Message 83').closest('[aria-live="off"]'),
+    ).not.toBeNull();
+    expect(
+      screen.getByText('Message 84').closest('[aria-live="off"]'),
+    ).toBeNull();
+  });
+
+  it.each(['projection', 'earlier'] as const)(
+    'keeps a message in its place when its ID changes (%s)',
+    async (part) => {
+      longChat();
+      height(0);
+      const rows = mock.state.projection!.rows;
+      if (part === 'earlier') {
+        // The first half came from scrolling up.
+        mock.state.earlier = rows.slice(0, 50);
+        mock.state.projection = {
+          ...mock.state.projection!,
+          rows: rows.slice(50),
+        };
+      }
+      let view!: ReturnType<typeof conversation>;
+      await act(async () => {
+        view = conversation();
+      });
+      const order = () =>
+        screen.getAllByText(/^Message \d+$/).map((each) => each.textContent);
+      const all = Array.from({ length: 100 }, (_, index) => `Message ${index}`);
+      expect(order()).toEqual(all);
+
+      const saved = (row: TranscriptRow) =>
+        ['Message 20', 'Message 70'].includes(
+          (row.blocks[0] as { text: string }).text,
+        )
+          ? { ...row, id: `saved-${row.id}` }
+          : row;
+      mock.state.earlier = mock.state.earlier.map(saved);
+      mock.state.projection = {
+        ...mock.state.projection!,
+        rows: mock.state.projection!.rows.map(saved),
+      };
+      await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+      expect(order()).toEqual(all);
+    },
+  );
+
+  it('opens at its newest again, with nothing counted as new, when it is read anew', async () => {
+    longChat();
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains('transcript') ? 5000 : 0;
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains('transcript') ? 100 : 0;
+      },
+    );
+    let view!: ReturnType<typeof conversation>;
+    await act(async () => {
+      view = conversation();
+    });
+    await waitFor(() => expect(drawn()).toBe(100));
+    const log = screen.getByRole('log');
+    log.scrollTop = 250;
+    fireEvent.scroll(log);
+    expect(
+      screen.getByRole('button', { name: 'Latest messages' }),
+    ).not.toHaveAttribute('aria-description');
+
+    // Read anew (a change to it was saved): the same messages come back.
+    const rows = mock.state.projection!.rows;
+    mock.state.loadingConversation = true;
+    mock.state.projection = null;
+    await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+    mock.state.loadingConversation = false;
+    mock.state.projection = { rows, generation: null } as unknown as Snapshot;
+    await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+    await waitFor(() => expect(drawn()).toBe(100));
+    const latest = screen.getByRole('log');
+    expect(latest.scrollTop).toBe(4900);
+    expect(
+      screen.queryByRole('button', { name: 'Latest messages' }),
+    ).toBeNull();
+  });
+
+  it('draws the ones above within half a second though no frame comes (a reply being written)', async () => {
+    longChat();
+    height(5000);
+    const held = heldUntil();
+    await act(async () => conversation());
+    expect(drawn()).toBe(16);
+
+    await held.limit();
+    expect(drawn()).toBe(100);
+  });
+
+  it('draws every message at once when the newest don’t fill the window', async () => {
+    longChat();
+    height(0);
+    await act(async () => conversation());
+    expect(drawn()).toBe(100);
+    expect(screen.getByRole('log')).not.toHaveAttribute('aria-busy');
+  });
 });
 
 describe('composer keys', () => {
@@ -5847,4 +7836,33 @@ describe('composer keys', () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it('says whose plan pays only while the chat uses the official ChatGPT sign-in (C1)', async () => {
+  idleConversation();
+  mock.state.workspace!.controls!.model_selection = {
+    provider_id: 'chatgpt_siwc',
+    model_ref: 'model:chatgpt_siwc:gpt-5.5',
+  };
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  expect(screen.getByText('Using ChatGPT plan')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Manage usage' })).toHaveAttribute(
+    'href',
+    'https://chatgpt.com/settings/usage',
+  );
+  rendered.unmount();
+  // The Codex sign-in uses the plan too, but OpenAI's line is the official programme's.
+  idleConversation();
+  mock.state.workspace!.controls!.model_selection = {
+    provider_id: 'codex',
+    model_ref: 'model:codex:gpt-5.5',
+  };
+  await act(async () => {
+    conversation();
+  });
+  expect(screen.queryByText('Using ChatGPT plan')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Manage usage' })).toBeNull();
 });

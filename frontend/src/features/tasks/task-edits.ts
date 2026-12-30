@@ -1,5 +1,7 @@
+import { personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
+import { neverArrived } from './task-runs';
 import type {
   Command,
   CommandReceipt,
@@ -27,6 +29,9 @@ export const DEFINITE_TASK_REFUSALS: ReadonlySet<string> = new Set([
   'invalid_task_graph',
   'invalid_task_schedule',
   'invalid_task_settings',
+  // Its project was deleted, or archived, meanwhile.
+  'not_found',
+  'project_archived',
   'task_advanced_edit_required',
   'task_delivery_review_required',
   'task_graph_cycle',
@@ -45,6 +50,13 @@ export const DEFINITE_TASK_REFUSALS: ReadonlySet<string> = new Set([
   'task_settings_too_large',
   'task_time_passed',
   'task_trigger_cycle',
+  'say_to_run_invalid',
+  'say_to_run_too_long',
+  'say_to_run_filler',
+  'say_to_run_end_voice',
+  'say_to_run_answer',
+  'say_to_run_run_control',
+  'say_to_run_taken',
   'task_trigger_target_unavailable',
 ]);
 
@@ -53,22 +65,18 @@ export function taskMutation<T>(
   controller: ClientController,
   owner: TaskCommandOwner<T>,
 ) {
-  const identity = (state = controller.getSnapshot()) =>
-    state.handshake
-      ? JSON.stringify([
-          state.handshake.instance_id,
-          state.handshake.server_epoch,
-          state.handshake.client_session_id,
-        ])
-      : '';
-  const authentication = identity();
+  const authentication = personBehind(controller.getSnapshot());
   const authorize = () => {
     const state = controller.getSnapshot();
-    if (!authentication || identity(state) !== authentication)
+    if (
+      !authentication ||
+      !state.handshake ||
+      personBehind(state) !== authentication
+    )
       throw clientError({ code: 'authentication_required' });
-    return state.handshake!;
+    return state.handshake;
   };
-  return (
+  const mutate = (
     type: Command['type'],
     payload: object,
     task: string | undefined,
@@ -84,8 +92,21 @@ export function taskMutation<T>(
     if (owner.pending && owner.pending.authentication !== authentication)
       return Promise.reject(clientError({ code: 'authentication_required' }));
     const signature = JSON.stringify([type, task, captured]);
-    if (owner.pending && owner.pending.signature !== signature)
-      return Promise.reject(clientError({ code: 'operation_uncertain' }));
+    if (owner.pending && owner.pending.signature !== signature) {
+      // Changed after a save whose answer was lost. One Row-Bot has no record of saved nothing, so what is
+      // here now goes; anything else is still found out first.
+      const earlier = owner.pending;
+      const uncertain = clientError({ code: 'operation_uncertain' });
+      if (earlier.result) return Promise.reject(uncertain);
+      return neverArrived(controller, earlier.command.command_id).then(
+        (free) => {
+          if (!free || (owner.pending && owner.pending !== earlier))
+            throw uncertain;
+          owner.pending = null;
+          return mutate(type, captured, task, read);
+        },
+      );
+    }
     if (owner.pending?.result) return owner.pending.result;
     const replay = !!owner.pending;
     const attempt = owner.pending ?? {
@@ -109,7 +130,8 @@ export function taskMutation<T>(
           if (clientError(cause).code !== 'not_found') throw cause;
         }
       }
-      authorize();
+      // A new connection can have a session of its own; it is still the same save.
+      attempt.command.client_session_id = authorize().client_session_id;
       if (receipt?.status !== 'completed' && receipt?.status !== 'rejected') {
         try {
           receipt = replay
@@ -162,6 +184,7 @@ export function taskMutation<T>(
     });
     return attempt.result;
   };
+  return mutate;
 }
 
 /** Retain uncertain save identity until its receipt and saved state are read. */

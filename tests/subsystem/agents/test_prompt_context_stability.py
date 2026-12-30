@@ -285,6 +285,28 @@ def test_anthropic_breakpoints_cover_the_stable_system_prompt_and_the_conversati
     assert "cache_control" not in json.dumps(body["messages"])
 
 
+def test_the_apps_a_message_asks_for_are_told_after_the_cached_prefix_and_only_then(tmp_path, monkeypatch, reload_for_data_dir):
+    agent = _fresh_agent(tmp_path, reload_for_data_dir)
+    monkeypatch.setattr("row_bot.skills.get_skills_prompt", lambda *args, **kwargs: "")
+    monkeypatch.setattr("row_bot.plugins.registry.get_skills_prompt", lambda *args, **kwargs: "")
+    monkeypatch.setattr("row_bot.memory_policy.build_auto_recall", lambda *args, **kwargs: None)
+    agent._set_active_runtime_context(thread_id="asked", enabled_tool_names=("conversation_setup", "row_bot_status"),
+                                      runtime_surface="remote_client")
+    agent._current_effective_tool_parent_names_var.set(("conversation_setup", "row_bot_status"))
+
+    def request(message):
+        rendered = agent._pre_model_trim({
+            "execution_budget": agent.new_execution_budget("asked"),
+            "messages": [SystemMessage(content="ROOT"), HumanMessage(content=message)]})["llm_input_messages"]
+        system = "\n".join(_message_text(item) for item in rendered if item.type == "system")
+        return system, "\n".join(_message_text(item) for item in rendered if item.type != "system")
+
+    plain, asked = request("Good morning"), request("Find my poster designs in Canva")
+    line = "APPS THIS MESSAGE ASKS FOR, NOT CONNECTED"
+    assert plain[0] == asked[0] and line not in asked[0]  # The cached part is the same whatever is asked.
+    assert line not in plain[1] and f"{line}: Canva. " in asked[1]
+
+
 def test_chat_only_prompt_uses_stable_chat_contract_without_agent_runtime_context(tmp_path, monkeypatch, reload_for_data_dir):
     agent = _fresh_agent(tmp_path, reload_for_data_dir)
 

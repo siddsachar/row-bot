@@ -197,6 +197,13 @@
           "title": "Memory",
           "type": "integer"
         },
+        "project": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Project",
+          "type": "integer"
+        },
         "skills": {
           "maximum": 2147483647,
           "minimum": 0,
@@ -420,6 +427,24 @@
       "additionalProperties": false,
       "description": "What the chat's approval control needs to offer Hands-off.",
       "properties": {
+        "agent_level": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "approve",
+                "auto",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Agent Level"
+        },
         "full_autonomy_available": {
           "title": "Full Autonomy Available",
           "type": "boolean"
@@ -592,6 +617,17 @@
           "title": "Backup Name",
           "type": "string"
         },
+        "execution_location": {
+          "default": "unknown",
+          "enum": [
+            "local",
+            "remote",
+            "cloud",
+            "unknown"
+          ],
+          "title": "Execution Location",
+          "type": "string"
+        },
         "fix": {
           "anyOf": [
             {
@@ -631,13 +667,26 @@
           "default": null,
           "title": "Sees Images"
         },
+        "server_name": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Server Name",
+          "type": "string"
+        },
         "state": {
           "enum": [
             "ready",
+            "checking",
             "unavailable",
             "missing"
           ],
           "title": "State",
+          "type": "string"
+        },
+        "vision_endpoint_id": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Vision Endpoint Id",
           "type": "string"
         }
       },
@@ -1012,6 +1061,12 @@
         "title": {
           "maxLength": 256,
           "title": "Title",
+          "type": "string"
+        },
+        "write_scope": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Write Scope",
           "type": "string"
         }
       },

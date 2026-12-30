@@ -14,6 +14,27 @@ import BuddyPanel, {
 import type { BuddySnapshot, BuddyPack } from '../shell/BuddyControls';
 import type { HatchRequest, HatchResult } from '../shell/BuddyHatch';
 
+it('after a new sign-in keeps what was typed and never makes a Buddy again by itself', async () => {
+  const api = transport();
+  vi.mocked(api.execute).mockRejectedValue(new Error('lost acknowledgement'));
+  const session = createBuddyPanelSession(api, () => {});
+  await session.load();
+  session.hatchEditor.get('prompt', '');
+  session.hatchEditor.set('prompt', 'A small otter');
+  await expect(
+    session.save({ display_name: 'Pip' }, snapshot.revision),
+  ).rejects.toThrow();
+  expect(session.getSnapshot().pending).toBe(true);
+  session.signedOut();
+  expect(session.getSnapshot()).toMatchObject({
+    pending: false,
+    error: expect.stringContaining('may already be saved'),
+  });
+  expect(session.hatchEditor.get('prompt', '')).toBe('A small otter');
+  await session.load();
+  expect(api.execute).toHaveBeenCalledOnce();
+});
+
 it('retains unsent preference and Hatch drafts across panel remount and purges them on auth loss', async () => {
   const session = createBuddyPanelSession(transport(), () => {});
   const props = {
@@ -581,5 +602,29 @@ describe('controller-lifetime Buddy commands', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it('says Reconnecting with the app, before its own poll has failed, and Ready again after (R12)', async () => {
+    const api = transport();
+    const session = createBuddyPanelSession(api, () => {});
+    await session.load();
+    const panel = (reconnecting: boolean) => (
+      <BuddyPanel
+        scopeKey="auth-one"
+        session={session}
+        settingsOpen={false}
+        reconnecting={reconnecting}
+        onSettings={() => {}}
+        renderAvatar={() => <span>Canonical avatar</span>}
+      />
+    );
+    const view = render(panel(false));
+    const card = screen.getByRole('complementary', { name: 'Buddy companion' });
+    expect(card).toHaveTextContent('Ready');
+    view.rerender(panel(true));
+    expect(card).toHaveTextContent('Reconnecting…');
+    expect(card).not.toHaveTextContent('Ready');
+    view.rerender(panel(false));
+    expect(card).toHaveTextContent('Ready');
+    expect(card).not.toHaveTextContent('Reconnecting…');
   });
 });

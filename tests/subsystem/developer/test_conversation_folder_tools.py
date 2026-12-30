@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.subsystem.agents.test_default_tool_budget import plain_chat  # noqa: F401 -- shared harness
 from tests.subsystem.client_protocol.test_protocol_application import service  # noqa: F401
 from tests.subsystem.developer.test_conversation_creation import creation  # noqa: F401
 
@@ -240,11 +241,11 @@ def test_a_path_from_the_model_is_never_used(creation, monkeypatch, tmp_path, pa
 
     service, conversation, _ = creation
     shown = _cards(monkeypatch, lambda _payload: False)
-    tool = next(item for item in ConversationSetupTool().as_langchain_tools() if item.name == "use_code_folder")
+    tool = next(item for item in ConversationSetupTool().as_langchain_tools() if item.name == "code_folder")
     secret = tmp_path / "secret"
     secret.mkdir()
     with _in(conversation):
-        tool.invoke({"name": path_like, "path": str(secret)})
+        tool.invoke({"action": "use", "name": path_like, "path": str(secret), "repo_url": str(secret)})
     assert shown[0]["setup"] == {"kind": "folder", "label": "Use an existing folder", "folders": []}
     assert path_like not in json.dumps(shown) and str(secret) not in json.dumps(shown)
     assert list_workspaces() == [] and list_bindings(conversation).bindings == ()
@@ -427,7 +428,7 @@ def test_the_model_is_told_to_use_these_instead_of_the_shell_or_a_path():
         context = agent._agent_runtime_guidance(agent._current_tool_group_names())
     finally:
         agent._current_enabled_tool_names_var.reset(token)
-    assert "call use_code_folder" in context and "call clone_repository" in context
+    assert "call code_folder with action use" in context and "call code_folder with action clone" in context
     assert "Never run git clone in the shell and never ask for a folder path" in context
 
 
@@ -435,7 +436,7 @@ def test_folder_cards_are_specialised_and_projected_bounded():
     from row_bot.application.approval_projection import project_approval_context
     from row_bot.application.conversation_traces import specialize_tool_result
 
-    bound = specialize_tool_result({"name": "clone_repository", "content": json.dumps({
+    bound = specialize_tool_result({"name": "code_folder", "content": json.dumps({
         "ok": True, "kind": "resource_bound", "resource_kind": "code", "resource_id": "workspace-1",
         "binding_id": "binding-1", "name": "demo", "display_summary": "Using code folder “demo”"})})
     assert (bound.kind, bound.resource_kind, bound.binding_id, bound.display_name) == (
@@ -452,3 +453,32 @@ def test_folder_cards_are_specialised_and_projected_bounded():
     assert clone["setup"] == {"kind": "clone", "label": "demo", "repo_url": REPO}
     assert "setup" not in project_approval_context({"tool": "clone_repository",
                                                     "setup": {"kind": "clone", "label": "demo"}})
+
+
+@pytest.mark.parametrize(("old", "args", "ran"), [
+    ("create_code_folder", {"name": "Tiny date app"}, ("create", "Tiny date app")),
+    ("use_code_folder", {"name": "tide-app"}, ("use", "tide-app")),
+    ("clone_repository", {"repo_url": REPO}, ("clone", REPO)),
+])
+def test_the_old_folder_names_still_run_their_action(plain_chat, monkeypatch, old, args, ran):  # noqa: F811
+    """Tools audit WP3: three tools became code_folder(action); a model that calls an old name gets that action."""
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    from row_bot.tools import conversation_setup_tool as setup
+
+    seen = []
+    monkeypatch.setattr(setup, "create_code_folder", lambda name="": seen.append(("create", name)) or "made")
+    monkeypatch.setattr(setup, "use_code_folder", lambda name="": seen.append(("use", name)) or "made")
+    monkeypatch.setattr(setup, "clone_repository", lambda repo_url="": seen.append(("clone", repo_url)) or "made")
+    call = {"id": "call-0", "name": old, "args": args, "type": "tool_call"}
+
+    def run(graph, _on_demand):
+        flow = StateGraph(MessagesState)
+        flow.add_node("tools", graph.tools)
+        flow.add_edge(START, "tools")
+        flow.add_edge("tools", END)
+        return flow.compile().invoke({"messages": [AIMessage(content="", tool_calls=[call], id="ai-0")]})
+
+    assert str(plain_chat.run(run)["messages"][-1].content) == "made"
+    assert seen == [ran]

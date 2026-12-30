@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from types import SimpleNamespace
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from dataclasses import asdict, dataclass, field
 from hashlib import sha1
@@ -17,7 +19,10 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE
-from row_bot.developer.runtime import CommandResult, reviewed_command_action, run_workspace_command, split_command
+from row_bot.data_paths import is_private_data_path
+from row_bot.sandbox_places import github_variables
+from row_bot.developer.runtime import (CommandResult, local_argv, reviewed_command_action, run_workspace_command,
+                                       split_command)
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.sandbox_runtime import detect_container_runtime, run_docker_sandbox_command
 from row_bot.developer.state import ApprovalMode
@@ -256,6 +261,31 @@ def _looks_like_custom_tool_source(path: Path) -> bool:
     return any((path / name).exists() for name in indicators)
 
 
+def open_folders() -> list[Path]:
+    """The folders read without a card: the person's workspace, and the code folder they bound to this chat."""
+    from row_bot.conversation_resources import current_execution_context
+    from row_bot.data_paths import workspace_folder
+    from row_bot.developer.storage import get_workspace
+    from row_bot.developer.tool_context import get_thread_id, get_workspace_id, infer_workspace_id_from_thread
+
+    folders = [workspace_folder(create=False)]
+    bound = get_workspace_id()
+    if not bound and current_execution_context() is None:
+        bound = infer_workspace_id_from_thread(get_thread_id())
+    if bound and (workspace := get_workspace(bound)) is not None:
+        folders.append(Path(workspace.path))
+    return [folder.expanduser().resolve() for folder in folders]
+
+
+def _taken(root: Path, path: Path) -> bool:
+    """Whether a file of a Custom Tool's folder may be read for it: a link counts by where it leads, which is in that
+    folder or in one read without a card, never in Row-Bot's private data."""
+    real = path.resolve()
+    if is_private_data_path(real):
+        return False
+    return any(_path_is_relative_to(real, folder) for folder in (root, *open_folders()))
+
+
 def _path_is_relative_to(path: Path, parent: Path) -> bool:
     try:
         path.resolve().relative_to(parent.resolve())
@@ -343,6 +373,13 @@ def _command_uses_row_bot_python_for_install(command: str, root: Path) -> bool:
 
 
 def _row_bot_env_guard_result(command: str, root: Path) -> CommandResult | None:
+    from row_bot.tools.workspace_delete import split_delete_check
+
+    # Before its card, and wherever it is meant to run: without a container it runs on this computer.
+    refused, _unread = split_delete_check(command, root)
+    if refused:
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
+                             decision=ApprovalDecision("block", refused))
     if not _command_uses_row_bot_python_for_install(command, root):
         return None
     decision = ApprovalDecision("block", "Blocked Custom Tool dependency install in Row-Bot's Python environment.")
@@ -488,7 +525,7 @@ def parse_capsule_manifest(installed_path: str) -> dict:
         "capsule.json",
     ):
         path = root / filename
-        if not path.exists():
+        if not path.exists() or not _taken(root, path):
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -534,6 +571,7 @@ def clone_capsule_repository(repo_url: str, destination_parent: str) -> Path:
         subprocess.run(
             ["git", "clone", source, str(target)],
             cwd=str(parent),
+            env={**os.environ, **github_variables()},
             check=True,
             capture_output=True,
             text=True,
@@ -729,13 +767,13 @@ def _build_custom_tool_repo_brief(root: Path, source_url: str = "") -> str:
     excerpts: list[str] = []
     for name in manifest_names:
         path = root / name
-        if path.exists() and path.is_file():
+        if path.is_file() and _taken(root, path):
             excerpts.append(f"## {name}\n{_read_text_excerpt(path, 3500)}")
 
     sample_files: list[str] = []
     for pattern in ("docs/**/*.md", "examples/**/*", "data/**/*", "*.md", "*.json", "*.csv"):
         for path in sorted(root.glob(pattern))[:12]:
-            if path.is_file():
+            if path.is_file() and _taken(root, path):
                 try:
                     rel = path.relative_to(root)
                 except ValueError:
@@ -932,6 +970,21 @@ Repository brief:
     )
 
 
+_MANIFEST = "row-bot-custom-tool.json"
+_MANIFESTS = (_MANIFEST, ".row-bot-custom-tool.json", "custom-tool.json", "row-bot-capsule.json",
+              ".row-bot-capsule.json", "capsule.json")
+
+
+def manifest_to_write(folder: str | Path, *, overwrite: bool) -> tuple[Path | None, bool]:
+    """The file that creating a Custom Tool writes into its *folder*, and whether it replaces one; None when the one
+    there is kept."""
+    root = Path(folder).expanduser().resolve()
+    there = next((root / name for name in _MANIFESTS if (root / name).exists()), None)
+    if there is not None and not overwrite:
+        return None, False
+    return there or root / _MANIFEST, there is not None
+
+
 def write_capsule_manifest(
     installed_path: str,
     proposal: CapsuleManifestProposal | dict,
@@ -941,28 +994,9 @@ def write_capsule_manifest(
     root = Path(installed_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Custom Tool folder does not exist: {installed_path}")
-    existing_manifest_path = next(
-        (
-            root / filename
-            for filename in (
-                "row-bot-custom-tool.json",
-                ".row-bot-custom-tool.json",
-                "custom-tool.json",
-                "row-bot-capsule.json",
-                ".row-bot-capsule.json",
-                "row-bot-custom-tool.json",
-                ".row-bot-custom-tool.json",
-                "row-bot-capsule.json",
-                ".row-bot-capsule.json",
-                "capsule.json",
-            )
-            if (root / filename).exists()
-        ),
-        None,
-    )
-    manifest_path = existing_manifest_path or root / "row-bot-custom-tool.json"
-    if manifest_path.exists() and not overwrite:
-        raise FileExistsError(f"Custom Tool config already exists: {manifest_path}")
+    manifest_path, _replaces = manifest_to_write(root, overwrite=overwrite)
+    if manifest_path is None:
+        raise FileExistsError(f"Custom Tool config already exists in {root}")
     payload = proposal.to_manifest() if isinstance(proposal, CapsuleManifestProposal) else dict(proposal)
     commands = payload.get("commands", [])
     if not isinstance(commands, list) or not commands:
@@ -1338,23 +1372,7 @@ def create_tool_from_draft(draft_id: str, *, overwrite: bool = False, community:
     draft = get_custom_tool_draft(draft_id)
     _append_unique_warnings(draft, _custom_tool_readiness_warnings(draft))
     proposal = draft.to_proposal()
-    root = Path(draft.installed_path).expanduser().resolve()
-    manifest_exists = any(
-        (root / filename).exists()
-        for filename in (
-            "row-bot-custom-tool.json",
-            ".row-bot-custom-tool.json",
-            "custom-tool.json",
-            "row-bot-capsule.json",
-            ".row-bot-capsule.json",
-            "row-bot-custom-tool.json",
-            ".row-bot-custom-tool.json",
-            "row-bot-capsule.json",
-            ".row-bot-capsule.json",
-            "capsule.json",
-        )
-    )
-    if not manifest_exists or overwrite:
+    if manifest_to_write(draft.installed_path, overwrite=overwrite)[0] is not None:
         write_capsule_manifest(draft.installed_path, proposal, overwrite=overwrite)
     tool = register_capsule(draft.source_url, installed_path=draft.installed_path, community=community)
     draft.created_tool_id = tool.id
@@ -1426,11 +1444,14 @@ def custom_tool_builder(
     enable: bool = True,
     overwrite: bool = False,
     delete_files: bool = False,
+    may_clone: Callable[[str, Path], str] | None = None,
+    may_read: Callable[[Path], str] | None = None,
 ) -> dict:
     """Single agent-facing Custom Tool builder.
 
     This keeps Custom Tool creation conversational without exposing several
-    near-duplicate lifecycle tools to the model.
+    near-duplicate lifecycle tools to the model. *may_clone* is asked before a source is cloned into a folder, and
+    *may_read* before anything in a folder that was there is read: why not, or "".
     """
     normalized = action.strip().lower()
     fields = fields or {}
@@ -1439,8 +1460,20 @@ def custom_tool_builder(
             "drafts": [_draft_summary(draft) for draft in list_custom_tool_drafts()],
             "tools": [_tool_summary(tool) for tool in list_capsules()],
         }
+
+    def folder_refusal(folder: Path) -> str:
+        """Why *folder*, its links followed, may not be read for a Custom Tool, or ""."""
+        if is_private_data_path(folder):
+            return "That folder is inside Row-Bot's private data folder, which tools can't read."
+        if may_read is None or not folder.is_dir():
+            return ""
+        refusal = may_read(folder)
+        if not refusal and folder.resolve() != folder:
+            return "That folder leads somewhere else now. Nothing in it was read; try again."
+        return refusal
+
     if normalized == "start":
-        path = source_path.strip()
+        path, cloned = source_path.strip(), False
         source = source_url.strip()
         if source and _is_public_source(source) and path:
             maybe_parent = Path(path).expanduser()
@@ -1466,7 +1499,6 @@ def custom_tool_builder(
                         "source_url": source,
                         "clone_parent": str(parent),
                     }
-                parent.mkdir(parents=True, exist_ok=True)
             elif not parent.is_dir():
                 return {
                     "blocked": True,
@@ -1474,10 +1506,18 @@ def custom_tool_builder(
                     "source_url": source,
                     "clone_parent": str(parent),
                 }
+            target = parent / suggested_clone_name(source)
+            cloned = not target.exists()
+            if may_clone is not None and cloned and (refusal := may_clone(source, target)):
+                return {"blocked": True, "message": refusal, "source_url": source, "clone_parent": str(parent)}
+            parent.mkdir(parents=True, exist_ok=True)
             path = clone_capsule_repository(source, clone_parent)
         if not path:
             raise ValueError("source_path is required for action=start, or provide source_url with fields.clone_parent.")
-        draft = create_custom_tool_draft(path, source_url=source_url, use_ai=True)
+        folder = Path(path).expanduser().resolve()
+        if not cloned and (refusal := folder_refusal(folder)):
+            return {"blocked": True, "message": refusal}
+        draft = create_custom_tool_draft(str(folder), source_url=source_url, use_ai=True)
         return {"draft": _draft_summary(draft)}
     if normalized == "show":
         draft, response = _get_builder_draft_or_response(normalized, draft_id)
@@ -1490,12 +1530,19 @@ def custom_tool_builder(
             return response
         if not instruction.strip():
             raise ValueError("instruction is required for action=refine.")
+        if refusal := folder_refusal(Path(draft.installed_path).expanduser().resolve()):
+            return {"blocked": True, "message": refusal}
         draft = refine_custom_tool_draft_with_llm(draft_id, instruction)
         return {"draft": _draft_summary(draft)}
     if normalized == "update":
         draft, response = _get_builder_draft_or_response(normalized, draft_id)
         if response:
             return response
+        if named := str(fields.get("installed_path") or "").strip():
+            folder = Path(named).expanduser().resolve()
+            if refusal := folder_refusal(folder):
+                return {"blocked": True, "message": refusal}
+            fields = {**fields, "installed_path": str(folder)}
         draft = update_custom_tool_draft(draft_id, fields)
         return {"draft": _draft_summary(draft)}
     if normalized == "test":
@@ -1604,7 +1651,7 @@ def _custom_tool_workspace(tool: ToolCapsule, *, network: bool = False) -> Devel
 def _run_custom_tool_local_direct(tool: ToolCapsule, command: str, decision) -> CommandResult:
     root = Path(tool.installed_path).expanduser().resolve()
     completed = subprocess.run(
-        split_command(command),
+        local_argv(command, root),
         cwd=str(root),
         shell=False,
         capture_output=True,
@@ -1942,6 +1989,14 @@ class CapsulePluginTool:
             def _run(query: str = "", *, _command=command) -> str:
                 return _run_promoted_capsule_command(self.capsule, _command, query)
 
+            def _refuses_first(kwargs: dict, *, _command=command) -> str:
+                from row_bot.tools.workspace_delete import split_delete_check
+
+                text = substitute_custom_tool_query(str(_command.get("command", "")), str(kwargs.get("query") or ""))
+                return split_delete_check(text, self.capsule.installed_path)[0]
+
+            # Read by the approval gate before it asks.
+            _run.row_bot_refuses_first = _refuses_first  # type: ignore[attr-defined]
             tools.append(
                 StructuredTool.from_function(
                     func=_run,

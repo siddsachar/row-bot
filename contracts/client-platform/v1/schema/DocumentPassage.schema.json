@@ -1,0 +1,40 @@
+{
+  "additionalProperties": false,
+  "description": "The words a citation points at (5.6 H5): a PDF page, or a part of another file with those beside it.",
+  "properties": {
+    "page": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Page"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "text": {
+      "maxLength": 12000,
+      "title": "Text",
+      "type": "string"
+    },
+    "truncated": {
+      "title": "Truncated",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "page",
+    "text",
+    "truncated"
+  ],
+  "title": "DocumentPassage",
+  "type": "object"
+}

@@ -8,6 +8,7 @@ features, and its current configuration.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Optional
 
 from row_bot.identity import get_identity_config, get_assistant_name, _DEFAULT_NAME  # get_assistant_name re-exported for convenience
@@ -28,8 +29,8 @@ _ABOUT_ROW_BOT_INTRO = (
 
 _ABOUT_ROW_BOT_OUTRO = (
     "For how to do something in Row-Bot or where a setting is, search your guides with\n"
-    "row_bot_docs and answer from them in steps, each setting linked. For live state\n"
-    "(model, settings, what needs attention), use row_bot_status. Don't guess.\n"
+    "row_bot_status 'docs' and answer from them in steps, each setting linked. For live state\n"
+    "(model, settings, what needs attention), use its other areas. Don't guess.\n"
 )
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -112,6 +113,10 @@ def get_dynamic_state() -> str:
                      "their original, its channels deliver to an outbox that reaches no one, and the sign-ins "
                      "they lent it are theirs to use here. The web, the browser and files outside its "
                      "workspace are real.")
+        from row_bot.github_account import resolve_github_token
+        if not resolve_github_token(include_cli=False).configured:
+            from row_bot.sandbox_places import HOW_TO_LEND
+            parts.append(f"- GitHub: {HOW_TO_LEND} Say so when a task needs it; public repositories work without.")
 
     # Current model: this turn's own (a chat's chosen model), else the default. An Opus chat was told it ran
     # on the default GPT model (R12).
@@ -187,6 +192,20 @@ def get_dynamic_state() -> str:
                 parts.append(f"- MCP attention: {', '.join(failed[:5])} need troubleshooting")
     except Exception:
         pass
+
+    # Payments (preview), when the person has them on: a qwen3.8:27b chat asked "Pause my payments." looked for
+    # outside subscriptions, not knowing Row-Bot has Payments. The preview is read first, so with it off a turn
+    # imports nothing of Payments.
+    if os.environ.get("ROW_BOT_PAYMENTS_PREVIEW", "").strip() == "1":
+        try:
+            import row_bot.payments as payments
+
+            current = payments.settings()
+            if current.enabled:
+                parts.append(f"- Payments (preview): {'paused' if current.paused else 'on'}. Row-Bot's own; "
+                             "pause_payments pauses them, resuming is the person's own in Settings › Payments")
+        except Exception:
+            pass
 
     # Pending Row-Bot update (auto-update)
     try:

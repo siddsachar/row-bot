@@ -15,13 +15,12 @@ import json
 import logging
 import os
 import tempfile
-import threading
 import wave
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 import numpy as np
-from row_bot import file_replace
+from row_bot import file_replace, tts_worker
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice import languages
 from row_bot.voice.speech_policy import clean_for_speech
@@ -109,34 +108,31 @@ _DEFAULT_VOICE = "af_heart"
 # TTSService
 # ═════════════════════════════════════════════════════════════════════════════
 
-class _SerialKokoro:
-    """The Kokoro model, one voice at a time: its phonemizer (espeak) is not thread-safe, and voices made together
-    traded lines ("number of lines in input and output must be equal")."""
-
-    def __init__(self, model: Any) -> None:
-        self._model = model
-        self._lock = threading.Lock()
-
-    def create(self, *args: Any, **kwargs: Any) -> Any:
-        with self._lock:
-            return self._model.create(*args, **kwargs)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._model, name)
+# One Kokoro model (~169 MB), in a process of its own, for every TTSService in the process (``tts_worker``).
+_WORKER = tts_worker.KokoroWorker(lambda: (model_path(), voices_path()))
 
 
-# One Kokoro model (~169 MB) for every TTSService in the process.
-_SHARED_KOKORO: list[_SerialKokoro] = []
-_KOKORO_LOAD_LOCK = threading.Lock()
+def stop_worker() -> None:
+    """End Kokoro's process (the server stops); the next need starts a fresh one."""
+    _WORKER.stop()
+
+
+def warm_at_start() -> bool:
+    """Once after start-up, when Talk is set up and Kokoro speaks its replies: start Kokoro's process and
+    load the model, so a first Talk starts warm. Unused, it ends after the idle time like any other use.
+    Runs off the event loop; True when it loaded."""
+    from row_bot.voice import setup
+
+    if not setup.talk_speaks_with_kokoro():
+        return False
+    TTSService().synthesize_wav_bytes("Hi.")
+    return True
 
 
 class TTSService:
     """Text-to-speech using Kokoro TTS via ONNX Runtime (local, offline): WAV bytes, never host playback."""
 
     def __init__(self) -> None:
-        # Lazy-loaded Kokoro instance (heavy — loads ~169 MB model)
-        self._kokoro = None
-
         # Persisted settings
         self._voice: str = _DEFAULT_VOICE
         self._speed: float = 1.0
@@ -147,32 +143,9 @@ class TTSService:
     # ── Kokoro model (lazy-loaded) ───────────────────────────────────────
 
     def _get_kokoro(self):
-        """Return the Kokoro instance, loading the model on first call (one model for every service)."""
-        if self._kokoro is not None:
-            return self._kokoro
-
-        with _KOKORO_LOAD_LOCK:
-            if _SHARED_KOKORO:
-                self._kokoro = _SHARED_KOKORO[0]
-                return self._kokoro
-
-            if not self.is_installed():
-                return None
-
-            try:
-                from row_bot import onnxruntime_telemetry
-
-                onnxruntime_telemetry.switch_off()  # before Kokoro opens its ONNX Runtime session
-                from kokoro_onnx import Kokoro
-                logger.info("Loading Kokoro TTS model")
-                _SHARED_KOKORO.append(_SerialKokoro(Kokoro(str(model_path()), str(voices_path()))))
-                self._kokoro = _SHARED_KOKORO[0]
-                logger.info("Kokoro TTS model loaded successfully")
-            except Exception:
-                logger.warning("Failed to load Kokoro TTS model", exc_info=True)
-                return None
-
-        return self._kokoro
+        """Kokoro, loading and speaking in its own process (None when it isn't installed): its ONNX Runtime
+        load holds the GIL for seconds, which stalled the server's event loop when it ran here."""
+        return _WORKER if self.is_installed() else None
 
     # ── Properties ───────────────────────────────────────────────────────
 

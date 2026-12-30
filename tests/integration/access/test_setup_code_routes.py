@@ -211,7 +211,7 @@ def test_a_new_host_code_recovers_once_and_signs_out_every_other_browser(tmp_pat
     assert "This Row-Bot already has an owner" in stranger_view.text
     assert (
         "If it&#x27;s yours, open it in a browser that&#x27;s already signed in, "
-        "or add this browser from Settings › Devices there." in stranger_view.text
+        "or add this browser from Settings › Devices &amp; remote access there." in stranger_view.text
     )
     assert "Lost access?" in stranger_view.text
     assert (

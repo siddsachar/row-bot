@@ -6,6 +6,7 @@ import type {
   IntegrationDetail,
   IntegrationEntry,
   InstallPlan,
+  TraceAppRef,
 } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
@@ -112,6 +113,7 @@ function show(
   controller: Record<string, unknown>,
   onContinue = vi.fn(),
   allowChanges = false,
+  apps?: TraceAppRef[],
 ) {
   const fake = {
     integrationIcons: vi.fn(async () => ({ schema_version: 1, items: [] })),
@@ -123,14 +125,16 @@ function show(
     >
       <MemoryRouter>
         <ChatConnect
-          apps={[
-            {
-              item_id: 'mcp:curated:notion',
-              name: 'Notion',
-              icon: 'letter:N',
-              ...(allowChanges ? { allow_changes: true } : {}),
-            },
-          ]}
+          apps={
+            apps ?? [
+              {
+                item_id: 'mcp:curated:notion',
+                name: 'Notion',
+                icon: 'letter:N',
+                ...(allowChanges ? { allow_changes: true } : {}),
+              },
+            ]
+          }
           onContinue={onContinue}
         />
       </MemoryRouter>
@@ -149,8 +153,8 @@ it('connects only through the app’s own consent sheet, as the catalog names it
     startInstallPlan: vi.fn(() => new Promise(() => {})),
   });
   const card = await screen.findByRole('listitem', { name: 'Notion' });
-  expect(within(card).getByText('by Notion')).toBeVisible();
-  // The card shows before its app's details load; Connect comes with them.
+  // The card shows before its app's details load; who made it and Connect come with them.
+  expect(await within(card).findByText('by Notion')).toBeVisible();
   const connect = await within(card).findByRole('button', { name: 'Connect' });
   await act(async () => fireEvent.click(connect));
   const sheet = await screen.findByRole('dialog', { name: 'Connect Notion' });
@@ -166,6 +170,58 @@ it('connects only through the app’s own consent sheet, as the catalog names it
       consent_token: 'token',
     }),
   );
+});
+
+it('shows a sign-in left waiting again when the person comes back to the chat, with Stop (U46)', async () => {
+  const waiting: InstallPlan = {
+    ...review,
+    plan_id: 'c1c1c1c1-0000-4000-8000-000000000046',
+    state: 'paused',
+    pause: 'sign_in',
+    current_step: 'sign_in',
+    steps: [
+      { ...review.steps[0], state: 'done' },
+      {
+        id: 'sign_in',
+        type: 'sign_in',
+        state: 'waiting',
+        title: 'Sign in to Notion',
+        message: '',
+        sign_in: {
+          method: 'oauth_dcr',
+          authorization_url: null,
+          delivery: 'device',
+          received: false,
+          device: {
+            user_code: 'WDJB-MJHT',
+            verification_uri: 'https://auth.example.test/device',
+            verification_uri_complete: '',
+          },
+          expires_in: 200,
+        },
+      },
+    ],
+  };
+  const { controller } = show({
+    integrationDetail: vi.fn(async () => ({
+      ...detail(entry()),
+      plan: waiting,
+    })),
+    reviewInstallPlan: vi.fn(async () => waiting),
+    installPlan: vi.fn(async () => waiting),
+    cancelInstallPlan: vi.fn(async () => ({
+      ...waiting,
+      state: 'cancelled',
+      pause: null,
+    })),
+  });
+  expect(
+    await screen.findByText('Enter this code when it asks, then allow access.'),
+  ).toBeVisible();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' })),
+  );
+  expect(controller.cancelInstallPlan).toHaveBeenCalledWith(waiting.plan_id);
 });
 
 it('offers Continue once the app is ready, and the request goes on in this chat', async () => {
@@ -287,20 +343,20 @@ function readOnlyReady() {
 }
 
 it('continues a read once a looking-only app it was asked to turn on is ready', async () => {
-  // Found live (GitHub): turned on from the card for a read, it offered "Allow changes", not Continue.
+  // Found live (GitHub): turned on from the card for a read, it offered to allow changes, not Continue.
   const { onContinue } = show({
     integrationDetail: vi.fn(async () => readOnlyReady()),
   });
   const card = await screen.findByRole('listitem', { name: 'Notion, Ready' });
-  expect(
-    within(card).queryByRole('button', { name: 'Allow changes' }),
-  ).toBeNull();
+  expect(within(card).queryByRole('button', { name: 'Allow more' })).toBeNull();
   fireEvent.click(within(card).getByRole('button', { name: 'Continue' }));
   expect(onContinue).toHaveBeenCalledOnce();
 });
 
-it('offers to allow changes for a ready app that only looks things up', async () => {
+it('offers to allow more for a ready app that only looks things up', async () => {
   const value = readOnlyReady();
+  value.about.access!.note =
+    "Notion was asked for read access only. It can't make speech yet. Allowing more asks Notion for your OK once more.";
   const { controller, onContinue } = show(
     {
       integrationDetail: vi.fn(async () => value),
@@ -312,10 +368,9 @@ it('offers to allow changes for a ready app that only looks things up', async ()
   );
   const card = await screen.findByRole('listitem', { name: 'Notion, Ready' });
   expect(within(card).queryByRole('button', { name: 'Continue' })).toBeNull();
+  expect(within(card).getByText(/It can't make speech yet/)).toBeVisible();
   await act(async () =>
-    fireEvent.click(
-      within(card).getByRole('button', { name: 'Allow changes' }),
-    ),
+    fireEvent.click(within(card).getByRole('button', { name: 'Allow more' })),
   );
   expect(controller.reviewInstallPlan).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -395,5 +450,268 @@ it('names a channel as one, beside connecting the same app', async () => {
   expect(within(channel).getByRole('link', { name: 'Set up' })).toHaveAttribute(
     'href',
     '/settings/apps/item?id=builtin%3Achannel%3Aslack&edit=1',
+  );
+});
+
+const spotify = (id: string, publisher: string): TraceAppRef => ({
+  item_id: `mcp:official:${id}`,
+  name: 'Spotify MCP',
+  icon: 'letter:S',
+  publisher,
+  community: true,
+  not_made_by: 'Spotify',
+  no_app_from: 'Spotify',
+});
+
+it('says a service has no app of its own, and who made each community server', async () => {
+  show(
+    {
+      integrationDetail: vi.fn(async ({ item_id }: { item_id: string }) =>
+        detail(
+          entry({
+            id: item_id,
+            name: 'Spotify MCP',
+            app: null,
+            verified: false,
+            label: 'community',
+            source: 'official',
+            description: 'Trends for Spotify songs.',
+            publisher: `${item_id.split(':')[2]} on GitHub`,
+            not_made_by: 'Spotify',
+          }),
+        ),
+      ),
+    },
+    vi.fn(),
+    false,
+    [spotify('fan', 'fan on GitHub'), spotify('other', 'other on GitHub')],
+  );
+  expect(
+    screen.getByText(
+      'Spotify has no app of its own. These are community servers, not made by Spotify.',
+    ),
+  ).toBeVisible();
+  expect(await screen.findAllByText('Trends for Spotify songs.')).toHaveLength(
+    2,
+  );
+  // Two rows of one name are told apart by who publishes them.
+  for (const who of ['fan', 'other'])
+    expect(
+      screen.getByText(`Community · ${who} on GitHub · Not made by Spotify`),
+    ).toBeVisible();
+});
+
+it('always says who made a community server, before its details are read too', async () => {
+  show(
+    { integrationDetail: vi.fn(() => Promise.reject(new Error('offline'))) },
+    vi.fn(),
+    false,
+    [
+      {
+        item_id: 'mcp:official:canvas',
+        name: 'Canvas LMS',
+        icon: 'letter:C',
+        publisher: 'fan on GitHub',
+        community: true,
+      },
+    ],
+  );
+  expect(
+    screen.getByText('Row-Bot can do this with a community server.'),
+  ).toBeVisible();
+  expect(await screen.findByText('Community · fan on GitHub')).toBeVisible();
+});
+
+it('says a server was not made by the company it is named after, before its details are read', async () => {
+  show(
+    { integrationDetail: vi.fn(() => Promise.reject(new Error('offline'))) },
+    vi.fn(),
+    false,
+    [spotify('fan', 'fan on GitHub')],
+  );
+  expect(
+    await screen.findByText('Community · fan on GitHub · Not made by Spotify'),
+  ).toBeVisible();
+});
+
+it('names the publisher even while, or when, the app’s details can’t be read', async () => {
+  show(
+    { integrationDetail: vi.fn(() => Promise.reject(new Error('offline'))) },
+    vi.fn(),
+    false,
+    [
+      {
+        item_id: 'mcp:official:el',
+        name: 'ElevenLabs',
+        icon: 'letter:E',
+        publisher: 'elevenlabs.io',
+      },
+    ],
+  );
+  expect(await screen.findByText('by elevenlabs.io')).toBeVisible();
+});
+
+it('reads the app again when its details didn’t load, and meanwhile offers a way on', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const integrationDetail = vi
+    .fn(async () => detail(entry()))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new Error('offline'));
+  show({ integrationDetail });
+  expect(
+    await screen.findByRole('button', { name: 'Try again' }),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open in Apps' })).toHaveAttribute(
+    'href',
+    expect.stringContaining('/settings/apps/item?id='),
+  );
+  expect(
+    screen.getByText('Row-Bot couldn’t read this app just now.'),
+  ).toBeVisible();
+  // Nobody presses anything: it is read again by itself.
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Details' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('stops reading by itself after a few tries, and Try again reads it once more', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const integrationDetail = vi.fn((): Promise<IntegrationDetail> =>
+    Promise.reject(new Error('offline')),
+  );
+  show({ integrationDetail });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(integrationDetail).toHaveBeenCalledTimes(4);
+  integrationDetail.mockResolvedValue(detail(entry()));
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('offers a way on while its details are slow to come', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  show({ integrationDetail: vi.fn(() => new Promise(() => {})) });
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('follows an app Row-Bot is still connecting to, with nothing to press until it is ready', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const added = { installed: true, lifecycle: 'installed' as const };
+  show({
+    integrationDetail: vi
+      .fn(async () =>
+        detail(
+          entry({
+            ...added,
+            readiness: 'ready',
+            next_action: { kind: 'try', label: 'Try it' },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        detail(
+          entry({
+            ...added,
+            readiness: 'working',
+            blockers: [
+              {
+                code: 'connecting',
+                severity: 'blocking',
+                message: 'Row-Bot is connecting to it.',
+                subject: '',
+              },
+            ],
+            next_action: { kind: 'none', label: '' },
+          }),
+        ),
+      ),
+  });
+  expect(await screen.findByText('Connecting…')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('offers a way on when an app that was connecting can’t be read any more', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  show({
+    integrationDetail: vi
+      .fn((): Promise<IntegrationDetail> =>
+        Promise.reject(new Error('offline')),
+      )
+      .mockResolvedValueOnce(
+        detail(
+          entry({
+            installed: true,
+            lifecycle: 'installed',
+            readiness: 'working',
+            blockers: [
+              {
+                code: 'connecting',
+                severity: 'blocking',
+                message: 'Row-Bot is connecting to it.',
+                subject: '',
+              },
+            ],
+            next_action: { kind: 'none', label: '' },
+          }),
+        ),
+      ),
+  });
+  expect(await screen.findByText('Connecting…')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(
+    await screen.findByRole('button', { name: 'Try again' }),
+  ).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('opens Advanced for a vendor’s app Row-Bot can’t set up by itself', async () => {
+  show({
+    integrationDetail: vi.fn(async () =>
+      detail(
+        entry({
+          compatibility: 'unsupported',
+          next_action: { kind: 'none', label: '' },
+        }),
+      ),
+    ),
+  });
+  expect(
+    await screen.findByRole('link', { name: 'Set up in Advanced' }),
+  ).toHaveAttribute('href', '/settings/apps/custom?edit=1');
+  expect(screen.getByRole('link', { name: 'Details' })).toBeVisible();
+  expect(screen.getByText(/can’t set this up by itself/)).toBeVisible();
+});
+
+it('says what a lone community server does, and doesn’t push it as the answer', async () => {
+  show(
+    {
+      integrationDetail: vi.fn(async () =>
+        detail(
+          entry({
+            id: 'mcp:official:fan',
+            app: null,
+            verified: false,
+            label: 'community',
+            description: 'Trends for Spotify songs.',
+            not_made_by: 'Spotify',
+          }),
+        ),
+      ),
+    },
+    vi.fn(),
+    false,
+    [spotify('fan', 'fan on GitHub')],
+  );
+  expect(await screen.findByText('Trends for Spotify songs.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Connect' })).not.toHaveClass(
+    /primary/,
   );
 });

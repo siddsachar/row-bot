@@ -33,7 +33,6 @@ class _Response:
 @pytest.fixture
 def media(monkeypatch):
     """The agent's image and video tools on a chosen model, a fake key, fake HTTP and a fake approval card."""
-    import httpx
 
     import row_bot.api_keys as api_keys
     from row_bot.tools import approval_gate, image_gen_tool, video_gen_tool
@@ -53,8 +52,7 @@ def media(monkeypatch):
             return _Response(content=b"mp4-bytes")
         raise AssertionError(f"unexpected {method} {url}")
 
-    monkeypatch.setattr(httpx, "get", lambda url, **kwargs: answer("GET", url, **kwargs))
-    monkeypatch.setattr(httpx, "request", lambda method, url, **kwargs: answer(method, url, **kwargs))
+    monkeypatch.setattr("row_bot.providers.media.media_request", answer)
     monkeypatch.setattr(api_keys, "get_key", lambda env: f"synthetic-{env.lower()}")
     monkeypatch.setattr(image_gen_tool.registry, "get_tool_config",
                         lambda tool, *args: state.image if tool == "image_gen" else state.video)

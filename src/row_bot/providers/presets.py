@@ -78,6 +78,10 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "NV", catalogue_lists_chat=True),
         ProviderPreset("vercel", "Vercel AI Gateway", "https://ai-gateway.vercel.sh/v1", "AI_GATEWAY_API_KEY",
                        "credits", "VG", risk_label="third_party_router"),
+        ProviderPreset("orcarouter", "OrcaRouter", "https://api.orcarouter.ai/v1", "ORCAROUTER_API_KEY",
+                       "credits", "OC", risk_label="third_party_router"),
+        ProviderPreset("martllm", "MartLLM", "https://api.martllm.com/v1", "MARTLLM_API_KEY",
+                       "credits", "ML", risk_label="third_party_router"),
     )
 }
 
@@ -146,6 +150,10 @@ def _is_chat(preset: ProviderPreset, row: dict[str, Any]) -> bool:
     capabilities = row.get("capabilities")
     if isinstance(capabilities, dict) and capabilities.get("completion_chat") is False:
         return False
+    # OrcaRouter names the APIs a model takes; one it serves only through Anthropic's can't chat here.
+    endpoints = row.get("supported_endpoint_types")
+    if isinstance(endpoints, list) and "openai" not in {str(kind).lower() for kind in endpoints}:
+        return False
     return row.get("supports_chat") is not False
 
 
@@ -177,6 +185,7 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
     vision = (
         row.get("supports_image_input") is True
         or row.get("supports_image_in") is True
+        or row.get("supports_vision") is True
         or (capabilities is not None and capabilities.get("vision") is True)
         or (tags is not None and "vision" in tags)
         or (capabilities is None and tags is None and known is not None and known.vision)

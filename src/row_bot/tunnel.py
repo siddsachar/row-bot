@@ -168,12 +168,22 @@ def _ngrok_authtoken() -> str:
 
 
 def ngrok_configuration_status() -> tuple[str, str]:
-    """Return ``(status_code, detail)`` for ngrok readiness diagnostics."""
+    """Return ``(status_code, detail)`` for ngrok readiness diagnostics.
+
+    A missing pyngrok is an error only once the person has set a tunnel up: an install without it,
+    and no authtoken, simply has no public link (not a problem to report).
+    """
+    token = _ngrok_token_status()
     try:
         import pyngrok  # noqa: F401
     except ImportError:
+        if token[0] == "inactive":
+            return token
         return ("error", "pyngrok is not installed. Run: pip install pyngrok")
+    return token
 
+
+def _ngrok_token_status() -> tuple[str, str]:
     try:
         from row_bot.api_keys import get_key, key_status
 

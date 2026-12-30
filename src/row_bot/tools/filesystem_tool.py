@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
-from langchain_community.tools.file_management import WriteFileTool
+from langchain_community.tools.file_management import MoveFileTool, WriteFileTool
 from langchain_community.tools.file_management.utils import (
     INVALID_PATH_TEMPLATE, BaseFileToolMixin, FileValidationError,
 )
 from langchain_core.tools import BaseTool as LangChainTool
 from pydantic import BaseModel, Field
 
+from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot import text_files
 from row_bot.data_paths import is_private_data_path
 from row_bot.tools.base import BaseTool
-from row_bot.tools import registry
+from row_bot.tools.workspace_delete import ONLY_THEM
+from row_bot.tools import file_change_text, registry
 
 # Operations the user can enable, grouped by risk level
 _SAFE_OPS = ["read_file", "list_directory", "file_search"]
@@ -124,7 +127,7 @@ class FileSystemTool(BaseTool):
                 root_dir=root,
                 selected_tools=lc_selected,
             )
-            tools = toolkit.get_tools()
+            tools = [_MoveFileTool(root_dir=root) if tool.name == "move_file" else tool for tool in toolkit.get_tools()]
         if "write_file" in selected:  # Editing part of a file is the same permission as writing one.
             tools += [_WriteFileTool(root_dir=root), _EditFileTool(root_dir=root)]
 
@@ -222,11 +225,23 @@ PRIVATE_DATA_PATH_REFUSAL = (
     "can't read or change."
 )
 
+def private_path_refusal() -> str:
+    """Why a path is private: Row-Bot's data folder; in a sandbox, a sign-in of the person's on this computer too."""
+    from row_bot.sandboxes import is_sandbox
+
+    if not is_sandbox():
+        return PRIVATE_DATA_PATH_REFUSAL
+    return ("Error: this path is inside Row-Bot's private data folder (conversations, settings, keys), or is where a "
+            "program on this computer keeps the person's sign-in. A sandbox can't read or change either.")
+
+
 # The workspace itself is never deleted or moved away, at any approval level: not by ".", "", its own path or a
 # folder holding it. Its files and folders, named, are.
 _WHOLE_WORKSPACE_REFUSALS = {
-    "file_delete": ("file_path", "Error: You can't delete the whole workspace; delete the files you mean by name."),
-    "move_file": ("source_path", "Error: You can't move the whole workspace; move the files you mean by name."),
+    "file_delete": ("file_path", f"{BLOCKED_PREFIX}You can't delete the whole workspace. "
+                                 + ONLY_THEM.format(what="delete")),
+    "move_file": ("source_path", f"{BLOCKED_PREFIX}You can't move the whole workspace. "
+                                 + ONLY_THEM.format(what="move")),
 }
 
 
@@ -243,22 +258,43 @@ def _whole_workspace_refusal(operation: str, kwargs: dict, root_dir: str) -> str
         return ""
 
 
+def _taken_from_git(source: Path, written: str) -> str:
+    """The refusal for moving Git's own folder, or a file in it, away; a bare repository moves whole, as a folder."""
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder, is_git_name
+
+    names = [*written.replace("\\", "/").split("/"), *source.parts]
+    refused = any(is_git_name(name) for name in names) or in_git_folder("", source.parent)
+    return f"{BLOCKED_PREFIX}{GIT_FOLDER_REFUSAL}" if refused else ""
+
+
+def _git_folder_refusal(target: Path, written: str, root_dir: str = "") -> str:
+    """The refusal when a file saved as *written* would land in Git's own folder; "" for every other file. The same
+    at every approval level, as for Developer's edits."""
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+
+    root = Path(root_dir).resolve() if root_dir else None
+    return f"{BLOCKED_PREFIX}{GIT_FOLDER_REFUSAL}" if in_git_folder(written, target, root) else ""
+
+
 # File operations that only read: outside the workspace they still ask, since they reach the person's
 # other files, but the card says reading.
 _READING_OPERATIONS = {"read_file", "list_directory", "file_search"}
 
 
-def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = "") -> tuple[str | None, str]:
+def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = "",
+                              replacing: list[Path] | None = None,
+                              change: _Change | None = None) -> tuple[str | None, str]:
     """Ask by the approval level before a file operation reaches outside the workspace (5.3.1 B1).
 
     Returns the refusal (None when it may run) and the approval line for the result. Row-Bot's data
-    folder stays refused at every level.
+    folder stays refused at every level. *replacing*: files there now that it overwrites, which the
+    card says (#1822), so this one card covers them; *change*: what it does to the file, for its Review.
     """
     from row_bot.data_paths import sandbox_files
     from row_bot.tools.approval_gate import approval_check
 
     if any(is_private_data_path(path) for path in paths):
-        return PRIVATE_DATA_PATH_REFUSAL, ""
+        return private_path_refusal(), ""
     reading = operation in _READING_OPERATIONS
     if reading:
         # A sandbox's workspace and media are read without asking, as the workspace is (SB6).
@@ -266,24 +302,325 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
         if not paths:
             return None, ""
     names = [str(path) for path in paths]
+    replaced = [str(path) for path in replacing or []]
     payload = {
         "tool": tool or f"workspace_{operation}",
         "label": "Read outside the workspace?" if reading else "Change files outside the workspace?",
         # The card asks by the tool ("Write a file?"); this line says where.
-        "description": "Outside the workspace: " + ", ".join(names),
+        "description": "Outside the workspace: " + ", ".join(names) + (
+            f". What is there now at {', '.join(replaced)} is replaced." if replaced else ""),
         "args": {"paths": names},
+        # Allowing one tool's reading in a chat never allows its saving.
+        **({"grant_kind": f"{tool}:read"} if reading and tool and not tool.startswith("workspace_") else {}),
     }
-    return approval_check(
-        payload,
-        risks=("reaches files outside the workspace",),
-        blocked_message=f"BLOCKED: {', '.join(names)} is outside the workspace, and this chat is on Block.",
-        cancelled_message="Cancelled: nothing outside the workspace was read or changed.",
-    )
+
+    def ask(card: dict) -> tuple[str | None, str]:
+        return approval_check(
+            card,
+            risks=("reaches files outside the workspace", *((REPLACE_RISK,) if replaced else ())),
+            blocked_message=(f"{BLOCKED_PREFIX}{', '.join(names)} is outside the workspace, and this chat is on Block. "
+                             f"{_NO_WAY_ROUND}"),
+            cancelled_message=f"Cancelled: nothing outside the workspace was read or changed. {_NO_WAY_ROUND_UNLESS_ASKED}",
+        )
+
+    return ask(payload) if change is None else ask_showing(change, payload, ask)
 
 
 def _absolute(value: str, root_dir: str) -> Path:
     given = Path(value.strip()).expanduser()
     return (given if given.is_absolute() else Path(root_dir) / _normalise_path(value, root_dir)).resolve()
+
+
+# ── Changing files in the workspace goes through the level (GitHub #1822) ────
+# Ask asks before anything that makes changes, and Block runs nothing that does, as the levels promise and as
+# run_command already did: a command that writes a new file asks under Ask too. A new file loses nothing, so
+# Auto and Hands-off save it unasked. Replacing, editing, adding to or copying over a file that is there goes
+# through the level like any other change: the person under Ask, the reviewer first under Auto (a web page that
+# says "overwrite thesis.txt" doesn't get its way), refused under Block. The cards speak as the video tool's do.
+
+REPLACE_RISK = "overwrites an existing file in the workspace"
+CHANGE_RISK = "changes an existing file in the workspace"
+# "Allow in this chat" on one of these covers later ones of the same kind only: allowing new files never
+# allows replacing one.
+_NEW_KIND = "workspace_file:new"
+_CHANGE_KIND = "workspace_file:change"
+
+
+class _Change(BaseModel):
+    """One file change inside the workspace, as its card and refusal say it."""
+
+    tool: str
+    path: str  # relative to the workspace, with forward slashes
+    kind: str  # "new", "replace", "edit" or "append"
+    copy_of: str = ""  # a copy's source, as given
+    what: str = "new text"  # what a file there now is replaced with
+    parts: int = 0  # an edit's number of changes
+    # What a yes to it covers: another one by the time of the yes is asked again.
+    binding: str = ""
+    approved: str = ""  # What the file must still hold when it is written (the write and edit tools' *approved*).
+    # The change itself, worked out only when the person is asked; never part of the card (``waiting_changes``).
+    show: Callable[[], str] | None = Field(default=None, exclude=True, repr=False)
+
+
+def _shown(target: Path, root_dir: str) -> str:
+    return os.path.relpath(target, Path(root_dir).resolve()).replace("\\", "/")
+
+
+def _change_card(change: _Change) -> dict:
+    card = _change_words(change)
+    return {**card, "binding": change.binding} if change.binding else card
+
+
+def _change_words(change: _Change) -> dict:
+    path = change.path
+    if change.kind == "new":
+        detail = f" as a copy of {change.copy_of}" if change.copy_of else ""
+        return {"tool": change.tool, "label": "Save a file", "question": f"Save {path} in the workspace?",
+                "description": f"Row-Bot will save {path}{detail} in the workspace. Nothing there now is changed.",
+                "risk_class": "low", "args": {"path": path}, "grant_kind": _NEW_KIND}
+    if change.kind == "replace":
+        what = f"a copy of {change.copy_of}" if change.copy_of else change.what
+        return {"tool": change.tool, "label": "Replace a file", "question": f"Replace {path} in the workspace?",
+                "description": f"Row-Bot will overwrite {path} in the workspace with {what}. What is there now "
+                               "is replaced.",
+                "risk_class": "medium", "args": {"path": path}, "grant_kind": _CHANGE_KIND}
+    if change.kind == "append":
+        return {"tool": change.tool, "label": "Add to a file", "question": f"Add to {path} in the workspace?",
+                "description": f"Row-Bot will add text to the end of {path} in the workspace. What is there now "
+                               "stays.",
+                "risk_class": "medium", "args": {"path": path}, "grant_kind": _CHANGE_KIND}
+    parts = f"{change.parts} part{'s' if change.parts != 1 else ''}"
+    return {"tool": change.tool, "label": "Edit a file", "question": f"Edit {path} in the workspace?",
+            "description": f"Row-Bot will change {parts} of {path} in the workspace; the rest stays as it is.",
+            "risk_class": "medium", "args": {"path": path}, "grant_kind": _CHANGE_KIND}
+
+
+# A refusal says not to route round it: the model offered to delete a file Block kept and write it again.
+_NO_WAY_ROUND = ("Don't look for another way to do this: the person can allow it by choosing another approval level "
+                 "for this chat.")
+_NO_WAY_ROUND_UNLESS_ASKED = "Don't look for another way to do this unless they ask."
+_CHANGE_WORDS = {"new": ("Saving", "saving", "nothing was saved"),
+                 "replace": ("Replacing", "replacing", "it was left as it is"),
+                 "edit": ("Editing", "editing", "it was left as it is"),
+                 "append": ("Adding to", "adding to", "it was left as it is")}
+
+
+def ask_showing(change: _Change, card: dict,
+                ask: Callable[[dict], tuple[str | None, str]]) -> tuple[str | None, str]:
+    """*ask* with *change*'s *card*, whose Review shows the change for as long as it waits.
+
+    The text stays in memory (``waiting_changes``): the card is stored, and holds only what binds the yes to exactly
+    this change. A yes given to a card from before Row-Bot restarted, which couldn't show it, writes nothing.
+    """
+    from row_bot import waiting_changes
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.tools import approval_gate
+
+    if not change.binding or change.show is None:
+        return ask(card)
+    show = change.show
+    (refusal, line), unseen = waiting_changes.ask_showing(
+        {**card, "binding": change.binding}, lambda: (show(),), ask,
+        asks=normalize_approval_mode(approval_gate.current_approval_mode()) in {"approve", "auto"})
+    if refusal is None and unseen and approval_gate.decided_by() == "person":
+        return (f"Nothing was written to {change.path}: Row-Bot restarted while the person was being asked, so their "
+                "card couldn't show the change. Call the tool again; they'll be asked with the change."), line
+    return refusal, line
+
+
+def change_refusal(change: _Change) -> str | None:
+    """Ask by the level before *change* runs: the refusal, or None when it may run."""
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.tools import approval_gate
+
+    card = _change_card(change)
+    # Unless its card was shown on Ask before the level was changed: then the person's answer decides.
+    if (change.kind == "new" and not approval_gate.card_was_shown(card)
+            and normalize_approval_mode(approval_gate.current_approval_mode()) in {"auto", "full"}):
+        return None
+    doing, asked, left = _CHANGE_WORDS[change.kind]
+    refusal, _line = ask_showing(change, card, lambda asked_card: approval_gate.approval_check(
+        asked_card,
+        risks=() if change.kind == "new" else (REPLACE_RISK if change.kind == "replace" else CHANGE_RISK,),
+        blocked_message=(f"{BLOCKED_PREFIX}{doing} {change.path} needs approval, and this chat is on Block; {left}. "
+                         f"{_NO_WAY_ROUND}"),
+        cancelled_message=(f"The person didn't allow {asked} {change.path}; {left}. "
+                           f"{_NO_WAY_ROUND_UNLESS_ASKED}"),
+    ))
+    return refusal
+
+
+def made_files(path: str, files: list[tuple[Path, str]], *, tool: str, what: str, covers: object,
+               sizes: Callable[[], list[int | None]]) -> _Change:
+    """Files *tool* made itself (*what*: "a new video"), each with its place and its name in the workspace, as one
+    change named *path*: its card shows nothing of what is in them, and says so. A yes is to exactly *covers*, over
+    what is there now. *sizes*: theirs, read only when the person is asked."""
+    from row_bot.tools.approval_gate import call_binding
+
+    now = [target.stat().st_size if target.is_file() else None for target, _name in files]
+    return _Change(tool=tool, path=path, kind="new" if all(size is None for size in now) else "replace", what=what,
+                   binding=call_binding(tool, [path, what, covers, *(file_change_text.mark(at) for at, _name in files)]),
+                   show=lambda: file_change_text.not_texts(
+                       [(name, there, size) for (_at, name), there, size in zip(files, now, sizes(), strict=True)],
+                       f"It's {what}: what's in it isn't shown here." if len(files) == 1
+                       else f"They're {what}: what's in them isn't shown here."))
+
+
+def _climbs(name: str, root_dir: str) -> bool:
+    """Whether a relative *name* leaves the workspace by its own words ("../"), not through a link."""
+    if Path(name.strip()).expanduser().is_absolute():
+        return False
+    return os.path.normpath(_normalise_path(name, root_dir)).split(os.sep)[0] == os.pardir
+
+
+def _climbs_refusal(name: str, root_dir: str) -> str:
+    return f"Error: path '{name}' climbs out of the workspace folder ({root_dir}); give the file's full path instead."
+
+
+def ask_to_save(name: str, root_dir: str, *, tool: str, what: str) -> tuple[Path, str]:
+    """Where a tool that makes a file (*what*, "a new PDF") saves it under *name*, and why it may not, or "".
+
+    Found as every other file tool finds a path (#1822): one elsewhere, by its full path or through a link in the
+    workspace, asks first, Row-Bot's data folder and Git's own never, and one that climbs out is refused.
+    """
+    path = _absolute(name, root_dir)
+    if is_private_data_path(path):
+        return path, private_path_refusal()
+    inside = _within(path, root_dir)
+    if refusal := _git_folder_refusal(path, name, root_dir if inside else ""):
+        return path, refusal
+    there = path.is_file()
+    if not inside and _climbs(name, root_dir):
+        refusal = _climbs_refusal(name, root_dir)
+    elif not inside:
+        refusal, _line = outside_workspace_refusal(tool, [path], tool=tool, replacing=[path] if there else [],
+                                                   change=_made(path, str(path), tool=tool, what=what))
+    else:
+        refusal = change_refusal(_made(path, _shown(path, root_dir), tool=tool, what=what))
+    return path, refusal or ""
+
+
+def _made(target: Path, path: str, *, tool: str, what: str) -> _Change:
+    """A file a tool makes itself (*what*, "a new PDF"): its card shows nothing of what is in it, and says so."""
+    from row_bot.tools.approval_gate import call_binding
+
+    now = target.stat().st_size if target.is_file() else None
+    kept = file_change_text.mark(target)
+    return _Change(tool=tool, path=path, kind="new" if now is None else "replace", what=what,
+                   binding=call_binding(tool, [path, what, kept]),
+                   show=lambda: file_change_text.not_text(
+                       path, f"It's {what}: what's in it isn't shown here.", now, None))
+
+
+def ask_to_read(name: str, root_dir: str, *, tool: str) -> tuple[Path, str]:
+    """The file *name* leads to, found the same way, and why *tool* may not read it, or ""."""
+    path = _absolute(name, root_dir)
+    if is_private_data_path(path):
+        return path, private_path_refusal()
+    if _within(path, root_dir):
+        return path, ""
+    if _climbs(name, root_dir):
+        return path, _climbs_refusal(name, root_dir)
+    return path, outside_workspace_refusal("read_file", [path], tool=tool)[0] or ""
+
+
+def _change_for(operation: str, kwargs: dict, target: Path, root_dir: str, *, tool: str,
+                given_source: object = None) -> _Change | None:
+    """The change a write, edit or copy to *target* makes; None when it changes nothing (the tool then says why:
+    a missing file, an edit that can't be made, a write it stops). *given_source*: a copy's source as the model
+    wrote it."""
+    from row_bot.tools.approval_gate import call_binding
+
+    if operation not in {"write_file", "edit_file", "copy_file"}:
+        return None
+    path = _shown(target, root_dir) if _within(target, root_dir) else str(target)
+    there = target.is_file()
+    try:
+        if operation == "copy_file":
+            source = str(kwargs.get("source_path") or "").strip()
+            now = target.stat().st_size if there else None
+            copied, made_from = _copied(source, root_dir, str(given_source or source))
+            return _Change(tool=tool, path=path, kind="replace" if there else "new", copy_of=source,
+                           binding=call_binding(tool, [path, source, made_from, file_change_text.mark(target)]),
+                           show=lambda: file_change_text.not_text(
+                               path, f"It's a copy of {source}: what's in it isn't shown here.", now, copied))
+        old = target.read_bytes() if there else None
+        if operation == "edit_file":
+            if old is None:
+                return None
+            edits = kwargs.get("edits") or []
+            new, _words = text_files.apply_edits(old, edits)
+            covers = _edits_mark(old, edits)
+            return _Change(tool=tool, path=path, kind="edit", parts=len(edits),
+                           binding=call_binding(tool, [path, covers]), approved=covers,
+                           show=lambda: file_change_text.saved(path, old, new))
+        text = str(kwargs.get("text") or "")
+        append = bool(kwargs.get("append")) and old is not None
+        data = text_files.encode_like(text, old, suffix=target.suffix, append=append)
+        if old is None:
+            kind, kept = "new", ""
+        elif append:
+            kind, kept = "append", ""  # It writes over nothing, so what else the file gets meanwhile doesn't matter.
+        elif not kwargs.get("allow_shorter") and text_files.much_shorter(old, text):
+            return None
+        else:
+            kind, kept = "replace", file_change_text.digest(old)
+        return _Change(tool=tool, path=path, kind=kind, approved=kept,
+                       binding=call_binding(tool, [path, kind, kept, file_change_text.digest(data)]),
+                       show=lambda: (file_change_text.added(path, old, data) if append and old is not None
+                                     else file_change_text.saved(path, old, data)))
+    except (OSError, ValueError):
+        # Read or worked out it can't be, but it still asks before the tool tries.
+        if operation == "edit_file":
+            return None
+        source = str(kwargs.get("source_path") or "").strip() if operation == "copy_file" else ""
+        kind = "new" if not there else "append" if operation == "write_file" and kwargs.get("append") else "replace"
+        return _Change(tool=tool, path=path, kind=kind, copy_of=source)
+
+
+def _edits_mark(old: bytes, edits: list) -> str:
+    """What a yes to these edits covers: each part's old and new text, and the lines it is in as they are now. The
+    rest of the file may change meanwhile: another edit of the same reply does that, and nothing is written over."""
+    parts = [[edit.old_text, edit.new_text, edit.replace_all] for edit in edits]
+    return file_change_text.digest(repr([parts, text_files.edited_lines(old, edits)]).encode("utf-8", "backslashreplace"))
+
+
+def _decided_on_its_card() -> bool:
+    """Whether the change just approved was judged as it was then, by the person or Auto's reviewer: it must still be
+    that one when it is written. Hands-off and the person's allowances cover whatever the file holds."""
+    from row_bot.tools.approval_gate import decided_by
+
+    return decided_by() in {"person", "reviewer"}
+
+
+def _copied(source: str, root_dir: str, given: str) -> tuple[int | None, str]:
+    """The size of the file a copy takes, found as the copy finds it, and what it holds now; (None, "") when there
+    is none. *given*: the source as the model wrote it ("./x" is the workspace's own)."""
+    there = _absolute(source, root_dir)
+    if there.is_file() and not _is_bare_name(given):
+        return there.stat().st_size, file_change_text.mark(there)
+    attached = _chat_file(source, exact=there.is_file())
+    if attached is not None:
+        return len(attached), file_change_text.digest(attached)
+    return (there.stat().st_size, file_change_text.mark(there)) if there.is_file() else (None, "")
+
+
+def _chat_file(source: str, *, exact: bool) -> bytes | None:
+    """What the one file of this chat that ``_copy_chat_file`` would copy for *source* holds, or None."""
+    from row_bot.application.attachments import AttachmentError, read_attachment
+    from row_bot.media_sources import SourceError, find
+    from row_bot.tool_outputs import current_thread_id
+
+    conversation = str(current_thread_id() or "")
+    if not conversation:
+        return None
+    try:
+        found = [media for media in find(source, conversation, kinds=None, outside=False) if media.ref]
+        if len(found) != 1 or (exact and found[0].label.casefold() != source.strip().casefold()):
+            return None
+        return read_attachment(found[0].ref)[1]
+    except (SourceError, AttachmentError, OSError):
+        return None
 
 
 # The operations that leave a file somewhere, and the argument naming where.
@@ -307,7 +644,9 @@ class _WriteFileTool(WriteFileTool):
     description: str = "Save a new text file, or replace a whole one. To change part of a file use workspace_edit_file."
 
     def _run(self, file_path: str, text: str, append: bool = False, allow_shorter: bool = False,
-             run_manager=None) -> str:
+             run_manager=None, may_replace: bool = True, approved: str = "") -> str:
+        """*may_replace*: False when it was approved as a new file; one there by now is left alone. *approved*: what
+        the file held when replacing it was approved; one that holds something else by now is left alone too."""
         try:
             target = self.get_relative_path(file_path)
         except FileValidationError:
@@ -316,6 +655,10 @@ class _WriteFileTool(WriteFileTool):
             with _CHANGING:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 old = target.read_bytes() if target.exists() else None
+                if old is not None and not may_replace:
+                    return f"Error: {file_path} appeared while saving, so it wasn't replaced. Save it again to replace it."
+                if approved and not append and (old is None or file_change_text.digest(old) != approved):
+                    return _changed_meanwhile(file_path)
                 data = text_files.encode_like(text, old, suffix=target.suffix, append=append)
                 if old is None:
                     target.write_bytes(data)
@@ -330,6 +673,11 @@ class _WriteFileTool(WriteFileTool):
                 return text_files.replaced_counts(old, text)
         except (OSError, ValueError) as exc:
             return f"Error: {exc}"
+
+
+def _changed_meanwhile(path: str) -> str:
+    return (f"Error: nothing was written: {path} changed while this was being approved. Read it again, then make the "
+            "change again if it's still right.")
 
 
 class _Edit(BaseModel):
@@ -349,7 +697,8 @@ class _EditFileTool(BaseFileToolMixin, LangChainTool):
     description: str = ("Change parts of a text file by replacing exact text; the rest stays as it is. All edits are "
                         "made, or none.")
 
-    def _run(self, file_path: str, edits: list[_Edit], run_manager=None) -> str:
+    def _run(self, file_path: str, edits: list[_Edit], run_manager=None, approved: str = "") -> str:
+        """*approved*: what the approval covered (``_edits_mark``); a file whose lines are others by now stays."""
         try:
             target = self.get_relative_path(file_path)
         except FileValidationError:
@@ -359,13 +708,39 @@ class _EditFileTool(BaseFileToolMixin, LangChainTool):
                     "before it's changed.")
         try:
             with _CHANGING:
-                data, changed = text_files.apply_edits(target.read_bytes(), edits)
+                old = target.read_bytes()
+                data, changed = text_files.apply_edits(old, edits)
+                if approved and _edits_mark(old, edits) != approved:
+                    return _changed_meanwhile(file_path)
                 text_files.replace_file(target, data)
             return changed
         except text_files.EditError as exc:
             return f"Error: nothing was changed in {file_path}. {str(exc)[:1].upper()}{str(exc)[1:]}"
         except (OSError, ValueError) as exc:
             return f"Error: nothing was changed in {file_path}: {exc}"
+
+
+def _move_taken(source: Path, target: Path, written: str) -> str:
+    """The refusal for a move onto something that is there, or "": a move never replaces anything, at any level.
+    Into a folder it keeps its name, and a new spelling of its own name ("Notes.txt" to "notes.txt") is a rename."""
+    if target.is_dir() and not (source.exists() and target.samefile(source)):
+        target, written = target / source.name, f"{written.rstrip('/').rstrip(chr(92))}/{source.name}"
+    if not os.path.lexists(target) or (source.exists() and target.exists() and target.samefile(source)):
+        return ""
+    return (f"Error: {written} is there already, so nothing was moved. Move it under another name; replace what is "
+            "there only if the person wants that, by deleting it first.")
+
+
+class _MoveFileTool(MoveFileTool):
+    """LangChain's, but it never replaces a file: when one is at the new place, nothing is moved."""
+
+    def _run(self, source_path: str, destination_path: str, run_manager=None) -> str:
+        try:
+            source, target = self.get_relative_path(source_path), self.get_relative_path(destination_path)
+        except FileValidationError:
+            return super()._run(source_path, destination_path)  # It says which of the two is refused.
+        with _CHANGING:
+            return _move_taken(source, target, destination_path) or super()._run(source_path, destination_path)
 
 
 def _make_folder_for(relative: str, root_dir: str) -> None:
@@ -391,7 +766,7 @@ def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: s
     """
     from row_bot.data_paths import display_path
 
-    if not isinstance(result, str) or result.startswith("Error") or not target.is_file():
+    if not isinstance(result, str) or result.startswith("Error") or is_blocked(result) or not target.is_file():
         return result
     inside = _within(target, root_dir)
     shown = os.path.relpath(target, Path(root_dir).resolve()).replace("\\", "/") if inside else target.name
@@ -412,7 +787,8 @@ def _is_bare_name(value: str) -> bool:
     return bool(value.strip()) and "/" not in value.replace("\\", "/")
 
 
-def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool = False) -> str | None:
+def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool = False,
+                    may_replace: bool = False) -> str | None:
     """A copy whose source is a file of this chat (a recording, a made video, an upload), by the name every tool
     finds it by: saved into the workspace (G38: "save it in my workspace" found no file at a guessed path).
     None when the source names no file of this chat; with *exact*, none whose own name it is."""
@@ -435,8 +811,8 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
                 f"{', '.join(media.label for media in found)}; copy each one by its own name.")
     target = (Path(root_dir) / destination).resolve()
     if is_private_data_path(target):
-        return PRIVATE_DATA_PATH_REFUSAL
-    if target.exists():
+        return private_path_refusal()
+    if target.exists() and not (may_replace and target.is_file()):
         return (f"Error: {destination} is already in the workspace; save it under another name, or ask the person "
                 f"before replacing it.")
     # Said only when the workspace had a file of that name before this copy, never about the copy itself.
@@ -453,8 +829,121 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
 # Verb first, as every other file tool reads (workspace_file_delete is still accepted, tool_names.RENAMED).
 _RENAMED = {"file_delete": "workspace_delete_file"}
 # A model once called delete on a made-up path to see whether it existed, and stopped at the approval card.
-_DESCRIPTIONS = {"file_delete": "Delete a file the person asked to delete (asks first). Not to check a path: use "
+_DESCRIPTIONS = {"file_delete": "Delete a file or folder the person wants gone (asks first); to check a path, use "
                                 "workspace_find."}
+
+
+# A folder's card counts what it holds up to this many; past it, the card says "more than".
+_COUNT_CAP = 10_000
+_WAY_OUT = "If the person wants the whole folder gone, they can delete it themselves in their file manager."
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link or a Windows junction: deleting it removes the link, never what it leads to."""
+    return path.is_symlink() or os.path.isjunction(path)
+
+
+def _folder_items(target: Path) -> int:
+    """How many files and folders *target* holds at every depth (links not followed), counted to _COUNT_CAP + 1."""
+    count = 0
+    for root, folders, files in os.walk(target):
+        count += len(folders) + len(files)
+        if count > _COUNT_CAP:
+            break
+        # A junction is a folder to os.walk: what it leads to stays, so it isn't counted.
+        folders[:] = [name for name in folders if not _is_link(Path(root) / name)]
+    return count
+
+
+def _items(count: int) -> str:
+    return f"more than {_COUNT_CAP:,} items" if count > _COUNT_CAP else (
+        "1 item" if count == 1 else f"{count:,} items")
+
+
+def _delete_target(kwargs: dict, root_dir: str, key: str = "file_path") -> Path | None:
+    """The folder a delete (or a move's *key*) names, as given (a link is not followed), or None when it names no folder."""
+    value = kwargs.get(key)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    given = Path(value.strip()).expanduser()
+    target = given if given.is_absolute() else Path(root_dir) / _normalise_path(value, root_dir)
+    try:
+        return None if _is_link(target) or not target.is_dir() else target
+    except OSError:
+        return None
+
+
+def _folder_name(target: Path, root_dir: str) -> str:
+    """A workspace folder as the person knows it: its path inside the workspace."""
+    return os.path.relpath(target.resolve(), Path(root_dir).resolve()).replace("\\", "/")
+
+
+def _delete_refusal(kwargs: dict, root_dir: str) -> str:
+    """Why a delete is refused at every level, before anyone is asked, else "": the workspace or a folder above it
+    (5.6 Shell-b); a code folder, Row-Bot's data or a folder holding one; a folder with things in it
+    outside the workspace, which Row-Bot never deletes whole."""
+    whole = _whole_workspace_refusal("file_delete", kwargs, root_dir)
+    target = None if whole else _delete_target(kwargs, root_dir)
+    if target is None:
+        return whole
+    given = str(kwargs["file_path"]).strip()
+    if kept := _kept_folder_refusal(target, given, "delete"):
+        return kept
+    if not _within(target, root_dir):
+        count = _folder_items(target)
+        return (f"{BLOCKED_PREFIX}{given} is a folder with {_items(count)} in it, outside the workspace. Row-Bot "
+                f"deletes a whole folder only inside the workspace. Delete the files you mean by name. {_WAY_OUT}"
+                ) if count else ""
+    return ""
+
+
+def _kept_folder_refusal(folder: Path, given: str, verb: str) -> str:
+    """The refusal when *folder* is a workspace, a code folder, the home folder or Row-Bot's data, or holds one."""
+    from row_bot.data_paths import private_data_dirs
+    from row_bot.tools.workspace_delete import folder_refusal
+
+    return folder_refusal(folder, given, verb, private_data_dirs())
+
+
+def _move_refusal(kwargs: dict, root_dir: str) -> str:
+    """Why a move is refused at every level, before anyone is asked, else ""."""
+    whole = _whole_workspace_refusal("move_file", kwargs, root_dir)
+    source = None if whole else _delete_target(kwargs, root_dir, "source_path")
+    return whole if source is None else _kept_folder_refusal(source, str(kwargs["source_path"]).strip(), "move")
+
+
+def _delete_card(kwargs: dict, root_dir: str) -> tuple[str, str] | None:
+    """A workspace folder's card says it is a folder and how much it holds: one card deletes all of it."""
+    target = _delete_target(kwargs, root_dir)
+    if target is None or not _within(target, root_dir):
+        return None
+    name = _folder_name(target, root_dir)
+    count = _folder_items(target)
+    return "Delete folder", (f"Delete folder {name} and the {_items(count)} in it?" if count else
+                             f"Delete the empty folder {name}?")
+
+
+def _delete_folder(target: Path, given: str, *, whole: bool) -> str | None:
+    """Delete *target* when it is a folder: with everything in it when *whole* (a folder inside the workspace, on
+    its one card), else only when empty. None for a file or a link: the file tool deletes it. (The file tool's
+    os.remove can't delete a folder and said "Access is denied".)"""
+    import shutil
+
+    if _is_link(target) or not target.is_dir():
+        return None
+    count = _folder_items(target)
+    if count and not whole:
+        return (f"Error: {given} is a folder with {_items(count)} in it. Delete the files you mean by name. "
+                f"{_WAY_OUT}")
+    try:
+        if count:
+            shutil.rmtree(target)
+        else:
+            target.rmdir()
+    except OSError as exc:
+        return (f"Error: the folder {given} couldn't be deleted completely: {exc}. Some of what it held may "
+                "already be gone; list it to see what is left.")
+    return f"Folder deleted successfully: {given}" + (f", with the {_items(count)} in it." if count else ".")
 
 
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
@@ -485,6 +974,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             _path_params = list(sig.parameters.keys())[:1]
 
     operation = tool.name.removeprefix("workspace_")
+    card_name = card_tool or _RENAMED.get(tool.name, f"workspace_{tool.name}")
 
     def _outside(**kwargs):
         """A path elsewhere on this computer: ask by the level, then run the same tool rooted there."""
@@ -504,17 +994,43 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
 
         asking = [path for key, path in paths.items() if not _within(path, root_dir)
                   and not (operation == "copy_file" and key == "source_path" and sandbox_files(path))]
+        saving = paths.get(_SAVED_TO.get(operation, ""))
+        change = None
+        if saving is not None and (refusal := _git_folder_refusal(saving, kwargs[_SAVED_TO[operation]])):
+            return refusal
         if asking:
-            refusal, _line = outside_workspace_refusal(operation, asking, tool=card_tool)
+            # A file there now that this overwrites is said on the same card (#1822).
+            replacing = [saving] if (saving is not None and operation in {"write_file", "copy_file"}
+                                     and not kwargs.get("append") and saving.is_file()) else []
+            change = _change_for(operation, kwargs, saving, root_dir, tool=card_name) if saving is not None else None
+            refusal, _line = outside_workspace_refusal(operation, asking, tool=card_tool, replacing=replacing,
+                                                       change=change)
             if refusal:
                 return refusal
-        saving = paths.get(_SAVED_TO.get(operation, ""))
+        elif saving is not None and _within(saving, root_dir):
+            # Only the source was elsewhere (a sandbox's file): saving it in the workspace asks as any change does.
+            change = _change_for(operation, kwargs, saving, root_dir, tool=card_name)
+            refusal = change_refusal(change) if change is not None else None
+            if refusal:
+                return refusal
         if saving is not None and operation != "edit_file" and _within(saving, root_dir):
             # A copy from elsewhere into a new workspace folder ("Sandbox outputs/…") makes the folder, as it does
             # from inside the workspace.
             saving.parent.mkdir(parents=True, exist_ok=True)
+        if operation == "file_delete" and "file_path" in paths:
+            folder = _delete_folder(paths["file_path"], kwargs["file_path"], whole=False)
+            if folder is not None:
+                return folder
+        if change is not None and _decided_on_its_card():
+            if operation != "copy_file":
+                kwargs["approved"] = change.approved
+                if operation == "write_file" and change.kind == "new":
+                    kwargs["may_replace"] = False
+            elif (now := _change_for(operation, kwargs, saving, root_dir, tool=card_name)) is None or (
+                    now.binding != change.binding):
+                return _changed_meanwhile(change.path)
         rooted = type(tool)(root_dir=str(common))
-        given = dict(kwargs)
+        given = {key: value for key, value in kwargs.items() if key not in {"approved", "may_replace"}}
         for key, path in paths.items():
             kwargs[key] = os.path.relpath(path, common).replace("\\", "/")
         result = rooted._run(**kwargs)
@@ -522,10 +1038,31 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, given, paths[_SAVED_TO[operation]], root_dir)
         return result
 
+    def _moves_git(kwargs: dict) -> str:
+        source = kwargs.get("source_path")
+        if operation == "move_file" and isinstance(source, str) and source.strip() and (
+                refusal := _taken_from_git(_absolute(source, root_dir), source)):
+            return refusal
+        to = kwargs.get(_SAVED_TO.get(operation, ""))
+        if not isinstance(to, str) or not to.strip():
+            return ""
+        target = _absolute(to, root_dir)
+        return _git_folder_refusal(target, to, root_dir if _within(target, root_dir) else "")
+
+    def _moves_onto(kwargs: dict) -> str:
+        source, to = kwargs.get("source_path"), kwargs.get("destination_path")
+        if not (isinstance(source, str) and source.strip() and isinstance(to, str) and to.strip()):
+            return ""
+        here, there = _absolute(source, root_dir), _absolute(to, root_dir)
+        if not (_within(here, root_dir) and _within(there, root_dir)) or is_private_data_path(there):
+            return ""
+        return _move_taken(here, there, to)
+
     def _wrapped(**kwargs):
         given_source = kwargs.get("source_path")
-        whole = _whole_workspace_refusal(operation, kwargs, root_dir)
-        if whole:
+        whole = (_delete_refusal(kwargs, root_dir) if operation == "file_delete" else
+                 _move_refusal(kwargs, root_dir) if operation == "move_file" else "")
+        if whole or (operation == "move_file" and (whole := _moves_git(kwargs))):
             return whole
         # A path outside the workspace asks first (5.3.1 B1); inside it, paths are normalised.
         if any(isinstance(kwargs.get(key), str) and _is_outside_workspace(kwargs[key], root_dir)
@@ -535,8 +1072,27 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             if key in kwargs and isinstance(kwargs[key], str):
                 kwargs[key] = _normalise_path(kwargs[key], root_dir)
                 if is_private_data_path(Path(root_dir) / kwargs[key]):
-                    return PRIVATE_DATA_PATH_REFUSAL
+                    return private_path_refusal()
         saving = kwargs.get(_SAVED_TO.get(operation, ""))
+        change = None
+        if isinstance(saving, str):
+            target = (Path(root_dir) / saving).resolve()
+            if _within(target, root_dir) and (refusal := _git_folder_refusal(target, saving, root_dir)):
+                return refusal
+            # A path that climbs out is the tool's to refuse; anything else it changes asks by the level first.
+            change = _change_for(operation, kwargs, target, root_dir, tool=card_name,
+                                 given_source=given_source) if _within(target, root_dir) else None
+            refusal = change_refusal(change) if change is not None else None
+            if refusal:
+                return refusal
+        if operation == "write_file" and change is not None and change.kind == "new":
+            kwargs["may_replace"] = False  # Approved as new: a file there by the time it saves is left alone.
+        elif change is not None and change.approved and _decided_on_its_card():
+            kwargs["approved"] = change.approved
+        elif operation == "copy_file" and change is not None and change.kind == "replace" and _decided_on_its_card():
+            now = _change_for(operation, kwargs, target, root_dir, tool=card_name, given_source=given_source)
+            if now is None or now.binding != change.binding:
+                return _changed_meanwhile(change.path)
         if isinstance(saving, str) and operation != "edit_file":
             _make_folder_for(saving, root_dir)
         source = kwargs.get("source_path")
@@ -545,14 +1101,31 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             # file; any other chat file a name finds only when the workspace has none.
             in_workspace = (Path(root_dir) / source).exists()
             if not in_workspace or (isinstance(given_source, str) and _is_bare_name(given_source)):
-                copied = _copy_chat_file(source, saving, root_dir, exact=in_workspace)
+                copied = _copy_chat_file(source, saving, root_dir, exact=in_workspace,
+                                         may_replace=change is not None and change.kind == "replace")
                 if copied is not None:
                     return copied
+        if operation == "file_delete" and isinstance(kwargs.get("file_path"), str):
+            target = Path(root_dir) / kwargs["file_path"]
+            folder = _delete_folder(target, kwargs["file_path"], whole=_within(target, root_dir))
+            if folder is not None:
+                return folder
         result = original_func(**kwargs)
         target = kwargs.get(_SAVED_TO.get(operation, ""))
         if isinstance(target, str):
             return _where_saved(operation, result, kwargs, (Path(root_dir) / target).resolve(), root_dir)
         return result
+
+    if operation == "file_delete":
+        # Read by the approval gate before it asks: what can't be deleted gets no card (5.6 Shell-b), and a
+        # workspace folder's card names it a folder and counts what goes with it.
+        _wrapped.row_bot_refuses_first = lambda kwargs: _delete_refusal(kwargs, root_dir)
+        _wrapped.row_bot_card = lambda kwargs: _delete_card(kwargs, root_dir)
+    elif operation in _WHOLE_WORKSPACE_REFUSALS:
+        # Read by the approval gate before it asks: moving the whole workspace gets no card (5.6 Shell-b).
+        # Nor does one onto a file in the workspace; elsewhere the tool says so only once it may look there.
+        _wrapped.row_bot_refuses_first = lambda kwargs: (_move_refusal(kwargs, root_dir) or _moves_git(kwargs)
+                                                         or _moves_onto(kwargs))
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
     new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
@@ -663,7 +1236,7 @@ def _make_pdf_aware_read_tool(root_dir: str):
                     f"give the file's full path instead."
                 )
             if is_private_data_path(resolved):
-                return PRIVATE_DATA_PATH_REFUSAL
+                return private_path_refusal()
 
         if bare:
             # A name this chat has a file by is that file (S2), so the line an attachment gives never leads to
@@ -725,6 +1298,17 @@ def _make_pdf_aware_read_tool(root_dir: str):
                 return _page("\n\n".join(pages), offset, limit)
             except Exception as exc:
                 return f"Error reading PDF '{file_path}': {exc}"
+        elif resolved.suffix.lower() in {".docx", ".epub", ".doc"}:
+            # A paragraph a line, or headed sections: the text an attachment's offset counts in (H1).
+            from row_bot.document_text import DocumentTextError, document_text
+            try:
+                with resolved.open("rb") as handle:
+                    text = document_text(handle, resolved.suffix)
+            except DocumentTextError as exc:
+                return f"Can't read '{file_path}': {exc}"
+            if not text.strip():
+                return f"'{file_path}' contains no text."
+            return _page(text, offset, limit)
         else:
             try:
                 text = text_files.plain_newlines(text_files.decode(resolved.read_bytes(), "replace")[0])
@@ -736,8 +1320,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
         func=read_file,
         name="workspace_read_file",
         description=(
-            "Read a file in pages of lines: text, PDF, CSV, Excel or JSON (an image gives its size only). A long "
-            "file ends with the offset to read on from."
+            "Read a file in pages: text, PDF, Word, EPUB, CSV, Excel or JSON (an image: its size only). "
+            "A long file ends with the offset to read on from."
         ),
         args_schema=_ReadFileInput,
     )
@@ -803,100 +1387,17 @@ def _make_export_to_pdf_tool(root_dir: str):
 
     def export_to_pdf(content: str, filename: str) -> str:
         """Render markdown/text content as a PDF in the workspace."""
-        import concurrent.futures
-        import re as _re
-        from pathlib import Path as _Path
 
         fname = filename.strip()
         if not fname.lower().endswith(".pdf"):
             fname += ".pdf"
-        out_path = _Path(root_dir) / fname
+        out_path, refusal = ask_to_save(fname, root_dir, tool="export_to_pdf", what="a new PDF")
+        if refusal:
+            return refusal
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        from row_bot.chat_links import as_words
 
-        # Try Playwright (headless Chromium) for full Unicode/styling
-        try:
-            from playwright.sync_api import sync_playwright
-            import markdown2
-
-            html_body = markdown2.markdown(
-                content,
-                extras=["fenced-code-blocks", "tables", "code-friendly"],
-            )
-            css = (
-                "@page { size: A4; margin: 20mm 18mm; }"
-                "body { font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;"
-                "  font-size: 11pt; line-height: 1.5; color: #222; margin: 0; padding: 0; }"
-                "pre { background: #f5f5f5; border: 1px solid #ddd; border-radius: 4px;"
-                "  padding: 8px 10px; font-size: 9pt; white-space: pre-wrap; word-break: break-all;"
-                "  font-family: Consolas, 'Courier New', monospace; }"
-                "code { background: #f0f0f0; padding: 1px 4px; border-radius: 3px;"
-                "  font-size: 9.5pt; font-family: Consolas, 'Courier New', monospace; }"
-                "pre code { background: none; padding: 0; }"
-                "table { border-collapse: collapse; margin: 8px 0; font-size: 10pt; }"
-                "th, td { border: 1px solid #ccc; padding: 4px 8px; text-align: left; }"
-                "th { background: #f0f0f0; font-weight: 600; }"
-                "blockquote { border-left: 3px solid #ccc; margin: 8px 0; padding: 4px 12px; color: #555; }"
-                "img { max-width: 100%; height: auto; }"
-            )
-            html = (
-                f"<!DOCTYPE html><html><head><meta charset='utf-8'>"
-                f"<style>{css}</style></head><body>{html_body}</body></html>"
-            )
-
-            def _render_in_worker() -> None:
-                pw = sync_playwright().start()
-                try:
-                    browser = pw.chromium.launch(headless=True)
-                    page = browser.new_page()
-                    page.set_content(html, wait_until="networkidle")
-                    page.pdf(
-                        path=str(out_path),
-                        format="A4",
-                        margin={
-                            "top": "20mm",
-                            "right": "18mm",
-                            "bottom": "20mm",
-                            "left": "18mm",
-                        },
-                        print_background=True,
-                    )
-                    page.close()
-                    browser.close()
-                finally:
-                    pw.stop()
-
-            # Playwright sync API must run outside the app's asyncio loop.
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(_render_in_worker).result()
-            return f"PDF saved to: {out_path}"
-
-        except Exception:
-            pass  # fall through to fpdf2
-
-        # Fallback: fpdf2 (basic text, no Unicode emoji support)
-        try:
-            from fpdf import FPDF
-        except ImportError:
-            return "Error: fpdf2 is not installed. Run: pip install fpdf2"
-
-        pdf = FPDF()
-        pdf.set_auto_page_break(auto=True, margin=20)
-        pdf.add_page()
-
-        def _safe(text: str) -> str:
-            return text.encode("latin-1", errors="replace").decode("latin-1")
-
-        # Strip markdown syntax for plain-text fallback
-        text = content
-        text = _re.sub(r'\*\*(.*?)\*\*', r'\1', text)
-        text = _re.sub(r'```[\s\S]*?```', '[code block]', text)
-        text = _re.sub(r'#{1,6}\s+', '', text)
-
-        pdf.set_font("Helvetica", "", 10)
-        pdf.multi_cell(0, 5, _safe(text))
-
-        pdf.output(str(out_path))
-        return f"PDF saved to: {out_path}"
+        return _render_pdf(as_words(content), out_path)
 
     return StructuredTool.from_function(
         func=export_to_pdf,
@@ -909,6 +1410,97 @@ def _make_export_to_pdf_tool(root_dir: str):
         ),
         args_schema=_ExportPdfInput,
     )
+
+
+def _render_pdf(content: str, out_path: Path) -> str:
+    """Write *content* as a PDF at *out_path*, once its approval is settled."""
+    import concurrent.futures
+    import re as _re
+
+    # Try Playwright (headless Chromium) for full Unicode/styling
+    try:
+        from playwright.sync_api import sync_playwright
+        import markdown2
+
+        html_body = markdown2.markdown(
+            content,
+            extras=["fenced-code-blocks", "tables", "code-friendly"],
+        )
+        css = (
+            "@page { size: A4; margin: 20mm 18mm; }"
+            "body { font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;"
+            "  font-size: 11pt; line-height: 1.5; color: #222; margin: 0; padding: 0; }"
+            "pre { background: #f5f5f5; border: 1px solid #ddd; border-radius: 4px;"
+            "  padding: 8px 10px; font-size: 9pt; white-space: pre-wrap; word-break: break-all;"
+            "  font-family: Consolas, 'Courier New', monospace; }"
+            "code { background: #f0f0f0; padding: 1px 4px; border-radius: 3px;"
+            "  font-size: 9.5pt; font-family: Consolas, 'Courier New', monospace; }"
+            "pre code { background: none; padding: 0; }"
+            "table { border-collapse: collapse; margin: 8px 0; font-size: 10pt; }"
+            "th, td { border: 1px solid #ccc; padding: 4px 8px; text-align: left; }"
+            "th { background: #f0f0f0; font-weight: 600; }"
+            "blockquote { border-left: 3px solid #ccc; margin: 8px 0; padding: 4px 12px; color: #555; }"
+            "img { max-width: 100%; height: auto; }"
+        )
+        html = (
+            f"<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            f"<style>{css}</style></head><body>{html_body}</body></html>"
+        )
+
+        def _render_in_worker() -> None:
+            pw = sync_playwright().start()
+            try:
+                browser = pw.chromium.launch(headless=True)
+                page = browser.new_page()
+                page.set_content(html, wait_until="networkidle")
+                page.pdf(
+                    path=str(out_path),
+                    format="A4",
+                    margin={
+                        "top": "20mm",
+                        "right": "18mm",
+                        "bottom": "20mm",
+                        "left": "18mm",
+                    },
+                    print_background=True,
+                )
+                page.close()
+                browser.close()
+            finally:
+                pw.stop()
+
+        # Playwright sync API must run outside the app's asyncio loop.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(_render_in_worker).result()
+        return f"PDF saved to: {out_path}"
+
+    except Exception:
+        pass  # fall through to fpdf2
+
+    # Fallback: fpdf2 (basic text, no Unicode emoji support)
+    try:
+        from fpdf import FPDF
+    except ImportError:
+        return "Error: fpdf2 is not installed. Run: pip install fpdf2"
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=20)
+    pdf.add_page()
+
+    def _safe(text: str) -> str:
+        return text.encode("latin-1", errors="replace").decode("latin-1")
+
+    # Strip markdown syntax for plain-text fallback
+    text = content
+    text = _re.sub(r'\*\*(.*?)\*\*', r'\1', text)
+    text = _re.sub(r'```[\s\S]*?```', '[code block]', text)
+    text = _re.sub(r'#{1,6}\s+', '', text)
+
+    pdf.set_font("Helvetica", "", 10)
+    pdf.multi_cell(0, 5, _safe(text))
+
+    pdf.output(str(out_path))
+    return f"PDF saved to: {out_path}"
 
 
 registry.register(FileSystemTool())

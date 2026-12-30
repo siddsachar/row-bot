@@ -32,7 +32,7 @@ It names only loopback redirects, so a sign-in made with it returns to the compu
 
 ## How Row-Bot Finds Out A Sign-In Is Needed
 
-During an agreed setup, the `test` step sends one unauthenticated `initialize` request. A 401 or 403 makes Row-Bot read the server's protected-resource metadata (RFC 9728) and then its authorization server's metadata (RFC 8414), and turns the plan's `sign_in` step on. So a hosted app whose catalog listing says nothing about sign-in can still sign in. These reads are limited to public https addresses and 64 KiB, and happen only inside a setup the person agreed to.
+During an agreed setup, the `test` step sends one unauthenticated `initialize` request. A 401 or 403 makes Row-Bot read the server's protected-resource metadata (RFC 9728) and then its authorization server's metadata (RFC 8414), and turns the plan's `sign_in` step on. So a hosted app whose catalog listing says nothing about sign-in can still sign in. Some services answer that request with 200 and ask for a sign-in only later. Row-Bot starts one there itself only when Row-Bot's own app directory says the app at exactly that address signs in; a server's or a catalog's own words never start one. If such a service publishes no sign-in metadata, the setup stops and says so. These reads are limited to public https addresses and 64 KiB, and happen only inside a setup the person agreed to.
 
 ## Which Client Row-Bot Uses
 
@@ -41,7 +41,7 @@ During an agreed setup, the `test` step sends one unauthenticated `initialize` r
 3. **Dynamic client registration**, when the server has a `registration_endpoint`. Row-Bot registers as a public client named Row-Bot with only its callback address.
 4. **Otherwise the setup pauses** at **Add your OAuth app** for a client ID and an optional client secret. The help gives the callback address to register. With a secret, Row-Bot authenticates with `client_secret_post`.
 
-The authorization request uses PKCE with S256. A reviewed recipe may set `oauth_scope` to ask for less than everything the server lists. During sign-in Row-Bot checks that the issuer is the expected one, refuses HTTP redirects, contacts public https addresses only, and sends the access token only to the app's own server.
+The authorization request uses PKCE with S256. A reviewed recipe may set `oauth_scope` to ask for less than everything the server lists. During sign-in Row-Bot checks that the issuer is the expected one, refuses HTTP redirects (except one, on the same site, when it reads published metadata), contacts public https addresses only, and sends the access token only to the app's own server.
 
 ## The Redirect
 

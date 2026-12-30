@@ -13,7 +13,8 @@ def test_computer_static_guidance_is_tool_bound_deduplicated_and_within_budget()
     assert guide.tools == ["computer_use"]
     assert guide.name not in {skill.name for skill in skills.get_manual_skills()}
     # 300, and the finding-a-file line (R15 qwen check, 12 Dec: Outputs first, no terminal search of the user folder).
-    assert len(guide.instructions.split()) <= 330
+    # S8 (5.6): the right tool first: files, new documents, mail and calendar beside websites: 344.
+    assert len(guide.instructions.split()) <= 344
     assert sum(
         1 for line in guide.instructions.splitlines() if line.lstrip().startswith("-")
     ) <= 10

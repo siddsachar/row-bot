@@ -48,8 +48,10 @@ _FIELDS = {
 _PRIVATE_FIELDS = ("command", "args", "cwd", "url", "env", "headers", "input_values")
 # The person's own choices (a sign-in, a reviewed package, which tools were accepted or run without
 # asking): never taken from imported text, as for a package's manifest.
-_CHOICES = {"auth", "managed_launch"}
-_TOOL_CHOICES = {"run_without_asking", "catalog", "accepted_names"}
+_CHOICES = {"auth", "managed_launch", "sign_in_scopes"}
+# Which catalog record a connection was added from: only Row-Bot's own installs say.
+_RECORDED = {"source"}
+_TOOL_CHOICES = {"run_without_asking", "credits_without_asking", "credits_ask_first", "catalog", "accepted_names", "server_title"}
 
 
 class CapabilityConfigurationError(ValueError):
@@ -357,9 +359,10 @@ def _server(base: dict, fields: dict, name: str) -> dict:
 
 
 def _next_document(
-    saved: config.SavedMcpConfiguration, intent: dict, *, child: bool = False
+    saved: config.SavedMcpConfiguration, intent: dict, *, child: bool = False, own_install: bool = False
 ) -> tuple[dict, tuple[str, ...]]:
-    """Compute the complete proposed map before any file or receipt publication."""
+    """Compute the complete proposed map before any file or receipt publication. ``own_install``: the import is one
+    Row-Bot wrote from a catalog entry, not text a person or a client gave."""
     if type(intent) is not dict or set(intent) - {
         "operation",
         "server_id",
@@ -406,7 +409,7 @@ def _next_document(
             if type(value) is not dict or type(value.get("tools") or {}) is not dict:
                 raise CapabilityConfigurationError("invalid_command")
             fields = _fields({key: value[key] for key in value if key in _FIELDS})
-            pasted = {key: item for key, item in value.items() if key not in _CHOICES}
+            pasted = {key: item for key, item in value.items() if key not in _CHOICES and (own_install or key not in _RECORDED)}
             if "tools" in value:
                 pasted["tools"] = {key: item for key, item in (value["tools"] or {}).items() if key not in _TOOL_CHOICES}
             servers[name] = _server(pasted, fields, name)
@@ -461,7 +464,8 @@ def _next_document(
 
 
 def review_mcp_configuration_command(
-    configuration_revision: str, intent: dict, *, validate: Callable[[], None], target: dict | None = None
+    configuration_revision: str, intent: dict, *, validate: Callable[[], None], target: dict | None = None,
+    own_install: bool = False,
 ) -> dict:
     """Review explicit local configuration only; never test a launch target."""
     from row_bot.runtime import admissions
@@ -473,7 +477,7 @@ def review_mcp_configuration_command(
     current = _revision(saved)
     if configuration_revision != current:
         raise CapabilityConfigurationError("revision_conflict", current)
-    _document, affected = _next_document(saved, intent, child=target is not None)
+    _document, affected = _next_document(saved, intent, child=target is not None, own_install=own_install)
     validate()
     return {
         "configuration_revision": current,
@@ -520,6 +524,7 @@ def execute_mcp_configuration_command(
     validate: Callable[[], None],
     validate_review: Callable[[dict], None],
     target: dict | None = None,
+    own_install: bool = False,
 ) -> dict:
     """Save disabled once; retry reconciles exact proof and never blindly writes."""
     command, target = targets.from_command(command, target)
@@ -530,7 +535,7 @@ def execute_mcp_configuration_command(
         validate=validate,
         validate_review=validate_review,
         command_type="mcp.configuration.save",
-        next_document=lambda saved, intent: _next_document(saved, intent, child=target is not None),
+        next_document=lambda saved, intent: _next_document(saved, intent, child=target is not None, own_install=own_install),
         saved_disabled=True,
         target=target,
     )
@@ -569,6 +574,10 @@ def _complete_saved_change(*, owner_id: str, key: str, progress: dict, intent: d
                 if private.get("delete_credentials") is True:
                     for ref, binding in private.get("credential_bindings", {}).items():
                         delete_bound_credentials(ref, binding)
+                    if private.get("target") is None:
+                        from row_bot.application.left_sign_ins import delete_for_removed_app
+                        delete_for_removed_app(command_id=progress["command_id"], server_id=ids[0],
+                                               bindings=set(private.get("bindings", [])))
             except Exception:
                 cleanup = "cleanup_incomplete"
         if cleanup == "cleanup_incomplete":
@@ -765,6 +774,7 @@ def _execute_saved_change(
             private["delete_credentials"] = intent.get("delete_credentials", False)
             private["credential_bindings"] = {saved.document["servers"][name]["auth"]["credential_ref"]: binding(name, saved.document["servers"][name])
                 for name in names if saved.document["servers"][name].get("auth", {}).get("credential_ref")}
+            private["bindings"] = [binding(name, saved.document["servers"][name]) for name in names]
             private["credential_refs"] = [saved.document["servers"][name]["auth"]["credential_ref"]
                 for name in names if saved.document["servers"][name].get("auth", {}).get("credential_ref")]
         progress["_mcp_configuration"] = private
@@ -793,19 +803,46 @@ def _execute_saved_change(
         return complete(result, ids, list(names))
 
 
+def _settle_unnamed_save(owner_id: str, command_id: str, key: str, pending: dict, validate: Callable[[], None]) -> dict:
+    """End a save that is about no connection: one of the whole file (MCP on or off, an import), or one cut short
+    before it said which. Nobody waits for its result and nothing runs because of it, so once nothing works on it,
+    what the settings file holds is how it ended (#2137). Nothing is saved or connected."""
+    from row_bot.runtime import admissions
+    with config.configuration_transaction():
+        validate()
+        admissions.close_leftovers(targets.admission_target(None))  # A file it had only set aside is put back first.
+        if admissions.being_run(owner_id, command_id):
+            return {**pending, "running": True, "message": "Row-Bot is still saving this change."}
+        private = (admissions.read_command_receipt(owner_id, command_id) or {}).get("_mcp_configuration") or {}
+        try:
+            landed = _confirmed_publication(config.read_saved_configuration(), private.get("publication") or {},
+                                            owner_id, key, command_id)
+        except (OSError, ValueError):  # Settings nobody can read say nothing about it.
+            return pending
+        if landed:
+            admissions.complete_command(owner_id, key, {"command_id": command_id, "status": "completed"})
+        else:  # It never landed, or was saved over since: the settings in use stay as they are.
+            admissions.reject_command(owner_id, key, "change_superseded")
+    return {**pending, "settled": True, "message": "The settings in use are the saved ones. Nothing was repeated."}
+
+
 def reconcile_mcp_configuration_operation(*, owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
     """Explicitly settle exact publication proof, without repeating a save."""
     from row_bot.runtime import admissions
     import psutil
     validate()
     metadata = admissions.read_command_metadata(owner_id, command_id)
-    if metadata is None or metadata["type"] not in {"mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare"}:
+    whole_file = metadata is not None and metadata["type"] == "mcp.configuration.legacy_save"
+    if metadata is None or not whole_file and metadata["type"] not in {
+            "mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare"}:
         raise CapabilityConfigurationError("not_found")
     result = admissions.read_command_receipt(owner_id, command_id) or {}
     pending = {"command_id": command_id, "settled": False,
         "message": "The original configuration outcome is unconfirmed. No save or connection was repeated; keep the current files and inspect Advanced connection settings."}
     if metadata["status"] in {"completed", "rejected"}:
         return {**pending, "settled": True, "message": "The original operation is complete."}
+    if whole_file or "_mcp_configuration" not in result and metadata["target"] == targets.admission_target(None):
+        return _settle_unnamed_save(owner_id, command_id, metadata["key"], pending, validate)
     private = result.get("_mcp_configuration", {})
     process = private.get("process", {})
     if not process:

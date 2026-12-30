@@ -10,7 +10,9 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OnboardingSnapshot } from '../../api/types';
 import { setPlace } from '../../api/place';
-import FirstRun, { SETUP_LATER_KEY } from './FirstRun';
+import { importWaiting } from './first-chat';
+import FirstRun from './FirstRun';
+import { SETUP_LATER_KEY } from './setup-later';
 
 const mock = vi.hoisted(() => ({
   controller: {
@@ -223,7 +225,11 @@ it('on a phone reaching Row-Bot, local models are on the computer Row-Bot runs o
     'With an API key',
     'Try it free',
   ]);
-  await within(choices).findByText("Ollama isn't installed yet");
+  // Row-Bot runs models itself (E1): a missing Ollama is not named on the card.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(within(choices).queryByText(/Ollama/)).toBeNull();
   fireEvent.click(
     within(choices).getByRole('button', { name: /On your Row-Bot server/ }),
   );
@@ -281,9 +287,10 @@ it('asks one question and detects Ollama without a refresh button', async () => 
     'With an API key',
     'Try it free',
   ]);
-  expect(
-    await within(choices).findByText("Ollama isn't installed yet"),
-  ).toBeVisible();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(within(choices).queryByText(/Ollama/)).toBeNull();
   fireEvent.click(
     within(choices).getByRole('button', { name: /On this computer/ }),
   );
@@ -385,6 +392,52 @@ it('offers an import only when another assistant was found', async () => {
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
   expect(location()).toBe('/');
+  expect(importWaiting()).toBeNull();
+});
+
+it('keeps the import question answered when it is pressed the moment it appears', async () => {
+  mock.controller.localRuntime.mockResolvedValue(
+    runtime('running', ['qwen3.8:27b']),
+  );
+  show({ import_sources: [{ id: 'hermes', label: 'Hermes Agent' }] });
+  // Told of the button as soon as it is on the page, before anything React
+  // does once the page is drawn.
+  const pressed = new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => {
+      const button = screen.queryByRole('button', { name: 'Not now' });
+      if (!button) return;
+      observer.disconnect();
+      fireEvent.click(button);
+      resolve();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /qwen3\.8:27b/ }));
+  await pressed;
+  await vi.waitFor(() => expect(location()).toBe('/'));
+  expect(importWaiting()).toBeNull();
+});
+
+it('Tab goes on from the step on screen, not from the top of the page (U48)', async () => {
+  mock.controller.localRuntime.mockResolvedValue(
+    runtime('running', ['qwen3.8:27b']),
+  );
+  show({ import_sources: [{ id: 'hermes', label: 'Hermes Agent' }] });
+  expect(
+    screen.getByRole('heading', { name: 'How should Row-Bot think?' }),
+  ).toHaveFocus();
+  const local = screen.getByRole('button', { name: /On this computer/ });
+  local.focus();
+  fireEvent.click(local);
+  expect(local).toHaveFocus();
+  const model = await screen.findByRole('button', { name: /qwen3\.8:27b/ });
+  model.focus();
+  fireEvent.click(model);
+  const question = await screen.findByRole('heading', {
+    name: 'Bring your Hermes Agent data along?',
+  });
+  expect(question).toHaveFocus();
 });
 
 it('explains a stopped Ollama and keeps watching', async () => {
@@ -493,12 +546,17 @@ it('says nothing about updates when this Row-Bot does not download them itself',
 });
 
 it('never traps the person: Set up later and the custom endpoint link', () => {
+  mock.controller.getSnapshot.mockReturnValue({
+    handshake: { instance_id: 'server-a' },
+  });
   show();
   expect(
     screen.getByRole('link', { name: 'Other (custom endpoint)' }),
-  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint');
+  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint&from=setup');
   fireEvent.click(screen.getByRole('button', { name: 'Set up later' }));
   expect(sessionStorage.getItem(SETUP_LATER_KEY)).toBe('1');
+  // A new window of this browser doesn't start at Setup again.
+  expect(localStorage.getItem(SETUP_LATER_KEY)).toBe('server-a');
   expect(location()).toBe('/');
 });
 
@@ -1047,5 +1105,37 @@ it('with no Ollama, the local row names the model Row-Bot can download itself', 
   show();
   const row = await screen.findByRole('button', { name: /On this computer/ });
   await waitFor(() => expect(row).toHaveTextContent('fits this computer'));
-  expect(row).not.toHaveTextContent('Ollama isn’t installed yet');
+  expect(row).not.toHaveTextContent('Ollama');
+});
+
+it('an installed Ollama is named on the local card, a missing one is not', async () => {
+  mock.controller.localRuntime.mockResolvedValue(runtime('installed'));
+  show();
+  const row = await screen.findByRole('button', { name: /On this computer/ });
+  await waitFor(() =>
+    expect(row).toHaveTextContent('Ollama is installed · not running'),
+  );
+});
+
+it('offers ChatGPT’s two ways in, the Codex sign-in first (C1)', async () => {
+  show();
+  fireEvent.click(screen.getByRole('button', { name: /With my subscription/ }));
+  const ways = await screen.findByRole('list', {
+    name: 'Ways to sign in to ChatGPT',
+  });
+  const [codex, official] = within(ways).getAllByRole('button');
+  expect(codex).toHaveTextContent(
+    'ChatGPT (Codex)Works on every plan, including Free · chat and pictures',
+  );
+  expect(codex).toHaveAttribute('aria-pressed', 'true');
+  expect(official).toHaveTextContent(
+    "ChatGPT (official)OpenAI's official programme · chat · Go, Plus, Pro, Business",
+  );
+  expect(
+    screen.getByText('A paid ChatGPT plan makes pictures too.'),
+  ).toBeVisible();
+  fireEvent.click(official);
+  expect(official).toHaveAttribute('aria-pressed', 'true');
+  // The official programme is chat only.
+  expect(screen.queryByText(/makes pictures too/)).toBeNull();
 });

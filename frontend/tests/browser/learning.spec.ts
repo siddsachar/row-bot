@@ -1,7 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { onPhoneWidth } from './phone-helpers';
 import { accessibility, assertNoOverflow, expect, test } from './evidence';
-import { fixtureHeaders } from './surface-helpers';
+import { fixtureHeaders, trainInQuietHours } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
 
 // Learning, L1a and O195: on from the start (Home says so once), Teach on a reply
@@ -119,7 +119,7 @@ async function trainingOn(
   answer: 'Download' | 'Not now' = 'Download',
 ) {
   await openSettings(page, 'learning');
-  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
+  await trainInQuietHours(page);
   const ask = page.getByRole('dialog', {
     name: 'Download the training engine and Qwen3.5 9B?',
   });
@@ -354,6 +354,12 @@ test('the Learning tab: paused, limit reached, reading past chats, its other vie
   await open();
   await expect(page.getByText(/^Monthly limit reached/)).toBeVisible();
   await shoot(page, info, 'overview-limit');
+
+  // A default model on this computer counts against no limit: nothing waits, so no banner.
+  await fixture(page, 'limit-own-model');
+  await open();
+  await expect(page.getByText(/2M of 2M tokens this month/)).toBeVisible();
+  await expect(page.getByText(/^Monthly limit reached/)).toHaveCount(0);
 
   await page.getByRole('button', { name: 'More for Learning' }).click();
   await page.getByRole('menuitem', { name: 'Pause' }).click();

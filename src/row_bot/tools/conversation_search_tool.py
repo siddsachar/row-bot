@@ -1,8 +1,7 @@
 """Conversation Search tool — search past conversations by keyword.
 
-Exposes two sub-tools:
-  • search_conversations — keyword search across all thread messages
-  • list_conversations  — list all saved threads with names and dates
+Exposes one tool, search_conversations: a keyword search across all thread messages, or with no query the
+saved threads with names and dates (list_conversations before tools audit WP3, a name that still runs).
 
 An incognito conversation (N11) is seen only from itself; one that was
 incognito is seen from elsewhere only after incognito was turned off.
@@ -22,6 +21,7 @@ from functools import lru_cache
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.chat_links import link
 from row_bot.external_content import KNOWN_CATEGORIES, fence, wrap
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
@@ -32,12 +32,8 @@ logger = logging.getLogger(__name__)
 # ── Pydantic schemas ─────────────────────────────────────────────────────────
 
 class _SearchConversationsInput(BaseModel):
-    query: str = Field(description="Keywords or a phrase.")
+    query: str = Field(default="", description="Keywords or a phrase.")
     max_results: int = Field(default=15, description="Matching messages to return.")
-
-
-class _ListConversationsInput(BaseModel):
-    pass  # no arguments needed
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -50,6 +46,9 @@ _RESULTS_CEILING = 24_000  # every match shown, headers and fences included
 _MIN_MATCH_CHARS = 1_000  # a match with less room left than this is not shown
 _MARKER_ROOM = 80  # the two cut markers of one message
 _SEPARATOR = "\n\n---\n\n"
+# Said once per result, not in the tool's description: it costs nothing until a chat is named.
+_LINK_NOTE = ("Each chat's name here is a link: when the person is looking for a chat, answer with it exactly as "
+              "written. When they only want what was said, leave it out.")
 _FENCE_SOURCE = "search_conversations"
 _FENCE_ROOM = len(fence(_FENCE_SOURCE, "", tuple(KNOWN_CATEGORIES)))  # the fence and its longest warning
 _FENCE_TAG = re.compile(r"</?\s*EXTERNAL_CONTENT\b[^>\n]*>?", re.IGNORECASE)  # as developer/project_notes.py
@@ -296,7 +295,7 @@ def _render(number: int, match: dict, keywords: list[str], room: int, message_ca
     matched = len(match["messages"])
     roles = " + ".join(msg["role"].title() for msg in msgs[:matched])
     held = f" | Has: {', '.join(match['held'])}" if match.get("held") else ""
-    head = f"[Match {number}] Thread: \"{match['thread']}\" | Date: {match['date']} | {roles}{held}\n"
+    head = f"[Match {number}] Chat: {link(match['tid'], match['thread'])} | Date: {match['date']} | {roles}{held}\n"
     if len(msgs) == 1:
         text = head + _excerpt(msgs[0]["content"], keywords, min(message_cap, room - len(head)))
     else:
@@ -343,22 +342,25 @@ def _results_cap() -> int:
 # ── Tool functions ───────────────────────────────────────────────────────────
 
 def _visible_threads() -> tuple[list, str]:
-    """The conversations this one may look through: every one but those incognito, except itself."""
-    from row_bot.threads import _list_threads, incognito_thread_ids
+    """The conversations this one may look through: every one but those incognito, except itself,
+    and those deleted with Undo still on offer."""
+    from row_bot.threads import _list_threads, incognito_thread_ids, thread_ids_being_deleted
     from row_bot.tool_outputs import current_thread_id
 
     own = current_thread_id()
-    hidden = incognito_thread_ids() - {own}
+    hidden = (incognito_thread_ids() - {own}) | thread_ids_being_deleted()
     return [row for row in _list_threads() if row[0] not in hidden], own
 
 
-def _search_conversations(query: str, max_results: int = 15) -> str:
+def _search_conversations(query: str = "", max_results: int = 15) -> str:
     """Search all past conversations for messages containing *query* keywords.
 
     A message holding every keyword ranks before two neighbouring messages that hold them
     between them; within each, newer conversations come first. A message is shown whole up
-    to ``_MESSAGE_CHARS``, and all matches together up to ``_results_cap()``.
+    to ``_MESSAGE_CHARS``, and all matches together up to ``_results_cap()``. No query lists the conversations.
     """
+    if not str(query or "").strip():
+        return _list_conversations()
     threads, own = _visible_threads()
     if not threads:
         return "No saved conversations found."
@@ -426,10 +428,10 @@ def _search_conversations(query: str, max_results: int = 15) -> str:
 
     header = (
         f"No message holds every keyword of '{query}'. The {len(matches)} closest (most keywords first) "
-        f"across {threads_scanned} conversation(s):\n\n"
+        f"across {threads_scanned} conversation(s). {_LINK_NOTE}\n\n"
     ) if closest else (
         f"Found {len(matches)} match(es) for '{query}' "
-        f"across {threads_scanned} conversation(s):\n\n"
+        f"across {threads_scanned} conversation(s). {_LINK_NOTE}\n\n"
     )
     footer = ""
     if len(parts) < len(matches):
@@ -449,12 +451,12 @@ def _list_conversations() -> str:
     lines: list[str] = []
     for tid, name, created_at, updated_at, *_cs_rest2 in threads:
         date_str = (updated_at or created_at or "")[:16].replace("T", " ")
-        lines.append(f"• \"{name}\" — last used: {date_str}")
+        lines.append(f"• {link(tid, name)} — last used: {date_str}")
 
     from row_bot.tool_outputs import bounded
 
     # Thousands of conversations keep the newest and oldest here; the rest stays readable by handle.
-    listing = f"{len(threads)} conversation(s):\n" + "\n".join(lines)
+    listing = f"{len(threads)} conversation(s). {_LINK_NOTE}\n" + "\n".join(lines)
     return bounded(listing, tool_name="list_conversations", max_chars=_LIST_CHARS)
 
 
@@ -493,20 +495,10 @@ class ConversationSearchTool(BaseTool):
                 # The matching rule is said once, here (it was also on query); one example, not three.
                 description=(
                     "Search past conversations by keyword, when the person refers to something discussed "
-                    "before ('what did I ask about taxes?'). All keywords must appear in a message, or in a "
-                    "message and the one next to it."
+                    "before ('what did I ask about taxes?'), or list conversations (no query). All keywords must "
+                    "appear in a message, or in a message and the one next to it."
                 ),
                 args_schema=_SearchConversationsInput,
-            ),
-            StructuredTool.from_function(
-                func=_list_conversations,
-                name="list_conversations",
-                description=(
-                    "List all saved conversations with names and dates. Use "
-                    "when the user asks 'What conversations do I have?', "
-                    "'Show me my chat history', or similar."
-                ),
-                args_schema=_ListConversationsInput,
             ),
         ]
 

@@ -547,6 +547,7 @@ def test_a_close_view_of_a_screenshot_never_slices_a_line_of_text_at_its_top_or_
     assert any(_row_busy(held, y) > 20 for y in range(180)), "lines of text in view"
 
 
+@pytest.mark.slow
 def test_a_recordings_words_go_to_the_top_only_when_its_bottom_shows_live_ui_and_its_top_is_calm(tmp_path):
     """V15: a recorded scene (here a screenshot held) with lines of text along its bottom and a calm top has its
     title and captions laid at the top; a calm one, or footage matched as a clip is, keeps them at the bottom."""

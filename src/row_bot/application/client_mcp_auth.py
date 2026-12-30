@@ -14,13 +14,26 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 from uuid import uuid4
 
 from row_bot.application import capability_configuration_controls as configuration
+from row_bot.integrations import apps, permissions
 from row_bot.mcp_client import auth, config, targets
 from row_bot.runtime import admissions
 from row_bot.developer.edits import FileEditRecovery
 
 _LOCK = threading.RLock()
+PROBLEMS = {  # Why a sign-in stopped, for the reasons a person can understand.
+    "mcp_sign_in_not_published": ("This service doesn't publish how to sign in at its address, so Row-Bot can't sign in to it. "
+                                  "Its documentation may offer another way to connect."),
+    "mcp_auth_redirect_refused": "This service sent the sign-in to another address, so Row-Bot stopped. Existing sign-ins were kept.",
+    "mcp_auth_denied": "The sign-in wasn't allowed, so nothing changed. Try again when you're ready.",
+    "mcp_auth_client_refused": ("The service didn't accept that client ID and secret, so nothing changed. Copy both again from "
+                                "its page, then try again."),
+    "mcp_auth_configuration_changed": "This app's settings changed while it waited for you, so the sign-in stopped. Try again.",
+    "mcp_auth_settings_busy": "Row-Bot was still saving another app, so this sign-in couldn't be saved. Try again.",
+}
 _FLOWS: dict[tuple[str, str], "Flow"] = {}
 _TTL = 300
+_HOLDING = 30  # Seconds a sign-in the person finished waits for another app's change to be saved.
+_CLOSING = 30  # Seconds a sign-in that worked may take to record its end; other changes wait for that record.
 # How a sign-in's answer comes back. "this_computer" and "public": the service sends the browser to the callback
 # route by itself (this computer's loopback address, or Row-Bot's one public HTTPS address). "paste": the browser
 # is on another device and ends on an address that doesn't load there, which the person pastes back. "device":
@@ -38,7 +51,6 @@ class Flow:
     server_id: str
     name: str
     target: dict | None
-    revision: str
     cfg: dict
     callback_uri: str
     validate: Callable[[], None]
@@ -51,13 +63,23 @@ class Flow:
     callback_used: bool = False
     document: bool = False  # Name Row-Bot by its client ID metadata document (the plan's choice).
     read_only: bool = False  # Ask only for the reads of what the server lists ("Look things up").
+    held: dict = field(default_factory=dict)  # The saved connection as it was; ``cfg`` has the address this signs in at.
+    also: tuple[str, ...] = ()  # Then also these, which use credits: the person ticked each.
     ref: str = field(default_factory=lambda: uuid4().hex)
     # Its sign-in thread has ended: what it recorded is final, so its receipt and saved settings say how it ended.
     finished: bool = False
     delivery: str = "this_computer"  # One of DELIVERIES.
     expires_at: float = field(default_factory=lambda: time.time() + _TTL)  # Wall clock: only shown, never decides.
     device: dict | None = None  # The code and page a device sign-in shows while it waits.
+    problem: str = ""  # Why it failed, in plain words, when that is known.
     answered: str = ""  # The digest of the state its one answer brought, to tell a reused address apart.
+    signed_in_at: float = 0.0  # When it worked: its record closes a moment later.
+    # Whether other apps' changes wait for this one: not while it only waits for the person (U46).
+    holds: bool = True
+
+    def worked(self) -> None:
+        self.signed_in_at = self.signed_in_at or time.monotonic()
+        self.state = "signed_in"
 
     def active_authority(self) -> None:
         self.validate()
@@ -65,9 +87,21 @@ class Flow:
             raise auth.McpAuthError("mcp_auth_expired")
 
     def authority(self) -> None:
+        """Its own connection is still as it was reviewed; another app's may have changed meanwhile."""
         self.active_authority()
-        if configuration._revision(config.read_saved_configuration(self.target)) != self.revision:
+        if _server(self.server_id, self.target)[2] != self.held:
             raise auth.McpAuthError("mcp_auth_configuration_changed")
+
+    def hold(self) -> None:
+        """The person signed in, so this writes now: one change to the saved apps at a time."""
+        until = time.monotonic() + _HOLDING
+        while not self.holds:
+            self.authority()
+            self.holds = admissions.hold_target(self.owner_id, self.command_id)
+            if not self.holds:
+                if time.monotonic() >= until:
+                    raise auth.McpAuthError("mcp_auth_settings_busy")
+                time.sleep(0.1)
 
 
 def callback_uri(*, local_origin: str | None, public_origins: tuple[str, ...]) -> str:
@@ -118,11 +152,11 @@ def review_auth(*, server_id: str, configuration_revision: str, action: str, mod
 
 def _receipt(flow: Flow, *, message: str = "") -> dict:
     return {"command_id": flow.command_id, "server_id": flow.server_id, "state": flow.state,
-        "message": message or {"starting": "Contacting the authorization service.", "waiting": "Continue sign-in in your browser.",
+        "message": message or (flow.problem if flow.state == "failed" else "") or {"starting": "Contacting the authorization service.", "waiting": "Continue sign-in in your browser.",
             "signed_in": "Signed in; test the connection and review its tools.",
             "uncertain": "Local binding cleared; owned runtime or credential cleanup is incomplete. Use Cancel or clear sign-in to retry cleanup of the original operation.",
             "disconnected": "Local account binding cleared. Remote revocation was not verified; revoke the app or token in the service's account security controls. Configuration and tool permissions are retained.", "cancelled": "Sign-in cancelled.",
-            "expired": "Sign-in expired. Start a new sign-in.", "failed": "Sign-in failed; existing credentials were kept."}.get(flow.state, "Inspect connection setup."),
+            "expired": "Sign-in expired. Start a new sign-in.", "failed": "The sign-in didn't finish, so nothing changed. Try again."}.get(flow.state, "Inspect connection setup."),
         "authorization_url": (flow.authorization_url or None) if flow.state == "waiting" else None,
         "delivery": flow.delivery,
         # While it waits: when its link or code stops working, whether its answer came (it is finishing), its code.
@@ -138,6 +172,8 @@ def _persist(flow: Flow, *, complete: bool = False, private: dict | None = None)
     saved = admissions.read_command_receipt(flow.owner_id, flow.command_id) or {}
     result["_mcp_auth"] = {**saved.get("_mcp_auth", {}), "target": flow.target,
         "server_id": flow.server_id, "credential_ref": flow.ref, **(private or {})}
+    if not flow.holds and not complete:
+        result[admissions.WAITS_FOR_PERSON] = True
     if complete:
         admissions.complete_command(flow.owner_id, flow.command_id, result)
     else:
@@ -145,12 +181,23 @@ def _persist(flow: Flow, *, complete: bool = False, private: dict | None = None)
     return result
 
 
-def _publish(flow: Flow, metadata: dict) -> None:
+def _declared(flow: Flow) -> dict[str, bool]:
+    """Which permissions looking things up asks for: what the reviewed way says reads, and what the person ticked."""
+    return {**permissions.reads(flow.cfg), **{name: True for name in flow.also}}
+
+
+def _publish(flow: Flow, metadata: dict, scopes: dict | None = None) -> None:
+    """Save the connection's sign-in, with the scope names it asked for and was granted (never a token)."""
     with config.configuration_transaction():
         flow.authority()
         saved, name, _ = _server(flow.server_id, flow.target)
         document = copy.deepcopy(saved.document)
         document["servers"][name]["auth"] = metadata
+        if flow.cfg.get("url") != flow.held.get("url"):  # The app's read-only address, or its full one again.
+            document["servers"][name]["url"] = flow.cfg["url"]
+        document["servers"][name].pop(permissions.RECORD, None)
+        if scopes:
+            document["servers"][name][permissions.RECORD] = scopes
         document["_client_publication"] = {"owner_id": flow.owner_id, "key": flow.command_id, "command_id": flow.command_id}
         private = {"credential_ref": flow.ref, "target": flow.target, "server_id": flow.server_id}
         def checkpoint(proof: FileEditRecovery) -> None:
@@ -181,15 +228,19 @@ async def _run_oauth(flow: Flow, label: str, client: dict | None):
         if not flow.code:
             raise auth.McpAuthError("mcp_auth_denied")
         return flow.code, flow.oauth_state
-    provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback,
-                                   client_metadata_url=auth.CLIENT_METADATA_URL if not client and flow.document else None,
-                                   scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""), read_only=flow.read_only)
     import httpx
+    begin = False
+    if apps.signs_in_at(url):  # Reviewed, and the person pressed Connect or Sign in: see ``auth.oauth_provider``.
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as http:
+            begin = await auth.answers_openly(http, url)
+    provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback, begin=begin,
+                                   client_metadata_url=auth.CLIENT_METADATA_URL if not client and flow.document else None,
+                                   scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""), read_only=flow.read_only,
+                                   declared=_declared(flow))
     async with httpx.AsyncClient(auth=provider, timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as client_http:
         # This explicit unauthenticated request drives only authorization. Tool
         # discovery is a separate reviewed runtime command after sign-in.
-        await client_http.post(url, headers={"MCP-Protocol-Version": "2025-11-25", "Accept": "application/json, text/event-stream"},
-            json={"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "Row-Bot", "version": "1"}}})
+        await client_http.post(url, headers=auth.OPENING, json=auth.INITIALIZE)
     _save_sign_in(flow, storage, label)
 
 
@@ -214,12 +265,18 @@ def _save_sign_in(flow: Flow, storage: auth.TokenStorage, label: str) -> None:
     flow.authority()
     if not storage.data.get("tokens"):
         raise auth.McpAuthError("mcp_auth_not_completed")
+    flow.hold()
     auth.write_credentials(flow.ref, storage.data)
     # What the server granted when it says so, otherwise what was asked: either can be reads only.
-    granted = str(storage.data["tokens"].get("scope") or getattr(storage, "asked", ""))
-    reads = auth.limited(getattr(storage, "listed", ""), granted)
+    tokens, asked = storage.data["tokens"], getattr(storage, "asked", "")
+    hidden = [str(tokens.get(key) or "") for key in ("access_token", "refresh_token", "id_token")]
+    granted = permissions.names(str(tokens.get("scope") or asked), hidden)
+    reads = auth.limited(getattr(storage, "listed", ""), " ".join(granted), _declared(flow)) or apps.reads_only_at(flow.cfg)
     _publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": storage.binding,
-        "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})})
+        "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})},
+        permissions.record(flow.ref, permissions.names(asked, hidden), granted,
+                           # An address that only looks things up asks for no more, whatever scopes it lists.
+                           reads_only=apps.reads_only_at(flow.cfg) or flow.read_only and asked.split() != getattr(storage, "listed", "").split()))
 
 
 async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:
@@ -232,7 +289,8 @@ async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:
         try:
             code = await device_code.start(http, _address(flow), storage, callback_uri=flow.callback_uri,
                                            scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""),
-                                           read_only=flow.read_only)
+                                           read_only=flow.read_only, declared=_declared(flow),
+                                           begin=apps.signs_in_at(_address(flow)))
         except device_code.DeviceUnavailable:
             return False
         flow.authority()
@@ -260,18 +318,22 @@ def _finish_oauth(flow: Flow, label: str, client: dict | None):
                 with _LOCK:
                     flow.delivery = "paste"  # The service gave no code: sign in in the browser and paste back.
             asyncio.run(_run_oauth(flow, label, client))
-        flow.state = "signed_in"
-        old = flow.cfg.get("auth", {}).get("credential_ref")
+        flow.worked()
+        _persist(flow, complete=True)  # First: clearing the old sign-in from the keychain can take a while.
+        old = flow.held.get("auth", {}).get("credential_ref")
         if old:
-            auth.delete_bound_credentials(old, auth.binding(flow.name, flow.cfg))
-        _persist(flow, complete=True)
-    except Exception:
+            auth.delete_bound_credentials(old, auth.binding(flow.name, flow.held))
+    except Exception as error:
+        code = getattr(error, "code", "")
+        if client and "invalid_client" in str(error):  # The person's own app; only the service's error code is read.
+            code = "mcp_auth_client_refused"
+        flow.problem = PROBLEMS.get(code, "") or flow.problem
         # Publication can succeed before a state/receipt failure. Never remove
         # potentially active credentials or overwrite the retained edit proof.
         try:
             _, _, cfg = _server(flow.server_id, flow.target)
             if cfg.get("auth", {}).get("credential_ref") == flow.ref:
-                flow.state = "signed_in"
+                flow.worked()
             elif flow.state in {"starting", "waiting"} and time.monotonic() - flow.created >= _TTL:
                 # Its own wait ran out with no answer from the browser: it expired, it didn't fail (B338).
                 flow.state = "expired"
@@ -294,10 +356,16 @@ def _running(owner_id: str, command_id: str) -> Flow | None:
     return flow if flow is not None and not flow.finished else None
 
 
+def _waiting_for(server_id: str, target: dict | None) -> bool:
+    with _LOCK:
+        return any(flow.server_id == server_id and flow.target == target and flow.state in {"starting", "waiting"}
+                   and time.monotonic() - flow.created < _TTL for flow in _FLOWS.values())
+
+
 def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuration_revision: str,
         action: str, mode: str = "oauth", label: str = "", bindings: list | None = None,
         values: dict | None = None, client: dict | None = None, redirect_uri: str = "", metadata_document: bool = False,
-        read_only: bool = False, validate: Callable[[], None] = lambda: None,
+        read_only: bool = False, also: tuple[str, ...] = (), validate: Callable[[], None] = lambda: None,
         validate_review: Callable[[dict], None] = lambda review: None, target: dict | None = None,
         delivery: str = "this_computer") -> dict:
     """``delivery``: how the sign-in's answer comes back (see ``DELIVERIES``). A pasted address or a code always
@@ -309,7 +377,7 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     intent = {"server_id": server_id, "configuration_revision": configuration_revision, "action": action,
         "mode": mode, "label": label, "bindings": bindings or [], "target": target}
     wire = {"command_id": command_id, "type": "mcp.auth." + action, **intent,
-        "input_digest": admissions.keyed_digest([values, client, redirect_uri, metadata_document, *([True] if read_only else []),
+        "input_digest": admissions.keyed_digest([values, client, redirect_uri, metadata_document, *([True] if read_only else []), *([list(also)] if also else []),
                                                  *([delivery] if delivery != "this_computer" else [])])}
     existing = admissions.read_command_metadata(owner_id, command_id)
     if existing:
@@ -325,11 +393,19 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     review = review_auth(**intent, validate=validate)
     validate_review(review)
     config.require_configuration_write_available(target=target)
+    signs_in = action == "start" and mode == "oauth"
+    if signs_in and _waiting_for(server_id, target):  # One sign-in at a time to the same app.
+        raise config.McpConfigurationError("mcp_configuration_recovery_required")
     saved, name, cfg = _server(server_id, target)
-    flow = Flow(owner_id, command_id, server_id, name, target, configuration_revision, cfg, redirect_uri, validate,
-                document=metadata_document, read_only=read_only, delivery=delivery)
+    # A ticked use of credits needs the app's full address, asked there for that and the reads alone. One already at
+    # its read-only address stays there.
+    only_reads = read_only and (not also or apps.reads_only_at(cfg))
+    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, only_reads)} if signs_in else cfg
+    flow = Flow(owner_id, command_id, server_id, name, target, signs_in_at, redirect_uri, validate,
+                document=metadata_document, read_only=read_only, also=also, held=cfg, delivery=delivery, holds=not signs_in)
     admissions.claim_command(owner_id, command_id, wire, targets.admission_target(target), exclusive_target=True,
         initial_result={"command_id": command_id, "server_id": server_id, "state": "starting",
+            **({admissions.WAITS_FOR_PERSON: True} if signs_in else {}),
             "_mcp_auth": {"target": flow.target, "server_id": server_id, "credential_ref": flow.ref}})
     if action == "disconnect":
         from row_bot.mcp_client import runtime
@@ -381,6 +457,12 @@ def auth_status(*, owner_id: str, command_id: str, validate: Callable[[], None] 
     if flow:
         if flow.state in {"waiting", "starting"} and time.monotonic() - flow.created >= _TTL:
             return {**_receipt(flow), "state": "expired", "authorization_url": None, "message": "Sign-in expired. Start a new sign-in."}
+        if flow.state == "signed_in" and (admissions.read_command_metadata(owner_id, command_id) or {}).get("status") != "completed":
+            # It worked, but its record is still open, and that holds up every other change (testing the connection
+            # is one). It is finishing until the record closes, for a while; then it counts as not finished in time.
+            if time.monotonic() - flow.signed_in_at >= _CLOSING:
+                return {**_receipt(flow), "state": "expired", "message": "Sign-in expired. Start a new sign-in."}
+            return {**_receipt(flow), "state": "waiting", "received": True, "message": "Finishing the sign-in."}
         return _receipt(flow)
     metadata = admissions.read_command_metadata(owner_id, command_id)
     result = admissions.read_command_receipt(owner_id, command_id)
@@ -442,7 +524,8 @@ def cancel_auth(*, owner_id: str, command_id: str, validate: Callable[[], None] 
     with _LOCK:
         flow = _running(owner_id, command_id)
         # Its own wait ran out and its thread is recording that end right now (macOS CI, B408).
-        ending = flow is not None and flow.state == "expired"
+        # One that worked but took too long to record it ends the same way, its record saying it is signed in.
+        ending = flow is not None and (flow.state == "expired" or flow.state == "signed_in" and result["state"] == "expired")
         if flow and flow.state in {"starting", "waiting"}:
             flow.state, flow.authorization_url = "cancelled", ""
             flow.event.set()
@@ -470,6 +553,7 @@ def _answer(flow: Flow, state: str, code: str, error: str) -> None:
     flow.callback_used, flow.answered = True, _digest(state)
     if error or not code:
         flow.state = "failed"
+        flow.problem = PROBLEMS["mcp_auth_denied"] if error == "access_denied" else ""
     else:
         flow.code = code
     flow.event.set()

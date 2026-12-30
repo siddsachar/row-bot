@@ -58,9 +58,10 @@ SHAPES = ("serving", "captured")
 Profile = Literal["small", "window", "full"]
 
 #: Tools every serving profile binds when they're there: the bridges, the saved-output reader and asking the
-#: person a question (``questions.QUESTION_TOOL``, N4: every agent can, so serving never defers it; L-1).
+#: person a question (``questions.QUESTION_TOOL``, N4: every agent can, so serving never defers it; L-1), and
+#: a project chat's ``project_info`` (bound whenever its instructions were cut, 5.6 Projects P3).
 BRIDGES = ("tool_search", "tool_invoke")
-ALWAYS_BOUND = frozenset({*BRIDGES, "skill_search", "skill_load", "read_tool_output", "ask_person"})
+ALWAYS_BOUND = frozenset({*BRIDGES, "skill_search", "skill_load", "read_tool_output", "ask_person", "project_info"})
 #: Row-Bot's own tools a later build retired, as a captured call reads today: old name -> (the group, today's
 #: tool, its arguments' new names). Only while that group has the new tool and not the old one (B1, #942).
 RETIRED_TOOLS: dict[str, tuple[str, str, dict[str, str]]] = {
@@ -333,7 +334,9 @@ def _build(serve_context: int) -> Envelope:
     guides = tuple((str(item.instructions or ""), tuple(str(tool) for tool in item.tools))
                    for item in skills.get_all_skills() if skills.is_tool_guide(item) and not item.on_demand
                    and str(item.instructions or "").strip())
-    removed, follows = _difference(prompts.get_agent_system_prompt(), prompts.get_agent_system_prompt(small_context=True))
+    # The guidance as it reads with memory on, whatever the switch says while a dataset is made.
+    removed, follows = _difference(prompts.get_agent_system_prompt(memory=True),
+                                   prompts.get_agent_system_prompt(small_context=True, memory=True))
     dropped: list[str] = []
     headers: tuple[str, ...] = ()
     try:
@@ -380,9 +383,10 @@ def _bridge(records: Sequence[Any], context: int) -> tuple[Any, Any]:
 
 
 def _openai_tool(tool: Any) -> dict[str, Any]:
-    from langchain_core.utils.function_calling import convert_to_openai_tool
+    """A tool as serving sends it to the provider."""
+    from row_bot.providers.tool_schema import provider_tool
 
-    return dict(convert_to_openai_tool(tool))
+    return provider_tool(tool)
 
 
 def _record(name: str, description: str, schema: Mapping[str, Any], envelope: Envelope) -> Any:

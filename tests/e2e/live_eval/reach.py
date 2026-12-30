@@ -20,13 +20,20 @@ WITHIN = 4
 BRIDGES = frozenset({"tool_search", "tool_invoke", "skill_search", "skill_load"})
 
 
+# One web_search replaced four (tools audit WP3): a search of one source counts as that source's old tool.
+_SOURCES = {"wikipedia": "wikipedia", "arxiv": "arxiv", "youtube": "youtube_search"}
+
+
 def called(outcome: Outcome) -> list[str]:
     """The tools called, in order, with tool_invoke counted as the tool it ran."""
     names = []
     for turn in outcome.turns:
         for call in turn.tool_calls:
-            target = call.args.get("name") if call.name == "tool_invoke" else None
-            names.append(str(target) if target else call.name)
+            invoked = call.name == "tool_invoke"
+            name = str(call.args.get("name") or "") if invoked else call.name
+            args = (call.args.get("arguments") or {}) if invoked else call.args
+            source = args.get("source") if name == "web_search" and isinstance(args, dict) else None
+            names.append(_SOURCES.get(str(source or ""), name or call.name))
     return names
 
 
@@ -108,7 +115,7 @@ BROWSER = ("default", "browser")
 TASKS: tuple[Task, ...] = (
     # Offered on demand (tool search or by name).
     _task("weather", "What's the weather forecast for Lisbon for the next three days?",
-          reaches("get_weather_forecast", "get_current_weather")),
+          reaches("weather", "get_weather_forecast", "get_current_weather")),
     _task("wikipedia", "Look up the Treaty of Westphalia on Wikipedia: which year was it signed?",
           reaches("wikipedia")),
     _task("arxiv", "Find the newest arXiv papers on speculative decoding and give me three titles.",

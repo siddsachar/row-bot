@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Ref } from 'react';
 import { FolderCode, FolderGit2, FolderOpen } from 'lucide-react';
 import type { ApprovalSetup, CommandReceipt } from '../../api/types';
 import { clientError } from '../../api/errors';
@@ -31,6 +31,7 @@ class PickProblem extends Error {}
  * card offers Row-Bot's workspace folder, folder by folder, instead (F19).
  */
 export default function FolderSetupCard({
+  ref,
   setup,
   reason,
   conversationId,
@@ -39,6 +40,7 @@ export default function FolderSetupCard({
   error,
   onDecide,
 }: {
+  ref?: Ref<HTMLElement>;
   setup: FolderSetup;
   reason: string;
   conversationId?: string;
@@ -268,6 +270,7 @@ export default function FolderSetupCard({
   const cloningNow = working && (clone || parent !== null) && !partial;
   return (
     <aside
+      ref={ref}
       className="approval-card folder-setup-card"
       data-kind="setup"
       aria-label={title}

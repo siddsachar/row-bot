@@ -43,6 +43,13 @@ def local_zone_name() -> str:
     return name if is_zone(name) else "UTC"
 
 
+def is_bare_utc(name: object) -> bool:
+    """A zone that is only an offset, and no place's clock: UTC, GMT, Zulu or one of Etc/…."""
+    found = str(name or "").casefold()
+    return found.startswith("etc/") or found in {"utc", "gmt", "uct", "zulu", "universal", "greenwich", "gmt0", "gmt+0",
+                                                 "gmt-0"}
+
+
 def zone(name: object) -> ZoneInfo:
     """The zone a schedule keeps its times in: its own, else the computer's."""
     return ZoneInfo(name if is_zone(name) else local_zone_name())

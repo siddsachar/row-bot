@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from row_bot import learning as gate
+from row_bot.google_content import brings_google_content
 from row_bot.learning import contracts, redaction, scope
 from row_bot.learning.capture import (
     REQUEST_FORMAT,
@@ -481,8 +482,10 @@ def run_import(
                     return progress(store)
                 if decision.allowed:
                     messages = source.messages(thread_id)[:length]
-                    sink.records = _conversation_records(thread_id, messages, facts=facts,
-                                                         started_at=began, sink=sink, first_index=first)
+                    # Never a chat with Google's data in it (A1), though it came before chats were marked.
+                    if not brings_google_content(messages):
+                        sink.records = _conversation_records(thread_id, messages, facts=facts,
+                                                             started_at=began, sink=sink, first_index=first)
             except LearningStoreError:
                 raise
             except Exception as error:

@@ -169,6 +169,17 @@ function appliedWords(view: LocalModelSettingsView): string {
   return 'Saved. It applies from the next message.';
 }
 
+/** Where the model runs: here, on a server of the person's, or in Ollama's own cloud. */
+function runsWords(view: LocalModelSettingsView, here: string) {
+  if (view.execution_location === 'cloud')
+    return `Runs in ${view.engine_name}’s cloud.`;
+  if (view.execution_location !== 'remote' || !view.server_name)
+    return `Runs in ${view.engine_name} on ${here}.`;
+  return view.server_name === view.engine_name
+    ? `Runs on ${view.server_name}.`
+    : `Runs in ${view.engine_name} on ${view.server_name}.`;
+}
+
 /** Settings › Models with a model's settings sheet open over it. */
 export function modelSettingsPath(modelRef: string): string {
   return `/settings/models?model-settings=${encodeURIComponent(modelRef)}`;
@@ -327,11 +338,7 @@ export function LocalModelSheet({
       kind="sheet"
       className="local-model-sheet"
       title={view?.name ?? 'Model settings'}
-      description={
-        view
-          ? `Runs in ${view.engine_name} on ${place.name}.`
-          : `How this model runs on ${place.name}.`
-      }
+      description={view ? runsWords(view, place.name) : 'How this model runs.'}
     >
       {/* Focus lands here on open: no ring for a click or tap, one for the keyboard (B1). */}
       <div className="local-model-sheet-focus" tabIndex={-1} data-initial-focus>

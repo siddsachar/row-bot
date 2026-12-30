@@ -175,7 +175,6 @@ describe('Settings › System › Activity', () => {
       create_calendar_event: 'Create an event',
       create_calendar_events: 'Create events',
       update_calendar_event: 'Change an event',
-      move_calendar_event: 'Move an event',
       delete_calendar_event: 'Delete an event',
       outlook_create_event: 'Add an event',
       outlook_update_event: 'Change an event',
@@ -239,6 +238,39 @@ describe('Settings › System › Activity', () => {
     );
     expect(await screen.findByText('£35.99 to anker.com')).toBeVisible();
     expect(screen.getByText('Paid by your allowance')).toBeVisible();
+  });
+
+  it('fades the Show chips only at an edge that hides one', async () => {
+    setup();
+    await screen.findByText('Reviewer approved');
+    const row = screen.getByRole('radiogroup', { name: 'Show' });
+    const size = (scrollWidth: number, scrollLeft: number) => {
+      Object.defineProperty(row, 'scrollWidth', {
+        configurable: true,
+        value: scrollWidth,
+      });
+      Object.defineProperty(row, 'clientWidth', {
+        configurable: true,
+        value: 300,
+      });
+      row.scrollLeft = scrollLeft;
+      fireEvent.scroll(row);
+    };
+    const faded = () =>
+      ['alog-clip-start', 'alog-clip-end'].filter((edge) =>
+        row.classList.contains(edge),
+      );
+
+    size(300, 0);
+    await waitFor(() => expect(faded()).toEqual([]));
+    size(460, 0);
+    await waitFor(() => expect(faded()).toEqual(['alog-clip-end']));
+    size(460, 80);
+    await waitFor(() =>
+      expect(faded()).toEqual(['alog-clip-start', 'alog-clip-end']),
+    );
+    size(460, 160);
+    await waitFor(() => expect(faded()).toEqual(['alog-clip-start']));
   });
 
   it('filters by outcome, by where it ran and by words', async () => {

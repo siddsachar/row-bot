@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import SafeMarkdown from './chat-parity-markdown';
 
@@ -90,6 +91,26 @@ it('starts a pipe table immediately after prose and handles GFM forms safely', (
   );
   expect(container.querySelector('img')).toBeNull();
   expect(tables[0].parentElement).toHaveClass('markdown-table-scroll');
+});
+
+it.each([
+  '/?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3',
+  // As a model writes it at times, without its first slash.
+  '?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3',
+  '/app-v2/?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3',
+])('opens a cited document page in place, from %s (H5)', (address) => {
+  render(
+    <MemoryRouter>
+      <SafeMarkdown text={`Rent is monthly [Lease.pdf, p. 3](${address}).`} />
+    </MemoryRouter>,
+  );
+  const cited = screen.getByRole('link', { name: 'Lease.pdf, p. 3' });
+  expect(cited).toHaveClass('settings-link-chip');
+  expect(cited).toHaveAttribute(
+    'href',
+    '/?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3',
+  );
+  expect(cited).not.toHaveAttribute('target');
 });
 
 it('labels fenced code and provides truthful copy', async () => {

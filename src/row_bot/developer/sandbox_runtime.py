@@ -9,6 +9,7 @@ import os
 import pathlib
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from row_bot import file_replace, text_files
-from row_bot.developer import sandbox_egress
+from row_bot.developer import container_files, sandbox_egress
 from row_bot.developer.executables import resolve_docker, resolve_podman
 from row_bot.developer.state import DeveloperWorkspace
 from row_bot.developer.storage import DEVELOPER_DIR
@@ -64,6 +65,7 @@ def validate_client_pending() -> None:
 def prepared_shadow_workspace(workspace: DeveloperWorkspace) -> pathlib.Path:
     from row_bot.developer.review import scoped_workspace_path
     shadow = sandbox_shadow_path(workspace.id)
+    _check_shadow_start(shadow)
     try:
         scoped_workspace_path(SANDBOX_ROOT, shadow.relative_to(SANDBOX_ROOT).as_posix())
         if not shadow.is_dir():
@@ -106,8 +108,8 @@ def sandbox_env_args() -> list[str]:
 
 
 OFFICIAL_CONTAINER_SANDBOX_UNAVAILABLE = (
-    "Developer Docker Sandbox is not available inside the Row-Bot application "
-    "container. Run Row-Bot on the host to use Docker Sandbox, or use Local mode "
+    "Running Developer commands in a container is not available inside the Row-Bot application "
+    "container. Run Row-Bot on the host to use containers, or use Local mode "
     "with an explicitly mounted workspace."
 )
 
@@ -293,8 +295,21 @@ def detect_container_runtime() -> SandboxProbe:
 
 
 def sandbox_shadow_path(workspace_id: str) -> pathlib.Path:
+    """The sandbox's copy of a workspace, where 5.5 has it too: both versions then see the same changes, and the
+    container they share has them. From a deep data folder it is ``<workspace id>/w``, short so that Windows can start
+    Docker and Git in it."""
+    from row_bot.windows_start_paths import leaves_room
+
     digest = hashlib.sha1(workspace_id.encode("utf-8")).hexdigest()[:12]
-    return SANDBOX_ROOT / workspace_id / digest / "workspace"
+    longer, short = SANDBOX_ROOT / workspace_id / digest / "workspace", SANDBOX_ROOT / workspace_id / "w"
+    return longer if longer.is_dir() or (not short.is_dir() and leaves_room(longer)) else short
+
+
+def _check_shadow_start(shadow: pathlib.Path) -> None:
+    """Docker and Git start in the copy: Windows refuses a working folder past its limit, in words of its own."""
+    from row_bot.windows_start_paths import check_start
+
+    check_start("this workspace's sandbox", folder=shadow.absolute())
 
 
 def sandbox_container_name(workspace_id: str) -> str:
@@ -459,11 +474,12 @@ def restore_shadow_files(workspace: DeveloperWorkspace, paths: list[str]) -> Non
     for rel_path in paths:
         source = _validate_shadow_relative_path(host_root, rel_path)
         target = _validate_shadow_relative_path(shadow_root, rel_path)
+        name = target.relative_to(shadow_root).as_posix()
+        now = container_files.read(shadow_root, name)
         if source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-        elif target.is_file():
-            target.unlink()
+            container_files.put(shadow_root, name, container_files.Kept(source.read_bytes(), mode=now and now.mode))
+        elif now is not None:
+            container_files.put(shadow_root, name, None)
 
 
 def pending_change_revision(raw: dict) -> str:
@@ -555,7 +571,7 @@ def run_docker_sandbox_command(
             command=command,
             cwd=workspace.path,
             returncode=None,
-            stderr=f"Docker Sandbox is not available: {probe.message}",
+            stderr=f"The container is not available: {probe.message}",
         )
 
     try:
@@ -567,7 +583,7 @@ def run_docker_sandbox_command(
             returncode=None,
             stderr=str(exc),
         )
-    before = _snapshot_text_files(shadow)
+    before, links = _snapshot(shadow)
     docker_args = _docker_exec_args(probe.binary, container_name, command)
     started = time.perf_counter()
     try:
@@ -581,14 +597,15 @@ def run_docker_sandbox_command(
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        after_timeout = _snapshot_text_files(shadow)
+        after_timeout, skipped = _after_command(shadow, before, links)
         pending = _record_pending_change(workspace, thread_id, command, before, after_timeout)
         return SandboxCommandOutcome(
             command=command,
             cwd="/workspace",
             returncode=None,
             stdout=(exc.stdout or "")[-20_000:] if isinstance(exc.stdout, str) else "",
-            stderr=_with_network_note(workspace.id, f"Sandbox command timed out after {timeout}s."),
+            stderr=_with_network_note(workspace.id, "\n".join(filter(None, [
+                f"Container command timed out after {timeout}s.", skipped]))),
             changed_files=pending.files if pending else [],
             pending_change_id=pending.id if pending else "",
             sandbox_workspace=str(shadow),
@@ -597,14 +614,15 @@ def run_docker_sandbox_command(
     elapsed = time.perf_counter() - started
     if elapsed > 5:
         logger.info("developer sandbox command completed in %.3fs workspace=%s", elapsed, workspace.id)
-    after = _snapshot_text_files(shadow)
+    after, skipped = _after_command(shadow, before, links)
     pending = _record_pending_change(workspace, thread_id, command, before, after)
     return SandboxCommandOutcome(
         command=command,
         cwd="/workspace",
         returncode=completed.returncode,
         stdout=(completed.stdout or "")[-20_000:],
-        stderr=_with_network_note(workspace.id, (completed.stderr or "")[-20_000:]),
+        stderr=_with_network_note(workspace.id, "\n".join(filter(None, [
+            (completed.stderr or "")[-20_000:], skipped]))),
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -668,10 +686,14 @@ def write_file_in_docker_sandbox(
         )
     before = _snapshot_text_files(shadow)
     try:
-        target = _validate_shadow_relative_path(shadow, path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        old = target.read_bytes() if target.exists() else None
-        target.write_bytes(text_files.encode_like(content, old, suffix=target.suffix))
+        root = shadow.resolve()
+        target = _validate_shadow_relative_path(root, path)
+        name = target.relative_to(root).as_posix()
+        old = container_files.read(root, name)
+        if old is not None and old.mode is not None and not old.mode & stat.S_IWUSR:
+            raise PermissionError(f"{path} is read-only.")
+        data = text_files.encode_like(content, old.data if old else None, suffix=target.suffix)
+        container_files.put(root, name, container_files.Kept(data, mode=old and old.mode))
     except Exception as exc:
         return SandboxCommandOutcome(
             command=f"write {path}",
@@ -687,7 +709,7 @@ def write_file_in_docker_sandbox(
         command=f"write {path}",
         cwd="/workspace",
         returncode=0,
-        stdout=f"Wrote {path} in Docker Sandbox shadow workspace. No container command was needed.",
+        stdout=f"Wrote {path} in the container's copy of the code folder. No container command was needed.",
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -717,28 +739,8 @@ def apply_patch_in_docker_sandbox(
         paths = _paths_from_patch(shadow, patch)
         if not paths:
             raise ValueError("Patch did not include any workspace file paths.")
-        check = subprocess.run(
-            ["git", "apply", "--check", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if check.returncode != 0:
-            raise ValueError((check.stderr or check.stdout or "Patch did not apply.").strip())
-        applied = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if applied.returncode != 0:
-            raise ValueError((applied.stderr or applied.stdout or "Patch failed while applying.").strip())
+        # The code folder's own line endings and attributes count here, never settings in the container's copy.
+        container_files.apply_patch(shadow.resolve(), patch, like=pathlib.Path(workspace.path).expanduser().resolve())
     except Exception as exc:
         return SandboxCommandOutcome(
             command=summary or "apply patch",
@@ -754,7 +756,7 @@ def apply_patch_in_docker_sandbox(
         command=summary or "apply patch",
         cwd="/workspace",
         returncode=0,
-        stdout="Applied patch in Docker Sandbox shadow workspace. No container command was needed.",
+        stdout="Applied patch in the container's copy of the code folder. No container command was needed.",
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -770,7 +772,7 @@ def ensure_docker_sandbox(
 ) -> tuple[str, pathlib.Path]:
     probe = probe or detect_container_runtime()
     if not probe.available:
-        raise RuntimeError(f"Docker Sandbox is not available: {probe.message}")
+        raise RuntimeError(f"The container is not available: {probe.message}")
     host_root = pathlib.Path(workspace.path).expanduser().resolve()
     if not host_root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace.path}")
@@ -812,7 +814,7 @@ def ensure_docker_sandbox(
             check=False,
         )
         if proc.returncode != 0:
-            raise RuntimeError((proc.stderr or proc.stdout or "Failed to start Docker Sandbox.").strip())
+            raise RuntimeError((proc.stderr or proc.stdout or "Failed to start the container.").strip())
         return container_name, shadow
 
     if not _docker_image_exists(probe.binary, workspace.sandbox_image):
@@ -829,7 +831,7 @@ def ensure_docker_sandbox(
         check=False,
     )
     if proc.returncode != 0:
-        raise RuntimeError(_friendly_docker_error(proc.stderr or proc.stdout or "Failed to create Docker Sandbox."))
+        raise RuntimeError(_friendly_docker_error(proc.stderr or proc.stdout or "Failed to create the container."))
     return container_name, shadow
 
 
@@ -859,7 +861,7 @@ def network_problem(workspace_id: str) -> str:
         return ""
     if not reason.endswith((".", "!", "?")):
         reason += "."
-    return f"The sandbox's network is off for now. {reason} Row-Bot tries again with the next command."
+    return f"The container's network is off for now. {reason} Row-Bot tries again with the next command."
 
 
 def _with_network_note(workspace_id: str, stderr: str) -> str:
@@ -906,7 +908,7 @@ def start_docker_sandbox_process(
             command=command,
             cwd=workspace.path,
             returncode=None,
-            stderr=f"Docker Sandbox is not available: {probe.message}",
+            stderr=f"The container is not available: {probe.message}",
         )
     try:
         container_name, shadow = ensure_docker_sandbox(workspace, probe=probe)
@@ -932,7 +934,7 @@ def start_docker_sandbox_process(
             command=command,
             cwd="/workspace",
             returncode=None,
-            stderr=(proc.stderr or proc.stdout or "Failed to start sandbox process.").strip(),
+            stderr=(proc.stderr or proc.stdout or "Failed to start the container process.").strip(),
             sandbox_workspace=str(shadow),
             container_name=container_name,
         )
@@ -954,7 +956,7 @@ def start_docker_sandbox_process(
         command=command,
         cwd="/workspace",
         returncode=0,
-        stdout=f"Started sandbox PID {pid}" if pid else "Started sandbox process",
+        stdout=f"Started container PID {pid}" if pid else "Started container process",
         stderr=_with_network_note(workspace.id, ""),
         sandbox_workspace=str(shadow),
         container_name=container_name,
@@ -1077,10 +1079,10 @@ def _container_network_mode(binary: str, container_name: str) -> str:
 
 def _missing_image_message(image: str) -> str:
     return (
-        f"Docker Sandbox image '{image}' is not available locally. "
-        "Row-Bot will not auto-pull sandbox images during command execution because "
+        f"Container image '{image}' is not available locally. "
+        "Row-Bot will not auto-pull container images during command execution because "
         "Docker credential-helper and network failures can otherwise interrupt the chat. "
-        f"Pull the image manually with `docker pull {image}`, or choose a sandbox image "
+        f"Pull the image manually with `docker pull {image}`, or choose a container image "
         "that already exists locally."
     )
 
@@ -1119,7 +1121,7 @@ def _safe_rmtree(path: pathlib.Path) -> None:
         except Exception as exc:
             last_error = exc
             time.sleep(0.2)
-    raise RuntimeError(f"Failed to remove sandbox folder {path}: {last_error}") from last_error
+    raise RuntimeError(f"Failed to remove the container's folder {path}: {last_error}") from last_error
 
 
 def _remove_shadow_workspace(workspace_id: str) -> bool:
@@ -1173,30 +1175,45 @@ def _ensure_shadow_workspace(workspace: DeveloperWorkspace) -> tuple[str, pathli
     if not host_root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace.path}")
     shadow = sandbox_shadow_path(workspace.id)
+    _check_shadow_start(shadow)
     if not shadow.exists():
         _prepare_shadow_workspace(workspace.id, host_root)
+    from row_bot.data_paths import private_data_in
+
+    for private in private_data_in(host_root):  # Left out of a copy that is there already too.
+        if (kept := shadow / private.relative_to(host_root)).is_dir():
+            _safe_rmtree(kept)
+        elif kept.is_file():  # Where a program keeps a sign-in, in a sandbox.
+            kept.unlink()
     return sandbox_container_name(workspace.id), shadow
 
 
-def _copy_ignore(_directory: str, names: list[str]) -> set[str]:
-    return {name for name in names if name in _COPY_SKIP_DIRS}
+def _copy_ignore(directory: str, names: list[str]) -> set[str]:
+    """What a container's copy leaves out: large folders tools make again, and Row-Bot's private data, whether it lies
+    in the code folder (the whole home folder, say) or a link there leads to it."""
+    from row_bot.data_paths import is_private_data_path, private_data_in
+
+    here = pathlib.Path(directory).resolve()
+    private = set(private_data_in(here))
+    return {name for name in names if name in _COPY_SKIP_DIRS or here / name in private or (
+        ((here / name).is_symlink() or (here / name).is_junction()) and is_private_data_path(here / name))}
 
 
 def _friendly_docker_error(message: str) -> str:
-    text = (message or "Docker Sandbox failed.").strip()
+    text = (message or "The container failed.").strip()
     if "docker-credential-desktop" in text and "not found" in text:
         return (
             text
             + "\n\nDocker is trying to use the Docker Desktop credential helper, but "
             "docker-credential-desktop is not on PATH. Start Docker Desktop once, repair "
             "the Docker Desktop install, or remove/adjust the credsStore entry in your "
-            "Docker config. Docker Sandbox file edits can still use the shadow workspace, "
-            "but running sandbox commands requires a working Docker engine and image pull."
+            "Docker config. File edits for the container can still use its copy of the code folder, "
+            "but running container commands requires a working Docker engine and image pull."
         )
     if "Unable to find image" in text:
         return (
             text
-            + "\n\nThe sandbox image is not available locally. Start Docker Desktop and "
+            + "\n\nThe container image is not available locally. Start Docker Desktop and "
             "pull the image, or choose an image that already exists locally."
         )
     return text
@@ -1219,7 +1236,7 @@ def _friendly_docker_engine_error(message: str) -> str:
     if any(marker in lowered for marker in stopped_markers):
         return (
             "Docker Desktop is installed but not running. Start Docker Desktop and wait "
-            "until the engine is ready, then retry the Docker Sandbox command."
+            "until the engine is ready, then retry the container command."
         )
     return text
 
@@ -1227,16 +1244,19 @@ def _friendly_docker_engine_error(message: str) -> str:
 def _validate_shadow_relative_path(root: pathlib.Path, rel_path: str) -> pathlib.Path:
     clean = (rel_path or "").strip().replace("\\", "/")
     if not clean or clean == "/dev/null":
-        raise ValueError("Empty sandbox path.")
+        raise ValueError("Empty container path.")
     if clean.startswith(("a/", "b/")):
         clean = clean[2:]
     if clean.startswith("/") or clean.startswith("../") or "/../" in clean:
-        raise ValueError(f"Path escapes sandbox workspace: {rel_path}")
+        raise ValueError(f"Path escapes the container's workspace: {rel_path}")
     target = (root / clean).resolve()
     try:
         target.relative_to(root)
     except ValueError as exc:
-        raise ValueError(f"Path escapes sandbox workspace: {rel_path}") from exc
+        raise ValueError(f"Path escapes the container's workspace: {rel_path}") from exc
+    from row_bot.developer.edits import refuse_git_folder
+
+    refuse_git_folder(root, clean, target)
     return target
 
 
@@ -1263,23 +1283,103 @@ def _paths_from_patch(root: pathlib.Path, patch: str) -> list[str]:
     return paths
 
 
-def _snapshot_text_files(root: pathlib.Path) -> dict[str, str | None]:
+def _files_and_links_out(root: pathlib.Path) -> tuple[list[pathlib.Path], list[str]]:
+    """The files kept in *root*, and the names of the links in it that lead out of it: a container can make those,
+    and what they lead to on this computer is never read."""
+    real, files, links = root.resolve(), [], []
+    for folder, folders, names in os.walk(root):
+        for name in [*folders, *names]:
+            path = pathlib.Path(folder, name)
+            rel = path.relative_to(root).as_posix()
+            if _is_skipped_path(rel):
+                continue
+            try:
+                link = path.is_symlink() or path.is_junction()
+                if link and not path.resolve().is_relative_to(real):
+                    links.append(rel)
+                elif path.is_file():
+                    files.append(path)
+            except OSError:  # It can't be followed, so it isn't read.
+                links.append(rel)
+        folders[:] = [name for name in folders
+                      if not _is_skipped_path(pathlib.Path(folder, name).relative_to(root).as_posix())
+                      and not pathlib.Path(folder, name).is_junction()]
+    return files, links
+
+
+def _read_kept(root: pathlib.Path, path: pathlib.Path) -> bytes | None:
+    """The start of a file kept in *root*, one byte more than a text may have at most. OSError when what is there by
+    now isn't a file in it: something still running in the container can put a link in its place at any moment, so
+    what was opened counts, not the name."""
+    real = root.resolve()
+    parts = path.resolve(strict=True).relative_to(real).parts
+    if os.name == "nt":
+        with path.open("rb") as handle:
+            if not _opened_inside(handle.fileno(), real):
+                raise PermissionError(f"{path.name} leads out of the copy.")
+            return handle.read(_TEXT_LIMIT + 1)
+    folder = os.open(real, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        with os.fdopen(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise PermissionError(f"{path.name} isn't a file.")
+            return handle.read(_TEXT_LIMIT + 1)
+    finally:
+        os.close(folder)
+
+
+def _opened_inside(descriptor: int, real: pathlib.Path) -> bool:
+    """Whether Windows says that the file opened as *descriptor* is in *real*."""
+    import ctypes
+    import msvcrt
+
+    name = ctypes.create_unicode_buffer(32_768)
+    ask = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+    ask.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+    if not 0 < ask(msvcrt.get_osfhandle(descriptor), name, len(name), 0) < len(name):
+        return False
+    plain = name.value.removeprefix("\\\\?\\")
+    return pathlib.Path("\\\\" + plain[4:] if plain.startswith("UNC\\") else plain).is_relative_to(real)
+
+
+def _after_command(shadow: pathlib.Path, before: dict[str, str | None], links: list[str]) -> tuple[dict, str]:
+    """The copy's files after a command, and what its result says about links it made that lead out of the copy.
+    What such a link stands in for counts as unchanged, not as deleted."""
+    after, out = _snapshot(shadow)
+    for name, text in before.items():
+        if name not in after and any(name == link or name.startswith(f"{link}/") for link in out):
+            after[name] = text
+    new = [name for name in out if name not in links]
+    if not new:
+        return after, ""
+    shown = ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+    return after, f"Skipped, because it's a link that leads out of the code folder's copy: {shown}"
+
+
+def _snapshot(root: pathlib.Path) -> tuple[dict[str, str | None], list[str]]:
+    """The texts kept in *root*, and the names of the links in it that lead out."""
     snapshot: dict[str, str | None] = {}
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
+    files, links = _files_and_links_out(root)
+    for path in files:
         rel = path.relative_to(root).as_posix()
-        if _is_skipped_path(rel):
-            continue
-        if path.stat().st_size > _TEXT_LIMIT:
-            continue
-        if not _looks_text(path):
-            continue
         try:
-            snapshot[rel] = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+            data = _read_kept(root, path)
+        except FileNotFoundError:
+            continue  # Deleted by now.
+        except (OSError, ValueError):
+            links.append(rel)
             continue
-    return snapshot
+        if len(data) <= _TEXT_LIMIT and b"\0" not in data[:4096]:
+            snapshot[rel] = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return snapshot, links
+
+
+def _snapshot_text_files(root: pathlib.Path) -> dict[str, str | None]:
+    return _snapshot(root)[0]
 
 
 @_pending_mutation
@@ -1363,15 +1463,9 @@ def _unified_file_patch(path: str, before: str | None, after: str | None) -> str
 
 
 def _is_skipped_path(rel_path: str) -> bool:
-    return any(part in _SNAPSHOT_SKIP_DIRS for part in pathlib.PurePosixPath(rel_path).parts)
+    from row_bot.developer.edits import is_git_name
 
-
-def _looks_text(path: pathlib.Path, *, sniff_bytes: int = 4096) -> bool:
-    try:
-        data = path.read_bytes()[:sniff_bytes]
-    except Exception:
-        return False
-    return b"\0" not in data
+    return any(part in _SNAPSHOT_SKIP_DIRS or is_git_name(part) for part in pathlib.PurePosixPath(rel_path).parts)
 
 
 def _load_pending_payload() -> dict:

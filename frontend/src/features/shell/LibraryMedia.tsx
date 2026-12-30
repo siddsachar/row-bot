@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { LayoutGrid, RefreshCw, Search, Tag } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  LayoutGrid,
+  MessageSquare,
+  MoreHorizontal,
+  RefreshCw,
+  Search,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { OutputView } from '../../api/types';
 import { useRuntime } from '../../runtime';
@@ -11,21 +19,55 @@ import {
   IconButton,
   Input,
   ListSkeleton,
+  Menu,
   Segmented,
 } from '../../ui/primitives';
 import { absoluteTime } from '../../ui/format';
-import { formatBytes } from './MediaPreview';
+import { useNearScreen } from '../../ui/near-screen';
+import { useOverlay } from '../../ui/overlays';
+import { KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
+import { formatBytes, openMediaViewer } from './MediaPreview';
 import { shortTime } from './conversation-groups';
+import { useDeleteFile } from './deleted-files';
+import { opensAsText, TEXT_LIMIT } from './text-files';
 import {
   OUTPUT_ICONS,
   OUTPUT_KIND_WORDS,
   SHOW_OPTIONS,
   outputTitles,
+  partsWords,
   versionWords,
   type OutputShow,
 } from './outputs';
 
 type Kind = '' | OutputView['kind'];
+
+/**
+ * How a list of outputs opens a text file: in the viewer, its conversation one
+ * press away there. Undefined for any other file, which opens in its
+ * conversation.
+ */
+export function openTextFile(
+  overlay: ReturnType<typeof useOverlay>,
+  item: OutputView,
+  title: string,
+) {
+  if (
+    item.size > TEXT_LIMIT ||
+    item.later_parts?.length ||
+    !opensAsText(item.file_name, item.mime_type)
+  )
+    return undefined;
+  return () =>
+    openMediaViewer(overlay, {
+      reference: item.ref,
+      mime: item.mime_type,
+      name: title,
+      fileName: item.file_name,
+      size: item.size,
+      chat: item.conversation_id,
+    });
+}
 
 /**
  * A picture's own thumbnail; anything else its kind's icon. A picture is
@@ -35,24 +77,7 @@ type Kind = '' | OutputView['kind'];
 export function Thumb({ item }: { item: Pick<OutputView, 'ref' | 'kind'> }) {
   const { controller } = useRuntime();
   const [src, setSrc] = useState('');
-  const [near, setNear] = useState(false);
-  const holder = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const element = holder.current;
-    if (item.kind !== 'image' || near || !element) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setNear(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-      },
-      { rootMargin: '200px' },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [item.kind, near]);
+  const [holder, near] = useNearScreen<HTMLSpanElement>(item.kind === 'image');
   useEffect(() => {
     if (item.kind !== 'image' || !near) return;
     const abort = new AbortController();
@@ -186,10 +211,14 @@ const EMPTY: Record<OutputShow, { title: string; body: string }> = {
  * Library › Media (5.3.1 B3, W3): what the chats made, from the one outputs
  * list the Outputs pane and the phone's Files show too. Finished items by
  * default; Uploads and Working files on request. Search, a kind filter and
- * tags; each opens its chat, and Row-Bot finds them too (media_find).
+ * tags; each opens its chat, or a text file the viewer, and Row-Bot finds them
+ * too (media_find).
  */
 export default function LibraryMedia() {
   const { controller } = useRuntime();
+  const deleteFile = useDeleteFile();
+  const overlay = useOverlay();
+  const navigate = useNavigate();
   const [items, setItems] = useState<OutputView[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -317,36 +346,62 @@ export default function LibraryMedia() {
           {items.map((item) => {
             const title = titleOf(item);
             const chat = item.conversation_title || 'a chat';
+            const conversation = `/conversations/${encodeURIComponent(item.conversation_id)}`;
+            const open = openTextFile(overlay, item, title);
+            const about = (
+              <>
+                <Thumb item={item} />
+                <span className="media-library-text">
+                  <span className="media-library-name">
+                    {title}
+                    {item.role === 'draft' && (
+                      <span className="media-library-draft">Draft</span>
+                    )}
+                  </span>
+                  <span className="media-library-meta">
+                    {[
+                      OUTPUT_KIND_WORDS[item.kind],
+                      versionWords(item),
+                      partsWords(item),
+                      formatBytes(item.size),
+                      `In ${chat}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </span>
+              </>
+            );
             return (
               <li
                 key={`${item.conversation_id}:${item.id}`}
                 className="media-library-row"
               >
-                <Link
-                  className="media-library-link"
-                  to={`/conversations/${encodeURIComponent(item.conversation_id)}`}
-                  aria-label={`${title}, in ${chat}`}
-                >
-                  <Thumb item={item} />
-                  <span className="media-library-text">
-                    <span className="media-library-name">
-                      {title}
-                      {item.role === 'draft' && (
-                        <span className="media-library-draft">Draft</span>
-                      )}
-                    </span>
-                    <span className="media-library-meta">
-                      {[
-                        OUTPUT_KIND_WORDS[item.kind],
-                        versionWords(item),
-                        formatBytes(item.size),
-                        `In ${chat}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                </Link>
+                {open ? (
+                  <button
+                    type="button"
+                    className="media-library-link"
+                    aria-label={`Open ${title}, in ${chat}`}
+                    aria-haspopup="dialog"
+                    onClick={open}
+                  >
+                    {about}
+                  </button>
+                ) : (
+                  <Link
+                    className="media-library-link"
+                    to={conversation}
+                    aria-label={`${title}, in ${chat}`}
+                  >
+                    {about}
+                  </Link>
+                )}
+                {show === 'uploads' && (
+                  <KeepInKnowledgeButton
+                    reference={item.ref}
+                    name={item.file_name}
+                  />
+                )}
                 <Tags
                   item={item}
                   title={title}
@@ -365,6 +420,39 @@ export default function LibraryMedia() {
                 >
                   {shortTime(item.updated_at, now)}
                 </time>
+                <Menu
+                  label={`Actions for ${title}`}
+                  iconOnly
+                  variant="ghost"
+                  className="icon-action icon-action-sm media-library-menu"
+                  actions={[
+                    ...(open
+                      ? [
+                          {
+                            label: 'Open conversation',
+                            icon: <MessageSquare size={16} />,
+                            onSelect: () => navigate(conversation),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: 'Delete…',
+                      icon: <Trash2 size={16} />,
+                      danger: true,
+                      onSelect: (opener) =>
+                        void deleteFile(item, title, {
+                          returnFocusTo: opener,
+                          onDeleted: () =>
+                            setItems((list) =>
+                              (list ?? []).filter((entry) => entry !== item),
+                            ),
+                          onBack: () => setAttempt((n) => n + 1),
+                        }),
+                    },
+                  ]}
+                >
+                  <MoreHorizontal size={16} aria-hidden />
+                </Menu>
               </li>
             );
           })}

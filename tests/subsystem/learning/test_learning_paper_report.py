@@ -107,7 +107,10 @@ def folders(tmp_path, monkeypatch):
     """--scratch and --out, and the process environment put back after the script changes it."""
 
     for name in ("ROW_BOT_DESKTOP_NOTIFICATIONS", "ROW_BOT_AUTO_START_OLLAMA"):
-        monkeypatch.delenv(name, raising=False)
+        # setenv first: delenv records nothing for a name that isn't set, and the script sets these itself, so
+        # without it they outlived the test (later tests on the worker saw desktop notifications off).
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     import os
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", os.environ["ROW_BOT_DATA_DIR"])
@@ -408,6 +411,7 @@ def _assembled(result: dict[str, Any]) -> dict[str, Any]:
     return built
 
 
+@pytest.mark.slow
 def test_h1_is_tested_only_with_thirty_counted_problems(learning_on, monkeypatch):
     short = _assembled(_freeze_result(monkeypatch, 29, personal_passes=29))["hypotheses"]["H1"]
     enough = _assembled(_freeze_result(monkeypatch, 30, personal_passes=30))["hypotheses"]["H1"]
@@ -418,6 +422,7 @@ def test_h1_is_tested_only_with_thirty_counted_problems(learning_on, monkeypatch
     assert enough["superiority"]["problems"] == 30
 
 
+@pytest.mark.slow
 def test_h1_is_judged_on_its_holm_adjusted_p_value_across_h1_and_h2(learning_on, monkeypatch):
     clear = _assembled(_freeze_result(monkeypatch, 30, personal_passes=30))
     h1 = clear["hypotheses"]["H1"]
@@ -669,6 +674,7 @@ def _exploratory_hooks(fake: _Exploratory, answer: str, chats: Any = None) -> re
                         release_server=release_server, sleep=fake.sleep, lookup=chats)
 
 
+@pytest.mark.slow
 def test_the_exploratory_27b_trains_on_exactly_v2s_rows_after_a_typed_upload_and_is_reported_apart(
         profile, folders, capsys, chats):
     scratch, out = folders
@@ -788,6 +794,7 @@ def _run_line(built: dict[str, Any]) -> dict[str, Any]:
     return built
 
 
+@pytest.mark.slow
 def test_h2_compares_the_main_model_with_and_without_what_learning_put_in_use(learning_on, monkeypatch):
     built = _run_line(report.assemble_freeze(
         _h2_result(monkeypatch, 30), as_of=date(2026, 11, 2), versions=[], newest=None,

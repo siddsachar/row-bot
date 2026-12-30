@@ -234,7 +234,7 @@ it('says Row-Bot never sees the sign-in in every state, and never offers a token
     await show(plan({ state }));
     expect(
       screen.getByText(
-        'Row-Bot never sees your Claude sign-in. It starts Claude Code with its non-essential traffic off: no telemetry or error reports from these runs. Once a day Row-Bot checks Anthropic for a newer Claude Code and installs it while Claude isn’t answering.',
+        'Row-Bot never sees your Claude sign-in. It starts Claude Code with its non-essential traffic off: no telemetry or error reports from these runs. Every six hours Row-Bot checks Anthropic for a newer Claude Code and installs it while Claude isn’t answering.',
       ),
     ).toBeVisible();
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -252,6 +252,8 @@ it('not installed: one button installs Claude Code from Anthropic, then opens Cl
     );
   const { onCheck } = await show(plan({ state: 'not_installed', version: '' }));
 
+  // How big the download is, before the press (U36).
+  expect(screen.getByText(/Installs Claude Code.*about 330 MB/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Use my Claude plan' }));
   await settle();
   expect(controller.installClaudeCode).toHaveBeenCalledWith(false);

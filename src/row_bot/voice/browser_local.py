@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-import importlib.util
 import io
-from pathlib import Path
 import subprocess
-import sys
 import threading
 import time
 from typing import Any, Callable
 import wave
 
 from row_bot.tts import TTSService
-from row_bot.voice import SAMPLE_RATE, VoiceService, get_voice_service
+from row_bot.voice import SAMPLE_RATE, VoiceService, decoding, get_voice_service
 from row_bot.voice.provider_base import SynthesizedSpeech, VoiceProviderError, VoiceProviderStatus
 from row_bot.voice.providers import (
     SpeechMode,
@@ -33,7 +30,7 @@ MAX_TEXT_CHARS = 1_000
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 MAX_TRANSCRIPT_CHARS = 20_000
 DECODE_TIMEOUT_SECONDS = 60
-DECODER = Path(__file__).with_name("audio_decoder.py")
+DECODER = decoding.DECODER
 REQUESTS_PER_MINUTE = 12
 GLOBAL_CONCURRENCY = 2
 
@@ -205,28 +202,13 @@ class BrowserLocalVoiceService:
 
     def _decode(self, audio_bytes: bytes, *, max_seconds: int = MAX_UTTERANCE_SECONDS) -> bytes:
         """A recording as 16 kHz mono 16-bit PCM, decoded by Row-Bot's own PyAV in a process of its own."""
-        pyav = importlib.util.find_spec("av")
-        if pyav is None or not pyav.origin:
-            raise BrowserVoiceError("audio_decode_unavailable", status_code=503)
-        command = [sys.executable, "-I", "-S", "-B", str(DECODER), str(Path(pyav.origin).parents[1]),
-                   str(SAMPLE_RATE), str(max_seconds)]
         try:
-            completed = self._runner(
-                command,
-                input=audio_bytes,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=DECODE_TIMEOUT_SECONDS,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise BrowserVoiceError("audio_decode_timeout", status_code=408) from exc
-        except OSError as exc:
-            raise BrowserVoiceError("audio_decode_unavailable", status_code=503) from exc
-        if int(getattr(completed, "returncode", 1)) != 0:
-            raise BrowserVoiceError("malformed_audio")
-        pcm = bytes(getattr(completed, "stdout", b"") or b"")
+            pcm = decoding.decoded_apart(audio_bytes, rate=SAMPLE_RATE, seconds=max_seconds,
+                                         timeout=DECODE_TIMEOUT_SECONDS, decoder=DECODER, runner=self._runner)
+        except decoding.DecodeError as error:
+            code, status = {"unavailable": ("audio_decode_unavailable", 503),
+                            "timeout": ("audio_decode_timeout", 408)}.get(error.code, ("malformed_audio", 400))
+            raise BrowserVoiceError(code, status_code=status) from None
         max_decoded = SAMPLE_RATE * 2 * max_seconds
         if len(pcm) < SAMPLE_RATE // 10 or len(pcm) > max_decoded:
             raise BrowserVoiceError("audio_duration_invalid")

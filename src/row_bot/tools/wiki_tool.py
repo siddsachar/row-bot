@@ -7,6 +7,8 @@ export conversations, and report vault statistics.
 
 from __future__ import annotations
 
+from pathlib import PurePath
+
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
@@ -32,14 +34,6 @@ class _ReadArticleInput(BaseModel):
     )
 
 
-class _RebuildVaultInput(BaseModel):
-    pass
-
-
-class _VaultStatsInput(BaseModel):
-    pass
-
-
 class _ExportConversationInput(BaseModel):
     title: str = Field(
         default="",
@@ -50,6 +44,82 @@ class _ExportConversationInput(BaseModel):
 # ── Tool functions ───────────────────────────────────────────────────────────
 
 _ARTICLE_CHARS = 40_000
+# The vault's own lists of every memory, by file name: they name and quote other projects' memories.
+_LISTS = frozenset({"index", "_index"})
+
+
+class _ChatReader:
+    """What the wiki shows the chat this runs in: in a project's chat, articles about other projects' memories
+    stay out, as those memories do (P5), and in every chat those held for the person's review. The person's own notes
+    in the vault are everyone's."""
+
+    def __init__(self) -> None:
+        from row_bot import knowledge_graph, memory_switch, project_memory
+        from row_bot.tool_outputs import current_thread_id
+
+        self.project_id = project_memory.chat_project(current_thread_id() or "")
+        self.memory_off = memory_switch.off_this_turn()  # Off: no memory's article, only the person's own notes.
+        self.memory_on = not self.memory_off
+        self._scopes = project_memory.Scopes()
+        self.held = self.memory_on and bool(knowledge_graph.held_for_review(accept=self._scopes.accept(self.project_id)))
+        self.everything = self.memory_on and self.project_id == "" and not self.held
+
+    def recallable(self, entity: dict) -> bool:
+        from row_bot.memory_evolution import on_hold
+
+        return self.memory_on and not on_hold(entity) and not self._scopes.left_out(entity, self.project_id)
+
+    def not_found(self, text: str) -> str:
+        """What to answer when nothing was found: with memory off, also why a memory's article wasn't looked at."""
+        if self.held:
+            from row_bot.memory_evolution import HELD_LEFT_OUT
+
+            return f"{text} {HELD_LEFT_OUT}"
+        return text if self.memory_on else f"{text} Only the person's own notes were looked at. {self.memory_off}"
+
+    def may_show(self, entity_id: str) -> bool:
+        """Whether an article may be shown: one that is about no memory, or about one this chat may recall. A memory
+        that's gone can't be placed, so its article is left out."""
+        import row_bot.knowledge_graph as kg
+
+        if self.everything or not entity_id:
+            return True
+        entity = kg.get_entity(entity_id)
+        if entity is None:  # Outside projects there is nothing to place it by.
+            return self.memory_on and self.project_id == ""
+        return self.recallable(entity)
+
+    def _left_out_links(self, entity_id: str) -> set[str]:
+        import row_bot.knowledge_graph as kg
+
+        if self.everything or not entity_id:
+            return set()
+        return {str(link["peer_subject"]) for link in kg.get_relations(entity_id)
+                if not self.recallable(kg.get_entity(link["peer_id"]) or {})}
+
+    def without_left_out_links(self, text: str, entity_id: str) -> str:
+        """The article without the connections that name a memory this chat leaves out."""
+        names = self._left_out_links(entity_id)
+        head, heading, links = text.partition("\n## Connections\n")
+        if not names or not heading:
+            return text
+        return head + heading + "".join(line for line in links.splitlines(keepends=True)
+                                        if "→" not in line or not any(name in line for name in names))
+
+    def snippet(self, result: dict) -> str:
+        """The words around the match, or nothing when they name a memory this chat leaves out."""
+        names = self._left_out_links(result.get("entity_id", ""))
+        return "" if any(name in result["snippet"] for name in names) else result["snippet"]
+
+
+def _article_id(text: str) -> str:
+    """The memory an article is about, from its front matter; empty for the person's own note."""
+    if "---" not in text:
+        return ""
+    for line in text.partition("---")[2].partition("---")[0].splitlines():
+        if line.startswith("id: "):
+            return line[4:].strip().strip('"')
+    return ""
 
 
 def _search_wiki(query: str, max_results: int = 10) -> str:
@@ -57,16 +127,26 @@ def _search_wiki(query: str, max_results: int = 10) -> str:
     import row_bot.wiki_vault as wiki_vault
 
     if not wiki_vault.is_enabled():
-        return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
+        return "Wiki vault is not enabled. Turn on Keep a Markdown copy in Settings › Memory & documents."
+    if wiki_vault.folder_is_away():
+        return wiki_vault.FOLDER_AWAY
 
-    results = wiki_vault.search_vault(query, max_results=max_results)
+    reader = _ChatReader()
+    if reader.everything:
+        results = wiki_vault.search_vault(query, max_results=max_results)
+    else:
+        results = [found for found in wiki_vault.search_vault(query, max_results=100_000)
+                   if PurePath(found["path"]).stem not in _LISTS and reader.may_show(found["entity_id"])][:max_results]
     if not results:
-        return f"No wiki articles found matching '{query}'."
+        return reader.not_found(f"No wiki articles found matching '{query}'."
+                                + (" Short memories have no article; memory search finds them."
+                                   if reader.memory_on else ""))
 
     lines = [f"Found {len(results)} result(s):\n"]
     for r in results:
         lines.append(f"**{r['title']}** ({r['path']})")
-        lines.append(f"  …{r['snippet']}…")
+        if snippet := reader.snippet(r):
+            lines.append(f"  …{snippet}…")
         lines.append("")
     return "\n".join(lines)
 
@@ -76,49 +156,29 @@ def _read_article(subject: str) -> str:
     import row_bot.wiki_vault as wiki_vault
 
     if not wiki_vault.is_enabled():
-        return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
+        return "Wiki vault is not enabled. Turn on Keep a Markdown copy in Settings › Memory & documents."
+    if wiki_vault.folder_is_away():
+        return wiki_vault.FOLDER_AWAY
 
-    content = wiki_vault.read_article(subject)
+    reader = _ChatReader()
+    if reader.everything:
+        content = wiki_vault.read_article(subject)
+    else:
+        import row_bot.knowledge_graph as kg
+
+        # Two projects can each have a memory of this name: read the one this chat may recall.
+        entity = kg.find_by_subject(None, subject, accept=reader.recallable)
+        content = None if subject.strip().casefold() in _LISTS else wiki_vault.read_article(entity["id"] if entity else subject)
+        entity_id = _article_id(content or "")
+        content = reader.without_left_out_links(content, entity_id) if content and reader.may_show(entity_id) else None
     if content is None:
-        return f"No wiki article found for '{subject}'. The entity may not exist or may be too sparse for a full article."
+        return reader.not_found(f"No wiki article found for '{subject}'."
+                                + (" The entity may not exist or may be too sparse for a full article."
+                                   if reader.memory_on else ""))
     from row_bot.tool_outputs import bounded
 
     # A very long article keeps its head and tail here; the rest stays readable by handle.
     return bounded(content, tool_name="wiki_read", max_chars=_ARTICLE_CHARS)
-
-
-def _rebuild_vault() -> str:
-    """Trigger a full vault rebuild — re-exports all entities."""
-    import row_bot.wiki_vault as wiki_vault
-
-    if not wiki_vault.is_enabled():
-        return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
-
-    stats = wiki_vault.rebuild_vault()
-    return (
-        f"Wiki vault rebuilt successfully.\n"
-        f"Total entities: {stats['total']}\n"
-        f"Full articles: {stats['exported']}\n"
-        f"Sparse (in index): {stats['sparse']}\n"
-        f"Entity types: {stats['types']}"
-    )
-
-
-def _vault_stats() -> str:
-    """Report wiki vault statistics."""
-    import row_bot.wiki_vault as wiki_vault
-
-    stats = wiki_vault.get_vault_stats()
-    if not stats.get("enabled"):
-        return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
-
-    return (
-        f"Wiki Vault Status:\n"
-        f"  Vault path: {stats['vault_path']}\n"
-        f"  Wiki articles: {stats['articles']}\n"
-        f"  Exported conversations: {stats['conversations']}\n"
-        f"  Enabled: {stats['enabled']}"
-    )
 
 
 def _export_conversation(title: str = "") -> str:
@@ -126,7 +186,9 @@ def _export_conversation(title: str = "") -> str:
     import row_bot.wiki_vault as wiki_vault
 
     if not wiki_vault.is_enabled():
-        return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
+        return "Wiki vault is not enabled. Turn on Keep a Markdown copy in Settings › Memory & documents."
+    if wiki_vault.folder_is_away():
+        return wiki_vault.FOLDER_AWAY
 
     # Access the current thread from the agent's context
     try:
@@ -198,7 +260,7 @@ class WikiTool(BaseTool):
         return (
             "Search and read the Obsidian-compatible wiki vault — an exported "
             "knowledge base of all memories and documents as inter-linked "
-            "markdown files. Rebuild the vault or export conversations."
+            "markdown files. Read an article or export a conversation."
         )
 
     @property
@@ -220,25 +282,6 @@ class WikiTool(BaseTool):
                     "description, and connections."
                 ),
                 args_schema=_ReadArticleInput,
-            ),
-            StructuredTool.from_function(
-                func=_rebuild_vault,
-                name="wiki_rebuild",
-                description=(
-                    "Rebuild the entire wiki vault from scratch — re-exports "
-                    "all entities as markdown files and regenerates all indexes. "
-                    "Use when the user asks to refresh or rebuild their wiki."
-                ),
-                args_schema=_RebuildVaultInput,
-            ),
-            StructuredTool.from_function(
-                func=_vault_stats,
-                name="wiki_stats",
-                description=(
-                    "Get statistics about the wiki vault: number of articles, "
-                    "conversations exported, vault path, and enabled status."
-                ),
-                args_schema=_VaultStatsInput,
             ),
             StructuredTool.from_function(
                 func=_export_conversation,

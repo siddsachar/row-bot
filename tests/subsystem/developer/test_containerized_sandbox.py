@@ -79,7 +79,7 @@ def test_docker_selection_is_rejected_without_rewriting_saved_mode(
 
     with pytest.raises(
         ValueError,
-        match="Developer Docker Sandbox is not available inside",
+        match="Running Developer commands in a container is not available inside",
     ):
         storage.set_workspace_execution_settings(
             workspace.id,

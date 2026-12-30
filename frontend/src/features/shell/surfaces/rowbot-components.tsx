@@ -185,9 +185,12 @@ function SurfaceChart({ component, context, scope }: Props) {
         figure={figure}
         label={`${heading}\n${words}`}
         // The surface's header already shows this name: the chart doesn't
-        // repeat it (R30, R32).
+        // repeat it (R30, R32). Nor does an untitled chart head itself with
+        // the series its legend already names ("2025, 2026", I2); they stay
+        // its name for assistive tools.
         titled={
-          heading.trim().toLowerCase() !== context.title.trim().toLowerCase()
+          heading.trim().toLowerCase() !== context.title.trim().toLowerCase() &&
+          (Boolean(title) || series.length < 2)
         }
       />
     </div>

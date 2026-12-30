@@ -539,15 +539,14 @@ def test_a_channel_reply_file_is_kept_a_week(tmp_path, monkeypatch: pytest.Monke
     """S3: files made for channel replies older than a week are deleted when the next one is saved."""
     import os
     import time
+    from pathlib import Path
 
     from row_bot.plugins import channel_runtime
 
     monkeypatch.setattr("row_bot.data_paths.get_row_bot_data_dir", lambda *a, **k: tmp_path)
     folder = tmp_path / "channel_outputs"
-    folder.mkdir()
-    old, recent = folder / "1_old.png", folder / "2_recent.png"
+    old, recent = (Path(channel_runtime._save_channel_output(b"png", name)) for name in ("old.png", "recent.png"))
     for path, days in ((old, 8), (recent, 6)):
-        path.write_bytes(b"png")
         stamp = time.time() - days * 86400
         os.utime(path, (stamp, stamp))
 

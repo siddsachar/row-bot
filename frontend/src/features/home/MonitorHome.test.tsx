@@ -28,6 +28,7 @@ import MonitorHome, {
   type MonitorSnapshot,
 } from './MonitorHome';
 import { RuntimeContext } from '../../runtime';
+import { settingsLeaves, settingsRows } from '../settings/model';
 import { createFakePlatform } from '../../platform/fake';
 
 const NOW = new Date('2026-09-20T12:00:00Z');
@@ -110,13 +111,25 @@ const snapshot: MonitorSnapshot = {
   },
 };
 
+// The server links a check to its page when it knows no row (client_diagnosis.settings_href).
+const PAGES: Record<string, string> = {
+  Models: 'models',
+  Memory: 'knowledge',
+  Tools: 'tools',
+  Apps: 'apps',
+  System: 'system',
+  'Devices & remote access': 'access',
+};
+
 function check(
   name: string,
   status: SystemDiagnosisCheck['status'],
   detail: string,
   settings_tab: string,
   checked_at = NOW_SECONDS,
-  kept: Partial<Pick<SystemDiagnosisCheck, 'network' | 'stale'>> = {},
+  kept: Partial<
+    Pick<SystemDiagnosisCheck, 'network' | 'stale' | 'settings_href'>
+  > = {},
 ): SystemDiagnosisCheck {
   return {
     id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
@@ -125,6 +138,9 @@ function check(
     detail,
     checked_at,
     settings_tab,
+    settings_href: PAGES[settings_tab]
+      ? `/settings/${PAGES[settings_tab]}`
+      : null,
     network: false,
     stale: false,
     ...kept,
@@ -383,6 +399,73 @@ it('shows the kept results after leaving the tab, without running anything', asy
   ).toHaveAttribute('href', '/settings/models');
   // Checks from other areas stay in their own tile.
   expect(checks).not.toHaveTextContent('Disk');
+});
+
+it("opens a check's own row in Settings when the server names one", async () => {
+  const kept = diagnosis(
+    check('Dream Cycle', 'inactive', 'Disabled', 'Memory', NOW_SECONDS, {
+      settings_href: '/settings/knowledge#dream-cycle',
+    }),
+  );
+  renderMonitor({ loadHealth: vi.fn(async () => kept) });
+
+  await waitFor(() =>
+    expect(healthTile('Scheduler')).toHaveTextContent('Not in use'),
+  );
+  fireEvent.click(healthTile('Scheduler'));
+  const drawer = screen.getByRole('dialog', { name: 'Scheduler' });
+  expect(
+    within(drawer).getByRole('link', {
+      name: 'Open Memory & documents settings',
+    }),
+  ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
+});
+
+it.each([
+  [
+    'Documents',
+    'Knowledge',
+    '/?tab=knowledge&view=documents',
+    'Open Documents',
+  ],
+  ['Workflows', 'Scheduler', '/?tab=workflows', 'Open Workflows'],
+])(
+  'names the place in Home where the %s check is put right',
+  async (name, tile, href, label) => {
+    const kept = diagnosis(
+      check(name, 'inactive', 'None yet', name, NOW_SECONDS, {
+        settings_href: href,
+      }),
+    );
+    renderMonitor({ loadHealth: vi.fn(async () => kept) });
+
+    await waitFor(() =>
+      expect(healthTile(tile)).toHaveTextContent('Not in use'),
+    );
+    fireEvent.click(healthTile(tile));
+    expect(
+      within(screen.getByRole('dialog', { name: tile })).getByRole('link', {
+        name: label,
+      }),
+    ).toHaveAttribute('href', href);
+  },
+);
+
+it('keeps every check of the Memory & documents page in the Knowledge tile', async () => {
+  const kept = diagnosis(
+    check(
+      'A later check',
+      'inactive',
+      'None yet',
+      'Memory & documents',
+      NOW_SECONDS,
+    ),
+  );
+  renderMonitor({ loadHealth: vi.fn(async () => kept) });
+
+  await waitFor(() =>
+    expect(healthTile('Knowledge')).toHaveTextContent('Not in use'),
+  );
 });
 
 it('says "Checking…" until the first checks are kept, then shows them', async () => {
@@ -671,14 +754,25 @@ it('says whether connections are checked hourly, and links to Privacy to change 
   expect(
     await screen.findByRole('group', { name: 'Hourly connection checks' }),
   ).toHaveAccessibleDescription(
-    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.',
+    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › System › Privacy.',
   );
   expect(
     screen.queryByRole('switch', { name: 'Check connections every hour' }),
   ).toBeNull();
+  const link = screen.getByRole('link', {
+    name: 'Open Settings › System › Privacy',
+  });
+  expect(link).toHaveAttribute('href', '/settings/system#connection-checks');
+  // The place it names is the one it opens: a row on the page called System.
+  const [page, anchor] = link
+    .getAttribute('href')!
+    .replace('/settings/', '')
+    .split('#');
+  expect(settingsLeaves.find((leaf) => leaf.id === page)?.label).toBe('System');
   expect(
-    screen.getByRole('link', { name: 'Open Settings › Privacy' }),
-  ).toHaveAttribute('href', '/settings/system#connection-checks');
+    settingsRows.find((row) => row.leaf === page && row.anchor === anchor)
+      ?.label,
+  ).toBe('Check connections every hour');
 });
 
 it('announces loading and only reads what it shows on mount', async () => {
@@ -788,7 +882,7 @@ it('shows extraction never-run and Dream Cycle disabled states independently', (
   });
 
   expect(maintenanceCaption()).toHaveTextContent(
-    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Preferences).',
+    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Memory & documents).',
   );
 
   rerenderWith({
@@ -881,6 +975,50 @@ it('renders populated summaries and bounded journal details', () => {
   expect(
     screen.getByText('Dream Cycle has not recorded a run yet.'),
   ).toBeVisible();
+});
+
+it('keeps what a cycle did to memories deleted since, without their names', () => {
+  renderMonitor({
+    snapshot: {
+      ...snapshot,
+      dream_journal: [
+        {
+          ...dreamEntry,
+          merges: [
+            { duplicate_subject: '', survivor_subject: '', score: 0.94 },
+          ],
+          enrichments: [
+            {
+              subject: '',
+              old_length: 20,
+              new_length: 45,
+              new_description: '',
+            },
+          ],
+          inferred_relations: [
+            {
+              source_subject: '',
+              target_subject: '',
+              relation_type: '',
+              confidence: 0.91,
+              evidence: '',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const history = screen.getByRole('table', { name: 'Dream Cycle history' });
+  fireEvent.click(within(history).getByRole('button'));
+  expect(
+    within(history)
+      .getAllByText(/A memory deleted since/)
+      .map((item) => item.textContent),
+  ).toEqual([
+    'A memory deleted since · 94% similar',
+    'A memory deleted since · 20 → 45 characters',
+    'A memory deleted since · 91% confident',
+  ]);
 });
 
 it('bounds history to the 20 newest runs, newest first', () => {
@@ -1630,7 +1768,7 @@ it('renews an expired sign-in from its tile with the Accounts row action', async
     ),
   });
   const reconnect = await screen.findByRole('button', {
-    name: 'Reconnect Google',
+    name: 'Sign in again to Google',
   });
   await waitFor(() => expect(reconnect).toBeEnabled());
   expect(runtime.controller.accountAuth).toHaveBeenCalledWith('google');
@@ -1688,7 +1826,7 @@ it('renews a sign-in from another device in its own browser through Row-Bot’s 
   );
   renderMonitor({ loadHealth: googleExpired() });
   const reconnect = await screen.findByRole('button', {
-    name: 'Reconnect Google',
+    name: 'Sign in again to Google',
   });
   await waitFor(() => expect(reconnect).toBeEnabled());
   fireEvent.click(reconnect);
@@ -1714,7 +1852,9 @@ it('opens the account’s settings where this device can’t sign in', async () 
   expect(
     await screen.findByRole('link', { name: 'Open Google settings' }),
   ).toHaveAttribute('href', '/settings/accounts#google');
-  expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Sign in again to Google' }),
+  ).toBeNull();
   expect(runtime.controller.accountAuthCommand).not.toHaveBeenCalled();
 });
 

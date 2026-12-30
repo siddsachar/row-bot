@@ -207,6 +207,12 @@
           "title": "Runtime Enabled",
           "type": "boolean"
         },
+        "server_name": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Server Name",
+          "type": "string"
+        },
         "source": {
           "maxLength": 80,
           "title": "Source",

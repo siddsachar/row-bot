@@ -9,11 +9,13 @@ from typing import Any, Collection, Iterable
 from row_bot.providers.capabilities import normalize_snapshot, snapshot_supports_surface
 from row_bot.providers.catalog import get_provider_definition, provider_billing
 from row_bot.providers.models import TransportMode
+from row_bot.providers.ollama import is_ollama_cloud_offload_model
+from row_bot.providers.resolution import where_a_model_runs
 from row_bot.providers.selection import format_model_choice_label, model_ref, provider_display_label
 
 CATALOG_SURFACES = ("chat", "vision", "image", "video", "voice")
 MISSING_METADATA_REASON = "No saved details for this model yet. Refresh the catalog."
-CUSTOM_ENDPOINT_NOT_CHECKED_REASON = "Row-Bot hasn't checked this server yet. Probe it in Settings › Models."
+CUSTOM_ENDPOINT_NOT_CHECKED_REASON = "Row-Bot checks this model when you first use it."
 CUSTOM_ENDPOINT_CHECK_FAILED_REASON = "This server didn't pass Row-Bot's check. Probe it again in Settings › Models."
 logger = logging.getLogger(__name__)
 _AGENT_MODE_MIN_CONTEXT = 32_000
@@ -35,6 +37,7 @@ _CATALOG_TRUSTED_AGENT_PROVIDERS = {
     "opencode_zen",
     "opencode_go",
     "codex",
+    "chatgpt_siwc",
     "claude_subscription",
     "xai_oauth",
     "ollama_cloud",
@@ -327,6 +330,12 @@ def project_saved_catalog_readiness(rows: Iterable[CatalogModelRow]) -> list[Cat
     return projected
 
 
+def waits_for_first_check(row: Any) -> bool:
+    """A server's model Row-Bot has not checked yet: not ready, and still a choice, as its first message runs
+    the check (``custom.check_before_first_use``)."""
+    return bool(row.configured and row.installed and row.status_reason == CUSTOM_ENDPOINT_NOT_CHECKED_REASON)
+
+
 def picker_options(
     rows: Iterable[Any], surface: str, current: str = "", *, favourites: Collection[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -354,12 +363,15 @@ def picker_options(
     choosing = {row.provider_id for row in rows if starred_for_job(row)}
     # Each provider is named once for the whole list, not once per model.
     names: dict[str, str] = {}
+    # Where each runs and how it is paid for, too: only Ollama has models in more than one place (its own cloud's).
+    places: dict[tuple[str, bool], tuple[str, str | None]] = {}
     options = []
     for row in rows:
         known = bool(row.categories)
+        usable = row.runtime_ready or (surface == "chat" and waits_for_first_check(row))
         listed = (starred_for_job(row) or (row.offered and surface == "chat")
                   or (row.provider_id not in choosing and known and surface in row.categories
-                      and row.configured and row.runtime_ready and row.installed))
+                      and row.configured and usable and row.installed))
         if row.selection_ref != current and (not listed or (known and surface not in row.categories)):
             continue
         unavailable, reason = None, ""
@@ -369,17 +381,22 @@ def picker_options(
             unavailable, reason = "metadata_missing", MISSING_METADATA_REASON
         elif surface not in row.categories:
             unavailable, reason = "unavailable", f"This model can't be used for {surface}."
-        elif not (row.runtime_ready and row.installed):
+        elif not (usable and row.installed):
             unavailable, reason = "unavailable", row.status_reason
         if row.provider_id not in names:
             names[row.provider_id] = provider_display_label(row.provider_id)
+        place = (row.provider_id, row.provider_id == "ollama" and is_ollama_cloud_offload_model(row.model_id))
+        if place not in places:
+            places[place] = (where_a_model_runs(row.selection_ref)[0],
+                             provider_billing(row.provider_id, row.model_id))
         options.append({
             "selection_ref": row.selection_ref, "provider_id": row.provider_id,
             "label": format_model_choice_label(row.provider_id, row.model_id, row.display_name, include_icon=False,
                                                provider_label=names[row.provider_id])[:256],
             "source": row.source[:80], "available": unavailable is None,
             "unavailable_reason": unavailable, "reason": reason[:256],
-            "context_window": row.context_window or None, "billing": provider_billing(row.provider_id),
+            "context_window": row.context_window or None, "billing": places[place][1],
+            "execution_location": places[place][0],
             # It can't use tools: chat only (I15).
             "chat_only": row.runtime_mode == "chat_only",
         })
@@ -418,6 +435,10 @@ def _catalog_row(
         # A sign-in that is saved but can't be used now (unreadable, expired or refused): sign in again (W3).
         if configured:
             status_reason = "Row-Bot can't use your ChatGPT sign-in right now. Sign in again in Settings › Models."
+    if provider_id == "chatgpt_siwc" and not bool(status.get("runtime_enabled")):
+        runtime_ready = False
+        if configured:
+            status_reason = str(status.get("token_health_detail") or "Sign in again in Settings › Models.")
     if provider_id == "claude_subscription" and not bool(status.get("runtime_enabled")):
         runtime_ready = False
         status_reason = "Set up Claude in Settings › Models: it runs Claude Code on this computer."
@@ -541,7 +562,7 @@ def _provider_status_by_id() -> dict[str, dict[str, Any]]:
                     "source": "catalog_cache",
                 }
                 continue
-            if provider_id in {"codex", "claude_subscription", "xai_oauth"}:
+            if provider_id in {"codex", "chatgpt_siwc", "claude_subscription", "xai_oauth"}:
                 try:
                     statuses[provider_id] = dict(provider_status(provider_id, refresh_tokens=False) or {})
                 except TypeError:

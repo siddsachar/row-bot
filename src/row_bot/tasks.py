@@ -1,25 +1,21 @@
-"""Tasks — scheduled and on-demand agent actions with optional channel delivery.
+"""Workflows, stored as *tasks*: chats that run on their own, by hand, on a schedule or once at a set time.
 
-A *task* is a named action (one or more prompts) that can run manually,
-on a recurring schedule, or once at a specific time.  Tasks subsume both
-the old "workflow" concept (multi-step prompt chains) and the old "timer"
-concept (notify-only one-shot reminders).
+A workflow is a chat that runs on its own (F31): each run sends the workflow's messages to its own conversation
+as chat turns (``workflow_turns``), with every tool a chat has and the conversation's approval level. A reminder
+(``notify_only``) only notifies.
 
-Key features beyond v2.2.0 workflows
--------------------------------------
-* Cron expressions via APScheduler ``CronTrigger``
-* One-shot ``at`` field (ISO datetime) for "remind me at 3 PM" style tasks
-* ``notify_only`` flag — fire a desktop / channel notification without
-  invoking the agent (replaces timer_tool)
-* ``delivery_channel`` / ``delivery_target`` — send results to Telegram
-  or Email in addition to the always-on desktop + in-app notification
-* ``model_override`` — per-task model selection
-* ``persistent_thread_id`` — opt-in to reuse the same conversation thread
-  across runs
+What a workflow keeps
+---------------------
+* ``schedule`` — daily, weekly, weekdays, weekends, an interval, a cron expression (APScheduler
+  ``CronTrigger``) or a one-shot delay; ``at`` — one future local date and time
+* ``notify_only`` — a desktop or channel notification without a chat turn
+* ``delivery_channel`` / ``delivery_target`` — also send the result through a connected channel, besides the
+  in-app notification
+* ``model_override`` — the workflow's own model
+* ``persistent_thread_id`` — the workflow's ongoing conversation, where each run is a dated turn
 
-Storage: SQLite at ``~/.row-bot/tasks.db``.
-Migration: on first import, existing ``workflows.db`` data is migrated
-automatically and the old file is kept as a backup.
+Storage: SQLite ``tasks.db`` in the data folder (``data_paths.get_tasks_db_path``). An old ``workflows.db`` is
+migrated on first import and kept as a backup.
 """
 
 from __future__ import annotations
@@ -57,12 +53,12 @@ logger = logging.getLogger(__name__)
 # ── Subtask Depth Tracking ───────────────────────────────────────────────────
 _subtask_depth_var: ContextVar[int] = ContextVar("subtask_depth", default=0)
 # ── Persistence ──────────────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
-_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# The database is made, repaired and migrated on first use (``_get_conn``), not at import.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 # Two connections switching a new file to WAL at once: SQLite refuses one at once,
 # without waiting ("database is locked"), so connections switch one at a time.
 _WAL_SWITCH_LOCK = threading.Lock()
-_DB_PATH = str(get_tasks_db_path())
+_DB_PATH = str(get_tasks_db_path(create_parent=False))
 _OLD_WF_DB = str(_DATA_DIR / "workflows.db")
 _TASK_CONFIG_PATH = str(_DATA_DIR / "task_config.json")
 _SCHEMA_VERSION = 1
@@ -120,7 +116,9 @@ _CREATE_TABLE_SQL = {
             always_ask          TEXT DEFAULT '[]',
             send_results        TEXT DEFAULT 'every_run',
             disabled_reason     TEXT DEFAULT '',
-            re_enabled_at       TEXT DEFAULT ''
+            re_enabled_at       TEXT DEFAULT '',
+            say_to_run          TEXT DEFAULT '[]',
+            chat_project_id     TEXT DEFAULT ''
         )
     """,
     "task_runs": """
@@ -280,6 +278,11 @@ _COLUMN_MIGRATIONS = {
         ("disabled_reason", "TEXT DEFAULT ''"),
         # When it was last turned back on: a failure streak counts only the runs since.
         ("re_enabled_at", "TEXT DEFAULT ''"),
+        # Say to run (5.6): up to three phrases the person set, a JSON list; said alone in Talk, one starts
+        # a run as Run now does (voice.phrases). Only the person's editor sets them, never a model's tool.
+        ("say_to_run", "TEXT DEFAULT '[]'"),
+        # The project its runs land in (5.6 P7): where its conversation starts, while it has none yet.
+        ("chat_project_id", "TEXT DEFAULT ''"),
     ],
     "task_runs": [
         ("finished_at", "TEXT"),
@@ -332,7 +335,7 @@ _REQUIRED_COLUMNS = {
         "advanced_mode", "agent_profile_id", "profile_migration_status",
         "profile_migration_note", "profile_migration_snapshot_json",
         "workspace_id", "workspace_name", "timezone", "missed_runs", "always_ask", "send_results",
-        "disabled_reason", "re_enabled_at",
+        "disabled_reason", "re_enabled_at", "say_to_run", "chat_project_id",
     },
     "task_runs": {
         "id", "task_id", "thread_id", "started_at", "finished_at", "status",
@@ -384,6 +387,7 @@ def _raw_conn() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         with _WAL_SWITCH_LOCK:
             conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA secure_delete=ON")  # A row that goes takes its words along.
         return conn
     except Exception:
         conn.close()
@@ -424,8 +428,9 @@ def _has_invalid_sqlite_header(path: pathlib.Path) -> bool:
 def _backup_task_db_files(reason: str) -> pathlib.Path:
     data_dir = pathlib.Path(_DB_PATH).expanduser().parent
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_dir = data_dir / "recovery" / f"tasks-db-{reason}-{stamp}"
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    # A folder of its own: a second copy in the same second would replace the first, which has the workflows.
+    backup_dir = data_dir / "recovery" / f"tasks-db-{reason}-{stamp}-{uuid.uuid4().hex[:8]}"
+    backup_dir.mkdir(parents=True)
     for suffix in ("", "-wal", "-shm"):
         src = pathlib.Path(_DB_PATH + suffix)
         if src.exists():
@@ -676,7 +681,36 @@ def _schema_retry(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
+_ready_lock = threading.RLock()
+_ready_for: str | None = None
+_readying = threading.local()
+
+
+def _ensure_ready() -> None:
+    """Set up, repair and migrate the task database once per path, on first use.
+
+    Importing the module opens nothing: a plain ``import row_bot.tasks`` (a script, a test, a ``--help``)
+    once repaired whatever data folder the environment named. The set-up's own connections come back
+    through ``_get_conn`` and skip this while it runs.
+    """
+    global _ready_for
+    if _ready_for == _DB_PATH or getattr(_readying, "busy", False):
+        return
+    with _ready_lock:
+        if _ready_for == _DB_PATH:
+            return
+        _readying.busy = True
+        try:
+            _init_db()
+            _migrate_from_workflows()
+            _convert_step_workflows_best_effort()
+            _ready_for = _DB_PATH
+        finally:
+            _readying.busy = False
+
+
 def _get_conn() -> sqlite3.Connection:
+    _ensure_ready()
     ensure_task_schema()
     return _raw_conn()
 
@@ -1088,10 +1122,6 @@ def _convert_step_workflows_best_effort() -> None:
         logger.warning("Saved workflows could not be converted to messages", exc_info=True)
 
 
-_init_db()
-_migrate_from_workflows()
-_convert_step_workflows_best_effort()
-
 
 # ── Template Variables ───────────────────────────────────────────────────────
 
@@ -1254,12 +1284,16 @@ def create_task(
     workspace_name: str = "",
     missed_runs: str = "skip",
     always_ask: list[str] | None = None,
+    say_to_run: list[str] | None = None,
+    chat_project_id: str = "",
 ) -> str:
     """Create a new task and return its ID.
 
     *delay_minutes* is a convenience for quick timers: it computes
     ``at = now + N minutes`` and automatically sets ``delete_after_run``
     so the LLM never needs to compute an ISO datetime.
+
+    *chat_project_id* is the project its runs land in (5.6 P7).
 
     Only ONE of *schedule*, *at*, *delay_minutes* may be provided.
     """
@@ -1298,10 +1332,10 @@ def create_task(
     agent_profile_id = _canonicalize_agent_profile_reference(
         agent_profile_id or DEFAULT_WORKFLOW_AGENT_PROFILE_ID
     )
-    if not str(safety_mode or "").strip():
-        from row_bot.full_autonomy import new_level
+    from row_bot import workflow_levels
 
-        safety_mode = new_level()
+    if not str(safety_mode or "").strip():
+        safety_mode = workflow_levels.default_level()
     safety_mode = legacy_safety_mode_to_approval_mode(safety_mode)
     profile_migration_status = "not_needed"
     profile_migration_note = "Profile-first workflow."
@@ -1316,6 +1350,7 @@ def create_task(
             safety_mode = "approve"
         prompts = messages_from_steps(steps) or prompts
         steps = None
+    workflow_levels.check({"id": task_id, "safety_mode": safety_mode, "notify_only": notify_only}, "make")
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1329,9 +1364,9 @@ def create_task(
             "steps, safety_mode, concurrency_group, trigger, tools_override, channels, "
             "advanced_mode, agent_profile_id, profile_migration_status, "
             "profile_migration_note, profile_migration_snapshot_json, timezone, "
-            "workspace_id, workspace_name, missed_runs, always_ask) "
+            "workspace_id, workspace_name, missed_runs, always_ask, say_to_run, chat_project_id) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?, ?)",
             (
                 task_id, name, description, icon, json.dumps(prompts),
                 schedule, at, int(notify_only), notify_label,
@@ -1354,6 +1389,8 @@ def create_task(
                 str(workspace_name or ""),
                 missed_runs,
                 json.dumps(list(always_ask or [])),
+                json.dumps(list(say_to_run or [])),
+                str(chat_project_id or ""),
             ),
         )
         if validate is not None:
@@ -1418,7 +1455,8 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             "WHEN json_valid(t.prompts) AND json_type(t.prompts)='array' "
             "THEN json_array_length(t.prompts) ELSE 0 END AS step_count, "
             "substr(t.schedule, 1, 256) AS schedule, substr(t.at, 1, 80) AS at, "
-            "substr(t.last_run, 1, 80) AS last_run, t.persistent_thread_id, "
+            "substr(t.last_run, 1, 80) AS last_run, substr(t.created_at, 1, 80) AS created_at, t.persistent_thread_id, "
+            "COALESCE(t.chat_project_id, '') AS chat_project_id, "
             # The schedule's own zone: its next run is at its wall-clock time there (RM3).
             "substr(COALESCE(t.timezone, ''), 1, 64) AS timezone, "
             "substr(COALESCE(t.disabled_reason, ''), 1, 32) AS disabled_reason, "
@@ -1545,6 +1583,8 @@ def update_task_settings(
                "workspace_name", "missed_runs", "always_ask", "send_results"}
     if set(values) - allowed:
         raise TaskMutationError("invalid_task_settings", task_id)
+    from row_bot import workflow_levels
+
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1556,6 +1596,7 @@ def update_task_settings(
             raise TaskMutationError("task_revision_conflict", task_id)
         current = _row_to_dict(row)
         merged = {**current, **values}
+        workflow_levels.check(merged, "change", {"trigger": True} if rotate_webhook else values)
         if not rotate_webhook:
             profile = _task_settings_profile(conn, merged, required=True)
             if _task_settings_profile_revision(profile) != expected_profile_revision:
@@ -1634,11 +1675,11 @@ def update_task(
         "profile_migration_status", "profile_migration_note",
         "profile_migration_snapshot_json",
         "timezone", "workspace_id", "workspace_name", "missed_runs", "always_ask", "send_results",
-        "disabled_reason",
+        "disabled_reason", "say_to_run", "chat_project_id",
     }
     if expected_revision is not None and set(kwargs) - {
         "name", "description", "icon", "prompts", "schedule", "at", "enabled",
-        "notify_only", "notify_label", "channels", "timezone",
+        "notify_only", "notify_label", "channels", "timezone", "say_to_run", "chat_project_id",
     }:
         # The reviewed editor does not run legacy profile conversion or graph
         # rewrites before CAS. Existing unreviewed callers retain their API.
@@ -1662,6 +1703,8 @@ def update_task(
             tgt = kwargs.get("delivery_target", task.get("delivery_target"))
             _validate_delivery(ch, tgt)
 
+    from row_bot import workflow_levels
+
     conn = _get_conn()
     try:
         if expected_revision is not None or validate is not None or record_commit is not None:
@@ -1674,6 +1717,9 @@ def update_task(
                 raise TaskMutationError("task_revision_conflict", task_id)
         if validate is not None:
             validate()
+        saved = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if saved is not None:
+            workflow_levels.check({**_row_to_dict(saved), **kwargs}, "change", kwargs)
         if kwargs.get("enabled"):
             # Turned on, by anyone: why it was off no longer holds, and turning it back on starts a new
             # failure streak.
@@ -1701,10 +1747,12 @@ def update_task(
                 raise TaskMutationError("invalid_task_settings", task_id)
             if key == "send_results" and value not in SEND_RESULTS:
                 raise TaskMutationError("invalid_task_settings", task_id)
-            if key == "always_ask":
+            if key in ("always_ask", "say_to_run"):
                 value = list(value or [])
+            if key == "chat_project_id":
+                value = str(value or "")
             if key in ("prompts", "allowed_commands", "allowed_recipients",
-                       "skills_override", "steps", "trigger", "always_ask",
+                       "skills_override", "steps", "trigger", "always_ask", "say_to_run",
                        "tools_override", "channels", "profile_migration_snapshot_json"):
                 value = json.dumps(value, sort_keys=True) if value is not None else None
             if key in ("notify_only", "delete_after_run", "advanced_mode"):
@@ -1732,7 +1780,8 @@ def update_task(
 
     # Re-sync APScheduler job if schedule-related fields changed
     _SCHEDULE_KEYS = {"schedule", "at", "enabled", "notify_only", "delete_after_run", "timezone"}
-    if _scheduler is not None and _SCHEDULE_KEYS & set(kwargs):
+    if _scheduler is not None and (_SCHEDULE_KEYS & set(kwargs)
+                                   or "last_run" in kwargs and _has_interval(get_task(task_id))):
         sync_task_schedule(task_id, validate=validate)
 
 
@@ -1887,6 +1936,7 @@ def duplicate_task(task_id: str, *, new_task_id: str | None = None,
         safety_mode=task.get("safety_mode") or "block",
         channels=task.get("channels"),
         agent_profile_id=task.get("agent_profile_id"),
+        chat_project_id=task.get("chat_project_id") or "",
         apply_default_skills=False,
         enabled=False,
         **({"task_id": new_task_id} if new_task_id is not None else {}),
@@ -1926,6 +1976,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     d["workspace_id"] = str(d.get("workspace_id") or "")
     d["workspace_name"] = str(d.get("workspace_name") or "")
     d["timezone"] = str(d.get("timezone") or "")
+    d["chat_project_id"] = str(d.get("chat_project_id") or "")
     d["missed_runs"] = d.get("missed_runs") if d.get("missed_runs") in MISSED_RUN_RULES else "skip"
     d["send_results"] = d.get("send_results") if d.get("send_results") in SEND_RESULTS else "every_run"
     try:
@@ -1933,6 +1984,11 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     except (TypeError, ValueError):
         raw_ask = []
     d["always_ask"] = [str(item) for item in raw_ask if isinstance(item, str)] if isinstance(raw_ask, list) else []
+    try:
+        raw_said = json.loads(d.get("say_to_run") or "[]")
+    except (TypeError, ValueError):
+        raw_said = []
+    d["say_to_run"] = [str(item) for item in raw_said if isinstance(item, str)][:3] if isinstance(raw_said, list) else []
     return d
 
 
@@ -2471,6 +2527,12 @@ def _active_run_for_task(task_id: str, *, besides: str = "") -> dict | None:
     return dict(row) if row else None
 
 
+def still_running(task_id: str) -> bool:
+    """Whether a run of it is going, so another would be skipped. One waiting on its card would be replaced."""
+    active = _active_run_for_task(task_id)
+    return active is not None and active["status"] != "waiting"
+
+
 def forget_active_run(thread_id: str) -> None:
     with _active_lock:
         _active_runs.pop(thread_id, None)
@@ -2663,13 +2725,22 @@ def off_after_failures(task: Mapping[str, Any], status: str, thread_id: str) -> 
     return True
 
 
+def _ran_at(task_id: str, run_id: str) -> str:
+    """The ``last_run`` a finished run leaves: now, but of an interval schedule its start, from which the next is
+    counted. How long a run takes, or waits for an answer, then never pushes the next ones back."""
+    now, task = datetime.now().isoformat(), get_task(task_id)
+    if not _has_interval(task):
+        return now
+    return max(str((read_task_run(run_id) or {}).get("started_at") or now), str(task.get("last_run") or ""))
+
+
 def after_run_finished(task: dict, run_id: str, thread_id: str, status: str, notice: str,
                        delivery_status: str, delivery_detail: str, *, reply: str = "") -> None:
     """What follows a finished run: its notices, the workflows that run after it, a one-time workflow's removal."""
     from row_bot.notifications import notify
     from row_bot.proactive import day as proactive_day
     if status != "stopped":
-        update_task(task["id"], last_run=datetime.now().isoformat())
+        update_task(task["id"], last_run=_ran_at(task["id"], run_id))
     # The morning brief and the end-of-day wrap reach the person as one Proactive moment, on one surface.
     own_moment = proactive_day.which(str(task["id"])) is not None
     switched_off = False
@@ -2747,6 +2818,71 @@ def stop_task(thread_id: str) -> bool:
             )
             return True
     return registered
+
+
+def forget_deleted_memories(gone: Callable[[str], bool]) -> int:
+    """Take the memory's words out of the answered requests to delete it (5.6 F2), and out of what an agent run that
+    asked for one kept to go on from. A request still waiting keeps them: it is answered by what it says. Returns how
+    many rows changed."""
+    if not pathlib.Path(_DB_PATH).is_file():
+        return 0
+    changed = 0
+    with closing(_get_conn()) as conn, conn:
+        for table, key, column, settled in (
+                ("approval_requests", "id", "approval_payload_json", "status <> 'pending'"),
+                ("agent_runs", "id", "resume_state_json", "status <> 'waiting_approval'")):
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                continue
+            for row in conn.execute(f"SELECT {key}, {column} FROM {table} "  # noqa: S608 - fixed names
+                                    f"WHERE {settled} AND {column} LIKE '%delete_memory%'").fetchall():
+                try:
+                    held = json.loads(row[1])
+                except ValueError:
+                    continue
+                if not _forget_deletion(held, gone):
+                    continue
+                conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?",  # noqa: S608 - fixed names
+                             (json.dumps(held, ensure_ascii=False, sort_keys=True), row[0]))
+                if table == "approval_requests":
+                    conn.execute("UPDATE approval_requests SET message = 'Delete memory' WHERE id = ?", (row[0],))
+                changed += 1
+    if changed:  # An answered request says less now, wherever it is listed.
+        _publish_live("approvals")
+    return changed
+
+
+def _forget_deletion(held: Any, gone: Callable[[str], bool], inside: bool = False) -> bool:
+    """Blank what a kept approval says about deleting a memory that is gone, wherever it is nested; the copies of its
+    words beside it too. Whether anything changed."""
+    if isinstance(held, list):
+        return any([_forget_deletion(item, gone, inside) for item in held])
+    if not isinstance(held, dict):
+        return False
+    if not inside:
+        inside = _asks_to_delete(held, gone)
+    changed = False
+    for key, value in held.items():
+        if isinstance(value, (dict, list)):
+            changed = _forget_deletion(value, gone, inside) or changed
+        elif inside and key in _QUOTING and value:
+            held[key] = ""
+            changed = True
+    return changed
+
+
+# Where an approval repeats its action in words.
+_QUOTING = frozenset({"description", "message", "reason", "question", "summary", "text"})
+
+
+def _asks_to_delete(held: Any, gone: Callable[[str], bool]) -> bool:
+    if isinstance(held, list):
+        return any(_asks_to_delete(item, gone) for item in held)
+    if not isinstance(held, dict):
+        return False
+    args = held.get("args")
+    if held.get("tool") == "delete_memory" and isinstance(args, dict) and gone(str(args.get("memory_id") or "")):
+        return True
+    return any(_asks_to_delete(value, gone) for value in held.values() if isinstance(value, (dict, list)))
 
 
 @_publishes_live("runs", "approvals", "conversations")
@@ -2857,6 +2993,7 @@ def _load_task_config() -> dict:
 
 
 def _save_task_config(data: dict) -> None:
+    pathlib.Path(_TASK_CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
     with open(_TASK_CONFIG_PATH, "w") as f:
         json.dump(data, f, indent=2)
 
@@ -2955,10 +3092,13 @@ def _deliver_to_channel(task: dict, text: str, *, validate: Callable[[], None] |
     from row_bot import sandbox_outbox
     if sandbox_outbox.active():  # In a sandbox every delivery is made up: its outbox, never anyone (X5).
         _check_workflow_effect(validate)
-        return "delivered", sandbox_outbox.sent_line(sandbox_outbox.write(str(channel), "you", task["name"], text))
+        written = sandbox_outbox.write(sandbox_outbox.label(str(channel)), "you", task["name"], text)
+        return "delivered", sandbox_outbox.sent_line(written)
     try:
+        from row_bot.application.client_self import channel_words
         from row_bot.channels import registry as _ch_reg
         prefix = f"📋 {task['name']}\n\n"
+        text = channel_words(text)
         ch = _ch_reg.get(channel)
         if ch is None:
             raise RuntimeError(f"Unknown channel: {channel}")
@@ -3028,10 +3168,12 @@ def _deliver_to_channels(task: dict, text: str, *, validate: Callable[[], None] 
     if sandbox_outbox.active():  # In a sandbox every delivery is made up: its outbox, never anyone (X5).
         for ch in channels:
             _check_workflow_effect(validate)
-            delivered_to.append(sandbox_outbox.sent_line(sandbox_outbox.write(ch.display_name, "you", task["name"],
-                                                                              text)))
+            written = sandbox_outbox.write(sandbox_outbox.label(ch.name), "you", task["name"], text)
+            delivered_to.append(sandbox_outbox.sent_line(written))
         return "delivered", "; ".join(delivered_to)
 
+    from row_bot.application.client_self import channel_words
+    text = channel_words(text)
     for ch in channels:
         try:
             # Resolve target per channel type
@@ -3445,13 +3587,14 @@ def push_approval_to_parent_channel(approval_id: str) -> bool:
         if _approval_channel_ref_exists(str(approval.get("id") or ""), channel_name):
             return True
         try:
-            from row_bot.approval_messages import channel_message, payload_from_row
+            from row_bot.approval_messages import helper_words, payload_from_row
             from row_bot.channels import registry as channel_registry
 
             ch = channel_registry.get(channel_name)
             if not ch or not ch.is_running():
                 return False
             payload = payload_from_row(approval)
+            words = helper_words(payload)
             from row_bot.questions import stored_question
 
             msg_ref = ch.send_approval_request(
@@ -3465,7 +3608,9 @@ def push_approval_to_parent_channel(approval_id: str) -> bool:
                         or approval.get("source_label")
                         or "Child Agent"
                     ),
-                    "message": channel_message(payload),
+                    # All it says, and whether that is all of it: a card that can't show it whole has no Approve.
+                    "message": words.text,
+                    "whole": words.whole and fits_a_chat_app(words.text, channel_name),
                     "resume_token": str(approval.get("resume_token") or ""),
                     "approval_id": str(approval.get("id") or ""),
                     "agent_run_id": str(approval.get("agent_run_id") or ""),
@@ -3487,6 +3632,33 @@ def push_approval_to_parent_channel(approval_id: str) -> bool:
                 exc,
             )
             return False
+
+
+def fits_a_chat_app(text: str, channel_name: str) -> bool:
+    """Whether a request may be approved in a plugin's chat app: Row-Bot can't see how much its card shows, so a
+    very long one waits for the app. Row-Bot's own channels each count their messages."""
+    from row_bot.channels.approval import OWN_CHANNELS, PLUGIN_CHARS
+
+    return channel_name in OWN_CHANNELS or len(text) <= PLUGIN_CHARS
+
+
+def approval_shown_whole(resume_token: str) -> bool:
+    """Whether a chat app could show all that a waiting request says (True for one that is gone, or that asks)."""
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT * FROM approval_requests WHERE resume_token = ?", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return row is None or _shown_whole(dict(row), "")
+
+
+def _shown_whole(row: Mapping[str, Any], source: str) -> bool:
+    """Whether a chat app could show all that a helper's request says. A yes from there is refused when it couldn't,
+    whatever its card looked like."""
+    from row_bot.approval_messages import helper_words, payload_from_row
+
+    words = helper_words(payload_from_row(row))
+    return words.whole and fits_a_chat_app(words.text, source)
 
 
 def _resolve_approval_on_channels(approval_id: str, status: str,
@@ -3591,6 +3763,9 @@ def run_task_background(
         validate()
     if not task:
         return
+    from row_bot import workflow_levels
+
+    workflow_levels.check(task, "start")
 
     def _validate_effect():
         _check_workflow_effect(validate)
@@ -3895,6 +4070,11 @@ def _run_interval(sched: Mapping[str, Any]) -> timedelta | None:
     return None if not gap else max(gap, MIN_SCHEDULE_INTERVAL)
 
 
+def _has_interval(task: Mapping[str, Any] | None) -> bool:
+    sched = _parse_schedule(task.get("schedule")) if task and not task.get("at") else None
+    return bool(sched) and sched["kind"] in ("interval", "interval_minutes")
+
+
 def check_schedule(schedule: str | None, task_id: str = "") -> None:
     """Refuse a repeating schedule that would run more often than once a minute.
 
@@ -3960,6 +4140,19 @@ def _saved_instant(value: object, tz=None) -> datetime | None:
     return parsed.astimezone()
 
 
+def _interval_counts_from(task: Mapping[str, Any], now: datetime) -> datetime:
+    """When an interval schedule's current wait began: its last run, or when the workflow was made. Closing and opening
+    Row-Bot doesn't begin it again. Neither known, or in the future (the clock was wrong then): now."""
+    began = _saved_instant(task.get("last_run")) or _saved_instant(task.get("created_at"))
+    return began if began is not None and began <= now else now
+
+
+def _next_interval_run(task: Mapping[str, Any], gap: timedelta, now: datetime) -> datetime:
+    """The next time after *now* of a schedule that runs every *gap*: times that passed are not made up for here."""
+    began = _interval_counts_from(task, now)
+    return began + gap * ((now - began) // gap + 1)
+
+
 def _build_trigger(task: dict, *, now: datetime | None = None):
     """Build an APScheduler trigger from a task's schedule/at fields, in its zone.
 
@@ -4003,7 +4196,7 @@ def _build_trigger(task: dict, *, now: datetime | None = None):
                 _SHORT_INTERVALS_LOGGED.add(key)
                 logger.warning("Workflow %s is saved as %r, more often than once a minute; it runs once a minute",
                                key[0] or "(unsaved)", key[1])
-        return IntervalTrigger(seconds=gap.total_seconds())
+        return IntervalTrigger(seconds=gap.total_seconds(), start_date=_next_interval_run(task, gap, now))
     return _schedule_trigger(sched, tz)
 
 
@@ -4014,8 +4207,7 @@ def estimate_next_run(task: Mapping[str, Any], now: datetime | None = None) -> s
     in this computer's zone, with its offset too, so a device in another zone
     reads the same instant (RM3). This reads saved
     metadata only and never asks the scheduler, so list views stay free of
-    runtime probes. Daily, weekly, cron and one-time schedules are exact;
-    interval schedules are estimated from the last run. Disabled, unscheduled,
+    runtime probes: ``_build_trigger`` reckons the same times. Disabled, unscheduled,
     finished or unreadable schedules return None.
     """
     if not task.get("enabled"):
@@ -4043,14 +4235,8 @@ def estimate_next_run(task: Mapping[str, Any], now: datetime | None = None) -> s
         return None
     kind = sched["kind"]
     if kind in ("interval", "interval_minutes"):
-        delta = _run_interval(sched)
-        last = _saved_instant(task.get("last_run"))
-        if delta is None or last is None:
-            return None
-        upcoming = last + delta
-        if upcoming <= now:
-            upcoming = last + delta * (int((now - last) / delta) + 1)
-        return shown(upcoming)
+        gap = _run_interval(sched)
+        return shown(_next_interval_run(task, gap, now)) if gap else None
     try:
         trigger = _schedule_trigger(sched, tz)
         fire = trigger.get_next_fire_time(None, now) if trigger else None
@@ -4062,6 +4248,47 @@ def estimate_next_run(task: Mapping[str, Any], now: datetime | None = None) -> s
 def _job_id(task_id: str) -> str:
     """Deterministic APScheduler job ID for a task."""
     return f"task_{task_id}"
+
+
+def _live_project(project_id: object) -> str:
+    """*project_id* while that project is not deleted (archived ones still hold their chats), else ``""``."""
+    project_id = str(project_id or "")
+    if not project_id:
+        return ""
+    from row_bot.chat_projects import live_project_ids
+
+    return project_id if project_id in live_project_ids() else ""
+
+
+def workflow_project(task: Mapping[str, Any]) -> str:
+    """The project a workflow's runs land in (5.6 P7): its conversation's, once it has one (a move in the app
+    moves the workflow too), else the one chosen for it; ``""`` for none."""
+    thread_id = str(task.get("persistent_thread_id") or "")
+    if thread_id and not task.get("notify_only"):
+        from row_bot.threads import _thread_exists
+
+        if _thread_exists(thread_id):
+            from row_bot.chat_projects import project_of
+
+            return project_of(thread_id)
+    return _live_project(task.get("chat_project_id"))
+
+
+def place_workflow_conversation(task: Mapping[str, Any], project_id: str) -> None:
+    """Move a workflow's conversation, if it has one, into *project_id* (``""``: out of any) (5.6 P7)."""
+    thread_id = str(task.get("persistent_thread_id") or "")
+    if not thread_id or task.get("notify_only"):
+        return
+    from row_bot import chat_projects
+    from row_bot.threads import _thread_exists
+
+    if not _thread_exists(thread_id) or chat_projects.project_of(thread_id) == project_id:
+        return
+    try:
+        chat_projects.move_conversations([thread_id], project_id)
+    except chat_projects.ChatProjectError:
+        logger.info("Workflow %s: its conversation stays where it is (project %s refused it)",
+                    task.get("id"), project_id)
 
 
 def _prepare_task_thread(task: dict) -> str:
@@ -4087,8 +4314,15 @@ def _prepare_task_thread(task: dict) -> str:
     # Every workflow has one conversation of its own; each run is a new turn in it (F31).
     if not thread_id or not _thread_exists(thread_id):
         thread_id = thread_id if thread_id and not _thread_write_blocked(thread_id) else uuid.uuid4().hex[:12]
+        # It starts in the workflow's project (5.6 P7), on the project's model unless the workflow has its own.
+        project_id = _live_project(task.get("chat_project_id"))
+        project_model = ""
+        if project_id and not task.get("model_override"):
+            from row_bot.application.chat_project_commands import new_chat_defaults
+
+            project_model = new_chat_defaults(project_id).model_ref
         create_thread(f"\u26a1 {task['name']}", thread_id=thread_id, name_source="manual",
-                      seed_default_skills=False)
+                      seed_default_skills=False, chat_project_id=project_id, model_override=project_model)
         update_task(task["id"], persistent_thread_id=thread_id)
     else:
         # Its name follows the workflow's; the chat moves up the list only when its run's turn starts
@@ -4107,8 +4341,9 @@ def _prepare_task_thread(task: dict) -> str:
 def _on_task_fire(task_id: str, late_for: str = "") -> None:
     """Callback invoked by APScheduler when a task's trigger fires.
 
-    A recurring run never starts while the workflow's last run still waits
-    for an approval: it is recorded as skipped instead, so runs don't pile up.
+    A run never starts while the workflow's last run is still going: it is
+    recorded as skipped instead, so runs don't pile up. A last run still
+    waiting on its approval card is replaced instead (``run_task_background``).
     *late_for*: the scheduled time this run missed while Row-Bot was closed (N9).
     """
     from row_bot.tools import registry as tool_registry
@@ -4319,11 +4554,12 @@ def missed_run_time(task: Mapping[str, Any], since: datetime, now: datetime) -> 
     after = max(since, last) if last else since
     kind = sched["kind"]
     if kind in ("interval", "interval_minutes"):
-        delta = _run_interval(sched)
-        if last is None or delta is None or now - last < delta:
+        gap = _run_interval(sched)
+        if gap is None:
             return None
-        due = last + delta * int((now - last) / delta)
-        return due if due > after else None
+        began = _interval_counts_from(task, now)
+        due = began + gap * ((now - began) // gap)
+        return due if due > max(after, began) else None
     from row_bot import schedule_zones
 
     trigger = _schedule_trigger(sched, schedule_zones.zone(task.get("timezone")))
@@ -4424,7 +4660,7 @@ def start_task_scheduler() -> None:
             from row_bot.goals import settle_interrupted_goals
             settle_interrupted_goals()
         except Exception:
-            logger.warning("Could not pause goals left working", exc_info=True)
+            logger.warning("Could not settle the goals left working", exc_info=True)
         try:
             closed_since = scheduler_seen_at()
             note_scheduler_alive()
@@ -4540,6 +4776,7 @@ def set_global_approval_mode(mode: str) -> None:
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     data["safety_mode"] = normalized
+    pathlib.Path(_RETRY_CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
     with open(_RETRY_CONFIG_PATH, "w") as f:
         json.dump(data, f, indent=2)
 
@@ -4598,6 +4835,17 @@ def waits_for_app(resume_token: str) -> bool:
     finally:
         conn.close()
     return row is not None and app_only_card(row[0])
+
+
+def approval_status(resume_token: str) -> str:
+    """An approval request's status (``pending``, ``approved``, ``timed_out``…), or "" when there is none."""
+
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT status FROM approval_requests WHERE resume_token = ?", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return str(row[0]) if row is not None else ""
 
 
 @_publishes_live("approvals", "conversations")
@@ -4822,6 +5070,10 @@ def respond_to_approval(resume_token: str, approved: bool,
     asked = questions.stored_question(r.get("approval_payload_json"))
     if asked is None and answer is not None:
         conn.close()
+        return False
+    if approved and asked is None and source != APP_SOURCE and not _shown_whole(r, source):
+        conn.close()
+        logger.info("Approval %s can't be shown whole in %s: it waits for the app", r["id"], source)
         return False
     if asked is not None:
         if answer is None and approved:

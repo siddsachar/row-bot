@@ -16,9 +16,11 @@
             "fix",
             "access",
             "settings",
+            "sign_in",
             "turn_off",
             "remove",
-            "update"
+            "update",
+            "switch"
           ],
           "type": "string"
         },

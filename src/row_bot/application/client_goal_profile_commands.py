@@ -25,7 +25,7 @@ from row_bot.utils.times import utc_text
 
 _PROFILE_SLUG = re.compile(r"[a-z][a-z0-9_-]{1,63}")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.@/-]{0,255}")
-_GOAL_OPERATIONS = frozenset({"start", "pause", "resume", "complete", "clear"})
+_GOAL_OPERATIONS = frozenset({"start", "pause", "resume", "complete", "clear", "edit"})
 _PROFILE_OPERATIONS = frozenset(
     {"create", "edit", "duplicate", "delete", "enable", "disable"}
 )
@@ -35,7 +35,9 @@ _CONTEXT_MODES = frozenset({"auto", "focused", "recent", "full", "empty", "resum
 _WORKSPACE_MODES = frozenset({"auto", "read_only", "single_writer", "worktree"})
 _APPROVAL_MODES = frozenset({"inherit", "block", "approve", "auto", "full"})
 _MAX_ROWS = 500
-_MAX_GOAL_MINUTES = 60 * 24 * 7
+# A Keep going run that has not finished; its row shows, with what it has cost so far, and after it is done.
+_RUNNING = frozenset({"active", "paused", "waiting_approval", "blocked"})
+_SHOWN = _RUNNING | {"completed"}
 
 
 def _profile_level(value: object) -> str:
@@ -159,6 +161,36 @@ def _cursor(cursor: str | None, revision: str, limit: int) -> int:
         raise GoalProfileCommandError("cursor_expired") from None
 
 
+def _spend(goal: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What a run has cost since it started, from the usage ledger (5.6 K1): "local" when every call ran on this
+    computer or the person's network, "plan" when any used a subscription's allowance, else "paid" with the
+    approximate price where the provider or catalog gives one. ``None`` before its first call, and when nothing
+    says what a server's calls cost."""
+    from datetime import datetime
+
+    from row_bot.providers.catalog import provider_billing
+    from row_bot.providers.resolution import where_a_model_runs
+    from row_bot.providers.selection import model_ref
+    from row_bot.providers.usage_ledger import usage_summary
+
+    try:
+        since = datetime.fromisoformat(str(goal.get("created_at") or "")).timestamp()
+        usage = usage_summary(since=since, thread_id=str(goal.get("thread_id") or ""))
+    except (ValueError, OSError, sqlite3.Error):
+        return None
+    used = [(row["provider"], row["model"]) for row in usage["by_model"] if row.get("calls")]
+    kinds = {provider_billing(*model) for model in used}
+    if kinds == {"local"}:
+        here = all(where_a_model_runs(model_ref(*model))[0] == "local" for model in used)
+        return {"billing": "local", "cost_usd": None, "on_this_computer": here}
+    if kinds <= {"local", None}:
+        return None
+    if "subscription" in kinds:
+        return {"billing": "plan", "cost_usd": None}
+    cost = usage.get("cost")
+    return {"billing": "paid", "cost_usd": cost if isinstance(cost, float) and cost >= 0 else None}
+
+
 def _goal_public(goal: Mapping[str, Any], conversation_id: str) -> dict[str, Any]:
     evidence = goal.get("evidence_json")
     blockers = goal.get("blockers_json")
@@ -170,13 +202,11 @@ def _goal_public(goal: Mapping[str, Any], conversation_id: str) -> dict[str, Any
         "status": str(goal.get("status") or ""),
         "revision": str(max(0, int(goal.get("revision") or 0))),
         "turns_used": max(0, int(goal.get("turns_used") or 0)),
-        "max_turns": max(0, int(goal.get("max_turns") or 0)),
         "token_budget": max(0, int(goal.get("token_budget") or 0)),
         "tokens_used": max(0, int(goal.get("tokens_used") or 0)),
-        # Time running and the optional time limit (B244), in UTC with the offset (M11).
+        # When it started, in UTC with the offset (M11).
         "started_at": utc_text(goal.get("created_at")),
-        "window_started_at": utc_text(goal.get("window_started_at") or goal.get("created_at")),
-        "max_minutes": min(_MAX_GOAL_MINUTES, max(0, int(goal.get("max_minutes") or 0))),
+        "finished_at": utc_text(goal.get("updated_at")) if goal.get("status") == "completed" else "",
         "last_progress": _public_text(goal.get("last_progress"), 2048),
         "last_reason": _public_text(goal.get("last_reason"), 2048),
         "evidence": [
@@ -335,9 +365,8 @@ def read_goals(
         "next_cursor": (
             f"{revision}:{offset + limit}" if offset + limit < len(items) else None
         ),
-        # The turn limit a new goal starts with (Agent runtime); 0 = no limit.
-        "default_max_turns": min(1000, goal_owner.default_goal_max_turns()),
         "check_place": check_place(conversation_id),
+        "spend": _spend(current) if current and current.get("status") in _SHOWN else None,
     }
 
 
@@ -458,14 +487,13 @@ def _goal_review(
     goal_owner: Any,
 ) -> dict[str, Any]:
     validate()
-    # ``max_minutes`` (an optional time limit, B244), ``done_means`` and ``check_command`` (B3) may be left out.
-    if not isinstance(payload, dict) or set(payload) - {"max_minutes", "done_means", "check_command"} != {
+    # ``done_means`` and ``check_command`` (B3) may be left out, and so may the files sent with it.
+    if not isinstance(payload, dict) or set(payload) - {"done_means", "check_command", "attachment_refs"} != {
         "conversation_id",
         "goal_id",
         "revision",
         "operation",
         "objective",
-        "max_turns",
         "reason",
     }:
         raise GoalProfileCommandError("invalid_command")
@@ -476,42 +504,43 @@ def _goal_review(
     current = _current_goal(goal_owner, conversation_id)
     current_id = str(current.get("id") or "") if current else None
     current_revision = str(int(current.get("revision") or 0)) if current else "none"
+    if operation == "clear" and current and str(payload["revision"]).isdecimal():
+        # Stop is about this run, however far it got since the person saw it: each step moves its revision.
+        current_revision = str(payload["revision"])
     if payload["goal_id"] != current_id or payload["revision"] != current_revision:
         raise GoalProfileCommandError("goal_revision_conflict", current_revision)
     objective: str | None = None
-    max_turns: int | None = None
-    max_minutes = payload.get("max_minutes")
     done_means: str | None = None
     check_command: str | None = None
     check: dict[str, Any] | None = None
     reason: str | None = None
+    attachment_refs = payload.get("attachment_refs") or []
     if operation == "start":
+        _check_files(conversation_id, attachment_refs)
         done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS) or None
-        check_command = _bounded(payload.get("check_command"), goal_checks.COMMAND_CHARS) or None
-        if check_command and ("\n" in check_command or "\r" in check_command):
-            raise GoalProfileCommandError("invalid_fields")
-        if check_command:
-            check = _check_review(conversation_id, check_command)
+        check_command, check = _reviewed_check(conversation_id, payload)
         objective = _text(payload["objective"], 4096, required=True)
-        # No count means no turn limit (B243), no minutes no time limit (B244).
-        if payload["max_turns"] is not None and (
-            type(payload["max_turns"]) is not int
-            or not 1 <= payload["max_turns"] <= 1000
-        ):
-            raise GoalProfileCommandError("invalid_fields")
-        if max_minutes is not None and (
-            type(max_minutes) is not int or not 1 <= max_minutes <= _MAX_GOAL_MINUTES
-        ):
-            raise GoalProfileCommandError("invalid_fields")
-        max_turns = payload["max_turns"]
         if payload["reason"] is not None:
             raise GoalProfileCommandError("invalid_command")
+    elif attachment_refs:
+        raise GoalProfileCommandError("invalid_command")
+    elif operation == "edit":
+        # The person's own words for what done means replace Row-Bot's draft (5.6 K1), or the check they add.
+        done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS) or None
+        check_command, check = _reviewed_check(conversation_id, payload)
+        if (
+            not current
+            or (done_means is None) == (check is None)
+            or payload["objective"] is not None
+            or payload["reason"] is not None
+        ):
+            raise GoalProfileCommandError("invalid_command")
+        if current.get("status") not in _RUNNING:
+            raise GoalProfileCommandError("goal_action_unavailable")
     else:
         if (
             not current
             or payload["objective"] is not None
-            or payload["max_turns"] is not None
-            or max_minutes is not None
             or payload.get("done_means") is not None
             or payload.get("check_command") is not None
         ):
@@ -531,17 +560,16 @@ def _goal_review(
         "revision": current_revision,
         "operation": operation,
         "objective": objective,
-        "max_turns": max_turns,
-        "max_minutes": max_minutes,
         "reason": reason,
         "done_means": done_means,
         "check_command": check_command,
+        "attachment_refs": list(attachment_refs),
         # Where the check runs, the level and what the command counts as: the person's Confirm approves
         # exactly this, and a change before it lands makes the review stale.
         "check": check,
     }
     disclosures = (
-        ["The current goal will be replaced."]
+        ["This replaces what this chat is keeping going on now."]
         if operation == "start" and current
         else []
     )
@@ -556,6 +584,19 @@ def _goal_review(
     }
 
 
+def _check_files(conversation_id: str, references: object) -> None:
+    """The files sent with Keep going are this chat's own and within one upload's size, as with any message."""
+    from row_bot.application.attachments import AttachmentError
+    from row_bot.application.client_platform import ClientPlatformError, ClientPlatformService
+
+    if not isinstance(references, list) or not all(isinstance(item, str) for item in references):
+        raise GoalProfileCommandError("invalid_command")
+    try:
+        ClientPlatformService._sent_files(conversation_id, references)
+    except (AttachmentError, ClientPlatformError) as error:
+        raise GoalProfileCommandError(str(error)) from None
+
+
 def _bounded(value: object, characters: int) -> str:
     """Optional text of at most ``characters`` characters ('' when left out)."""
     if value is None:
@@ -564,6 +605,16 @@ def _bounded(value: object, characters: int) -> str:
     if len(text) > characters:
         raise GoalProfileCommandError("invalid_fields")
     return text
+
+
+def _reviewed_check(conversation_id: str, payload: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+    """The check a goal command sets and its review, or nothing without one."""
+    command = _bounded(payload.get("check_command"), goal_checks.COMMAND_CHARS) or None
+    if command is None:
+        return None, None
+    if "\n" in command or "\r" in command:
+        raise GoalProfileCommandError("invalid_fields")
+    return command, _check_review(conversation_id, command)
 
 
 def _check_review(conversation_id: str, command: str) -> dict[str, Any]:
@@ -795,27 +846,30 @@ def _execute_goal(
     operation = review["operation"]
     conversation_id = review["conversation_id"]
     if operation == "start":
+        from row_bot.pasted_keys import scrub  # A pasted key never reaches the chat or the model (V17).
+
         return goal_owner.start_goal(
             conversation_id,
-            review["objective"],
-            max_turns=review["max_turns"] or 0,
-            max_minutes=review["max_minutes"] or 0,
+            scrub(review["objective"]).text,
             replace=True,
             done_means=review["done_means"] or "",
             check=review["check"],
+            attachment_refs=review["attachment_refs"],
         )
     goal_id = review["goal_id"]
     revision = int(review["revision"])
+    if operation == "edit":
+        updated = (goal_owner.set_check(goal_id, review["check"], expected_revision=revision) if review["check"]
+                   else goal_owner.set_done_means(goal_id, review["done_means"], expected_revision=revision))
+        if updated is None:
+            raise GoalProfileCommandError("goal_revision_conflict")
+        return updated
     if operation == "resume" and (current := goal_owner.get_goal(goal_id)):
-        if goal_owner.turn_limit_reached(current):
-            goal_owner.extend_goal_budget(goal_id)
-        if goal_owner.time_limit_reached(current):
-            goal_owner.restart_time_window(goal_id)
         if goal_owner.token_budget_reached(current):
             goal_owner.restart_token_window(goal_id)
     status, verdict, default_reason, finish = {
         "pause": ("paused", "paused", "Paused by user.", ""),
-        "resume": ("active", "continue", "Goal resumed.", ""),
+        "resume": ("active", "continue", "Resumed.", ""),
         "complete": ("completed", "complete", "Marked complete.", "completed"),
         "clear": ("cleared", "paused", "Cleared by user.", "stopped"),
     }[operation]
@@ -825,7 +879,7 @@ def _execute_goal(
         reason=review["reason"] or default_reason,
         verdict=verdict,
         finish_run_status=finish,
-        expected_revision=revision,
+        expected_revision=None if operation == "clear" else revision,
     )
     if updated is None:
         raise GoalProfileCommandError("goal_revision_conflict")

@@ -198,7 +198,12 @@
     "overlaps_native": [],
     "last_reviewed": "2026-04-27",
     "notes": ["Prefer read-only database credentials. Review query/write tools before enabling."],
-    "install": {"transport": "stdio", "command": "npx", "args": ["-y", "@bytebase/dbhub"]}
+    "install": {
+      "transport": "stdio", "command": "npx", "args": ["-y", "@bytebase/dbhub"], "env": {"DSN": "{dsn}"},
+      "inputs": [
+        {"key": "dsn", "label": "Database address", "description": "For example postgres://user:password@localhost:5432/shop, mysql://user:password@localhost:3306/shop, or sqlite:///C:/Data/shop.db for a file. A user that can only read is safest.", "secret": true, "required": true, "target": "env", "name": "DSN", "default": "", "choices": [], "help_url": "https://dbhub.ai/docs/config/command-line", "format": "string", "flag": ""}
+      ]
+    }
   },
   {
     "id": "getsentry-sentry-mcp",
@@ -225,10 +230,10 @@
   {
     "id": "supabase-mcp",
     "name": "Supabase MCP",
-    "description": "Interact with Supabase projects, database, auth, and storage capabilities.",
+    "description": "Work in one Supabase project: its database, logs, edge functions and docs.",
     "source": "curated",
-    "url": "https://github.com/supabase-community/supabase-mcp",
-    "publisher": "Supabase Community",
+    "url": "https://github.com/supabase/mcp",
+    "publisher": "Supabase",
     "classification": "official",
     "category": "Databases",
     "trust_tier": "official_vendor",
@@ -237,11 +242,11 @@
     "transport": "streamable_http",
     "requires_auth": true,
     "recommended": true,
-    "capabilities": ["database", "backend", "auth", "storage"],
+    "capabilities": ["database", "backend", "logs", "edge functions"],
     "overlaps_native": [],
-    "last_reviewed": "2026-10-08",
+    "last_reviewed": "2026-12-25",
     "metadata": {"evidence": "Live validated with Row-Bot on Windows 2026-10-08: sign-in by registration, one project read only (an approved write was refused by Supabase), refresh after expiry, off for a chat, turn off, remove with its keychain entries.", "tested_with_row_bot": true},
-    "notes": ["Scoped to one project, read only by default (supabase.com/docs/guides/getting-started/mcp)."],
+    "notes": ["Scoped to one project, read only by default (supabase.com/docs/guides/ai-tools/mcp)."],
     "install": {
       "transport": "streamable_http",
       "url": "https://mcp.supabase.com/mcp?project_ref={project_ref}&read_only={read_only}",
@@ -249,7 +254,7 @@
         {
           "key": "project_ref",
           "label": "Project ID",
-          "description": "The one project Row-Bot may use: your project's Settings › General › Project ID.",
+          "description": "The one project Row-Bot works in: your project's Settings › General › Project ID. The sign-in itself covers the whole organization you choose.",
           "secret": false,
           "required": true,
           "target": "url_variable",
@@ -700,6 +705,43 @@
     }
   },
   {
+    "id": "work-iq-mcp",
+    "name": "Microsoft Work IQ",
+    "description": "Microsoft's own server for a work account's mail, calendar, files, Teams and people.",
+    "source": "curated",
+    "url": "https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/overview",
+    "publisher": "Microsoft",
+    "classification": "official",
+    "category": "Productivity",
+    "trust_tier": "official_vendor",
+    "risk_level": "medium",
+    "action_scope": "read_write",
+    "transport": "streamable_http",
+    "requires_auth": true,
+    "recommended": false,
+    "capabilities": [
+      "mail",
+      "calendar",
+      "files"
+    ],
+    "overlaps_native": [],
+    "last_reviewed": "2026-12-24",
+    "notes": [
+      "Row-Bot can't sign in to it safely yet. It also needs an admin to set it up, and Copilot Credits.",
+      "Requests and the data you choose go to Microsoft under its terms."
+    ],
+    "install": {
+      "transport": "streamable_http",
+      "url": "https://workiq.svc.cloud.microsoft/mcp"
+    },
+    "metadata": {
+      "auth_mode": "unsupported",
+      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
+      "license": "Hosted service terms apply",
+      "evidence": "Vendor documentation and sign-in metadata reviewed 2026-12-24; live account untested."
+    }
+  },
+  {
     "id": "salesforce-mcp",
     "name": "Salesforce MCP",
     "description": "Query, search, create, update and delete records in a production Salesforce org (SObject All server).",
@@ -848,7 +890,7 @@
   {
     "id": "box-mcp",
     "name": "Box MCP",
-    "description": "Search, read, upload and organise Box files and folders, manage metadata and ask Box AI about content.",
+    "description": "Search, read, upload and organize Box files and folders, manage metadata and ask Box AI about content.",
     "source": "curated",
     "url": "https://developer.box.com/guides/box-mcp/remote/",
     "publisher": "Box",
@@ -874,42 +916,6 @@
     "install": {
       "transport": "streamable_http",
       "url": "https://mcp.box.com"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested."
-    }
-  },
-  {
-    "id": "intercom-mcp",
-    "name": "Intercom MCP",
-    "description": "Search Intercom conversations, contacts and companies, add internal notes and edit Help Center articles.",
-    "source": "curated",
-    "url": "https://developers.intercom.com/docs/guides/mcp",
-    "publisher": "Intercom",
-    "classification": "official",
-    "category": "Communication",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "customer_support",
-      "inbox",
-      "help_center"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Intercom accepts sign-in only from apps it has registered or approved; Row-Bot cannot sign in to it yet.",
-      "Requests and the data you choose go to Intercom under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://mcp.intercom.com/mcp"
     },
     "metadata": {
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
@@ -1081,88 +1087,6 @@
     }
   },
   {
-    "id": "datadog-mcp",
-    "name": "Datadog MCP",
-    "description": "Search Datadog logs, metrics, traces, monitors and incidents on the US1 site; can create monitors.",
-    "source": "curated",
-    "url": "https://docs.datadoghq.com/bits_ai/mcp_server/setup/",
-    "publisher": "Datadog",
-    "classification": "official",
-    "category": "Developer",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "observability",
-      "monitoring",
-      "apm"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Uses a Datadog API key, kept in your system keychain.",
-      "Requests and the data you choose go to Datadog under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://mcp.datadoghq.com/v1/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
-      "auth_mode": "api_key",
-      "auth_bindings": [
-        {
-          "kind": "header",
-          "name": "Authorization",
-          "key": "api_key",
-          "prefix": "Bearer "
-        }
-      ]
-    }
-  },
-  {
-    "id": "netlify-mcp",
-    "name": "Netlify MCP",
-    "description": "Create, build and deploy Netlify projects and manage their environment variables.",
-    "source": "curated",
-    "url": "https://docs.netlify.com/build/build-with-ai/agent-setup-guides/set-up-claude-code-for-netlify/",
-    "publisher": "Netlify",
-    "classification": "official",
-    "category": "Developer",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "deploy",
-      "hosting",
-      "static_site"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Sign in to Netlify in your browser when you connect.",
-      "Requests and the data you choose go to Netlify under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://netlify-mcp.netlify.app/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
-      "auth_mode": "oauth"
-    }
-  },
-  {
     "id": "heroku-mcp",
     "name": "Heroku MCP",
     "description": "Work with Heroku apps, dynos, add-ons, pipelines, Postgres and logs in your account.",
@@ -1245,42 +1169,6 @@
     }
   },
   {
-    "id": "bigquery-mcp",
-    "name": "BigQuery MCP",
-    "description": "Google-hosted server to list BigQuery datasets and tables, read schemas and run SQL with your IAM rights.",
-    "source": "curated",
-    "url": "https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp",
-    "publisher": "Google",
-    "classification": "official",
-    "category": "Data & Research",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "data_warehouse",
-      "sql",
-      "google_cloud"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "BigQuery accepts sign-in only from apps it has registered or approved; Row-Bot cannot sign in to it yet.",
-      "Requests and the data you choose go to Google under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://bigquery.googleapis.com/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested."
-    }
-  },
-  {
     "id": "square-mcp",
     "name": "Square MCP",
     "description": "Block-hosted access to the Square API: payments, orders, catalog and customers, after Square sign-in.",
@@ -1337,18 +1225,18 @@
       "sketches"
     ],
     "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
+    "last_reviewed": "2026-12-25",
     "notes": [
       "Requests and the data you choose go to Excalidraw under its terms."
     ],
     "install": {
       "transport": "streamable_http",
-      "url": "https://mcp.excalidraw.com"
+      "url": "https://mcp.excalidraw.com/mcp"
     },
     "metadata": {
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
       "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
+      "evidence": "Vendor documentation reviewed 2026-12-25; live account untested.",
       "auth_mode": "none"
     }
   },
@@ -1373,9 +1261,9 @@
       "notebooks"
     ],
     "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
+    "last_reviewed": "2026-12-25",
     "notes": [
-      "Uses a Kaggle API key, kept in your system keychain.",
+      "Uses a Kaggle API token, kept in your system keychain. In Kaggle, open Settings and Generate New Token: it starts with KGAT.",
       "Requests and the data you choose go to Kaggle under its terms."
     ],
     "install": {
@@ -1385,7 +1273,7 @@
     "metadata": {
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
       "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
+      "evidence": "Vendor documentation reviewed 2026-12-25; live account untested.",
       "auth_mode": "api_key",
       "auth_bindings": [
         {
@@ -1424,14 +1312,12 @@
       "Read-only: Row-Bot starts it without --allow-write. Google labels it experimental."
     ],
     "install": {
-      "transport": "stdio",
-      "command": "uvx",
-      "args": [
-        "analytics-mcp"
-      ],
-      "env": {
-        "GOOGLE_CLOUD_PROJECT": ""
-      }
+      "transport": "stdio", "command": "uvx", "args": ["analytics-mcp"],
+      "env": {"GOOGLE_CLOUD_PROJECT": "{google_cloud_project}", "GOOGLE_APPLICATION_CREDENTIALS": "{credentials_file}"},
+      "inputs": [
+        {"key": "google_cloud_project", "label": "Project ID", "description": "The ID of the Google Cloud project with the Google Analytics Admin and Data APIs turned on.", "secret": false, "required": true, "target": "env", "name": "GOOGLE_CLOUD_PROJECT", "default": "", "choices": [], "help_url": "", "format": "string", "flag": ""},
+        {"key": "credentials_file", "label": "Credentials file", "description": "The full path of the file gcloud named when you signed in: \"Credentials saved to file\". It ends in application_default_credentials.json.", "secret": false, "required": true, "target": "env", "name": "GOOGLE_APPLICATION_CREDENTIALS", "default": "", "choices": [], "help_url": "", "format": "filepath", "flag": ""}
+      ]
     }
   },
   {
@@ -1511,7 +1397,7 @@
   {
     "id": "ramp-mcp",
     "name": "Ramp MCP",
-    "description": "Search and analyse Ramp spend, edit transaction details and act on reimbursement approvals.",
+    "description": "Search and analyze Ramp spend, edit transaction details and act on reimbursement approvals.",
     "source": "curated",
     "url": "https://support.ramp.com/ramp-mcp",
     "publisher": "Ramp",
@@ -1772,7 +1658,7 @@
     "overlaps_native": [],
     "last_reviewed": "2026-11-05",
     "notes": [
-      "Made by the community (karanb192, MIT licence), not by Reddit. Reviewed by Row-Bot and pinned to 1.1.14, which only reads.",
+      "Made by the community (karanb192, MIT license), not by Reddit. Reviewed by Row-Bot and pinned to 1.1.14, which only reads.",
       "Without an approved Reddit API app it browses subreddits from Reddit's public feeds, which Reddit may slow down or block."
     ],
     "metadata": {
@@ -1789,6 +1675,39 @@
         "-y",
         "reddit-mcp-buddy@1.1.14"
       ]
+    }
+  },
+  {
+    "id": "elevenlabs-mcp",
+    "name": "ElevenLabs",
+    "description": "ElevenLabs' own hosted MCP server: make speech, music, sound effects, images and video, design voices, and manage your voice agents.",
+    "source": "curated",
+    "url": "https://elevenlabs.io/docs/eleven-api/resources/mcp-server",
+    "publisher": "ElevenLabs",
+    "classification": "official",
+    "category": "Design & Media",
+    "trust_tier": "official_vendor",
+    "risk_level": "medium",
+    "action_scope": "read_write",
+    "transport": "streamable_http",
+    "requires_auth": true,
+    "recommended": true,
+    "capabilities": ["speech", "voices", "music", "images", "video", "voice_agents"],
+    "overlaps_native": [],
+    "last_reviewed": "2026-12-24",
+    "notes": ["Making speech, voices, images, video, music or sound effects uses the credits of the ElevenLabs workspace you sign in to.", "Changing a voice agent publishes the change straight away."],
+    "install": {
+      "transport": "streamable_http",
+      "url": "https://{region}.elevenlabs.io/v1/mcp",
+      "inputs": [
+        {"key": "region", "label": "Where your workspace is", "description": "Most accounts are US / global. EU, India and Singapore are separate workspaces with their own accounts.", "secret": false, "required": true, "target": "url_variable", "name": "region", "default": "api", "choices": ["api", "api.eu.residency", "api.in.residency", "api.sg.residency"], "choice_labels": ["US / global", "EU", "India", "Singapore"], "help_url": "https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp#data-residency-regions", "format": "string", "flag": ""}
+      ]
+    },
+    "metadata": {
+      "auth_mode": "oauth",
+      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
+      "license": "Hosted service terms apply",
+      "evidence": "Vendor docs, 2026-12-24: hosted endpoint, OAuth with client ID metadata documents (no registration, no API keys), and the EU, India and Singapore addresses. Scope names from the server's public resource metadata. Untested with a live account."
     }
   }
 ]

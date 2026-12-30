@@ -39,6 +39,7 @@ import {
   Skeleton,
 } from '../../ui/primitives';
 import { useWorkspaceActions } from './workspace-actions';
+import { importWaiting } from './first-chat';
 import FirstRun from './FirstRun';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 
@@ -72,7 +73,7 @@ const areas: Record<string, Area> = {
   knowledge: {
     icon: Brain,
     action: 'Open Knowledge',
-    to: '/settings/knowledge',
+    to: '/?tab=knowledge',
   },
   workflows: {
     icon: Workflow,
@@ -156,6 +157,9 @@ function StatusChip({
 }: {
   status: 'done' | 'skipped' | 'recommended' | 'todo';
 }) {
+  // An area not started yet carries no chip: nine "To do"s read like a list
+  // of chores (First run P2-4).
+  if (status === 'todo') return null;
   const label = {
     done: 'Done',
     skipped: 'Skipped',
@@ -338,6 +342,9 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
     : 0;
   const total = snapshot?.steps.length ?? 0;
   const ringLabel = `${done} of ${total} done${skipped ? ` · ${skipped} skipped` : ''}`;
+  // A count of every area reads like homework right after the first run
+  // (First run P2-4): it shows once the person picks what they'd like to use.
+  const counting = (snapshot?.profile.length ?? 0) > 0;
   const { ordered, recommended } = orderSetupSteps(
     snapshot?.steps ?? [],
     snapshot?.profile ?? [],
@@ -347,7 +354,8 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
   // model saves the default (so the snapshot stops needing one) while the
   // quick test is still running.
   if (snapshot?.needs_model) firstRunStarted.current = true;
-  if (snapshot && firstRunStarted.current)
+  // Reloaded at its last question: that is still the first run (U48).
+  if (snapshot && (firstRunStarted.current || importWaiting()))
     return (
       <FirstRun
         snapshot={snapshot}
@@ -373,7 +381,7 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
             and your progress is saved.
           </p>
         </div>
-        {snapshot && (
+        {snapshot && counting && (
           <ProgressRing value={done} total={total} label={ringLabel} />
         )}
       </header>
@@ -478,7 +486,9 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
               <div className="setup-section-head">
                 <h2>Continue setup</h2>
                 <p>
-                  {ringLabel}.
+                  {counting
+                    ? `${ringLabel}.`
+                    : 'Every area is optional. Pick what you’d like to use above, and those areas come first.'}
                   {recommended.size > 0 &&
                     ' Recommended areas come first; every area stays available.'}
                 </p>
@@ -579,7 +589,7 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
                   Import from Hermes or OpenClaw
                 </Link>
                 <span aria-hidden>·</span>
-                <Link to="/settings/documents">
+                <Link to="/settings/models#search-model">
                   Set up private knowledge embeddings
                 </Link>
               </p>

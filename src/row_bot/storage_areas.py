@@ -5,8 +5,9 @@ and kept until something changes it, so the page never waits. Links are never fo
 twice: Learning's runtime is Learning's, the workspace's Backups folder is the backups'.
 
 An area's one action is what the person can do about it: free up Row-Bot's own leftovers by the clean-up rule
-(``storage_cleanup``), move the models and runtimes (``downloads_location``), open its folder, or manage it on its
-own page. Nothing here deletes the person's chats, files, media or models.
+(``storage_cleanup``), or set aside the document processing copies for 30 days (``document_copies``) and delete what
+is kept of removed documents before its date (``removed_copies``), move the models and runtimes
+(``downloads_location``), open its folder, or manage it on its own page. Nothing here deletes the person's chats, files, media or models.
 """
 
 from __future__ import annotations
@@ -21,9 +22,10 @@ from typing import Callable, Literal
 
 logger = logging.getLogger(__name__)
 
-Action = Literal["free_up", "move", "open", "learning", "sandboxes"]
-# Sizes older than this are summed again when the page is next opened.
-STALE_SECONDS = 300.0
+Action = Literal["free_up", "move", "open", "apps", "learning", "sandboxes"]
+# Sizes older than this are summed again when the page is next opened; until then the page shows these.
+STALE_SECONDS = 30.0
+DOCUMENTS = "documents"
 
 
 @dataclass(frozen=True)
@@ -58,10 +60,10 @@ def _starting(folder: Path, *prefixes: str) -> list[Path]:
 
 def _chats() -> tuple[list[Path], list[Path]]:
     data, workspace = _data(), _workspace()
-    own = [data / name for name in ("media", "thread_ui", "memory_vectors", "vector_store", "vault", "document_index",
-                                    "document_ingestion")]
+    own = [data / name for name in ("media", "recordings", "thread_ui", "memory_vectors", "vector_store", "vault",
+                                    "document_index", "document_ingestion")]
     own += _starting(data, "threads.db", "memory.db") + [data / "inbox"]
-    leave = _starting(data, "memory.db.pre-") + _duplicates()[0]
+    leave = _starting(data, "memory.db.pre-") + _duplicates()[0] + _document_copies()[0]
     if workspace is not None:
         own.append(workspace)
         leave.append(workspace / "Backups")
@@ -79,6 +81,18 @@ def _duplicates() -> tuple[list[Path], list[Path]]:
     from row_bot.storage_cleanup import duplicate_received_files
 
     return duplicate_received_files(), []
+
+
+def _document_copies() -> tuple[list[Path], list[Path]]:
+    from row_bot import document_copies, removed_copies
+
+    return ([copy.path for copy in document_copies.found()] + [document_copies.held_root()]
+            + removed_copies.places()), []
+
+
+def _apps() -> tuple[list[Path], list[Path]]:
+    data = _data()
+    return [data / name for name in ("mcp_packages", "mcp_servers", "installed_plugins", "plugin_data")], []
 
 
 def _learning() -> tuple[list[Path], list[Path]]:
@@ -128,6 +142,7 @@ AREAS: tuple[Area, ...] = (
          _chats, lambda: _workspace()),
     Area("models", "Models and runtimes",
          "Local models, voices, ffmpeg, browsers and the other tools Row-Bot downloads.", "move", _models),
+    Area("apps", "Apps", "What your apps installed and keep. Removing an app deletes what it installed.", "apps", _apps),
     Area("learning", "Learning", "What Learning keeps to learn from, and its model versions.", "learning",
          _learning),
     Area("sandboxes", "Sandboxes", "Each sandbox's own chats, data and workspace.", "sandboxes", _sandboxes),
@@ -137,10 +152,15 @@ AREAS: tuple[Area, ...] = (
          _backups, _backups_folder),
     Area("logs", "Logs and caches", "Logs, crash reports, catalogs Row-Bot keeps to start faster, and unfinished "
          "temporary files.", "free_up", _logs, lambda: _data() / "logs"),
+    # R11: shown only while there are some, set aside for 30 days rather than deleted.
+    Area(DOCUMENTS, "Document copies", "Copies Row-Bot made of your documents while processing them, and what it "
+         "keeps for 30 days of documents you removed. Your documents, and finding things in them, stay as they are.",
+         "free_up", _document_copies),
     # S2's one-time tidy: the page shows it only while there are some.
     Area("duplicates", "Duplicate received files", "Second copies Row-Bot kept of files sent to you in chat apps.",
          "free_up", _duplicates),
 )
+MOST_LISTED = 500  # Removed documents, the first to go first; Delete all copies now takes every one.
 FREE_UP_AREAS = frozenset(area.area_id for area in AREAS if area.action == "free_up")
 
 
@@ -153,9 +173,10 @@ def _linked(path: Path) -> bool:
 
 
 def size_of(paths: list[Path], leave: list[Path]) -> int:
-    """The bytes in *paths* (files, or folders walked without following links), leaving out *leave*."""
+    """The bytes in *paths* (files, or folders walked without following links), leaving out *leave*. A file with two
+    names (hard links, as a removed document's copy has) counts once."""
     skip = {os.path.normcase(os.path.abspath(path)) for path in leave}
-    total, pending = 0, list(paths)
+    total, pending, counted = 0, list(paths), set()
     while pending:
         path = pending.pop()
         if os.path.normcase(os.path.abspath(path)) in skip:
@@ -166,7 +187,12 @@ def size_of(paths: list[Path], leave: list[Path]) -> int:
             if path.is_dir():
                 pending.extend(Path(entry.path) for entry in os.scandir(path))
             elif path.is_file():
-                total += path.stat().st_size
+                found = path.stat()
+                if found.st_nlink > 1:
+                    if (found.st_dev, found.st_ino) in counted:
+                        continue
+                    counted.add((found.st_dev, found.st_ino))
+                total += found.st_size
         except OSError:
             continue
     return total
@@ -232,10 +258,55 @@ def view(*, now: float | None = None) -> dict:
             "drive": disk_space.drive_name(data)}
 
 
+def _documents_plan(goes: list, size: int, *, outcome: str = "") -> dict:
+    """The document copies: what Free up sets aside (or set aside), what is held, and what is kept of removed
+    documents, each until when."""
+    from row_bot import document_copies, removed_copies
+
+    held, removed = document_copies.held(), removed_copies.kept()
+    return {"area_id": DOCUMENTS, "goes": goes, "size_bytes": size, "sets_aside": True,
+            "deleted_on": document_copies.deleted_on(),
+            "held": [{"hold_id": item.hold_id, "words": _held_words(item),
+                      "size_bytes": item.size, "deleted_on": item.deleted_on} for item in held],
+            "held_bytes": sum(item.size for item in held),
+            "removed": [{"copy_id": item.copy_id, "words": item.words, "size_bytes": item.size,
+                         "deleted_on": item.deleted_on, "last_text": item.last_text}
+                        for item in removed[:MOST_LISTED]],
+            "removed_count": len(removed), "removed_bytes": sum(item.size for item in removed),
+            "removed_before_update": any(item.before_update for item in removed), "outcome": outcome}
+
+
+def _held_words(item) -> str:
+    """"Launch checklist.md · processing copy", or the kind's words when the document's name is gone."""
+    from row_bot import document_copies
+
+    if item.name:
+        return f"{item.name} · {document_copies.SHORT[item.kind]}"
+    return document_copies.WORDS[item.kind][0].capitalize()
+
+
+def _copies_goes(copies: list) -> list[dict]:
+    from row_bot import document_copies
+
+    return [{"words": words, "size_bytes": size, "kind": kind}
+            for kind, words, size in document_copies.counted([copy.kind for copy in copies],
+                                                             [copy.size for copy in copies])]
+
+
+def _changed(area_id: str, freed: int) -> None:
+    with _LOCK:
+        if area_id in _sizes:
+            _sizes[area_id] = max(0, _sizes[area_id] - freed)
+    forget_sizes()
+
+
 def free_up_plan(area_id: str) -> dict:
     """What Free up would delete in this area now, by kind with sizes; what stays is the rule itself."""
-    from row_bot import storage_cleanup
+    from row_bot import document_copies, storage_cleanup
 
+    if area_id == DOCUMENTS:
+        copies = document_copies.found()
+        return _documents_plan(_copies_goes(copies), sum(copy.size for copy in copies))
     items = storage_cleanup.leftovers(area=area_id)
     return {"area_id": area_id, "goes": [{"words": words, "size_bytes": size}
                                          for words, size in storage_cleanup.counted(items)],
@@ -244,18 +315,54 @@ def free_up_plan(area_id: str) -> dict:
 
 def free_up(area_id: str) -> dict:
     """Free up the area by the rule now; what went, with its size. The area's size drops by that at once; all are
-    summed again in the background."""
+    summed again in the background. The document processing copies are set aside instead; the area keeps their size
+    until they are deleted."""
     from row_bot import storage_cleanup
 
+    if area_id == DOCUMENTS:
+        moved = storage_cleanup.set_aside_document_copies()
+        forget_sizes()
+        return _documents_plan(_copies_goes(moved), sum(copy.size for copy in moved))
     gone = storage_cleanup.free_up(area_id)
-    freed = sum(item.size for item in gone)
-    with _LOCK:
-        if area_id in _sizes:
-            _sizes[area_id] = max(0, _sizes[area_id] - freed)
-    forget_sizes()
+    _changed(area_id, sum(item.size for item in gone))
     return {"area_id": area_id, "goes": [{"words": words, "size_bytes": size}
                                          for words, size in storage_cleanup.counted(gone)],
             "size_bytes": sum(item.size for item in gone)}
+
+
+def put_back(hold_id: str) -> dict:
+    """Put one held processing copy back; the area's plan after it, saying how it went."""
+    from row_bot import document_copies
+
+    outcome = document_copies.put_back(hold_id)
+    forget_sizes()
+    copies = document_copies.found()
+    return _documents_plan(_copies_goes(copies), sum(copy.size for copy in copies), outcome=outcome)
+
+
+def delete_removed(copy_id: str | None, *, last_text: bool = False) -> dict:
+    """Delete what is kept of one removed document now, or of all of them; the area's plan after it. *last_text* is
+    for an earlier search index whose text is nowhere else, once the person was told."""
+    from row_bot import document_copies, storage_cleanup
+
+    done = storage_cleanup.delete_removed_copies(copy_id, last_text=last_text)
+    _changed(DOCUMENTS, sum(item.size for item in done.gone))
+    copies = document_copies.found()
+    outcome = ("in_use" if done.left else "vault_away" if done.away else "last_text" if done.last_text
+               else "deleted" if done.gone else "gone")
+    return {**_documents_plan(_copies_goes(copies), sum(copy.size for copy in copies), outcome=outcome),
+            "edited_in_vault": done.edited[:20]}
+
+
+def delete_held() -> dict:
+    """Delete every held processing copy now, as the person's choice; the area's plan after it."""
+    from row_bot import document_copies, storage_cleanup
+
+    gone = storage_cleanup.delete_held_document_copies()
+    _changed(DOCUMENTS, sum(item.size for item in gone))
+    copies = document_copies.found()
+    return _documents_plan(_copies_goes(copies), sum(copy.size for copy in copies),
+                           outcome="deleted" if gone else "")
 
 
 def open_folder(area_id: str, opener: Callable[[Path], bool]) -> dict[str, str]:

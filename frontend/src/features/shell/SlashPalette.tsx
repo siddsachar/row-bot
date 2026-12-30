@@ -20,6 +20,7 @@ import {
   Eye,
   Flag,
   HeartPulse,
+  Infinity as KeepGoing,
   MessageSquarePlus,
   RotateCcw,
   Sparkles,
@@ -28,6 +29,7 @@ import {
   Brain,
   type LucideIcon,
 } from 'lucide-react';
+import { noticesWait } from '../../ui/notice-clearance';
 
 const commandIcons: Record<string, LucideIcon> = {
   auto_fix_high: Sparkles,
@@ -40,6 +42,7 @@ const commandIcons: Record<string, LucideIcon> = {
   person_pin: UserRound,
   hub: Bot,
   flag: Flag,
+  all_inclusive: KeepGoing,
   monitor_heart: HeartPulse,
   construction: Wrench,
   download: Download,
@@ -201,6 +204,8 @@ const SlashPalette = forwardRef<
     );
     active?.scrollIntoView?.({ block: 'nearest' });
   }, [open, selected]);
+  // On a phone the list fills the room above the composer, where notices show.
+  useEffect(() => (open ? noticesWait(listRef.current) : undefined), [open]);
   useImperativeHandle(
     ref,
     () => ({

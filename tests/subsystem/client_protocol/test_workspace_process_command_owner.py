@@ -194,6 +194,19 @@ def test_hmac_rejects_changed_command_or_nonce_with_same_identity(owner):
             owner.execute(changed)
 
 
+def _forbidden_in_this_thread(real, message):
+    """*real*, failing when the test's own thread calls it (the passive read under test). Row-Bot's background
+    threads still get *real*: the running process's watcher polls its guard every 0.25 s, and a guard that hit the
+    failure died before it set ``done`` (a load-only flake in the PR tier)."""
+    test_thread = threading.get_ident()
+
+    def call(*args, **kwargs):
+        if threading.get_ident() == test_thread:
+            pytest.fail(message)
+        return real(*args, **kwargs)
+    return call
+
+
 def test_passive_durable_discovery_survives_registry_loss_and_redacts_private_fields(owner, monkeypatch):
     d, body = owner.d, owner.body(_command("import threading;threading.Event().wait()"))
     owner.execute(body)
@@ -201,8 +214,10 @@ def test_passive_durable_discovery_survives_registry_loss_and_redacts_private_fi
     target = body["payload"]["target"]
     with monkeypatch.context() as patch:
         patch.setattr(d.runtime, "_ACTIVE_PROCESSES", {})
-        patch.setattr(d.runs, "ensure_agent_run_schema", lambda: pytest.fail("Passive schema mutation"))
-        patch.setattr(d.runtime.subprocess, "Popen", lambda *a, **kw: pytest.fail("Passive process probe"))
+        patch.setattr(d.runs, "ensure_agent_run_schema",
+                      _forbidden_in_this_thread(d.runs.ensure_agent_run_schema, "Passive schema mutation"))
+        patch.setattr(d.runtime.subprocess, "Popen",
+                      _forbidden_in_this_thread(d.runtime.subprocess.Popen, "Passive process probe"))
         result = commands.list_durable_workspace_processes(d.workspace.id, "chat", binding_id=target["binding_id"],
             binding_revision=target["binding_revision"], validate=lambda: None)
     assert result["items"][0]["process_id"] == body["command_id"]

@@ -1,3 +1,4 @@
+import { MAY_BE_SAVED, personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import type { KnowledgeReceipt as WireReceipt } from '../../api/types';
 import {
@@ -87,14 +88,16 @@ export function createKnowledgeSessions(
   const entries = new Map<string, KnowledgeEditorSession>();
   const relations = new Map<string, KnowledgeRelationsSession>();
   const listeners = new Set<() => void>();
-  const identity = () => {
-    const h = controller.getSnapshot().handshake;
-    return h
-      ? JSON.stringify([h.instance_id, h.server_epoch, h.client_session_id])
-      : '';
-  };
+  const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
-  let state = { selected: '', error: '', active: true, revision: 0 };
+  let state = {
+    selected: '',
+    /** The document whose summary is edited: only its text shows. */
+    summaryOf: '',
+    error: '',
+    active: true,
+    revision: 0,
+  };
   const emit = (patch: Partial<typeof state>) => {
     state = { ...state, ...patch, revision: state.revision + 1 };
     listeners.forEach((listener) => listener());
@@ -164,16 +167,19 @@ export function createKnowledgeSessions(
     },
     select(key: string) {
       guard();
-      if (entries.has(key)) emit({ selected: key, error: '' });
+      if (entries.has(key)) emit({ selected: key, summaryOf: '', error: '' });
     },
-    open(entity: string | null) {
+    /** *summaryOf* names the document the entry is the summary of. */
+    open(entity: string | null, summaryOf = '') {
       guard();
       if (entity) {
         const existing = [...entries].find(
           ([, session]) => session.getTarget() === entity,
         );
         if (existing) {
-          emit({ selected: existing[0], error: '' });
+          emit({ selected: existing[0], summaryOf, error: '' });
+          // Nothing typed waits in it: show the memory as it is now.
+          if (!retained(existing[1])) void existing[1].load().catch(() => {});
           return;
         }
       }
@@ -208,17 +214,27 @@ export function createKnowledgeSessions(
         guard,
       );
       entries.set(key, session);
-      emit({ selected: key, error: '' });
+      emit({ selected: key, summaryOf, error: '' });
       void session.load().catch(() => {});
     },
     close() {
       guard();
-      emit({ selected: '' });
+      emit({ selected: '', summaryOf: '' });
     },
     hasRetained: () =>
       state.active &&
       ([...entries.values()].some(retained) ||
         [...relations.values()].some(retainedRelations)),
+    signedOut() {
+      // Connections hold nothing typed: they are read again when opened.
+      const unsure = [...relations.values()].some(
+        (session) => session.getSnapshot().pending,
+      );
+      relations.forEach((session) => session.purge());
+      relations.clear();
+      entries.forEach((session) => session.signedOut());
+      emit({ error: unsure ? MAY_BE_SAVED : '' });
+    },
     dispose() {
       entries.forEach((session) => session.purge());
       relations.forEach((session) => session.purge());

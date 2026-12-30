@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { AttentionProblem, PanelDescriptor } from '../../api/types';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { HomeBoard } from './surfaces/HomeBoard';
@@ -20,39 +27,94 @@ import type {
 } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { useLiveUpdate } from '../../live';
-import { Tabs } from '../../ui/primitives';
+import { Button, Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
-import TaskLibrary from '../tasks/TaskLibrary';
-import KnowledgeHome, {
-  type KnowledgeDreamState,
-  type KnowledgeMemoryQuery,
+import type { EarlierVersionService } from '../home/EarlierVersion';
+import {
+  unaskedChangesIO,
+  type UnaskedChangesService,
+} from '../knowledge/UnaskedChanges';
+import type {
+  KnowledgeDreamState,
+  KnowledgeMemoryQuery,
+  KnowledgeView,
 } from '../home/KnowledgeHome';
+import { VaultLeaves } from '../knowledge/vault-leaves';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
-import MonitorHome from '../home/MonitorHome';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
-import InsightsHome from '../home/InsightsHome';
 import OverviewHome from '../home/OverviewHome';
 import PhoneNotificationsOffer from '../home/PhoneNotificationsOffer';
 import { BuddyPortrait } from '../buddy/BuddySurface';
 import { AppLink } from '../../ui/app-link';
 import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
+import { PhonePlace } from './PhonePlace';
 import '../../ui/styles/phone-home.css';
 import ForYou from '../proactive/ForYou';
 import ResourceSetup from './ResourceSetup';
-import { setupDeferred } from './FirstRun';
+import { setupDeferred, setupDone } from './setup-later';
+import { loadedPage } from './loaded-page';
+import { saveProblem, useSaveFile } from './save-file';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryImportIO } from '../knowledge/memory-import-io';
-import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
+import MemoryReviewDialog, {
+  MemoryReview,
+} from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
+import {
+  KNOWLEDGE_DOCUMENTS_HREF,
+  SEARCH_MODEL_HREF,
+} from '../knowledge/document-words';
+import SearchHealth from '../knowledge/SearchHealth';
+import { useKnowledgeGlance } from '../knowledge/knowledge-glance';
+import { holdsEverything } from '../home/knowledge-scope';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
-import LearningHome, {
-  LEARNING_VIEWS,
-  type LearningView,
-} from '../learning/LearningHome';
+import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
 import { learningTabShown, useLearning } from '../learning/learning-state';
 import { LearningIntro } from '../learning/LearningIntro';
+import { useProjects } from '../projects/projects-store';
+import { readFirst } from '../../api/read-place';
+
+// Home opens on Overview; the code of its other tabs comes right after it.
+const TaskLibrary = loadedPage(() => import('../tasks/TaskLibrary'));
+const KnowledgeHome = loadedPage(() => import('../home/KnowledgeHome'));
+const MonitorHome = loadedPage(() => import('../home/MonitorHome'));
+const InsightsHome = loadedPage(() => import('../home/InsightsHome'));
+const LearningHome = loadedPage(() => import('../learning/LearningHome'));
+
+const TAB_PARTS: Record<string, { load(): Promise<unknown>; here(): boolean }> =
+  {
+    workflows: TaskLibrary,
+    knowledge: KnowledgeHome,
+    monitor: MonitorHome,
+    insights: InsightsHome,
+    learning: LearningHome,
+  };
+
+/** The code of the tab a link opens Home on, loaded while the window starts. */
+export async function loadHomeTab(tab: string | null): Promise<void> {
+  await TAB_PARTS[tab?.toLowerCase() ?? '']?.load().catch(() => undefined);
+}
+
+/** The tab to show: the one asked for once its code is here, till then the last. */
+function useLoadedTab(asked: string): string {
+  const [shown, setShown] = useState(asked);
+  const here = TAB_PARTS[asked]?.here() ?? true;
+  if (here && shown !== asked) setShown(asked);
+  useEffect(() => {
+    if (here) return;
+    let left = false;
+    // One that can't load says so in its place.
+    void loadHomeTab(asked).then(() => {
+      if (!left) setShown(asked);
+    });
+    return () => {
+      left = true;
+    };
+  }, [asked, here]);
+  return here ? asked : shown;
+}
 
 const homeTabs = [
   'overview',
@@ -62,6 +124,14 @@ const homeTabs = [
   'insights',
   'learning',
 ];
+/** Knowledge's views a link can open (`?tab=knowledge&view=…`). */
+const KNOWLEDGE_VIEWS: readonly KnowledgeView[] = [
+  'graph',
+  'list',
+  'documents',
+  'review',
+  'activity',
+];
 /** Snapshots read in the last few seconds are reused when switching tabs. */
 const REUSE_MS = 20_000;
 // The knowledge graph opens with every memory up to 2,000 (a phone draws that
@@ -69,6 +139,8 @@ const REUSE_MS = 20_000;
 const GRAPH_DEFAULT_LIMIT = 2000;
 const GRAPH_ALL_LIMIT = 5000;
 const NO_PROBLEMS: AttentionProblem[] = [];
+/** The connections whose Row-Bot was set up when Home first asked: it draws at once from then on. */
+const setUp = new WeakMap<object, string>();
 
 export default function Home({
   onAsk,
@@ -91,6 +163,8 @@ export default function Home({
     [state.conversations],
   );
   const overlay = useOverlay();
+  const saveFile = useSaveFile();
+  const exporting = useRef(false);
   const navigate = useNavigate();
   // A phone has no Home sub-tabs (D2): each still opens from its address.
   const phone = usePhone();
@@ -119,8 +193,50 @@ export default function Home({
     ? homeTabs
     : homeTabs.filter((item) => item !== 'learning');
   const requestedTab = search.get('tab')?.toLowerCase() ?? '';
-  const tab = tabs.includes(requestedTab) ? requestedTab : 'overview';
+  const tab = useLoadedTab(
+    tabs.includes(requestedTab) ? requestedTab : 'overview',
+  );
   const requestedView = search.get('view') ?? '';
+  const memoryProject = search.get('project') ?? '';
+  // A link may open Knowledge on one view (?tab=knowledge&view=review).
+  const knowledgeView = KNOWLEDGE_VIEWS.find(
+    (item) => tab === 'knowledge' && item === requestedView,
+  );
+  const knowledgeDocument =
+    (tab === 'knowledge' && search.get('doc')) || undefined;
+  // One memory a link opens (For you's Open memory); used up once it is open.
+  const knowledgeMemory =
+    (tab === 'knowledge' && search.get('memory')) || undefined;
+  const memoryOpened = () =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('memory');
+        return next;
+      },
+      { replace: true },
+    );
+  const showDocument = (id: string | null) =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id) next.set('doc', id);
+        else next.delete('doc');
+        return next;
+      },
+      { replace: !id },
+    );
+  const projects = useProjects(tab === 'knowledge');
+  const projectNames = useMemo(
+    () =>
+      Object.fromEntries(
+        [...projects.projects, ...projects.archived].map((item) => [
+          item.id,
+          item.name,
+        ]),
+      ),
+    [projects.projects, projects.archived],
+  );
   const learningView: LearningView =
     LEARNING_VIEWS.find((item) => item.value === requestedView)?.value ??
     'overview';
@@ -131,8 +247,38 @@ export default function Home({
   const [knowledgeError, setKnowledgeError] = useState('');
   const [knowledgeReload, setKnowledgeReload] = useState(0);
   const [graphLimit, setGraphLimit] = useState(GRAPH_DEFAULT_LIMIT);
+  // Once every memory is loaded, a scope only hides some of them. Past the
+  // limit it is read on its own, so none of its memories is cut for another's.
+  const [memoryScope, setMemoryScope] = useState(memoryProject);
+  const readScope = knowledge && holdsEverything(knowledge) ? '' : memoryScope;
   const [importing, setImporting] = useState(false);
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
+  // What a kept copy says more of a memory (U50); a change shows in the lists.
+  const earlierMemory = useMemo<EarlierVersionService>(
+    () => ({
+      read: controller.knowledgeEarlierText,
+      change: async (id, body) => {
+        const result = await controller.changeKnowledgeEarlierText(id, body);
+        if (result.status === 'added' || result.status === 'undone')
+          setKnowledgeReload((value) => value + 1);
+        return result;
+      },
+    }),
+    [controller],
+  );
+  // What a chat's update changed unasked (U92), put back here.
+  const unaskedMemory = useMemo<UnaskedChangesService>(() => {
+    const io = unaskedChangesIO(controller);
+    return {
+      ...io,
+      change: async (id, body) => {
+        const result = await io.change(id, body);
+        if (result.status === 'put_back' || result.status === 'undone')
+          setKnowledgeReload((value) => value + 1);
+        return result;
+      },
+    };
+  }, [controller]);
   // Review memory: the whole memory, or one import's (from its done step).
   const [reviewing, setReviewing] = useState<{ importBatch?: string } | null>(
     null,
@@ -163,23 +309,26 @@ export default function Home({
     );
   });
   useEffect(() => () => window.clearTimeout(liveMonitor.current.timer), []);
+  const identity =
+    state.status === 'ready' && state.handshake
+      ? `${state.handshake.instance_id}:${state.handshake.client_session_id}`
+      : null;
   const [setup, setSetup] = useState<OnboardingSnapshot | null>(null);
   // Until a default model exists, opening Row-Bot opens Setup (decision 10).
   // Only the plain Home address does: a deep link, a Home tab or "Set up
   // later" always lands where it points, on phones and remote devices too.
-  const gated = !requestedTab && !setupDeferred();
-  const [gateChecked, setGateChecked] = useState(!gated);
+  const gated = !requestedTab && !setupDeferred(state.handshake?.instance_id);
+  const [gateChecked, setGateChecked] = useState(
+    !gated || (identity !== null && setUp.get(controller) === identity),
+  );
   const [setupDismissError, setSetupDismissError] = useState('');
+  const [cleanUpWaiting, setCleanUpWaiting] = useState(false);
   const [dreamState, setDreamState] = useState<KnowledgeDreamState>({
     available: false,
     enabled: false,
     state: 'idle',
     message: '',
   });
-  const identity =
-    state.status === 'ready' && state.handshake
-      ? `${state.handshake.instance_id}:${state.handshake.client_session_id}`
-      : null;
   // What the sidebar's indicator counts, listed first in Monitor (rows 12,
   // 13): the sidebar's own shared read, not a second one.
   const loadAttention = identity ? controller.attention : undefined;
@@ -200,6 +349,12 @@ export default function Home({
     );
     return () => abort.abort();
   }, [controller, identity, tab]);
+  // A phone's Home says how much Knowledge holds and when its search needs the
+  // person, once its first screen is up. What it said last shows meanwhile.
+  const glance = useKnowledgeGlance(
+    phone && tab === 'overview' ? identity : null,
+    knowledgeReload,
+  );
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
   const reloadMonitor = () => {
@@ -229,9 +384,16 @@ export default function Home({
   useEffect(() => {
     if (!identity) return;
     const abort = new AbortController();
-    controller.onboarding(abort.signal).then(
+    // Home draws nothing before the first answer; from then on it is read behind Home.
+    const signal = gateChecked ? abort.signal : readFirst(abort.signal);
+    controller.onboarding(signal).then(
       (value) => {
         if (value) setSetup(value);
+        if (value?.needs_model) setUp.delete(controller);
+        else if (value) {
+          setUp.set(controller, identity);
+          setupDone();
+        }
         if (value?.needs_model && gated) navigate('/setup', { replace: true });
         else setGateChecked(true);
       },
@@ -245,16 +407,20 @@ export default function Home({
   }, [controller, identity]);
   useEffect(() => {
     if (tab !== 'knowledge' || !identity) return;
-    const key = `${identity}:${knowledgeReload}:${graphLimit}`;
+    const key = `${identity}:${knowledgeReload}:${graphLimit}:${readScope}`;
     if (
       knowledgeRead.current.key === key &&
       Date.now() - knowledgeRead.current.at < REUSE_MS
-    )
+    ) {
+      // Back on the scope that is loaded, before another one's read ended.
+      setKnowledgeLoading(false);
+      setKnowledgeError('');
       return;
+    }
     const abort = new AbortController();
     setKnowledgeLoading(true);
     setKnowledgeError('');
-    controller.knowledgeGraph(graphLimit, abort.signal).then(
+    controller.knowledgeGraph(graphLimit, abort.signal, readScope).then(
       (value) => {
         knowledgeRead.current = { at: Date.now(), key };
         setKnowledge(value);
@@ -267,15 +433,12 @@ export default function Home({
       },
     );
     return () => abort.abort();
-  }, [controller, graphLimit, identity, knowledgeReload, tab]);
+  }, [controller, graphLimit, identity, knowledgeReload, readScope, tab]);
   useEffect(() => {
-    // A phone's Home lists nothing from Monitor (its Today and Monitor stay on the computer).
-    if (
-      !['overview', 'monitor', 'knowledge'].includes(tab) ||
-      !identity ||
-      phone
-    )
-      return;
+    // A phone reads it only for Knowledge's Dream Cycle: its Home lists nothing
+    // from Monitor (its Today and Monitor stay on the computer).
+    const reads = phone ? ['knowledge'] : ['overview', 'monitor', 'knowledge'];
+    if (!reads.includes(tab) || !identity) return;
     const key = `${identity}:${monitorReload}`;
     if (
       monitorRead.current.key === key &&
@@ -324,12 +487,13 @@ export default function Home({
     (query: KnowledgeMemoryQuery, cursor?: string, signal?: AbortSignal) =>
       controller.knowledgeEntities(
         query.query ?? '',
-        undefined,
+        query.entityType,
         query.status,
-        undefined,
+        query.source,
         undefined,
         cursor,
         signal,
+        query.project,
       ),
     [controller],
   );
@@ -394,6 +558,7 @@ export default function Home({
       ...value,
       state: 'reviewing',
       message: 'Checking the current Dream Cycle effects…',
+      summary: '',
     }));
     let review;
     try {
@@ -438,10 +603,10 @@ export default function Home({
                 ...value,
                 state: receipt.status === 'completed' ? 'success' : 'error',
                 message:
-                  receipt.summary ||
-                  (receipt.status === 'completed'
+                  receipt.status === 'completed'
                     ? 'Dream Cycle completed.'
-                    : 'Dream Cycle completed with errors.'),
+                    : 'Dream Cycle completed with errors.',
+                summary: receipt.summary,
               }));
               setKnowledgeReload((value) => value + 1);
               setMonitorReload((value) => value + 1);
@@ -460,7 +625,7 @@ export default function Home({
   }
 
   const openConversation = (id: string) => {
-    void controller.selectConversation(id);
+    void controller.askForConversation(id);
     navigate(`/conversations/${encodeURIComponent(id)}`);
   };
   /** Open the memory in the editor, then its relations and replacement. */
@@ -518,6 +683,11 @@ export default function Home({
         description: one
           ? 'This permanently removes the memory, its connections and its search entries. It cannot be undone.'
           : 'This permanently removes these memories, their connections and their search entries. It cannot be undone.',
+        content: review.vault ? (
+          <div className="stack">
+            <VaultLeaves leaves={review.vault} gone="deleted" />
+          </div>
+        ) : undefined,
         confirmLabel: one
           ? 'Delete memory'
           : `Delete ${memories.length} memories`,
@@ -555,6 +725,15 @@ export default function Home({
       });
     });
   };
+  /** Export memories of the scope shown, saved the one way every Export is. */
+  const exportMemories = async (scope: string) => {
+    if (!saveFile || exporting.current) return;
+    exporting.current = true;
+    const result = await saveFile({ kind: 'memory_export', scope });
+    exporting.current = false;
+    const problem = saveProblem(result, 'your memories');
+    if (problem) overlay.notify(problem, 'warning');
+  };
   /** Archive, restore or mark reviewed, reviewed at the revision shown. */
   const changeMemory = async (
     id: string,
@@ -587,7 +766,9 @@ export default function Home({
         ? `${subject} archived.`
         : action === 'knowledge.restore'
           ? `${subject} restored.`
-          : `${subject} marked as reviewed.`,
+          : action === 'knowledge.make_general'
+            ? `${subject} is general memory now. Every chat can recall it.`
+            : `${subject} marked as reviewed.`,
     );
     setKnowledgeReload((value) => value + 1);
     return true;
@@ -606,240 +787,306 @@ export default function Home({
             : 'Connect to open your workflows.'}
         </p>
       )}
-      {phone && tab === 'knowledge' && (
-        // Your memories open from Settings › Memory on a phone (B4): the way back.
-        <header className="phone-home-back">
-          <AppLink to="/settings/knowledge" className="button ghost">
-            <ChevronLeft size={20} aria-hidden />
-            Memory
-          </AppLink>
-        </header>
+      {phone && tab === 'learning' && (
+        <PhonePlace
+          back={
+            <AppLink
+              to="/"
+              className="button ghost icon-action"
+              aria-label="Home"
+            >
+              <ChevronLeft size={20} aria-hidden />
+            </AppLink>
+          }
+        >
+          <h2>Learning</h2>
+        </PhonePlace>
       )}
-      <Tabs
-        className="home-tabs"
-        label="Home capabilities"
-        value={tab}
-        onChange={(next) => chooseTab(next)}
-        items={[
-          {
-            id: 'overview',
-            label: (
-              <>
-                <LayoutGrid size={16} aria-hidden />
-                Overview
-              </>
-            ),
-            content: (
-              <OverviewHome
-                board={<HomeBoard order={1} />}
-                conversations={usedConversations}
-                setup={setup}
-                monitor={monitor}
-                loadTasks={identity ? loadTasks : undefined}
-                loadHealth={identity ? loadHealth : undefined}
-                onRunDiagnosis={() => controller.systemDiagnosis()}
-                loadApprovals={
-                  identity ? controller.pendingApprovals : undefined
-                }
-                loadAttention={loadAttention}
-                loadScheduledPosts={
-                  identity ? controller.scheduledPosts : undefined
-                }
-                onCancelScheduledPost={controller.cancelScheduledPost}
-                onRetryScheduledPost={controller.retryScheduledPost}
-                onEditScheduledPost={controller.editScheduledPost}
-                buddy={<BuddyPortrait />}
-                notificationsOffer={
-                  identity
-                    ? (waiting) => <PhoneNotificationsOffer waiting={waiting} />
-                    : undefined
-                }
-                processes={identity ? processes : undefined}
-                voice={voice}
-                learningIntro={<LearningIntro io={learning} />}
-                forYou={({ rows, ahead, footer }) => (
-                  <ForYou
-                    today={rows}
-                    ahead={ahead}
-                    footer={footer}
-                    introWaits={learningIntroOpen}
-                  />
-                )}
-                onAsk={onAsk}
-                asking={asking}
-                onNewResource={onPanel && newResource}
-                onNewWorkflow={
-                  taskEditSessions
-                    ? () => {
-                        taskEditSessions.open('task');
-                        chooseTab('workflows');
-                      }
-                    : undefined
-                }
-                refreshKey={identity ?? ''}
-                onOpenConversation={openConversation}
-                onOpenWorkflows={(taskId) =>
-                  chooseTab('workflows', taskId ? { workflow: taskId } : {})
-                }
-                onOpenTab={(next) => chooseTab(next)}
-                refreshConversation={refreshConversation}
-                onResumeAgentWork={async (row) => {
-                  await controller.intent(
-                    row.id,
-                    'agent.resume',
-                    {},
-                    row.revision,
-                  );
-                }}
-                onDismissAgentWork={async (row) => {
-                  await controller.intent(
-                    row.id,
-                    'agent.dismiss',
-                    {},
-                    row.revision,
-                  );
-                }}
-                onHideSetup={() => void dismissSetupReminder()}
-                setupError={setupDismissError}
-              />
-            ),
-          },
-          {
-            id: 'workflows',
-            label: (
-              <>
-                <GitBranch size={16} aria-hidden />
-                Workflows
-              </>
-            ),
-            content: (
-              <div className="home-workflows">
-                <TaskLibrary />
-              </div>
-            ),
-          },
-          {
-            id: 'knowledge',
-            label: (
-              <>
-                <Brain size={16} aria-hidden />
-                Knowledge
-              </>
-            ),
-            content: (
-              <KnowledgeHome
-                snapshot={knowledge}
-                loading={knowledgeLoading}
-                error={knowledgeError}
-                reload={() => setKnowledgeReload((value) => value + 1)}
-                showingAll={graphLimit > GRAPH_DEFAULT_LIMIT}
-                onShowAll={() => setGraphLimit(GRAPH_ALL_LIMIT)}
-                loadDetail={loadKnowledgeDetail}
-                onEdit={(id) => knowledgeOwner?.get()?.open(id)}
-                onAdd={
-                  knowledgeOwner?.get()
-                    ? () => knowledgeOwner.get()?.open(null)
-                    : undefined
-                }
-                onImport={() => setImporting(true)}
-                onDocuments={() => navigate('/settings/documents')}
-                onReview={() => setReviewing({})}
-                onMerge={mergeMemory}
-                onDelete={(id, subject) => deleteMemories([{ id, subject }])}
-                onDeleteMany={deleteMemories}
-                onLifecycle={changeMemory}
-                listMemories={listMemories}
-                loadRecalls={controller.knowledgeRecalls}
-                loadChangeLog={controller.knowledgeChangeLog}
-                onOpenConversation={openConversation}
-                dream={dreamState}
-                dreamLastRun={monitor?.dream.last_run ?? null}
-                onDream={dream}
-              />
-            ),
-          },
-          {
-            id: 'monitor',
-            label: (
-              <>
-                <Activity size={16} aria-hidden />
-                Monitor
-              </>
-            ),
-            content: phone ? (
-              <OnYourComputer what="System Monitor" />
+      {phone && tab === 'knowledge' && (
+        // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
+        <PhonePlace
+          back={
+            knowledgeDocument ? (
+              // A document's own page: back to the documents it came from.
+              <Button variant="ghost" onClick={() => showDocument(null)}>
+                <ChevronLeft size={20} aria-hidden />
+                Documents
+              </Button>
             ) : (
-              <MonitorHome
-                writeClipboard={platform.writeClipboard}
-                snapshot={monitor}
-                loading={monitorLoading}
-                error={monitorError}
-                onRefresh={reloadMonitor}
-                loadHealth={identity ? loadHealth : undefined}
-                onRunDiagnosis={() => controller.systemDiagnosis()}
-                startupWarnings={startupWarnings}
-                attention={attention?.problems ?? NO_PROBLEMS}
-                onFixed={reloadMonitor}
-                loadLogs={loadLogs}
-                loadTasks={identity ? loadTasks : undefined}
-                processes={identity ? processes : undefined}
-                learning={learning}
-                loadActivitySummary={
-                  identity ? controller.activitySummary : undefined
-                }
-              />
-            ),
-          },
-          {
-            id: 'insights',
-            label: (
-              <>
-                <Lightbulb size={16} aria-hidden />
-                Insights
-              </>
-            ),
-            content: phone ? (
-              <OnYourComputer what="Insights" />
-            ) : (
-              <InsightsHome
-                controller={controller}
-                writeClipboard={platform.writeClipboard}
-                openConversation={openConversation}
-              />
-            ),
-          },
-          ...(learning && learningTab
-            ? [
-                {
-                  id: 'learning',
-                  label: (
-                    <>
-                      <GraduationCap size={16} aria-hidden />
-                      Learning
-                    </>
-                  ),
-                  content: (
-                    <LearningHome
-                      io={learning}
-                      view={learningView}
-                      onViewChange={(view) =>
-                        chooseTab(
-                          'learning',
-                          view === 'overview' ? {} : { view },
+              <AppLink
+                to="/"
+                className="button ghost icon-action"
+                aria-label="Home"
+              >
+                <ChevronLeft size={20} aria-hidden />
+              </AppLink>
+            )
+          }
+        >
+          {!knowledgeDocument && <h2>Knowledge</h2>}
+        </PhonePlace>
+      )}
+      <Suspense fallback={<Skeleton label="Opening Home" />}>
+        <Tabs
+          className="home-tabs"
+          label="Home capabilities"
+          value={tab}
+          onChange={(next) => chooseTab(next)}
+          items={[
+            {
+              id: 'overview',
+              label: (
+                <>
+                  <LayoutGrid size={16} aria-hidden />
+                  Overview
+                </>
+              ),
+              content: (
+                <OverviewHome
+                  board={<HomeBoard order={1} />}
+                  conversations={usedConversations}
+                  reconnecting={state.status === 'reconnecting'}
+                  setup={setup}
+                  monitor={monitor}
+                  loadTasks={identity ? loadTasks : undefined}
+                  loadHealth={identity ? loadHealth : undefined}
+                  onRunDiagnosis={() => controller.systemDiagnosis()}
+                  loadApprovals={
+                    identity ? controller.pendingApprovals : undefined
+                  }
+                  loadAttention={loadAttention}
+                  loadScheduledPosts={
+                    identity ? controller.scheduledPosts : undefined
+                  }
+                  onCancelScheduledPost={controller.cancelScheduledPost}
+                  onRetryScheduledPost={controller.retryScheduledPost}
+                  onEditScheduledPost={controller.editScheduledPost}
+                  buddy={<BuddyPortrait />}
+                  notificationsOffer={
+                    identity
+                      ? (waiting) => (
+                          <PhoneNotificationsOffer waiting={waiting} />
                         )
-                      }
-                      onOpenSettings={(anchor) =>
-                        navigate(
-                          `/settings/learning${anchor ? `#${anchor}` : ''}`,
-                        )
-                      }
+                      : undefined
+                  }
+                  processes={identity ? processes : undefined}
+                  voice={voice}
+                  learningIntro={<LearningIntro io={learning} />}
+                  forYou={({ rows, ahead, footer, settled }) => (
+                    <ForYou
+                      waitingOnly={phone}
+                      settled={settled}
+                      today={rows}
+                      ahead={ahead}
+                      footer={footer}
+                      introWaits={learningIntroOpen}
                     />
-                  ),
-                },
-              ]
-            : []),
-        ]}
-      />
+                  )}
+                  onAsk={onAsk}
+                  asking={asking}
+                  onNewResource={onPanel && newResource}
+                  onNewWorkflow={
+                    taskEditSessions
+                      ? () => {
+                          taskEditSessions.open('task');
+                          chooseTab('workflows');
+                        }
+                      : undefined
+                  }
+                  refreshKey={identity ?? ''}
+                  onOpenConversation={openConversation}
+                  onOpenWorkflows={(taskId) =>
+                    chooseTab('workflows', taskId ? { workflow: taskId } : {})
+                  }
+                  onOpenTab={(next) => chooseTab(next)}
+                  knowledge={{
+                    memories: glance?.memories ?? undefined,
+                    documents: glance?.documents ?? undefined,
+                    search: glance?.search?.action ? glance.search.line : '',
+                  }}
+                  refreshConversation={refreshConversation}
+                  onResumeAgentWork={async (row) => {
+                    await controller.intent(
+                      row.id,
+                      'agent.resume',
+                      {},
+                      row.revision,
+                    );
+                  }}
+                  onDismissAgentWork={async (row) => {
+                    await controller.intent(
+                      row.id,
+                      'agent.dismiss',
+                      {},
+                      row.revision,
+                    );
+                  }}
+                  onHideSetup={() => void dismissSetupReminder()}
+                  setupError={setupDismissError}
+                />
+              ),
+            },
+            {
+              id: 'workflows',
+              label: (
+                <>
+                  <GitBranch size={16} aria-hidden />
+                  Workflows
+                </>
+              ),
+              content: (
+                <div className="home-workflows">
+                  <TaskLibrary />
+                </div>
+              ),
+            },
+            {
+              id: 'knowledge',
+              label: (
+                <>
+                  <Brain size={16} aria-hidden />
+                  Knowledge
+                </>
+              ),
+              content: (
+                <KnowledgeHome
+                  snapshot={knowledge}
+                  projectNames={projectNames}
+                  initialProject={memoryProject}
+                  onScopeChange={setMemoryScope}
+                  initialView={knowledgeView}
+                  initialDocument={knowledgeDocument}
+                  onDocument={showDocument}
+                  initialMemory={knowledgeMemory}
+                  onMemoryOpened={memoryOpened}
+                  loading={knowledgeLoading}
+                  error={knowledgeError}
+                  reload={() => setKnowledgeReload((value) => value + 1)}
+                  showingAll={graphLimit > GRAPH_DEFAULT_LIMIT}
+                  onShowAll={() => setGraphLimit(GRAPH_ALL_LIMIT)}
+                  loadDetail={loadKnowledgeDetail}
+                  onEdit={(id) => knowledgeOwner?.get()?.open(id)}
+                  onAdd={
+                    knowledgeOwner?.get()
+                      ? () => knowledgeOwner.get()?.open(null)
+                      : undefined
+                  }
+                  onImport={() => setImporting(true)}
+                  onDocuments={() => navigate(KNOWLEDGE_DOCUMENTS_HREF)}
+                  cleanUp={
+                    <MemoryReview
+                      io={reviewIO}
+                      refreshKey={knowledge?.revision}
+                      onChanged={() => setKnowledgeReload((value) => value + 1)}
+                      onWaitingChange={setCleanUpWaiting}
+                    />
+                  }
+                  cleanUpWaiting={cleanUpWaiting}
+                  onExportMemories={saveFile ? exportMemories : undefined}
+                  onMemorySettings={() => navigate('/settings/knowledge')}
+                  onSearchSettings={() => navigate(SEARCH_MODEL_HREF)}
+                  searchStatus={<SearchHealth />}
+                  onMerge={mergeMemory}
+                  onDelete={(id, subject) => deleteMemories([{ id, subject }])}
+                  onDeleteMany={deleteMemories}
+                  onLifecycle={changeMemory}
+                  listMemories={listMemories}
+                  loadRecalls={controller.knowledgeRecalls}
+                  loadChangeLog={controller.knowledgeChangeLog}
+                  loadProvenance={controller.knowledgeEntityProvenance}
+                  earlier={earlierMemory}
+                  unasked={unaskedMemory}
+                  onOpenConversation={openConversation}
+                  dream={dreamState}
+                  dreamLastRun={monitor?.dream.last_run ?? null}
+                  dreamRuns={monitor?.dream_journal}
+                  onDream={dream}
+                />
+              ),
+            },
+            {
+              id: 'monitor',
+              label: (
+                <>
+                  <Activity size={16} aria-hidden />
+                  Monitor
+                </>
+              ),
+              content: phone ? (
+                <OnYourComputer what="System Monitor" />
+              ) : (
+                <MonitorHome
+                  writeClipboard={platform.writeClipboard}
+                  snapshot={monitor}
+                  loading={monitorLoading}
+                  error={monitorError}
+                  onRefresh={reloadMonitor}
+                  loadHealth={identity ? loadHealth : undefined}
+                  onRunDiagnosis={() => controller.systemDiagnosis()}
+                  startupWarnings={startupWarnings}
+                  attention={attention?.problems ?? NO_PROBLEMS}
+                  onFixed={reloadMonitor}
+                  loadLogs={loadLogs}
+                  loadTasks={identity ? loadTasks : undefined}
+                  processes={identity ? processes : undefined}
+                  learning={learning}
+                  loadActivitySummary={
+                    identity ? controller.activitySummary : undefined
+                  }
+                />
+              ),
+            },
+            {
+              id: 'insights',
+              label: (
+                <>
+                  <Lightbulb size={16} aria-hidden />
+                  Insights
+                </>
+              ),
+              content: phone ? (
+                <OnYourComputer what="Insights" />
+              ) : (
+                <InsightsHome
+                  controller={controller}
+                  writeClipboard={platform.writeClipboard}
+                  openConversation={openConversation}
+                />
+              ),
+            },
+            ...(learning && learningTab
+              ? [
+                  {
+                    id: 'learning',
+                    label: (
+                      <>
+                        <GraduationCap size={16} aria-hidden />
+                        Learning
+                      </>
+                    ),
+                    content: (
+                      <LearningHome
+                        io={learning}
+                        view={learningView}
+                        onViewChange={(view) =>
+                          chooseTab(
+                            'learning',
+                            view === 'overview' ? {} : { view },
+                          )
+                        }
+                        onOpenSettings={(anchor) =>
+                          navigate(
+                            `/settings/learning${anchor ? `#${anchor}` : ''}`,
+                          )
+                        }
+                      />
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </Suspense>
       {knowledgeOwner?.get() && (
         <KnowledgeEditorDialog
           owner={knowledgeOwner.get()!}

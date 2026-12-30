@@ -580,14 +580,17 @@ def test_receipt_recovers_deck_saved_before_first_confirmed_progress(resource_se
     assert len(list(PROJECTS_DIR.glob("*.json"))) == 1
 
 
-def test_changed_write_target_is_rejected_before_delayed_producer_dispatch(resource_service, monkeypatch):
+@pytest.mark.parametrize("change", ["edited", "taken out"])
+def test_a_delayed_turn_goes_on_after_an_edit_and_stops_when_its_design_left_the_chat(
+        resource_service, monkeypatch, change):
     import threading
+    from row_bot import conversation_resources
     from row_bot.designer.client_service import read_artifact
     from row_bot.designer.storage import save_project
 
     service = resource_service
     service.readiness_factory = lambda _: True
-    fake = ScriptedAgentStream((("token", "Unexpected stale-target dispatch"), ("done", None)))
+    fake = ScriptedAgentStream((("token", "Works on the design as it is"), ("done", None)))
     service.stream_factory = fake.stream
     entered, release = threading.Event(), threading.Event()
     launch = service.registry.launch
@@ -617,12 +620,18 @@ def test_changed_write_target_is_rejected_before_delayed_producer_dispatch(resou
         handle = service.registry.get(admitted.json()["execution_id"])
         assert entered.wait(5)
         try:
-            project = read_artifact(created["resource_id"])
-            project.name = "Edited after target confirmation"
-            save_project(project)
-            assert read_artifact(project.id).updated_at != created["resource_revision"]
+            if change == "edited":
+                project = read_artifact(created["resource_id"])
+                project.name = "Renamed by the person just after they sent"
+                save_project(project)
+                assert read_artifact(project.id).updated_at != created["resource_revision"]
+            else:
+                conversation_resources.unbind(
+                    conversation, binding["binding_id"],
+                    expected_revision=conversation_resources.list_bindings(conversation).revision)
         finally:
             release.set()
         assert handle.producer_done.wait(5)
-        assert fake.calls == []
-        assert handle.view()["status"] == "interrupted"
+        assert len(fake.calls) == (1 if change == "edited" else 0)
+        if change == "taken out":
+            assert handle.view()["status"] == "interrupted"

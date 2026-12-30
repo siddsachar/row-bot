@@ -251,7 +251,7 @@ def test_discord_interrupt_card_stores_pending_and_sends_buttons(monkeypatch: py
     config = {"configurable": {"thread_id": "thread-1"}}
     fake_view = object()
 
-    monkeypatch.setattr(discord_channel, "_make_discord_interrupt_view", lambda: fake_view)
+    monkeypatch.setattr(discord_channel, "_make_discord_interrupt_view", lambda _approve: fake_view)
 
     async def run_case():
         with discord_channel._pending_lock:

@@ -319,7 +319,7 @@ def test_veo_takes_reference_pictures_at_eight_seconds_and_a_last_frame_with_a_f
 
     result = media.video_tool._animate_image("she turns", "last", 8, shot=_shot(last_frame=LAST, references=[MAYA]))
     request = google.veo[1]
-    assert request["image"].image_bytes == FIRST and request["config"].last_frame.image_bytes == LAST
+    assert request["source"].image.image_bytes == FIRST and request["config"].last_frame.image_bytes == LAST
     assert request["config"].reference_images is None
     assert "not both" in result
 
@@ -588,8 +588,6 @@ def test_a_shape_the_provider_lacks_is_made_at_its_nearest_and_cropped(media, mo
 
 @pytest.mark.parametrize(("model", "size"), [("gpt-image-1.5", "1024x1536"), ("gpt-image-2", "864x1536")])
 def test_openai_fixed_size_models_get_their_nearest_size(media, monkeypatch, model, size):
-    import sys
-
     requests = []
 
     def generate(**request):  # A picture of the size asked for.
@@ -597,8 +595,7 @@ def test_openai_fixed_size_models_get_their_nearest_size(media, monkeypatch, mod
         width, _, height = request["size"].partition("x")
         return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(_png(int(width), int(height))).decode())])
 
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kwargs: SimpleNamespace(
-        images=SimpleNamespace(generate=generate))))
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: SimpleNamespace(images=SimpleNamespace(generate=generate)))
     media.image = f"openai/{model}"
 
     result = media.image_tool._generate_image("a lighthouse", size="864x1536")

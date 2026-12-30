@@ -58,6 +58,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -78,6 +79,7 @@ function card(shown: VideoScene, patch: { approvable?: boolean } = {}) {
       <OverlayProvider>
         <ol>
           <StoryboardCard
+            conversationId="conversation-a"
             projectId="vid-1a2b3c4d"
             title="First snow"
             version={1}
@@ -87,6 +89,7 @@ function card(shown: VideoScene, patch: { approvable?: boolean } = {}) {
             total={3}
             editable
             approvable={patch.approvable ?? true}
+            unsaved={false}
             planning={patch.approvable ?? true}
             changed={false}
             partial={false}

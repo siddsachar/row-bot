@@ -125,6 +125,43 @@ def test_a_launch_refused_before_it_started_is_final_and_blocks_nothing(owner, m
     assert calls == ["connect", "list_tools"]
 
 
+def test_a_launch_refused_after_its_checkpoint_is_final_and_blocks_nothing(owner):
+    """The settings moved on between the checkpoint and the launch: nothing was scheduled, so nothing can have
+    connected. It stayed "unconfirmed" until a restart, and every later connect was refused."""
+    _runtime, calls = owner
+    checks = []
+    def moved_on(_review):
+        checks.append(True)
+        if len(checks) == 3:  # Admission, then just before the checkpoint, then just after it.
+            raise ValueError("synthetic review change")
+    refused = execute(request("connect"), validate_review=moved_on)
+    assert len(checks) == 3 and calls == []
+    assert refused["status"] == "completed" and refused["mcp_runtime"]["state"] == "stopped"
+    assert execute(request("connect"))["mcp_runtime"]["state"] == "connected"
+
+
+def test_an_unconfirmed_launch_is_over_once_the_server_connects_again(owner, monkeypatch):
+    runtime, calls = owner
+    real = runtime.launch_server_owned
+    def uncertain(*_args, **kwargs):
+        kwargs["before_start"](str(uuid4()))
+        raise OSError("synthetic launch uncertainty")
+    monkeypatch.setattr(runtime, "launch_server_owned", uncertain)
+    command = request("connect")
+    assert execute(command)["status"] == "partial"
+    def reconcile():
+        return controls.reconcile_mcp_runtime_operation(owner_id="synthetic-owner", command_id=command["command_id"],
+                                                        validate=lambda: None)
+    unconfirmed = reconcile()
+    assert (unconfirmed["settled"], unconfirmed["running"]) == (False, False)  # Genuinely unknown: it still says so.
+    monkeypatch.setattr(runtime, "launch_server_owned", real)
+    runtime.discover_enabled_servers()  # Row-Bot connects it by itself, as at start-up.
+    server = runtime._servers["Synthetic"]
+    assert server._ready.wait(5) and server._connected_admitted
+    assert reconcile()["settled"] is True
+    assert runtime._servers["Synthetic"] is server and calls == ["connect", "list_tools"]  # Nothing sent again.
+
+
 def test_a_launch_its_process_never_checkpointed_settles_once_that_process_has_ended(owner, monkeypatch):
     runtime, calls = owner
 
@@ -163,7 +200,7 @@ def test_expired_final_nonce_prevents_transport(owner):
         if len(checks) >= 3:
             raise PermissionError("synthetic expired review")
     result = execute(request(), validate_review=nonce)
-    assert result["status"] == "partial" and calls == []
+    assert result["status"] == "completed" and result["mcp_runtime"]["state"] == "failed" and calls == []
     assert checks and all(review == checks[0] for review in checks)
 
 
@@ -442,6 +479,46 @@ def test_admitted_approval_expiry_after_handshake_blocks_discovery(owner, monkey
     result = execute(request(), validate_admitted_review=admitted)
     assert result["status"] == "completed" and result["mcp_runtime"]["state"] == "failed"
     assert result["mcp_runtime"]["session_quiesced"] is True and calls == ["connect"]
+
+
+@pytest.mark.parametrize(("change", "refused"), [
+    (lambda document: document["servers"].update(Other={"enabled": True, "command": "other"}), ""),
+    (lambda document: document["servers"]["Synthetic"].update(tools={"include": ["read_note"]}, tool_timeout=60), ""),
+    (lambda document: document["servers"]["Synthetic"].update(command="another"), "mcp_runtime_review_stale"),
+    (lambda document: document["servers"]["Synthetic"].update(env={"VALUE": "changed"}), "mcp_runtime_review_stale"),
+    (lambda document: document["servers"]["Synthetic"].update(enabled=False), "mcp_runtime_disabled"),
+    (lambda document: document["servers"].pop("Synthetic"), "mcp_runtime_disabled"),
+    (lambda document: document.update(enabled=False), "mcp_runtime_disabled")])
+def test_an_open_connection_outlives_a_change_that_is_not_its_own(owner, monkeypatch, change, refused):
+    """Found in the acceptance pass: allowing an app more, or connecting a second one, ended every hosted app
+    connected since Row-Bot started at its next call; the chat waited two minutes and got no reason."""
+    runtime, _calls = owner
+
+    async def nothing(*_args, **_kwargs):
+        return SimpleNamespace(tools=[])
+
+    async def connect(server):
+        async def call(name, arguments):
+            server._validate_launch()  # As its transport does before every request.
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text="Two notes")], isError=False, structuredContent=None)
+        server.session = SimpleNamespace(list_tools=nothing, call_tool=call)
+    monkeypatch.setattr(runtime.McpServerRuntime, "_connect", connect)
+    allowed = [True]
+
+    def reviewed(_review):
+        if not allowed[0]:
+            raise PermissionError("the approval that started it is over")
+    result = execute(request("connect"), validate_review=reviewed)
+    assert result["mcp_runtime"]["state"] == "connected", result
+    allowed[0] = False
+    document = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+    change(document)
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    if refused:
+        with pytest.raises(controls.CapabilityRuntimeError, match=refused):
+            runtime._call_tool_sync("Synthetic", "read_note", {})
+    else:
+        assert "Two notes" in runtime._call_tool_sync("Synthetic", "read_note", {})
 
 
 def test_recovery_by_retained_id_completes_without_repeating_test(owner, monkeypatch):

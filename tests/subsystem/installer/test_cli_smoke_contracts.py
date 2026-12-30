@@ -106,6 +106,7 @@ def test_smoke_app_selects_authenticated_or_public_probe_contract(
             return FakeResponse(json.dumps({"ok": True, "status": "ready"}).encode())
         return FakeResponse(b"")
 
+    monkeypatch.setenv("ROW_BOT_INSTALL_COUNT", "1")
     monkeypatch.setattr(smoke_app, "_port_open", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(smoke_app.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(smoke_app.urllib.request, "urlopen", fake_urlopen)
@@ -124,6 +125,7 @@ def test_smoke_app_selects_authenticated_or_public_probe_contract(
 
     env = captured["env"]
     assert isinstance(env, dict)
+    assert env["ROW_BOT_INSTALL_COUNT"] == "0"  # the smoked app is never counted as an installation
     secret = env[smoke_app.LAUNCH_SECRET_ENV]
     assert isinstance(secret, str)
     assert len(secret) >= 32
@@ -150,3 +152,18 @@ def test_smoke_app_selects_authenticated_or_public_probe_contract(
         )
     assert result.ok is True
     assert secret not in repr(result.messages)
+
+
+def test_the_installed_app_a_layout_smoke_starts_is_never_counted_as_an_installation(monkeypatch, tmp_path) -> None:
+    import scripts.smoke_install_layout as layout
+
+    started: dict[str, object] = {}
+    monkeypatch.setenv("ROW_BOT_INSTALL_COUNT", "1")
+    monkeypatch.setattr(layout.subprocess, "Popen", lambda *_args, **kwargs: started.update(kwargs))
+    monkeypatch.setattr(layout, "_job_owning_tree", lambda _process: None)
+
+    launcher = layout.Launcher(["Row-Bot"], tmp_path / "data", tmp_path / "launcher.log")
+    launcher._out.close()
+
+    assert started["env"]["ROW_BOT_INSTALL_COUNT"] == "0"
+    assert started["env"]["ROW_BOT_DATA_DIR"] == str(tmp_path / "data")

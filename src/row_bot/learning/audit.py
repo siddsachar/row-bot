@@ -38,7 +38,9 @@ fractions with and without it) are kept here, sealed like the tasks, for the pap
 aggregates leave ``evaluation``.
 
 **Deletion reaches it**: a deleted or opted-out conversation's tasks leave the vault
-(``store`` calls :func:`forget_threads`), and "Delete learning data" removes the file.
+(``store`` calls :func:`forget_threads`), and "Delete learning data" removes the file. While something reads the
+vault its write-ahead log keeps their text: the sweep of kept copies empties it later (``memory_traces.tidy_files``),
+by the file's path, so it reads no task and imports nothing of Learning.
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from row_bot import learning as gate
+from row_bot import learning as gate, sqlite_cleanup
 from row_bot.learning.sealing import Seal, require_reader, seal_module
 
 logger = logging.getLogger(__name__)
@@ -191,9 +193,9 @@ def forget_threads(thread_ids: Iterable[str], *, root: Path | None = None) -> in
     if removed:
         try:
             with _LOCK:
-                connection = sqlite3.connect(vault_path(root).absolute().as_uri() + "?mode=rw", uri=True, timeout=30)
+                connection = sqlite3.connect(vault_path(root).absolute().as_uri() + "?mode=rw", uri=True, timeout=1)
                 try:
-                    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    sqlite_cleanup.empty_log(connection)
                 finally:
                     connection.close()
         except sqlite3.Error:

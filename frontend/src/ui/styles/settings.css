@@ -133,6 +133,7 @@
 }
 .settings-side-navigation ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin: 0;
   padding: 0;
@@ -159,12 +160,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.settings-side-navigation a > small {
-  margin-inline-start: auto;
-  color: var(--text-muted);
-  font-size: var(--type-size-metadata);
-  white-space: nowrap;
-}
 .settings-side-navigation a:hover {
   color: var(--text-primary);
   background: var(--surface-hover);
@@ -183,6 +178,26 @@
   background: var(--surface-hover);
   box-shadow: inset 0 0 0 1px
     color-mix(in srgb, var(--accent-solid) 45%, transparent);
+}
+/* One line: where a result is found wraps out of sight when it doesn't fit whole beside the name (U102). */
+.settings-side-navigation a > .settings-search-words {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 9px;
+  min-width: 0;
+  height: 1lh;
+}
+.settings-search-words > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-search-words > small {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
 }
 .settings-no-results {
   margin: 0;
@@ -445,6 +460,11 @@
   gap: 0;
   min-width: 0;
 }
+/* A plain row after a saved control: the control's row is a grid item, which paints over the plain row's
+   overlapping (-1px) hairline, so the plain row starts below it and keeps its divider. */
+.settings-page-content .settings-saved-control + .settings-row {
+  margin-top: 0;
+}
 .settings-page-content .settings-saved-control > .field:not(.is-row) {
   padding: 11px 0 4px;
 }
@@ -603,7 +623,8 @@
   scroll-margin-block: 96px;
   border-radius: var(--radius-control);
 }
-.settings-page-content [data-setting-anchor]:focus:not(:focus-visible) {
+.settings-page-content
+  [data-setting-anchor]:focus:not(:focus-visible, [data-search-hit]) {
   outline: none;
 }
 .settings-page-content [data-search-hit='true'] {
@@ -626,12 +647,39 @@
       inset 0 0 0 2px transparent;
   }
 }
+/* A section on the page itself starts its words at its very edge, so there the
+   ring goes around it, clear of them. */
+.settings-page-content [data-search-hit='true']:not(.settings-group-surface *) {
+  outline: 2px solid transparent;
+  outline-offset: 6px;
+  animation-name: settings-hit-section;
+}
+@keyframes settings-hit-section {
+  0%,
+  55% {
+    background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
+    box-shadow: 0 0 0 6px
+      color-mix(in srgb, var(--accent-solid) 18%, transparent);
+    outline-color: color-mix(in srgb, var(--accent-solid) 60%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 6px transparent;
+    outline-color: transparent;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .settings-page-content [data-search-hit='true'] {
     animation: none;
     /* Inside, as the glow's ring: a clipped surface cuts off one outside. */
     outline: 2px solid var(--accent-solid);
     outline-offset: -2px;
+  }
+  .settings-page-content
+    [data-search-hit='true']:not(.settings-group-surface *) {
+    outline-color: var(--accent-solid);
+    outline-offset: 6px;
+    animation: none;
   }
 }
 
@@ -826,6 +874,14 @@
   align-items: center;
   gap: 4px 16px;
   padding: 10px 0;
+}
+/* What Delete all takes and leaves can be several lines: one column, the buttons below. */
+.settings-page-content .settings-danger-zone .settings-reviewed-action {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.settings-danger-zone .settings-reviewed-action > p {
+  margin: 0;
 }
 .settings-page-content .settings-reviewed-action > .settings-help {
   margin: 0;
@@ -1653,6 +1709,10 @@
 .settings-provider-sheet-body {
   gap: 14px;
 }
+/* A sideways scroller inside (the catalog's filter chips) never widens the sheet past a phone. */
+.settings-provider-sheet-body > * {
+  min-width: 0;
+}
 .settings-provider-sheet-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1890,6 +1950,16 @@
   min-height: 32px;
   padding: 4px 0;
   color: var(--text-primary);
+}
+/* A short set of choices (Google's products) side by side: three across, two on a phone. */
+.settings-page-content .settings-choice-grid.settings-choice-columns {
+  grid-template-columns: repeat(3, minmax(0, 9rem));
+  column-gap: 16px;
+}
+@media (max-width: 560px) {
+  .settings-page-content .settings-choice-grid.settings-choice-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .settings-page-content .settings-choice-grid input[type='radio'],
 .settings-page-content .settings-choice-grid input[type='checkbox'] {
@@ -2234,6 +2304,7 @@
 .settings-page-content .settings-owner-heading h3 {
   color: var(--text-primary);
   font-size: var(--text-14);
+  line-height: calc(20 * var(--text-px));
   font-weight: var(--weight-semibold);
 }
 .settings-page-content .settings-owner-heading p {
@@ -2354,9 +2425,6 @@
 }
 
 /* Documents: drop zone, queue and library. ------------------------------ */
-.settings-page-content .settings-documents-flow {
-  gap: 28px;
-}
 .document-uploads {
   display: grid;
   gap: 8px;
@@ -2619,6 +2687,25 @@
 }
 .settings-wiki-tidy code {
   overflow-wrap: anywhere;
+}
+.settings-wiki-notes {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.settings-wiki-notes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.settings-wiki-notes li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-wiki-notes li > button {
+  flex: none;
 }
 
 /* Buddy. */
@@ -3024,7 +3111,6 @@
   }
   .settings-page-content .settings-plugin-details > summary,
   .settings-page-content .settings-supplemental-disclosure > summary,
-  .settings-page-content .context-goal-history > summary,
   .settings-page-content .settings-tool-detail > summary {
     min-height: 44px;
   }
@@ -3063,6 +3149,17 @@
   font-size: var(--type-size-metadata);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Say to run: the field, with its tick to save beside it once changed. */
+.settings-skill-phrases {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+.settings-skill-phrases > .say-to-run-field {
+  flex: 1;
+  min-width: 0;
 }
 .settings-skills-page .settings-skill-duplicate {
   display: grid;
@@ -3125,6 +3222,12 @@
 }
 .subscription-flow-open.button {
   justify-self: start;
+}
+/* "Didn't work? Paste the code": a fallback, so a quiet text action, not a button row. */
+.subscription-flow .subscription-flow-paste.button {
+  align-self: flex-start;
+  justify-self: start;
+  color: var(--text-link);
 }
 .subscription-device-code {
   display: grid;
@@ -3358,6 +3461,18 @@
 .data-backup-result {
   background: var(--surface-hover);
 }
+/* Settings › Storage: data an earlier restore damaged, what to do first. */
+.restored-damage-words {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px 16px;
+  font-size: var(--text-13);
+}
+.restored-damage-words p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .data-backup .settings-row-status > p {
   margin: 0;
 }
@@ -3427,6 +3542,16 @@ a.settings-row-open:hover {
   margin: 0;
   padding: 12px 16px 12px 62px;
   background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+}
+/* A key the import replaced: what happened, and Restore my old key. */
+.migration-replaced-key {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.migration-replaced-key p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .data-backup-review p,
 .data-backup-pending p,
@@ -4206,6 +4331,12 @@ a.settings-row-open:hover {
   background: none;
   text-decoration: underline;
 }
+/* A text action that ends a status line's words, wrapping with them ("Details"). */
+.settings-link.settings-link-inline {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+}
 .settings-link.button:disabled {
   background: none;
   color: var(--text-disabled);
@@ -4221,24 +4352,28 @@ a.settings-row-open:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 2px 12px;
   min-height: 28px;
   padding: 0 4px 0 2px;
 }
 .settings-group-head h3 {
   margin: 0;
+  margin-inline-end: auto;
   color: var(--text-secondary);
   font-size: var(--text-13);
   line-height: var(--leading-13);
   font-weight: var(--weight-semibold);
 }
+/* The note stands under the heading it explains, whatever its length; what
+   the group counts or offers stays beside the heading (U83). */
 .settings-group-head > p {
-  flex: 1 1 auto;
+  flex: 1 0 100%;
+  order: 1;
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-12);
   line-height: var(--leading-12);
-  text-align: end;
 }
 .settings-group-meta {
   display: flex;
@@ -4375,7 +4510,7 @@ a.settings-row-open:hover {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .settings-row[data-off='true'] .settings-row-label,
 .settings-row[data-off='true'] .settings-row-help {
@@ -4414,7 +4549,7 @@ a.settings-row-open:hover {
 .settings-row[data-layout='stacked'] > .settings-row-control {
   justify-content: stretch;
 }
-/* A read-only value in a row's control column (Memory › Graph health). */
+/* A read-only value in a row's control column. */
 .settings-row-value {
   color: var(--text-secondary);
   font-size: var(--text-13);
@@ -4468,7 +4603,8 @@ a.settings-row-open:hover {
   line-height: var(--leading-13);
 }
 .settings-row-control > .settings-default-model.button,
-.settings-row-control > .input.settings-camera-select {
+.settings-row-control > .input.settings-camera-select,
+.settings-row-control > .input.settings-search-model-select {
   width: var(--settings-picker-width);
   max-width: 100%;
 }
@@ -4540,7 +4676,7 @@ a.settings-row-open:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Memory › Wiki vault: the folder chip, Change… and ⋯, one height apart. */
+/* Memory & documents › Markdown copy: the folder chip, Change… and ⋯, one height apart. */
 .settings-wiki-folder-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -4593,6 +4729,69 @@ a.settings-row-open:hover {
   display: grid;
   gap: var(--space-2);
   margin-top: var(--space-2);
+}
+.storage-copy-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.storage-held-item small {
+  display: block;
+  color: var(--text-muted);
+}
+.storage-held {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+.storage-held h4 {
+  margin: 0;
+  font-size: inherit;
+}
+.storage-held .storage-copy-list {
+  list-style: none;
+  padding-left: 0;
+}
+.storage-held-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+/* A document's name takes the line, and its button goes under it when it's narrow. */
+.storage-removed-item {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.storage-removed-item > span {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
+.storage-free-up .button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+/* A line between the documents, so each one and its button read as its own. */
+.storage-held .storage-removed-list {
+  gap: 0;
+}
+.storage-removed-list > li {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+}
+.storage-removed-list > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+/* The question takes the line, and the buttons go under it when it's narrow. */
+.storage-held-confirm {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.storage-held-confirm > span {
+  flex: 1 1 16rem;
 }
 .downloads-location-path {
   overflow-wrap: anywhere;
@@ -4689,11 +4888,6 @@ a.settings-row-open:hover {
 /* A narrow page: the control moves under its label at full width;
    switches and small controls stay beside it. */
 @container settings-page (max-width: 560px) {
-  .settings-group-head > p {
-    flex-basis: 100%;
-    order: 3;
-    text-align: start;
-  }
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5118,7 +5312,7 @@ a.settings-row-open:hover {
 .settings-page-content .document-dropzone .document-dropzone-text > small {
   max-width: none;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .settings-page-content .document-dropzone-choose.button {
   flex: none;
@@ -5308,16 +5502,44 @@ a.settings-row-open:hover {
   gap: 2px 10px;
   min-height: 32px;
 }
+/* A document's name, whole: the way to its page, over its state. */
 .settings-page-content
-  .settings-document-result
-  summary
+  .settings-results
+  .settings-document-body
   > .settings-document-name {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
   color: var(--text-primary);
   font-size: var(--text-14);
   font-weight: var(--weight-medium);
+  line-height: var(--leading-14);
+  overflow-wrap: anywhere;
+  text-decoration: none;
 }
+.settings-page-content
+  .settings-results
+  .settings-document-body
+  > a.settings-document-name:hover {
+  text-decoration: underline;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .settings-page-content
+    .settings-results
+    .settings-document-body
+    > a.settings-document-name {
+    min-height: 44px;
+  }
+}
+/* When, right after its state, so the times line up whatever buttons a row has. */
 .settings-page-content .settings-document-result summary > small {
-  margin-inline-start: auto;
+  margin-inline-start: 0;
 }
 /* Why a document stopped: its own line under the name. */
 .settings-page-content
@@ -5328,6 +5550,55 @@ a.settings-row-open:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
   white-space: normal;
+}
+
+/* The row's three columns: its icon, what it is, and its buttons together. */
+.settings-document-body {
+  min-width: 0;
+}
+.settings-document-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+@media (max-width: 640px) {
+  /* Retry beside the icons would leave the name no room. */
+  .settings-document-actions:has(> .settings-link) {
+    grid-column: 2 / -1;
+    justify-content: flex-end;
+  }
+}
+
+/* The projects using a document (5.6 P4): one quiet line under the name. */
+.settings-page-content .settings-document-body > .settings-document-projects {
+  display: block;
+  overflow: hidden;
+  padding: 0 4px 2px;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Plain links in the row, not the result cards `.settings-results a` draws. */
+.settings-page-content .settings-results .settings-document-body > a {
+  display: inline-block;
+  min-height: 0;
+  padding: 2px 4px 4px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-link);
+  font-size: var(--type-size-metadata);
+  text-decoration: underline;
+}
+.settings-page-content .settings-results .settings-document-projects a {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-link);
+  text-decoration: underline;
 }
 
 /* A document's details: its note, then label–value pairs in the card's small text (S5 review). */
@@ -5551,6 +5822,15 @@ a.settings-row-open:hover {
   .settings-page-content .settings-model-row-list > li > .model-billing {
     display: none;
   }
+  /* A model with a Check button has four: they take their own line, so its name shows whole. */
+  .settings-page-content
+    .settings-model-row-list
+    > li:has(.settings-model-check) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page-content .settings-model-check {
+    margin-inline-end: auto;
+  }
   .settings-page-content .document-dropzone {
     flex-wrap: wrap;
   }
@@ -5734,6 +6014,13 @@ button.settings-mcp-server-name:hover {
 .settings-account-confirm > p {
   margin: 0;
 }
+/* Google's disconnect: also delete the memories saved from Google (A1), ticked by default. */
+.settings-account-confirm-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: var(--weight-medium);
+}
 /* Where Row-Bot's access is taken away at the service itself (H1). */
 .settings-account-revoke {
   color: var(--text-secondary);
@@ -5793,6 +6080,19 @@ button.settings-mcp-server-name:hover {
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
 }
+/* Another way to connect (EC-B1), under the guide's steps and in line with them. */
+.settings-account-guide .composio-offer {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 16px 16px 62px;
+}
+.composio-offer-line {
+  margin: 0;
+}
+.composio-offer-line .settings-link {
+  display: inline;
+  min-height: 0;
+}
 /* A field to fill in a set-up guide reads as editable, not as the near-identical
    disabled grey of the sunken surface. */
 .connect-sheet .input:not(:disabled) {
@@ -5815,11 +6115,6 @@ button.settings-mcp-server-name:hover {
 .settings-channel-line {
   margin: 0;
   padding: 12px 16px;
-}
-/* What a channel carries: a sentence under its heading, not a right-hand note. */
-.settings-channel-connect .settings-group-head > p {
-  flex-basis: 100%;
-  text-align: start;
 }
 /* A saved field's or a save's status: small, with its icon (S1). */
 .settings-field-status {
@@ -5854,7 +6149,8 @@ button.settings-mcp-server-name:hover {
     > .disclosure-summary {
     padding-inline-start: 16px;
   }
-  .settings-account-guide .connect-sheet {
+  .settings-account-guide .connect-sheet,
+  .settings-account-guide .composio-offer {
     padding-inline-start: 16px;
   }
 }
@@ -5990,6 +6286,9 @@ button.settings-mcp-server-name:hover {
 .sandbox-hint[data-tone='warning'] svg {
   flex: none;
   margin-top: 2px;
+}
+.sandbox-hint-link {
+  white-space: nowrap;
 }
 .sandbox-actions {
   display: inline-flex;
@@ -6434,11 +6733,6 @@ ul.sandbox-items-said {
   white-space: nowrap;
 }
 @media (max-width: 767px) {
-  /* Room under the drag handle, as the title and close sit apart from it. */
-  .dialog.sheet.local-model-sheet > .dialog-header {
-    align-items: flex-start;
-    padding-top: 18px;
-  }
   .local-model-sheet-picker.button {
     width: 100%;
   }
@@ -6540,4 +6834,108 @@ ul.sandbox-items-said {
   height: 12px;
   border-radius: 999px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+/* ChatGPT's card (C1): its two ways in, each with its state and its own sign-in. */
+.settings-chatgpt-route {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.settings-chatgpt-route-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.settings-chatgpt-route-head .settings-provider-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.settings-chatgpt-route-head strong {
+  font-size: var(--text-14);
+  font-weight: var(--weight-semibold);
+}
+.settings-chatgpt-route-head strong,
+.settings-chatgpt-route-head small {
+  /* Each way in says in full what it covers: no ellipsis, as the tiles have. */
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.settings-chatgpt-route-head small,
+.settings-chatgpt-route-detail {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
+.settings-chatgpt-route-head .status-indicator {
+  flex: none;
+  font-size: var(--type-size-metadata);
+}
+.settings-chatgpt-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* OpenAI's "Continue with ChatGPT" style: a dark button (light on dark). */
+.button.primary.chatgpt-continue {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--surface);
+  box-shadow: none;
+}
+.button.primary.chatgpt-continue:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 86%, var(--surface));
+}
+/* A way in not signed in: its tab says how to see its models. */
+.settings-chatgpt-route-models-off {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
+.chatgpt-manage-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+/* It shows the first time the official route is used, often from ChatGPT's own sheet: above it, as the media viewer is. */
+.overlay-backdrop:has(+ .dialog.chatgpt-plan-notice) {
+  z-index: 73;
+}
+.dialog.chatgpt-plan-notice {
+  z-index: 74;
+}
+.chatgpt-plan-notice-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+.chatgpt-route-picker {
+  margin-block: 8px;
+}
+.chatgpt-route-picker .first-run-other-choice > span {
+  flex: 1;
+}
+
+/* Copy diagnostics (P2-10): the exact text, readable and scrollable before it is copied. */
+.diagnostics-preview {
+  max-height: min(50vh, 420px);
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font: var(--text-12) / calc(18 * var(--text-px)) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

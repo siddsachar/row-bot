@@ -1,16 +1,23 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { humanizeToken } from '../../ui/format';
+import { personBehind, someoneElse } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import { usePlace, type PlaceWords } from '../../api/place';
+import { currentPlace, usePlace } from '../../api/place';
 import type { ErrorAction } from '../../api/types';
-import { Button, ErrorState } from '../../ui/primitives';
+import { Button, ErrorState, Hint } from '../../ui/primitives';
 import ErrorFix from '../shell/ErrorFix';
 import type { DocumentQueuePage } from './DocumentJobs';
 import { finishedBatch } from './document-words';
+import {
+  whereItReads,
+  whoGetsIt,
+  whoMakesItSearchable,
+  type ReadingModel,
+} from './reading-place';
 
 /**
- * The processing scope Settings › Documents uses instead of a conversation:
+ * The processing scope Knowledge › Documents uses instead of a conversation:
  * the documents model (or the default model) and Ask approvals, so it never
  * depends on which chat was open last. The server owns the same name.
  */
@@ -25,8 +32,12 @@ export type DocumentProcessingReview = {
   policy_digest: string;
   provider_work: true;
   knowledge_projection_scope: 'saved_knowledge';
-  chat: { provider_id: string; model_ref: string; execution_location: string };
+  /** "search" only makes the documents searchable: no model reads them. */
+  depth?: 'read' | 'search';
+  chat: ReadingModel & { model_ref: string };
   embedding: { provider: string; execution_location: string };
+  /** Memory is off, so the depth is "search" whatever was asked. */
+  memory_off?: boolean;
   review_id: string;
 };
 export type DocumentProcessingCommand = {
@@ -36,6 +47,7 @@ export type DocumentProcessingCommand = {
     conversation_id: string;
     batch_id: string;
     revision: string;
+    depth: 'read' | 'search';
     review_id: string;
   };
 };
@@ -54,6 +66,7 @@ export type DocumentProcessingController = Pick<
     conversationId: string,
     batchId: string,
     revision: string,
+    depth?: 'read' | 'search',
   ): Promise<DocumentProcessingReview>;
   executeDocumentProcessing(
     conversationId: string,
@@ -126,16 +139,7 @@ export function createDocumentProcessingSession(
   let disposed = false;
   let notifiedCommand: string | null = null;
   const listeners = new Set<() => void>();
-  const identity = () => {
-    const value = controller.getSnapshot().handshake;
-    return value
-      ? JSON.stringify([
-          value.instance_id,
-          value.server_epoch,
-          value.client_session_id,
-        ])
-      : '';
-  };
+  const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
   const emit = (patch: Partial<State>) => {
     state = { ...state, ...patch };
@@ -150,12 +154,16 @@ export function createDocumentProcessingSession(
   };
   const guard = () => {
     if (!authentication || disposed || identity() !== authentication) {
-      purge();
+      if (
+        !authentication ||
+        someoneElse(controller.getSnapshot(), authentication)
+      )
+        purge();
       throw new Error('authentication_required');
     }
   };
   const unsubscribe = controller.subscribe(() => {
-    if (identity() !== authentication) purge();
+    if (someoneElse(controller.getSnapshot(), authentication)) purge();
   });
   async function run(
     operation: () => Promise<void>,
@@ -232,16 +240,21 @@ export function createDocumentProcessingSession(
       };
       listeners.forEach((listener) => listener());
     },
-    /** The queue moved on: a batch that was cancelled, finished or cleared has nothing left to start. */
+    /**
+     * The queue moved on: a batch that was cancelled, finished or cleared has
+     * nothing left to start or to check (U87). One whose start isn't
+     * confirmed keeps Check processing.
+     */
     settle(queue: Pick<DocumentQueuePage, 'items' | 'next_cursor'>) {
       const selected = state.selection;
       if (!selected || state.busy || state.pending) return;
+      if (state.original && state.receipt?.status !== 'completed') return;
       const batch = queue.items.find((item) => item.id === selected.batchId);
       if (batch ? !finishedBatch(batch) : queue.next_cursor) return;
       notifiedCommand = null;
       emit(empty());
     },
-    review: () =>
+    review: (depth: 'read' | 'search' = 'read') =>
       run(
         async () => {
           const selected = state.selection;
@@ -252,6 +265,7 @@ export function createDocumentProcessingSession(
             selected.conversationId,
             selected.batchId,
             selected.batchRevision,
+            depth,
           );
           guard();
           if (
@@ -263,6 +277,7 @@ export function createDocumentProcessingSession(
             !value.review_id ||
             !value.policy_digest ||
             value.provider_work !== true ||
+            (value.depth ?? 'read') !== (value.memory_off ? 'search' : depth) ||
             value.knowledge_projection_scope !== 'saved_knowledge'
           )
             throw new Error('document_processing_review_mismatch');
@@ -282,6 +297,7 @@ export function createDocumentProcessingSession(
             conversation_id: state.review.conversation_id,
             batch_id: state.review.batch_id,
             revision: state.review.revision,
+            depth: state.review.depth ?? 'read',
             review_id: state.review.review_id,
           },
         };
@@ -298,6 +314,21 @@ export function createDocumentProcessingSession(
     async start() {
       await this.review();
       await this.confirm();
+    },
+    /**
+     * Only make them searchable (H2): the press covers the models shown, so
+     * if the check with that choice names others, it shows them and waits.
+     */
+    async startSearchOnly() {
+      const shown = state.review;
+      if (!shown) throw new Error('document_processing_review_required');
+      await this.review('search');
+      if (
+        JSON.stringify([shown.chat, shown.embedding]) ===
+        JSON.stringify([state.review?.chat, state.review?.embedding])
+      )
+        await this.confirm();
+      else await this.review();
     },
     refresh: () =>
       run(async () => {
@@ -332,10 +363,32 @@ export type DocumentProcessingOwner = ReturnType<
 >;
 
 // Stable ids stay in the review; people read titles, models and places.
-function location(value: string, place: PlaceWords) {
-  if (value === 'remote') return 'cloud';
-  if (value !== 'local') return value;
-  return place.kind === 'this_computer' ? 'on this device' : `on ${place.name}`;
+function readerWords(chat: DocumentProcessingReview['chat']) {
+  const words = [modelName(chat.model_ref)];
+  if (chat.execution_location !== 'remote')
+    words.push(humanizeToken(chat.provider_id));
+  return [...words, whereItReads(chat)].filter(Boolean).join(' · ');
+}
+/**
+ * Who gets the documents before anything is sent, for each way to go on: names,
+ * never "the cloud" for the person's own server.
+ */
+function leavingWords({ chat, embedding, depth }: DocumentProcessingReview) {
+  const reader = depth === 'search' ? '' : whoGetsIt(chat);
+  const searchable = whoMakesItSearchable(embedding);
+  const lines = [];
+  if (reader) lines.push(`Reading them sends their content to ${reader}.`);
+  if (searchable)
+    lines.push(
+      `${depth === 'search' ? 'Their' : 'Either way, their'} text goes to ${searchable} to make them searchable.`,
+    );
+  return lines.length
+    ? lines.join(' ')
+    : `Everything runs ${currentPlace().on}.`;
+}
+function searchOnlyWords({ embedding }: DocumentProcessingReview) {
+  const searchable = whoMakesItSearchable(embedding);
+  return `Any chat can then find passages in them. No model reads them, and there is no summary.${searchable && ` Their text still goes to ${searchable}.`}`;
 }
 function modelName(ref: string) {
   return ref.replace(/^model:[^:]+:/, '');
@@ -396,12 +449,15 @@ export function DocumentProcessingPanel({
   // Shown once a batch's Process is chosen (B258: no idle hint).
   if (!state.selection) return null;
   const settings = state.selection.conversationId === SETTINGS_PROCESSING_SCOPE;
+  const memoryOff = state.review?.memory_off === true;
   return (
     <section
       aria-label="Document processing"
       className="settings-divided document-processing"
     >
-      <h3>Process saved documents</h3>
+      <h3>
+        {memoryOff ? 'Make saved documents searchable' : 'Read saved documents'}
+      </h3>
       {!settings && (
         <p title={state.selection.conversationId}>
           Conversation:{' '}
@@ -413,11 +469,13 @@ export function DocumentProcessingPanel({
         Documents: {state.selection.label || 'Upload'}
       </p>
       <p>
-        {settings
-          ? 'Row-Bot reads these documents with the model below. Starting is your approval.'
-          : "Processing follows this conversation's approvals and profile, and reads documents with the model below."}
+        {memoryOff
+          ? 'Memory is off, so Row-Bot only makes them searchable.'
+          : settings
+            ? 'Row-Bot reads these documents with the model below. Starting is your approval.'
+            : "Processing follows this conversation's approvals and profile, and reads documents with the model below."}
       </p>
-      {!state.original && modelControl}
+      {!state.original && !memoryOff && modelControl}
       {state.error && (
         <ErrorState
           title="Processing needs attention"
@@ -433,20 +491,21 @@ export function DocumentProcessingPanel({
       )}
       {state.review && (
         <div>
-          <p title={state.review.chat.model_ref}>
-            Chat model: {modelName(state.review.chat.model_ref)} ·{' '}
-            {humanizeToken(state.review.chat.provider_id)} ·{' '}
-            {location(state.review.chat.execution_location, place)}
-          </p>
+          {state.review.depth !== 'search' && (
+            <p title={state.review.chat.model_ref}>
+              Chat model: {readerWords(state.review.chat)}
+            </p>
+          )}
           <p>
             Embeddings: {humanizeToken(state.review.embedding.provider)} ·{' '}
-            {location(state.review.embedding.execution_location, place)}
+            {state.review.embedding.execution_location === 'local'
+              ? place.on
+              : 'in the cloud'}
           </p>
           <p>
-            {state.review.chat.execution_location === 'local' &&
-            state.review.embedding.execution_location === 'local'
-              ? `Everything runs ${place.kind === 'this_computer' ? 'on this device' : place.on}. Results update your saved knowledge.`
-              : 'Processing sends the content of these documents to the cloud models above. Results update your saved knowledge.'}
+            {leavingWords(state.review)}
+            {state.review.depth !== 'search' &&
+              ' Results update your saved knowledge.'}
           </p>
         </div>
       )}
@@ -458,8 +517,22 @@ export function DocumentProcessingPanel({
             invoke(() => (state.review ? owner.confirm() : owner.review()))
           }
         >
-          {state.review ? 'Start processing' : 'Check again'}
+          {!state.review
+            ? 'Check again'
+            : memoryOff
+              ? 'Only make searchable'
+              : 'Start reading'}
         </Button>
+      )}
+      {!state.original && state.review && !memoryOff && (
+        <Hint label={searchOnlyWords(state.review)}>
+          <Button
+            disabled={state.busy}
+            onClick={() => invoke(() => owner.startSearchOnly())}
+          >
+            Only make searchable
+          </Button>
+        </Hint>
       )}
       {state.original && (
         <>

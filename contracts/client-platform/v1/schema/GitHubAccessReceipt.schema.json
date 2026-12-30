@@ -23,8 +23,10 @@
           "enum": [
             "none",
             "environment",
+            "github_sign_in",
             "keyring",
-            "github_cli"
+            "github_cli",
+            "lent"
           ],
           "title": "Credential Source",
           "type": "string"

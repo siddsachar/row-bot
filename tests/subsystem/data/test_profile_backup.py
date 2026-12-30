@@ -146,6 +146,39 @@ def test_a_backup_holds_the_profile_without_secrets_caches_or_logs(tmp_path):
     assert WEBHOOK in json.dumps(_rows(data / "tasks.db", "SELECT trigger FROM tasks"))
 
 
+def test_a_backup_leaves_out_every_copy_of_a_removed_documents_text(tmp_path):
+    data = _profile(tmp_path)
+    folder = data / "document_ingestion"
+    for place in ("retired/0a1b2c/Lease.txt", "held/20261224/recovery/0a1b2c/Lease.txt", "work/9f8e/Lease.txt",
+                  "../vault/raw/.row-bot-retired/0123456789abcdef0123456789abcdef/Lease.txt",
+                  "../vector_store.retired-0123456789abcdef0123456789abcdef/index.pkl",
+                  "../vector_store.legacy-backup-0123/index.pkl",
+                  "../document_index.rebuild-backup-0123/documents/a/chunks.json",
+                  "../document_index.retired-20261224T101500/documents/a/chunks.json"):
+        (folder / place).parent.mkdir(parents=True, exist_ok=True)
+        (folder / place).write_text("the words of the lease", encoding="utf-8")
+
+    archive = Path(backup.create_backup(data, tmp_path / "Backups")["path"])
+
+    with zipfile.ZipFile(archive) as bundle:
+        assert not [name for name in bundle.namelist() if "retired" in name or name.startswith(
+            ("document_ingestion", "vector_store", "document_index"))]
+        assert not any(b"the words of the lease" in bundle.read(name) for name in bundle.namelist())
+
+
+def test_a_backup_never_holds_what_the_person_forgot(tmp_path):
+    # Forget by source keeps a copy for 30 days only so Undo can bring it back (5.6 F2); a backup that held it
+    # would keep it past the 30 days the person was told.
+    data = _profile(tmp_path)
+    (data / "knowledge_forget").mkdir()
+    (data / "knowledge_forget" / ("a" * 32 + ".json")).write_text(
+        json.dumps({"entities": [{"subject": "Private clinic appointment"}]}), encoding="utf-8")
+    archive = Path(backup.create_backup(data, tmp_path / "Backups", now=datetime(2026, 12, 24, 9, 0))["path"])
+    with zipfile.ZipFile(archive) as bundle:
+        assert not [name for name in bundle.namelist() if name.startswith("knowledge_forget")]
+    assert "Private clinic appointment" not in _archive_text(archive)
+
+
 def test_a_backup_holds_the_persons_saved_pronunciations_and_a_restore_brings_them_back(tmp_path, monkeypatch):
     """M9 (22 Nov): the names someone taught the voice are theirs, kept with the rest of the profile."""
     from row_bot import sound
@@ -238,7 +271,7 @@ def test_a_failed_restore_puts_the_current_profile_back(tmp_path, monkeypatch):
     target.mkdir()
     (target / "tools_config.json").write_text(json.dumps({"enabled": ["mine"]}), encoding="utf-8")
     backup.stage_restore(archive, target, source_name=archive.name)
-    real_move = profile_restore.shutil.move
+    real_move = profile_restore.file_replace.rename
     calls = {"n": 0}
 
     def flaky(src, dst):
@@ -247,7 +280,7 @@ def test_a_failed_restore_puts_the_current_profile_back(tmp_path, monkeypatch):
             raise PermissionError("file in use")
         return real_move(src, dst)
 
-    monkeypatch.setattr(profile_restore.shutil, "move", flaky)
+    monkeypatch.setattr(profile_restore.file_replace, "rename", flaky)
     outcome = profile_restore.apply_pending(target, now=datetime(2026, 9, 29, 9, 0))
     assert outcome["status"] == "failed"
     assert json.loads((target / "tools_config.json").read_text(encoding="utf-8")) == {"enabled": ["mine"]}
@@ -310,8 +343,8 @@ def test_the_server_start_restores_first_and_listens_on_loopback(tmp_path):
     # the modules they import open nothing.
     assert report["loaded"] == ["row_bot", "row_bot.access", "row_bot.access.launcher_control", "row_bot.access.models",
                                 "row_bot.brand", "row_bot.data_folder_lock", "row_bot.data_paths",
-                                "row_bot.environment_secrets", "row_bot.log_redaction", "row_bot.profile_restore",
-                                "row_bot.version"]
+                                "row_bot.environment_secrets", "row_bot.file_replace", "row_bot.log_redaction",
+                                "row_bot.profile_restore", "row_bot.version"]
     assert _rows(target / "threads.db", "SELECT title FROM threads") == [("Kept conversation",)]
 
 
@@ -476,14 +509,14 @@ def test_a_failed_container_restore_puts_the_workspace_back_too(tmp_path, monkey
     data, workspace = _container(tmp_path, monkeypatch)
     archive = _zip(tmp_path / "backup.zip", {backup.MANIFEST: _manifest(), "tools_config.json": "{}"})
     backup.stage_restore(archive, data, source_name="backup.zip", app_version="4.9.1", outside=(workspace,))
-    real_move = profile_restore.shutil.move
+    real_move = profile_restore.file_replace.rename
 
     def flaky(src, dst):
         if ".restore-pending" in str(src):
             raise PermissionError("file in use")
         return real_move(src, dst)
 
-    monkeypatch.setattr(profile_restore.shutil, "move", flaky)
+    monkeypatch.setattr(profile_restore.file_replace, "rename", flaky)
     outcome = profile_restore.apply_pending(data, now=datetime(2026, 10, 11, 9, 45))
 
     assert outcome["status"] == "failed"

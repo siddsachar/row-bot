@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,6 +21,11 @@ from row_bot.migration.core import (
     PlanSummary,
 )
 from row_bot.migration.redaction import REDACTED, redact_mapping, redact_value
+
+# A ticked archive row is copied into the report within these bounds; what is left out is named there.
+ARCHIVE_MAX_FILES = 2000
+ARCHIVE_MAX_FILE_BYTES = 5 * 1024 * 1024
+ARCHIVE_MAX_BYTES = 100 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -98,7 +104,9 @@ def apply_migration_plan(
     memories: list[MigrationItem] = []
     for item in plan.items:
         if item.is_archive_only:
-            result_items.append(_archive_to_report(item, report_dir))
+            # Copied into the report only when the person ticked it.
+            result_items.append(_archive_to_report(item, report_dir) if item.selected
+                                else item.with_status(MigrationStatus.SKIPPED, "not ticked"))
             continue
         if not _should_apply(item, overwrite=opts.overwrite):
             result_items.append(item.with_status(MigrationStatus.SKIPPED, item.reason or "not selected for apply"))
@@ -121,7 +129,13 @@ def apply_migration_plan(
             details = dict(item.details)
             if backups:
                 details["backup_count"] = len(backups)
-            result_items.append(_replace_item(item, status=MigrationStatus.MIGRATED, reason="applied", details=details))
+            kept = next((entry for entry in backups if "kept_as" in entry), {})
+            kept_as = kept.get("kept_as", "")
+            if kept_as:
+                details["kept_as"] = kept_as
+                details["kept_key"] = kept["key"]
+            reason = f"applied; your earlier key is kept as {kept_as}" if kept_as else "applied"
+            result_items.append(_replace_item(item, status=MigrationStatus.MIGRATED, reason=reason, details=details))
         except Exception as exc:
             result_items.append(item.with_status(MigrationStatus.ERROR, str(exc)))
     memory_review = None
@@ -240,6 +254,9 @@ def _stage_memories(
                           details={**item.details, "review_batch": review["batch_id"]}) for item in items], review
 
 
+_KEPT_AS_INFIX = "_BEFORE_IMPORT_"
+
+
 def _apply_secret_item(
     item: MigrationItem,
     target_root: Path,
@@ -256,24 +273,151 @@ def _apply_secret_item(
     if env_var not in env:
         raise KeyError(f"{env_var} was not found in source env file")
     target, fragment = _target_file_and_fragment(item)
-    if target.exists() and item.status == MigrationStatus.CONFLICT and not overwrite:
-        raise FileExistsError(str(target))
+    name = fragment or env_var
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+
+    # The person's own key is never replaced unless they chose to, and then it is kept as a backup
+    # key in the same secret store (never in a file or the report).
+    own = get_key_for_data_dir(target_root, name)
+    if own and not overwrite:
+        raise FileExistsError(f"{name} is already saved; your key was kept")
     backups = _backup_existing(target, backup_dir, target_root, backed_up_targets)
-    from row_bot.api_keys import set_key_for_data_dir
-    set_key_for_data_dir(target_root, fragment or env_var, env[env_var])
+    if own and own != env[env_var]:
+        if backup_dir is None:
+            raise RuntimeError("backup is required before replacing a saved key")
+        kept_as = f"{name}{_KEPT_AS_INFIX}{backup_dir.name}"
+        set_key_for_data_dir(target_root, kept_as, own)
+        if get_key_for_data_dir(target_root, kept_as) != own:
+            raise RuntimeError(f"could not keep a backup of {name}")
+        backups.append({"source": f"{target}#{name}", "backup": f"key store: {kept_as}", "key": name,
+                        "kept_as": kept_as})
+    set_key_for_data_dir(target_root, name, env[env_var])
+    _reload_live_keys(target_root)
     return backups
+
+
+def restore_replaced_key(target_root: Path, name: str, kept_as: str) -> None:
+    """Put the key an import replaced back under its own name, from the backup that import kept.
+
+    The backup stays, so nothing is lost either way; the value never leaves the secret store.
+    """
+    if not name or not kept_as.startswith(f"{name}{_KEPT_AS_INFIX}"):
+        raise ValueError("not a backup of this key")
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+
+    old = get_key_for_data_dir(target_root, kept_as)
+    if not old:
+        if replaced_key_is_kept(target_root, name, kept_as):
+            raise RuntimeError("the key store can't be read just now")
+        raise LookupError("the backup is not in the key store")
+    set_key_for_data_dir(target_root, name, old)
+    if get_key_for_data_dir(target_root, name) != old:
+        raise RuntimeError(f"could not restore {name}")
+    _reload_live_keys(target_root)
+    provider_id = _provider_with_its_own_key(target_root, name)
+    if provider_id:
+        # A key saved in Settings since then is what this provider uses: it gives way, as any replaced key does.
+        from row_bot.providers.credential_controls import save_api_key
+
+        save_api_key(provider_id, old)
+
+
+def _provider_with_its_own_key(target_root: Path, name: str) -> str | None:
+    """The provider of this Row-Bot that reads *name*'s key from where Settings saves it, if one does."""
+    if not stores.is_live_data_dir(target_root):
+        return None
+    from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, saved_in_settings
+
+    return next((provider_id for provider_id, env_var in PROVIDER_API_KEY_ENV.items()
+                 if env_var == name and saved_in_settings(provider_id)), None)
+
+
+def kept_keys(data_dir: Path) -> list[dict[str, Any]]:
+    """The keys of the person's that imports replaced and whose backups are still kept in *data_dir*'s key
+    store: names and times, never a value."""
+    from row_bot.api_keys import get_key_for_data_dir, saved_key_times_for_data_dir
+
+    kept = []
+    for kept_as, saved_at in sorted(saved_key_times_for_data_dir(data_dir).items(), reverse=True):
+        name, infix, _ = kept_as.partition(_KEPT_AS_INFIX)
+        if not name or not infix:
+            continue
+        old = get_key_for_data_dir(data_dir, kept_as)
+        kept.append({"kept_as": kept_as, "name": name, "kept_at": saved_at,
+                     "in_use": bool(old) and old == _key_in_use(data_dir, name)})
+    return kept
+
+
+def _key_in_use(data_dir: Path, name: str) -> str:
+    from row_bot.api_keys import get_key_for_data_dir
+
+    provider_id = _provider_with_its_own_key(data_dir, name)
+    if provider_id:
+        from row_bot.providers.auth_store import get_provider_secret
+
+        return get_provider_secret(provider_id, "api_key")
+    return get_key_for_data_dir(data_dir, name)
+
+
+def delete_kept_key(data_dir: Path, kept_as: str) -> None:
+    """Delete one backup of a replaced key for good; the key in use stays."""
+    from row_bot import secret_store
+    from row_bot.api_keys import forget_key_for_data_dir
+
+    name, infix, _ = kept_as.partition(_KEPT_AS_INFIX)
+    if not name or not infix:
+        raise ValueError("not a backup of a key")
+    try:
+        forget_key_for_data_dir(data_dir, kept_as)
+    except secret_store.SecretStoreError:
+        raise RuntimeError("the key store can't delete it just now") from None
+
+
+def replaced_key_is_kept(target_root: Path, name: str, kept_as: str) -> bool:
+    """Whether an import's backup of a key can still be put back. A key store that can't be read just now
+    says nothing about it, so it counts as kept."""
+    if not name or not kept_as.startswith(f"{name}{_KEPT_AS_INFIX}"):
+        return False
+    from row_bot import secret_store
+    from row_bot.api_keys import get_key_for_data_dir
+
+    if get_key_for_data_dir(target_root, kept_as):
+        return True
+    try:
+        return bool(secret_store.get_secret(kept_as, service=secret_store.service_name_for(target_root)))
+    except secret_store.SecretStoreError:
+        return True
+
+
+def _reload_live_keys(target_root: Path) -> None:
+    """This Row-Bot reads its saved keys once: after a key in its own data folder changes, read them again."""
+    if stores.is_live_data_dir(target_root):
+        from row_bot.api_keys import apply_keys
+
+        apply_keys()
 
 
 def _archive_to_report(item: MigrationItem, report_dir: Path) -> MigrationItem:
     try:
         source = _require_source(item)
         archive_relative = str(item.details.get("relative_path") or source.name).replace("\\", "/")
-        target = report_dir / "archive" / archive_relative
+        archive_root = report_dir / "archive"
+        target = archive_root / archive_relative
+        if not target.resolve().is_relative_to(archive_root.resolve()):
+            raise ValueError("archive path leaves the report folder")
         target.parent.mkdir(parents=True, exist_ok=True)
-        _copy_archive_path(source, target)
+        copied, left_out = _copy_archive_path(source, target)
         details = dict(item.details)
         details["archived_to"] = str(target)
-        return _replace_item(item, status=MigrationStatus.MIGRATED, reason="archived to report", details=details, target=target)
+        details["archived_files"] = copied
+        reason = "copied into the report"
+        if left_out:
+            listing = target / _LEFT_OUT_NAME if source.is_dir() else target.with_name(f"{target.name}-{_LEFT_OUT_NAME}")
+            listing.parent.mkdir(parents=True, exist_ok=True)
+            listing.write_text("\n".join(left_out) + "\n", encoding="utf-8")
+            details["left_out"] = len(left_out)
+            reason += f"; {len(left_out)} left out (listed in {listing.name})"
+        return _replace_item(item, status=MigrationStatus.MIGRATED, reason=reason, details=details, target=target)
     except Exception as exc:
         return item.with_status(MigrationStatus.ERROR, str(exc))
 
@@ -286,13 +430,42 @@ def _should_apply(item: MigrationItem, *, overwrite: bool) -> bool:
     return overwrite and item.status == MigrationStatus.CONFLICT
 
 
-def _copy_archive_path(source: Path, target: Path) -> None:
+_LEFT_OUT_NAME = "LEFT-OUT.txt"
+
+
+def _copy_archive_path(source: Path, target: Path) -> tuple[int, list[str]]:
+    """Copy *source* (a file or a folder) redacted into *target*; return the count copied and what was left out.
+
+    Links are never followed; a file over ARCHIVE_MAX_FILE_BYTES, and anything past ARCHIVE_MAX_FILES or
+    ARCHIVE_MAX_BYTES in all, is left out and named instead.
+    """
+    if source.is_symlink():
+        return 0, [f"{source.name} (a link, not followed)"]
+    files: list[Path] = [source]
     if source.is_dir():
-        for child in source.rglob("*"):
-            if child.is_file():
-                _copy_archive_file(child, target / child.relative_to(source))
-        return
-    _copy_archive_file(source, target)
+        files = []
+        for folder, folders, names in os.walk(source):  # links to folders are listed, never entered
+            here = Path(folder)
+            folders.sort()
+            links = [name for name in folders if (here / name).is_symlink()]
+            files.extend(here / name for name in sorted([*names, *links]))
+    copied, total, left_out = 0, 0, []
+    for child in files:
+        relative = child.relative_to(source).as_posix() if source.is_dir() else child.name
+        if child.is_symlink() or not child.is_file():
+            left_out.append(f"{relative} (a link or special file, not followed)")
+            continue
+        size = child.stat().st_size
+        if size > ARCHIVE_MAX_FILE_BYTES:
+            left_out.append(f"{relative} (too large: {size} bytes)")
+            continue
+        if copied >= ARCHIVE_MAX_FILES or total + size > ARCHIVE_MAX_BYTES:
+            left_out.append(f"{relative} (past the report's limit)")
+            continue
+        _copy_archive_file(child, target / relative if source.is_dir() else target)
+        copied += 1
+        total += size
+    return copied, left_out
 
 
 def _copy_archive_file(source: Path, target: Path) -> None:
@@ -315,6 +488,8 @@ def _redacted_archive_text(source: Path) -> str | None:
     except OSError:
         return None
     suffix = source.suffix.lower()
+    if suffix == ".jsonl":
+        return "".join(_redacted_json_line(line) for line in text.splitlines(keepends=True))
     if suffix == ".json":
         try:
             data = json.loads(text)
@@ -323,6 +498,14 @@ def _redacted_archive_text(source: Path) -> str | None:
         redacted = redact_value(data)
         return json.dumps(redacted, indent=2, sort_keys=True) + "\n"
     return _redact_key_value_lines(text)
+
+
+def _redacted_json_line(line: str) -> str:
+    try:
+        data = json.loads(line)
+    except json.JSONDecodeError:
+        return _redact_key_value_lines(line)
+    return json.dumps(redact_value(data), sort_keys=True) + ("\n" if line.endswith("\n") else "")
 
 
 def _redact_key_value_lines(text: str) -> str:
@@ -442,7 +625,9 @@ def _write_summary(path: Path, result: MigrationApplyResult) -> None:
         "## Items",
     ]
     for item in result.items:
-        lines.append(f"- {item.status.value}: {item.id} - {item.label or item.reason}")
+        kept = (f" (your earlier key is kept as {item.details['kept_as']}; Restore my old key in Settings › Data)"
+                if item.details.get("kept_as") else "")
+        lines.append(f"- {item.status.value}: {item.id} - {item.label or item.reason}{kept}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

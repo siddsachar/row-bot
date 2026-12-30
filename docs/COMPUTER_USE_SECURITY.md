@@ -19,8 +19,8 @@ fresh state, escalate, routes, leases, opaque per-capture tokens, background-
 first delivery and the separate Vision step). Safety now comes from
 visibility (the bar, the live picture in the chat), interruption (Esc, Stop,
 and the person's own input pausing Row-Bot), and approvals at the moments
-that matter. The Cua Driver integration, its consent and its telemetry are
-unchanged.
+that matter. Since 5.6 (S12) Row-Bot runs Cua Driver 0.64.4 with Cua's
+telemetry switched off, so there is no telemetry notice to accept.
 
 The integration does not add Row-Bot telemetry, a Cua fork, unattended host
 automation, provider-native computer protocols, a generic multimodal MCP
@@ -29,21 +29,22 @@ layer, desktop replay, or a VM backend.
 ## Reviewed upstream dependency
 
 - Project: Cua Driver Rust, MIT license
-- Version/tag: `0.20.0` / `cua-driver-rs-v0.20.0`
-- Signed tag commit: `bb8c86049cad1bf0853c6d25c03c14875d0d047f`
-- Release: <https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.20.0>
-- Windows x86_64 full archive: `cua-driver-rs-0.20.0-windows-x86_64.zip`
-  (`bd27528e0d81bf78c03cdd77be28a3ea31899a370eaf06938ad21edac73290bd`)
-- Windows ARM64 full archive: `cua-driver-rs-0.20.0-windows-arm64.zip`
-  (`a01686a90725d9c902d558c053a0dd95bd181faff0418d9acb495da63f04a6a1`)
-- macOS universal full app archive: `cua-driver-rs-0.20.0-darwin-universal.tar.gz`
-  (`d5e61fecebd9a620e50c2b8b608c8e7e8141f74c6faebc2ae9ef5d0d96cce7b8`)
+- Version/tag: `0.64.4` / `cua-driver-rs-v0.64.4` (not 0.76.x: its telemetry
+  changes would need their own review)
+- Tag commit: `cf3ce28f4a559b3d5a8427a3c8beda16c110566f`
+- Release: <https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.64.4>
+- Windows x86_64 full archive: `cua-driver-rs-0.64.4-windows-x86_64.zip`
+  (`fee3c0706c567ecec71fa179e7af76f5e742c28cce9d8d44ebccadf76bead18a`)
+- Windows ARM64 full archive: `cua-driver-rs-0.64.4-windows-arm64.zip`
+  (`e79b0e0f4e5b208b324f3c20241296463d9b2820e5d923d34c44f6decd971952`)
+- macOS universal full app archive: `cua-driver-rs-0.64.4-darwin-universal.tar.gz`
+  (`68435a040c22039c5a564631ad48bc2d79eaf7050a925eb90becd212e8dd7bd6`)
 
 Row-Bot downloads only the exact selected asset after a separate explicit
 Install action, verifies SHA-256 before safe extraction, and keeps the runtime
 private. It never runs the upstream installer or updater. Cua update checks are
-disabled with `CUA_DRIVER_RS_UPDATE_CHECK=0`; Cua telemetry is deliberately
-left at its disclosed upstream default.
+disabled with `CUA_DRIVER_RS_UPDATE_CHECK=0`, and Cua telemetry with
+`CUA_DRIVER_RS_TELEMETRY_ENABLED=false` and `DO_NOT_TRACK=1` (see Telemetry off).
 
 Ordinary Row-Bot sessions and diagnostics use the same private launch profile:
 Windows starts the executable with exactly `mcp`, while macOS starts it with
@@ -53,33 +54,28 @@ Accessibility and Screen Recording permission relationship; Row-Bot does not
 install a daemon, LaunchAgent, global socket, `/Applications` helper copy, or
 embedded SDK host.
 
-## Telemetry acceptance
+## Telemetry off
 
-Before any Cua executable invocation, Row-Bot shows a mandatory Continue or
-Cancel disclosure. Notice version 2 invalidates the older 0.7.1 acknowledgement,
-so an upgrade requires explicit consent again.
+Cua Driver 0.64.4 has telemetry of its own (pseudonymous product events to
+Cua's PostHog endpoint). Row-Bot switches it off: `build_cua_environment`
+copies only an allowlist of the person's environment (`PATH`, `HOME`, the
+Windows and desktop variables), then always sets
+`CUA_DRIVER_RS_TELEMETRY_ENABLED=false`, `DO_NOT_TRACK=1` and
+`CUA_DRIVER_RS_UPDATE_CHECK=0` (`CUA_TELEMETRY_OFF` in
+`src/row_bot/computer_use/client.py`). In 0.64.4 `DO_NOT_TRACK` wins over every other
+switch (`CUA_TELEMETRY_ENABLED`, `CUA_TELEMETRY`, `~/.cua/config.toml`), and
+those other variables are never copied, so nothing in the person's own
+environment turns telemetry back on through Row-Bot. With it off there is no
+notice to accept: the settings line beside Install says which Cua Driver, that
+it comes from GitHub, and that Row-Bot runs it with its telemetry and update
+check off. A notice accepted on an older Row-Bot is ignored. A newer Cua
+version needs its own review of its telemetry switches before the pin moves.
 
-The reviewed 0.20.0 tagged source sends content-free product events to
-`https://eu.i.posthog.com/capture/`. They can include pseudonymous random
-installation and process-session identifiers; product/platform/architecture/
-transport versions; bounded client, provider, model, and agent categories;
-tool and operation categories; success, bounded refusal/error class, duration
-and output-size buckets; output type; aggregate session counts and bounded
-window/desktop modality, capture-scope/browser/cursor/recording/config usage
-flags; permission-gate state; and install/update lifecycle events. The 0.20.0
-delta adds only those aggregate modality flags; it does not add a new
-content-bearing telemetry category, so the unreleased notice remains version 2.
-
-The event builders do not receive prompts, tool arguments or results, typed
-text, screenshots, accessibility trees, application/window names, URLs,
-filenames/paths, raw cursor/config values, or raw errors. Row-Bot does not
-disable or rebrand this upstream telemetry. It keeps Cua update checks off and
-does not expose Cua browser, desktop-wide, updater, autostart, clipboard, or
-arbitrary execution tools, so those features cannot be invoked through this
-integration. Screen recording (5.3, F2) is the one recording use: a
-service-only path, after the person's approval, that records video into a
-private folder (see below); the tagged telemetry still receives only its
-bounded recording-usage flag, never the folder path or the video.
+Row-Bot does not expose Cua browser, desktop-wide, updater, autostart,
+clipboard, telemetry, or arbitrary execution tools, so those features cannot be
+invoked through this integration. Screen recording (5.3, F2) is the one
+recording use: a service-only path, after the person's approval, that records
+video into a private folder (see below).
 
 ## Driver allowlist
 
@@ -93,7 +89,7 @@ The private client permits only:
 | `bring_to_front` | bring the chosen window forward before real input |
 | `click`, `double_click`, `right_click`, `drag`, `scroll` | real pointer input on that window, at a point in its picture, with `delivery_mode: foreground` |
 | `type_text`, `press_key`, `hotkey` | real keyboard input on that window, `delivery_mode: foreground` |
-| `health_report`, `check_permissions` | readiness after disclosure (internal) |
+| `health_report`, `check_permissions` | readiness (internal) |
 | `start_session`, `end_session` | the private session lifecycle (internal) |
 | `start_recording`, `stop_recording`, `get_recording_state` | screen recording (F2), only through `CuaClient.call_recording` on a client of its own |
 
@@ -162,7 +158,7 @@ and maintenance surfaces are forbidden and never model-visible.
 
 ## Upstream contract binding
 
-Row-Bot uses the tagged 0.20.0 lifecycle session while every capture remains
+Row-Bot uses the tagged 0.64.4 lifecycle session while every capture remains
 bound to the exact PID/window target. It never calls desktop capture or
 escalates to desktop scope. The runtime
 installer uses only the exact full archives above, performs traversal-safe

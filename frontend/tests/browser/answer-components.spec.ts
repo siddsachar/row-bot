@@ -391,6 +391,45 @@ test('a wide table component scrolls in its own box, never widening the transcri
   await screens(page, info, 'wide-table', () => table);
 });
 
+test('a table keeps its first column in view from the moment it is wider than its box: more of it came in, larger letters, a narrower page', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One focused Chromium pass',
+  );
+  await openFixture(page);
+  const table = (owner: string) =>
+    showAnswer(page, [
+      {
+        id: 'growing',
+        type: 'markdown',
+        text: `| Part | State | Owner |\n| --- | --- | --- |\n| Hall | Booked | ${owner} |`,
+      },
+    ]);
+  const box = page
+    .getByRole('log', { name: 'Conversation' })
+    .locator('.markdown-table-scroll');
+  await table('Sam');
+  await expect(box).toBeVisible();
+  await expect(box).not.toHaveAttribute('data-sideways');
+  await table('Sam'.repeat(80));
+  await expect(box).toHaveAttribute('data-sideways', 'true');
+  await table('Sam');
+  await expect(box).not.toHaveAttribute('data-sideways');
+
+  const letters = (size: string) =>
+    box
+      .locator('table')
+      .evaluate((element, value) => (element.style.fontSize = value), size);
+  await letters('90px');
+  await expect(box).toHaveAttribute('data-sideways', 'true');
+  await letters('22px');
+  await expect(box).not.toHaveAttribute('data-sideways');
+  await page.setViewportSize({ width: 240, height: 812 });
+  await expect(box).toHaveAttribute('data-sideways', 'true');
+});
+
 test('a Markdown table sorts by pointer and keyboard, and a task list ticks', async ({
   page,
 }, info) => {

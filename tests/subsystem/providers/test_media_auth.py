@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import base64
 from dataclasses import replace
-import sys
 import threading
 from types import SimpleNamespace
 
@@ -33,8 +32,6 @@ def auth(provider="openai", key="synthetic-captured-key"):
         key,
         "private-identity",
         base,
-        "captured-org",
-        "captured-project",
     )
 
 
@@ -42,7 +39,7 @@ def test_image_sdk_uses_captured_key_endpoint_account_and_zero_retries(monkeypat
     from row_bot.tools import image_gen_tool
     from row_bot import api_keys
 
-    recorded, closed = [], []
+    recorded, closed, made = [], [], []
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic-replacement-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://foreign.invalid/v1")
     monkeypatch.setenv("OPENAI_ORG_ID", "foreign-org")
@@ -51,17 +48,13 @@ def test_image_sdk_uses_captured_key_endpoint_account_and_zero_retries(monkeypat
         api_keys, "get_key", lambda *a: pytest.fail("runtime key reread")
     )
 
-    def http(**kwargs):
-        assert kwargs == {"trust_env": False, "follow_redirects": False}
-        return SimpleNamespace(close=lambda: closed.append("http"))
-
     def sdk(**kwargs):
         recorded.append(kwargs)
-        return SimpleNamespace(close=lambda: closed.append("sdk"))
+        made.append(SimpleNamespace(close=lambda: closed.append("sdk"), organization="foreign-org",
+                                    project="foreign-project"))
+        return made[0]
 
-    monkeypatch.setitem(
-        sys.modules, "openai", SimpleNamespace(OpenAI=sdk, DefaultHttpxClient=http)
-    )
+    monkeypatch.setattr("openai.OpenAI", sdk)
     captured = auth()
     with image_gen_tool.strict_generation_output(
         selection=captured.selection,
@@ -71,15 +64,14 @@ def test_image_sdk_uses_captured_key_endpoint_account_and_zero_retries(monkeypat
     ):
         _, _, provider = image_gen_tool._get_client()
         assert provider == "openai"
+        transport = recorded[0]["http_client"]
+        assert transport.trust_env is False and transport.follow_redirects is False
     assert recorded[0]["api_key"] == captured.credential
     assert (
         recorded[0]["base_url"] == captured.base_url and recorded[0]["max_retries"] == 0
     )
-    assert (
-        recorded[0]["organization"] == "captured-org"
-        and recorded[0]["project"] == "captured-project"
-    )
-    assert closed == ["sdk", "http"] and current_media_auth() is None
+    assert made[0].organization is None and made[0].project is None
+    assert closed == ["sdk"] and transport.is_closed and current_media_auth() is None
 
 
 def test_google_video_sdk_ignores_environment_routing_and_retries(monkeypatch):
@@ -95,7 +87,10 @@ def test_google_video_sdk_ignores_environment_routing_and_retries(monkeypatch):
     monkeypatch.setattr(
         genai,
         "Client",
-        lambda **kwargs: recorded.append(kwargs) or SimpleNamespace(close=lambda: None),
+        lambda **kwargs: recorded.append(kwargs) or SimpleNamespace(
+            close=lambda: None,
+            _api_client=SimpleNamespace(_http_options=SimpleNamespace(retry_options=SimpleNamespace(attempts=1))),
+        ),
     )
     captured = auth("google")
     with video_gen_tool.strict_generation_output(
@@ -105,6 +100,9 @@ def test_google_video_sdk_ignores_environment_routing_and_retries(monkeypatch):
         sink=lambda data: "saved",
     ):
         video_gen_tool._get_google_client()
+        transport = recorded[0]["http_options"].pop("httpx_client")
+        assert transport.trust_env is False and transport.follow_redirects is False
+    assert transport.is_closed
     assert recorded == [
         {
             "api_key": captured.credential,
@@ -112,7 +110,6 @@ def test_google_video_sdk_ignores_environment_routing_and_retries(monkeypatch):
             "http_options": {
                 "base_url": captured.base_url,
                 "retry_options": {"attempts": 1},
-                "client_args": {"trust_env": False, "follow_redirects": False},
                 "async_client_args": {"trust_env": False, "follow_redirects": False},
             },
         }
@@ -269,14 +266,7 @@ def test_actual_image_request_keeps_captured_auth_through_account_aba(monkeypatc
             images=SimpleNamespace(generate=generate), close=lambda: None
         )
 
-    monkeypatch.setitem(
-        sys.modules,
-        "openai",
-        SimpleNamespace(
-            OpenAI=sdk,
-            DefaultHttpxClient=lambda **kwargs: SimpleNamespace(close=lambda: None),
-        ),
-    )
+    monkeypatch.setattr("openai.OpenAI", sdk)
     with (
         prepared_attachments("synthetic-auth", []),
         image_gen_tool.strict_generation_output(
@@ -292,7 +282,7 @@ def test_actual_image_request_keeps_captured_auth_through_account_aba(monkeypatc
     assert outputs == [b"synthetic-image"]
 
 
-def test_legacy_sdk_default_behavior_remains_without_captured_auth(monkeypatch):
+def test_a_picture_with_the_saved_key_goes_to_openais_own_address(monkeypatch):
     from row_bot.tools import image_gen_tool
     from row_bot import api_keys
 
@@ -301,10 +291,7 @@ def test_legacy_sdk_default_behavior_remains_without_captured_auth(monkeypatch):
         image_gen_tool.registry, "get_tool_config", lambda *a: "openai/gpt-image-1"
     )
     monkeypatch.setattr(api_keys, "get_key", lambda key: "synthetic-legacy-key")
-    monkeypatch.setitem(
-        sys.modules,
-        "openai",
-        SimpleNamespace(OpenAI=lambda **kwargs: recorded.append(kwargs)),
-    )
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: recorded.append(kwargs) or SimpleNamespace())
     image_gen_tool._get_client()
-    assert recorded == [{"api_key": "synthetic-legacy-key"}]
+    assert [client["api_key"] for client in recorded] == ["synthetic-legacy-key"]
+    assert recorded[0]["base_url"] == "https://api.openai.com/v1"

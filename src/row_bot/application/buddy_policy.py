@@ -12,7 +12,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 import hmac
 import json
-import os
 import sys
 from row_bot.providers.media_auth import CapturedMediaAuth, validate_auth
 
@@ -159,14 +158,6 @@ def _account_auth(selection: str) -> CapturedMediaAuth:
     from row_bot.providers.config import load_provider_config
 
     provider = selection.split("/", 1)[0]
-    organization = os.environ.get("OPENAI_ORG_ID", "") if provider == "openai" else ""
-    project = os.environ.get("OPENAI_PROJECT_ID", "") if provider == "openai" else ""
-    if any(
-        len(value) > 256 or any(not char.isprintable() for char in value)
-        for value in (organization, project)
-    ):
-        raise ClientPlatformError("buddy_account_unavailable")
-
     before = load_provider_config(strict=True).get("providers", {}).get(provider, {})
     if (
         not isinstance(before, dict)
@@ -255,13 +246,11 @@ def _account_auth(selection: str) -> CapturedMediaAuth:
                 "provider": provider,
                 "entry": entry,
                 "identity": identity,
-                "organization": organization,
-                "project": project,
             }
         )
     )
     auth = CapturedMediaAuth(
-        selection, provider, selected, digest, base_url, organization, project
+        selection, provider, selected, digest, base_url
     )
     validate_auth(auth, selection)
     return auth
@@ -326,7 +315,7 @@ def create_buddy_policy(
             for surface in ("image",) if action in {"full", "motion"} else ():
                 selection, identity = _media_state(surface, current)
                 if selection.split("/", 1)[-1].lower().startswith("imagen-"):
-                    # Imagen only makes new images; expressions are edits of the painting.
+                    # A saved choice from before Google retired Imagen, which never made edits; expressions are edits.
                     raise ClientPlatformError("buddy_image_model_cannot_edit")
                 identity["account"] = _account_auth(selection).identity
                 result[surface + "_model"] = selection

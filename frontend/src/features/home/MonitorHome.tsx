@@ -89,6 +89,13 @@ export type DreamJournalEntry = {
     evidence: string;
   }>;
   errors: string[];
+  /** How many older memories a newer one replaced. */
+  replaced?: number;
+  links_weakened?: number;
+  links_removed?: number;
+  insights?: number;
+  /** What it got ready for the next day. */
+  prepared?: number;
 };
 
 export type MonitorLogEntry = {
@@ -244,7 +251,7 @@ const TILES: {
     match: (check) =>
       ['Knowledge', 'Memory Index', 'Wiki Vault', 'Documents'].includes(
         check.name,
-      ) || ['Memory', 'Documents'].includes(check.settings_tab),
+      ) || check.settings_tab === 'Memory & documents',
   },
   {
     key: 'storage',
@@ -254,24 +261,19 @@ const TILES: {
   },
 ];
 
-/** A check's Settings page by the page's own name (its settings_tab). */
-const SETTINGS_ROUTES: Record<string, string> = {
-  Preferences: 'preferences',
-  Buddy: 'buddy',
-  Models: 'models',
-  Voice: 'voice',
-  Memory: 'knowledge',
-  Documents: 'documents',
-  Tracker: 'tracker',
-  Tools: 'tools',
-  Skills: 'skills',
-  Apps: 'apps',
-  System: 'system',
-  'Devices & remote access': 'access',
-};
-
-function settingsLabel(route: string) {
-  return settingsLeaves.find((leaf) => leaf.id === route)?.label ?? route;
+/**
+ * What a check's link says: the Settings page it opens ("/settings/knowledge#dream-cycle"
+ * → Open Memory & documents settings), or the place in Home ("/?tab=workflows" → Open Workflows).
+ */
+function checkLinkLabel(href: string) {
+  if (href.startsWith('/?')) {
+    const at = new URLSearchParams(href.slice(2));
+    const place = at.get('view') ?? at.get('tab') ?? 'home';
+    return `Open ${place[0].toUpperCase()}${place.slice(1)}`;
+  }
+  const page = href.slice('/settings/'.length).split(/[/?#]/)[0];
+  const label = settingsLeaves.find((leaf) => leaf.id === page)?.label;
+  return `Open ${label ?? 'the'} settings`;
 }
 
 const CHECK_STATUS: Record<
@@ -667,6 +669,9 @@ function LogConsole({
 
 // History tables ------------------------------------------------------------
 
+/** Row-Bot takes a memory's words out of its history once the memory is gone. */
+const DELETED_SINCE = 'A memory deleted since';
+
 function DreamHistory({
   entries,
   now,
@@ -751,8 +756,9 @@ function DreamHistory({
                             <li
                               key={`${merge.duplicate_subject}-${mergeIndex}`}
                             >
-                              {merge.duplicate_subject} →{' '}
-                              {merge.survivor_subject}
+                              {merge.survivor_subject
+                                ? `${merge.duplicate_subject} → ${merge.survivor_subject}`
+                                : DELETED_SINCE}
                               {merge.score !== null &&
                                 ` · ${Math.round(merge.score * 100)}% similar`}
                             </li>
@@ -766,8 +772,8 @@ function DreamHistory({
                         <ul>
                           {entry.enrichments.map((item, itemIndex) => (
                             <li key={`${item.subject}-${itemIndex}`}>
-                              {item.subject} · {item.old_length} →{' '}
-                              {item.new_length} characters
+                              {item.subject || DELETED_SINCE} ·{' '}
+                              {item.old_length} → {item.new_length} characters
                             </li>
                           ))}
                         </ul>
@@ -782,9 +788,9 @@ function DreamHistory({
                               <li
                                 key={`${relation.source_subject}-${relation.target_subject}-${relationIndex}`}
                               >
-                                {relation.source_subject} —{' '}
-                                {relation.relation_type.replaceAll('_', ' ')} →{' '}
-                                {relation.target_subject}
+                                {relation.source_subject
+                                  ? `${relation.source_subject} — ${relation.relation_type.replaceAll('_', ' ')} → ${relation.target_subject}`
+                                  : DELETED_SINCE}
                                 {relation.confidence !== null &&
                                   ` · ${Math.round(relation.confidence * 100)}% confident`}
                               </li>
@@ -1409,15 +1415,15 @@ export default function MonitorHome({
           label="Hourly connection checks"
           description={
             health.hourly_network_checks
-              ? 'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.'
-              : 'Off: they run only when you choose Run diagnosis. Turn them on in Settings › Privacy.'
+              ? 'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › System › Privacy.'
+              : 'Off: they run only when you choose Run diagnosis. Turn them on in Settings › System › Privacy.'
           }
           control={
-            <Hint label="Open Settings › Privacy">
+            <Hint label="Open Settings › System › Privacy">
               <Link
                 className="button ghost icon-button icon-action icon-action-md"
                 to="/settings/system#connection-checks"
-                aria-label="Open Settings › Privacy"
+                aria-label="Open Settings › System › Privacy"
               >
                 <ChevronRight size={16} aria-hidden />
               </Link>
@@ -1496,7 +1502,7 @@ export default function MonitorHome({
                 {snapshot.dream.availability !== 'available'
                   ? availabilityCopy('Dream Cycle', snapshot.dream.availability)
                   : !snapshot.dream.enabled
-                    ? 'Dream Cycle is off (Settings › Preferences).'
+                    ? 'Dream Cycle is off (Settings › Memory & documents).'
                     : `Dream Cycle ${snapshot.dream.window} · ${snapshot.dream.last_run ? `ran ${relativeTime(snapshot.dream.last_run, now)}` : 'not run yet'}`}
                 {snapshot.voice &&
                   ` · Voice replies start in ${(snapshot.voice.first_audio_p50_ms / 1000).toFixed(1)} s (9 in 10 within ${(snapshot.voice.first_audio_p90_ms / 1000).toFixed(1)} s)`}
@@ -1570,7 +1576,7 @@ export default function MonitorHome({
               <ul className="health-checks" aria-label={`${open.label} checks`}>
                 {open.checks.map((check, index) => {
                   const view = CHECK_STATUS[check.status];
-                  const route = SETTINGS_ROUTES[check.settings_tab];
+                  const href = check.settings_href;
                   return (
                     <li key={`${check.name}-${index}`}>
                       <div className="health-check-head">
@@ -1610,12 +1616,9 @@ export default function MonitorHome({
                           onFixed={fixed}
                         />
                       ) : (
-                        route && (
-                          <Link
-                            className="overview-section-link"
-                            to={`/settings/${route}`}
-                          >
-                            Open {settingsLabel(route)} settings
+                        href && (
+                          <Link className="overview-section-link" to={href}>
+                            {checkLinkLabel(href)}
                           </Link>
                         )
                       )}

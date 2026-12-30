@@ -50,9 +50,14 @@ const MCP = open('apps', 'Apps');
 const RUNTIMES = open('apps?view=advanced', 'Runtimes', 'runtimes');
 const SKILLS = open('skills', 'Skills');
 const TOOLS = open('tools', 'Built-in tools', 'built-in-tools');
-const WIKI = open('knowledge', 'Wiki vault', 'wiki-vault');
+const WIKI = open('knowledge', 'Markdown copy', 'wiki-vault');
 const DREAM = open('knowledge', 'Dream Cycle', 'dream-cycle');
-const DOCUMENTS = open('documents', 'Documents', 'document-upload');
+// The documents are in Knowledge, not in Settings.
+const DOCUMENTS: ErrorAction = {
+  kind: 'open_setting',
+  href: '/?tab=knowledge&view=documents',
+  label: 'Open Documents',
+};
 const BUDDY = open('buddy', 'Buddy', 'buddy-look');
 const MIGRATION = open('data', 'Import', 'migration');
 const UPDATES = open('updates', 'Updates', 'updates.channel');
@@ -294,6 +299,11 @@ const CATALOG: Record<string, Entry> = {
   ],
   mcp_package_invalid: [
     'The package metadata or archive is invalid. Check the publisher release.',
+    'review',
+    MCP,
+  ],
+  mcp_package_unreadable: [
+    "One of the package's files couldn't be read, so Row-Bot couldn't check it. Try again.",
     'review',
     MCP,
   ],
@@ -631,6 +641,27 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot can't find the earlier step. Check the current state before trying again.",
     'review',
   ],
+  // A message that stayed unsent, and why (U113). The client's own codes: Row-Bot sends the ones in NOT_SENT.
+  message_behind_chat: [
+    "Your message wasn't sent, because this chat was being changed somewhere else at the same moment. It's still here: send it again.",
+    'none',
+  ],
+  message_behind_resource: [
+    "Your message wasn't sent, because its design or code folder was being changed at the same moment. It's still here: send it again.",
+    'none',
+  ],
+  message_chat_changed: [
+    "Your message wasn't sent, because this chat's approval level or incognito was just changed somewhere else. It's still here: check them, then send it again.",
+    'none',
+  ],
+  message_resource_gone: [
+    "Your message wasn't sent, because its design or code folder is no longer in this chat. It's still here: send it again to go on without it.",
+    'none',
+  ],
+  resource_target_changed: [
+    "Your message wasn't sent, because its code folder now points somewhere else or has other settings than when you wrote it. It's still here: check the folder, then send it again.",
+    'none',
+  ],
   revision_conflict: [
     'This changed somewhere else. Load it again, then make your change.',
     'retry',
@@ -693,6 +724,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   endpoint_key_missing: [
     'This endpoint needs an API key. Add it, then refresh the endpoint.',
+    'review',
+  ],
+  endpoint_no_model_list: [
+    "This server doesn't list its models. Edit the endpoint and type their names under Advanced › Model names.",
     'review',
   ],
   endpoint_private_address: [
@@ -786,6 +821,40 @@ const CATALOG: Record<string, Entry> = {
     'Other people share this conversation, so it runs on Auto at most. Hands-off is only for your own chats.',
     'none',
   ],
+  full_autonomy_editor_conversation: [
+    'An editor wrote in this chat, so it runs on Auto at most. Hands-off is only for chats you have in Row-Bot.',
+    'none',
+  ],
+  // Editors (row-bot mcp): connecting one and writing its config.
+  keychain_unavailable: [
+    "Row-Bot couldn't keep the editor's key: this computer's keychain is locked or unavailable. Unlock it, then try again.",
+    'retry',
+    RETRY,
+  ],
+  config_changed: [
+    'The file changed since you looked at it. Look at the change again.',
+    'review',
+  ],
+  config_not_plain: [
+    "Row-Bot won't change this file: it has comments or isn't plain settings. Copy the settings into it yourself.",
+    'none',
+  ],
+  config_unreadable: [
+    "Row-Bot couldn't read this file. Copy the settings into it yourself.",
+    'none',
+  ],
+  config_too_large: [
+    'This file is too large for Row-Bot to change. Copy the settings into it yourself.',
+    'none',
+  ],
+  config_unwritable: [
+    "Row-Bot couldn't change this file. Copy the settings into it yourself.",
+    'none',
+  ],
+  config_not_written: [
+    'Add these settings to the editor yourself: Row-Bot only shows them.',
+    'none',
+  ],
   full_autonomy_person_only: [
     'Only you can turn on Hands-off, in Row-Bot.',
     'none',
@@ -853,6 +922,10 @@ const CATALOG: Record<string, Entry> = {
     'This draft changed in another window. Check the saved draft before replacing it.',
     'review',
   ],
+  draft_incognito: [
+    'This chat is incognito, so its unsent text stays in this window.',
+    'none',
+  ],
   draft_save_failed: [
     "Your draft couldn't be saved. Try again.",
     'retry',
@@ -866,6 +939,23 @@ const CATALOG: Record<string, Entry> = {
   answer_choice_taken: ['A reply was already sent from these buttons.', 'none'],
   answer_state_full: ["This chat can't keep any more of your changes.", 'none'],
   board_full: ['Your Board is full. Unpin something first.', 'none'],
+  project_revision_conflict: [
+    'This project was changed elsewhere. Check it and try again.',
+    'retry',
+    RETRY,
+  ],
+  project_default_hands_off: [
+    "Hands-off can't be a starting level; it's turned on in each chat.",
+    'review',
+  ],
+  project_archived: [
+    'This project is archived. Unarchive it to add chats.',
+    'none',
+  ],
+  project_documents_full: [
+    'This project has 100 documents, the most it can hold. Remove one first.',
+    'none',
+  ],
   generation_active: [
     'Row-Bot is still answering. Wait for it to finish, or stop it first.',
     'review',
@@ -1237,6 +1327,21 @@ const CATALOG: Record<string, Entry> = {
     'There is too much to import at once. Choose fewer items.',
     'review',
   ],
+  migration_key_restore_failed: [
+    "Row-Bot couldn't put your old key back just now. Its backup is still in the key store, so you can try again.",
+    'retry',
+    RETRY,
+  ],
+  migration_key_delete_failed: [
+    "Row-Bot couldn't delete the backup just now. It is still in the key store, so you can try again.",
+    'retry',
+    RETRY,
+  ],
+  migration_key_backup_missing: [
+    "The backup of your old key isn't in Row-Bot's key store any more, so it can't be put back.",
+    'review',
+    MIGRATION,
+  ],
   migration_receipt_missing: [
     "Row-Bot can't find the earlier import. Check the target folder before scanning again.",
     'review',
@@ -1402,6 +1507,36 @@ const CATALOG: Record<string, Entry> = {
   task_schedule_too_often: [
     'Workflows run at most once a minute; choose 1 minute or more.',
     'review',
+  ],
+  // Say to run (5.6): a phrase refused on save; the field keeps its words.
+  say_to_run_invalid: ['Use up to 3 phrases, separated by commas.', 'review'],
+  say_to_run_too_long: [
+    'Keep each phrase to 6 words and 60 characters or fewer.',
+    'review',
+  ],
+  say_to_run_filler: [
+    'That phrase has only filler words like “please” or “Hey Row-Bot”. Add the words that name it.',
+    'review',
+  ],
+  say_to_run_end_voice: [
+    'Talk keeps that phrase for End voice. Choose other words.',
+    'review',
+  ],
+  say_to_run_answer: [
+    'Talk keeps that phrase for answering yes or no. Choose other words.',
+    'review',
+  ],
+  say_to_run_run_control: [
+    'Talk keeps that phrase for Stop and Status. Choose other words.',
+    'review',
+  ],
+  say_to_run_taken: [
+    'Another workflow or skill already has that phrase. Settings › Voice lists them all.',
+    'review',
+  ],
+  voice_phrase_gone: [
+    'That workflow is no longer there, so its phrase did nothing.',
+    'none',
   ],
   task_time_passed: [
     'That time has passed. Pick a later time, or switch the workflow off.',
@@ -1795,7 +1930,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   dirty_git_root_required: ['There are no uncommitted changes to use.', 'none'],
   docker_sandbox_required: [
-    'This needs the Docker sandbox. Switch the code folder to Docker first.',
+    'This needs a container. Switch the code folder to run commands in a container first.',
     'review',
   ],
   edit_recovery_conflict: [
@@ -1958,6 +2093,25 @@ const CATALOG: Record<string, Entry> = {
   ],
   process_unavailable: ['That command is no longer running.', 'none'],
   recording_unavailable: ['That recording is no longer listed.', 'none'],
+  recording_not_kept: ["The video isn't in its folder any more.", 'none'],
+  recording_no_room: [
+    "There isn't room on the disk to save it to this chat. Free up space, then try again. The video is still kept.",
+    'review',
+    STORAGE,
+  ],
+  recording_cut_short: [
+    "Row-Bot closed before this video was finished, so the chat can't play it. What was recorded is still kept.",
+    'none',
+  ],
+  recording_too_large: [
+    'The video is too large for a chat. It is still kept in its folder.',
+    'none',
+  ],
+  recording_not_saved: [
+    "The video still couldn't be saved to this chat. It is still kept.",
+    'retry',
+    RETRY,
+  ],
   video_edit_unavailable: ['That video edit is no longer listed.', 'none'],
   video_project_unavailable: ['That video is no longer here.', 'none'],
   video_project_stale: [
@@ -2009,6 +2163,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   video_project_not_made: [
     'Make this version first: its other shapes come from it.',
+    'none',
+  ],
+  video_project_asks_voice: [
+    'Its words haven’t been sent yet. Check how many characters would go, then make it again.',
     'none',
   ],
   video_project_needs_ffmpeg: [
@@ -2063,13 +2221,13 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_unavailable: [
-    'This conversation has no code folder with a sandbox.',
+    'This conversation has no code folder with a container.',
     'none',
   ],
-  sandbox_job_unavailable: ['That sandbox job is no longer listed.', 'none'],
+  sandbox_job_unavailable: ['That container job is no longer listed.', 'none'],
   sandbox_docker_required: [
     (place) =>
-      `This code folder runs commands ${place.on}, not in the Docker sandbox, so there is nothing to prepare.`,
+      `This code folder runs commands ${place.on}, not in a container, so there is nothing to prepare.`,
     'none',
   ],
   sandbox_nothing_to_install: [
@@ -2082,7 +2240,7 @@ const CATALOG: Record<string, Entry> = {
     'retry',
   ],
   sandbox_prepare_blocked: [
-    "Approvals are set to Block in this chat, so the sandbox can't be prepared. Change Approvals to prepare it.",
+    "Approvals are set to Block in this chat, so the container can't be prepared. Change Approvals to prepare it.",
     'none',
   ],
   clone_blocked: [
@@ -2143,7 +2301,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   sandbox_busy_or_pending_import: [
-    'The sandbox is busy or has changes waiting to import. Import or discard them first.',
+    'The container is busy or has changes waiting to import. Import or discard them first.',
     'review',
   ],
   sandbox_change_already_imported: [
@@ -2151,13 +2309,13 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_change_revision_conflict: [
-    'The sandbox changed. Refresh it, then try again.',
+    'The container changed. Refresh it, then try again.',
     'retry',
     RETRY,
   ],
-  sandbox_change_unavailable: ['Those sandbox changes are gone.', 'none'],
+  sandbox_change_unavailable: ['Those container changes are gone.', 'none'],
   sandbox_history_unavailable: [
-    "The sandbox history couldn't be read. Try again.",
+    "The container history couldn't be read. Try again.",
     'retry',
     RETRY,
   ],
@@ -2170,11 +2328,11 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_patch_unavailable: [
-    "The sandbox changes couldn't be read. Try again.",
+    "The container changes couldn't be read. Try again.",
     'retry',
     RETRY,
   ],
-  sandbox_process_unavailable: ["The sandbox isn't running.", 'review'],
+  sandbox_process_unavailable: ["The container isn't running.", 'review'],
   use_workspace_process_review: [
     'Installs and network commands run from the Run tab, where you check them first.',
     'review',
@@ -2827,7 +2985,7 @@ const CATALOG: Record<string, Entry> = {
 
   // Agent profiles and goals
   goal_action_unavailable: [
-    "That goal action isn't available right now.",
+    "That Keep going action isn't available right now.",
     'none',
   ],
   goal_check_read_only: [
@@ -2836,18 +2994,21 @@ const CATALOG: Record<string, Entry> = {
   ],
   goal_check_refused: ["That command can't run here.", 'none'],
   goal_check_unavailable: [
-    "A channel conversation's goal can't have a check.",
+    "Keep going in a channel conversation can't have a check.",
     'none',
   ],
-  goal_library_too_large: ['There are too many saved goals to show.', 'none'],
+  goal_library_too_large: [
+    'Keep going has too many saved runs to show.',
+    'none',
+  ],
   goal_operation_unconfirmed: [
-    "Row-Bot couldn't confirm the goal change. Check the goal before trying again.",
+    "Row-Bot couldn't confirm the change. Check Keep going's row before trying again.",
     'review',
     RETRY,
   ],
-  goal_review_stale: ['The goal changed. Try again.', 'retry', RETRY],
+  goal_review_stale: ['Keep going changed. Try again.', 'retry', RETRY],
   goal_revision_conflict: [
-    'The goal changed somewhere else. Try again with the current goal.',
+    'Keep going changed somewhere else. Try again.',
     'retry',
     RETRY,
   ],
@@ -2920,15 +3081,15 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   document_processing_search_key_missing: [
-    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Documents › Advanced.',
+    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Settings › Models › Search model.',
     'none',
     PROVIDERS,
   ],
   document_processing_search_model_missing: [
     (place) =>
-      `Documents need the search model ${place.on} first. In Settings › Documents, under Search model files, choose Download.`,
+      `Documents need the search model ${place.on} first. In Settings › Models, under Search model, choose Download.`,
     'none',
-    open('documents', 'Search model files', 'search-model-files'),
+    open('models', 'Search model files', 'search-model-files'),
   ],
   document_processing_model_unavailable: [
     'Document processing needs a model. Choose one.',
@@ -3235,6 +3396,14 @@ const CATALOG: Record<string, Entry> = {
     'The skill changed after this was tested. Test again to try the change on what it says now.',
     'none',
   ],
+  learning_change_needs_more_work: [
+    'Needs more chats like this to test again.',
+    'none',
+  ],
+  learning_change_source_gone: [
+    'What this was learned from is gone: its chats were deleted or left out of Learning, or Learning’s data was deleted. It stays off.',
+    'none',
+  ],
   learning_skill_changed_in_use: [
     'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
     'none',
@@ -3267,6 +3436,19 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  knowledge_forget_too_many: [
+    'This holds more than 5,000 memories, too many to forget at once. Review memory can remove them in smaller groups.',
+    'review',
+  ],
+  knowledge_copy_not_deleted: [
+    'The copy couldn’t be deleted just now, so it is still kept. Try again.',
+    'retry',
+    RETRY,
+  ],
+  knowledge_undo_expired: [
+    'The copy is gone, so this can’t be brought back. A copy is kept for up to 30 days, or until you delete it.',
+    'review',
+  ],
   relation_changed: ['The link changed. Try again.', 'retry', RETRY],
   relation_type_too_vague: [
     'That kind of link is too vague to be useful. Say how the memories relate, such as part_of, uses or works_on.',
@@ -3275,6 +3457,11 @@ const CATALOG: Record<string, Entry> = {
   wiki_article_unavailable: ['That wiki page is gone.', 'none'],
   wiki_cancelled: ['The wiki sync was cancelled.', 'retry', RETRY],
   wiki_changed: ['The wiki changed. Try again.', 'retry', RETRY],
+  wiki_note_not_deleted: [
+    'The file couldn’t be deleted, so it is still in your vault. If it is open in another app, close it there and try again.',
+    'retry',
+    RETRY,
+  ],
   wiki_conflict: [
     'This wiki page changed in two places. Check it before saving.',
     'review',
@@ -3340,12 +3527,12 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   realtime_auth_unavailable: [
-    'Live voice: the provider refused the key. Check it in Providers.',
+    'Live voice: the provider refused the key. Check it in Models.',
     'review',
     PROVIDERS,
   ],
   realtime_key_missing: [
-    'Live voice needs this provider’s API key. Add it in Providers.',
+    'Live voice needs this provider’s API key. Add it in Models.',
     'review',
     PROVIDERS,
   ],
@@ -3431,6 +3618,11 @@ const CATALOG: Record<string, Entry> = {
   ],
   voice_output_consumed: ['That spoken reply was already played.', 'none'],
   voice_output_too_large: ['The spoken reply was too long to play.', 'none'],
+  speech_engine_closed: [
+    'Row-Bot’s voice stopped unexpectedly. Try again.',
+    'retry',
+    RETRY,
+  ],
   voice_output_unavailable: [
     "The spoken reply isn't available.",
     'retry',
@@ -3595,6 +3787,20 @@ export function rejectedBeforeRunning(error: ClientError): boolean {
     !MAY_HAVE_RUN.has(error.code) &&
     !/_(uncertain|unconfirmed)$/.test(error.code)
   );
+}
+
+const NOT_SENT: Record<string, string> = {
+  revision_conflict: 'message_behind_chat',
+  resource_revision_conflict: 'message_behind_resource',
+  resource_binding_revoked: 'message_resource_gone',
+  resource_unavailable: 'message_resource_gone',
+};
+/** A refused message's error in a message's words: that it wasn't sent, and why. Any other error as it is. */
+export function notSent(value: unknown): ClientError {
+  const error = clientError(value);
+  return NOT_SENT[error.code]
+    ? clientError({ code: NOT_SENT[error.code] })
+    : error;
 }
 
 /** Never display a server title, arbitrary exception message, path or response body. */

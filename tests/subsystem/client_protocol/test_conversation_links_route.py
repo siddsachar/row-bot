@@ -129,3 +129,30 @@ def test_a_started_conversation_is_read_with_its_step_and_last_words_under_a_lon
                          "__init__.py. def __init__(self): 2 * 3 * 4")
     assert item["step"]["tool"] == "web_search" and "keyboard" not in str(item["step"]), "a search's words stay there"
     assert item["since"].startswith("2025-12-1") and len(item["title"]) <= 160
+
+
+def test_the_names_of_linked_chats_are_read_for_the_chat_they_are_shown_in(service):  # noqa: F811
+    from row_bot import threads
+
+    here = threads.create_thread("Today", seed_default_skills=False)
+    kitchen = threads.create_thread("Kitchen", seed_default_skills=False)
+    secret = threads.create_thread("Surprise party", seed_default_skills=False, incognito=True)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+
+        def read(chat: str, ids: str):
+            return client.get(f"/api/v1/conversations/{chat}/linked-chats", params={"ids": ids}, headers=headers)
+
+        page = read(here, f"{kitchen},{secret},nosuchchat")
+        refused = [read(here, "../settings"), read(here, ""), read(here, ",".join(f"a{n}" for n in range(21)))]
+        elsewhere = read("not-a-chat", kitchen)
+
+    assert page.status_code == 200, page.text
+    assert page.json()["items"] == [
+        {"id": kitchen, "state": "present", "name": "Kitchen"},
+        {"id": secret, "state": "unknown", "name": ""},
+        {"id": "nosuchchat", "state": "unknown", "name": ""},
+    ]
+    assert "Surprise" not in page.text
+    assert [item.status_code for item in refused] == [422, 422, 422]
+    assert elsewhere.status_code == 404

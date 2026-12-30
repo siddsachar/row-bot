@@ -162,6 +162,44 @@ test('a turn of several steps shows each step’s words, activity and media in o
   await everywhere(page, info, 'turn-steps-reloaded');
 });
 
+test('a local model whose server says it loads says so until its first word (P1-6c)', async ({
+  page,
+}, info) => {
+  await page.route('**/api/v1/conversations/*/workspace', async (route) => {
+    const response = await route.fetch();
+    const workspace = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...workspace,
+        model_status: { ...(workspace.model_status ?? {}), local: true },
+      },
+    });
+  });
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('model wait fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+
+  const live = transcript(page).locator('.message-live');
+  await expect(live).toContainText('Loading the model…');
+  await expect(live).not.toContainText('Waiting for the model…');
+  await expect(live.getByRole('status')).toHaveText('Loading the model');
+  held = (await fixtureState(page)).calls
+    .filter((call) => call.case === 'silent-wait')
+    .at(-1);
+  expect(held).toBeDefined();
+  await everywhere(page, info, 'local-loading');
+
+  await releaseProducer(page, held!);
+  held = undefined;
+  await expect(
+    transcript(page).getByText('Loaded and read; here is the answer.'),
+  ).toBeVisible();
+  await expect(live).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('a local model says it waits for the model while nothing has come back yet (P1-6)', async ({
   page,
 }, info) => {
@@ -199,4 +237,29 @@ test('a local model says it waits for the model while nothing has come back yet 
   ).toBeVisible();
   await expect(live).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a document read in full says which section it is on (5.6 H4)', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('document reading fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+
+  const live = transcript(page).locator('.message-live');
+  await expect(live).toContainText('Reading section 12 of 41…');
+  held = (await fixtureState(page)).calls
+    .filter((call) => call.case === 'document-reading')
+    .at(-1);
+  expect(held).toBeDefined();
+  await everywhere(page, info, 'document-reading');
+
+  await releaseProducer(page, held!);
+  held = undefined;
+  await expect(
+    transcript(page).getByText('The lease has six deadlines.'),
+  ).toBeVisible();
+  await expect(live).toHaveCount(0);
+  await expect(transcript(page)).toContainText('Looked in your documents');
 });

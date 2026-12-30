@@ -80,7 +80,7 @@ export function DeviceMenu(props: { disabled?: boolean }) {
 
 const NOTICE: Record<DeviceNotice, string> = {
   input:
-    'Your chosen microphone isn’t connected, so Row-Bot is listening with the default one.',
+    'Your chosen microphone isn’t available, so Row-Bot is listening with the default one.',
   output:
     'Your chosen speaker isn’t connected, so Row-Bot is speaking through the default one.',
   'no-input':

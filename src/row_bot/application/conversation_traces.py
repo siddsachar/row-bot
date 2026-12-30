@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 
 TraceStatus = Literal[
@@ -28,12 +28,13 @@ TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
     "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
-    "row_bot_sandbox", "sandbox_reply",
+    "row_bot_sandbox", "sandbox_reply", "memory_saved", "memory_updated", "file_deleted",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
-    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply",
+    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply", "memory_saved",
+    "memory_updated", "file_deleted",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -51,21 +52,26 @@ _PAGE_TOOLS = frozenset({"page_create", "page_update"})
 _PINNED_LINE = re.compile(r"^Pinned interface \((pin-[0-9a-f]{12})\): ")
 _PAGE_LINE = re.compile(r"Page (page-[0-9a-f]{8}): ")
 _VIDEO_PROJECT_LINE = re.compile(r"Video project (vid-[0-9a-f]{8}): ")
+# What a media_delete step deleted (5.6): its card offers Undo, by this id, while it still works.
+_FILE_DELETED_LINE = re.compile(r"Deleted file \((del-[0-9a-f]{12})\): “(.{1,240}?)” \(")
+# A look at a video or pictures that no model could take: nothing was seen, so its step never reads as done.
+_COULD_NOT_SEE = ("couldn't watch the video: ", "couldn't look at the images: ")
 # A call the model got wrong and is told to send again (U11): arguments that didn't fit the tool, a tool
-# that doesn't exist, or a question it worded wrongly. The model reads the whole error; a person sees a
-# quiet line instead, never the arguments or Python.
+# that doesn't exist, a question it worded wrongly, or a memory it hadn't read whole. The model reads the whole
+# error; a person sees a quiet line instead, never the arguments or Python.
 _REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |Error: \S{1,180} is not a valid tool, try one of \[|"
-                             r"There is no tool named \S{1,180}, and nothing ran\.")
-# Prepare sandbox (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
-# and a sandbox test run that failed for want of its tools, which the chat offers to prepare.
-_SANDBOX_JOB_LINE = re.compile(r"Sandbox job (prep-[0-9a-f]{8}): ")
+                             r"There is no tool named \S{1,180}, and nothing ran\.|Memory not changed yet: ")
+# Prepare container (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
+# and a container test run that failed for want of its tools, which the chat offers to prepare. Results
+# from before X9 said "Sandbox" for the container, so both words still match.
+_SANDBOX_JOB_LINE = re.compile(r"(?:Container|Sandbox) job (prep-[0-9a-f]{8}): ")
 # A sandbox (a second Row-Bot on made-up data) a sandbox step made, started, stopped or reset: its card.
 _ROW_BOT_SANDBOX_LINE = re.compile(r"Sandbox (box-[0-9a-f]{8}): ")
 # A sandbox's reply, the last line of a send or answer: its name, then its words on one line.
 _SANDBOX_REPLY_LINE = re.compile(r'^"(.{1,80})" sandbox replied: «(.+)»$')
 MAX_SANDBOX_REPLY_CHARS = 6000
 _SANDBOX_RUN_TOOLS = frozenset({"developer_run_detected_test", "developer_run_command"})
-_UNPREPARED_LINE = re.compile(r"^Sandbox not ready for tests: (pytest)?", re.MULTILINE)
+_UNPREPARED_LINE = re.compile(r"^(?:Container|Sandbox) not ready for tests: (pytest)?", re.MULTILINE)
 # A background process a step started (F1) or a command that carried on in the background (F6):
 # the result's first line after its approval line names it; command output only ever follows.
 _PROCESS_TOOLS = frozenset({"run_command", "start_process"})
@@ -76,6 +82,8 @@ _RESOURCE_CARDS: dict[tuple[str, str], TraceSpecializationKind] = {
     ("create_code_folder", "resource_created"): "resource_created",
     ("use_code_folder", "resource_bound"): "resource_bound",
     ("clone_repository", "resource_bound"): "resource_bound",
+    ("code_folder", "resource_created"): "resource_created",  # the three above as one tool (tools audit WP3)
+    ("code_folder", "resource_bound"): "resource_bound",
 }
 _CONNECTION_PAGES = {
     "google": "accounts", "github": "accounts", "x": "accounts",
@@ -203,6 +211,12 @@ class TraceSpecialization:
     sandbox_id: str = ""
     # sandbox_reply: what the sandbox said, quoted on its card under its name (display_name).
     reply: str = ""
+    # memory_saved (G1): the memory a save_memory step saved (re-read by id) and what the save did.
+    # memory_updated (U92): the memory an update_memory step rewrote.
+    memory_id: str = ""
+    memory_action: str = ""
+    # file_deleted (5.6): what was deleted (its title in display_name), which Undo brings back by this id.
+    hold_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -226,6 +240,8 @@ class TraceItem:
     specialization: TraceSpecialization | None
     # The app the tool belongs to ({item_id, name, icon}), or None for Row-Bot's own tools.
     app: dict | None = None
+    # Who refused the call, so nothing was done ("" when it ran): a key of REFUSED_STATUS.
+    refused: str = ""
 
 
 @dataclass(frozen=True)
@@ -344,10 +360,38 @@ def _identifier(
     return clean
 
 
-def canonical_tool_name(name: Any) -> str:
+# A web_search of one source reads as that source's search did ("Searched Wikipedia"), and row_bot_status 'docs'
+# as the guides tool it replaced ("Read the guides"), and code_folder by its action ("Cloned a repository",
+# tools audit WP3).
+_SEARCH_SOURCES = {"wikipedia": "wikipedia", "arxiv": "arxiv", "youtube": "youtube_search"}
+_CODE_FOLDER_ACTIONS = {"create": "create_code_folder", "use": "use_code_folder", "clone": "clone_repository"}
+_PROPOSAL_ACTIONS = {"apply": "row_bot_apply_proposal", "reject": "row_bot_reject_proposal",
+                     "verify": "row_bot_verify_proposal"}
+
+
+def canonical_tool_name(name: Any, args: Any = None) -> str:
     """Return the bounded canonical display name shared by both clients."""
 
     clean = _clean_text(name, MAX_TOOL_NAME_CHARS, fallback="tool")
+    if clean == "web_search" and isinstance(args, Mapping):
+        return _SEARCH_SOURCES.get(str(args.get("source") or ""), clean)
+    if clean == "row_bot_status" and isinstance(args, Mapping) and args.get("category") == "docs":
+        return "row_bot_docs"
+    if clean == "code_folder" and isinstance(args, Mapping):
+        return _CODE_FOLDER_ACTIONS.get(str(args.get("action") or ""), clean)
+    # Each merged tool reads as the step it replaced (tools audit WP3): a forecast, a listing, an applied proposal.
+    if clean == "weather" and isinstance(args, Mapping):
+        try:
+            days = int(args.get("days") or 0)
+        except (TypeError, ValueError):
+            days = 0
+        return "get_weather_forecast" if days > 0 else "get_current_weather"
+    if clean == "search_conversations" and isinstance(args, Mapping) and not str(args.get("query") or "").strip():
+        return "list_conversations"
+    if clean == "row_bot_proposal" and isinstance(args, Mapping):
+        return _PROPOSAL_ACTIONS.get(str(args.get("action") or ""), clean)
+    if clean == "developer_apply_patch" and isinstance(args, Mapping) and args.get("dry_run") is True:
+        return "developer_preview_patch"  # A check that wrote nothing, not an edit (tools audit WP7).
     if clean.startswith("browser_"):
         return clean.replace("browser_", "Browser ").replace("_", " ").title()
     if clean in {"computer", "computer_use"}:  # computer_use: the tool's name before 5.3
@@ -440,6 +484,13 @@ _DENIED_RESULTS = frozenset(
 )
 
 
+# How a refused call's step stands, by who refused it (``approval_gate.refused_by``): the chat's Block, a policy, the
+# person's no, a change after their yes, or a run with nobody to ask. Nothing was done, whatever its result says.
+REFUSED_STATUS: dict[str, TraceStatus] = {
+    "block": "blocked", "policy": "blocked", "denied": "cancelled", "changed": "cancelled", "nobody": "cancelled",
+}
+
+
 def classify_tool_result(
     result_or_content: Any,
     *,
@@ -505,6 +556,8 @@ def classify_tool_result(
     if text.startswith(("cancelled:", "canceled:", "tool cancelled:", "[stopped:")):
         # "[Stopped: too many browser actions in one turn]": a step the turn stopped before it ran.
         return "cancelled"
+    if text.startswith(_COULD_NOT_SEE):
+        return "failed"
     if text.startswith(("tool error:", "error:")) or (
         "traceback (most recent call last)" in text
     ):
@@ -846,7 +899,7 @@ def _setting_change_specialization(name: str, content: Any) -> TraceSpecializati
     """A setting Row-Bot changed: what its result's Undo line says, in words, with the row."""
     if name != "row_bot_update_setting" or not isinstance(content, str):
         return None
-    from row_bot.self_settings import parse_undo
+    from row_bot.self_settings import parse_undo, undo_action
 
     found = parse_undo(content)
     if found is None or not found.get("label") or not found.get("after"):
@@ -855,7 +908,47 @@ def _setting_change_specialization(name: str, content: Any) -> TraceSpecializati
     change = {"label": _clean_text(found["label"], 120), "where": _clean_text(found.get("where"), 200),
               "href": href if re.fullmatch(r"/settings/[A-Za-z0-9/?=&#._:-]{0,189}", href) else "",
               "before": _clean_text(found.get("before"), 240), "after": _clean_text(found["after"], 240)}
+    action = undo_action(content)  # An action's card says what it did ("Backed up to …"), not "Changed … to …".
+    if action is not None:
+        change["action"] = {name: _clean_text(words, limit) for (name, words), limit in zip(action.items(), (40, 160, 240))}
     return TraceSpecialization(kind="setting_change", display_name=change["label"], setting_change=change)
+
+
+def _memory_saved_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    """The memory a save_memory step saved (G1): the Remembered chip, by the id and subject its result names."""
+    if name != "save_memory" or not isinstance(content, str):
+        return None
+    from row_bot.application.saved_memory_undo import read_saved_memory
+
+    saved = read_saved_memory(content)
+    if saved is None:
+        return None
+    return TraceSpecialization(kind="memory_saved", display_name=_clean_text(saved.subject, 180),
+                               memory_id=saved.memory_id, memory_action=saved.action)
+
+
+def _memory_updated_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    """The memory an update_memory step rewrote (U92): its card shows only what the person said nothing of, if anything."""
+    if name != "update_memory" or not isinstance(content, str):
+        return None
+    from row_bot.application.saved_memory_undo import read_updated_memory
+
+    updated = read_updated_memory(content)
+    if updated is None:
+        return None
+    return TraceSpecialization(kind="memory_updated", display_name=_clean_text(updated.subject, 180),
+                               memory_id=updated.memory_id)
+
+
+def _file_deleted_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    if name != "media_delete" or not isinstance(content, str):
+        return None
+    first, _newline, rest = content.partition("\n")
+    if first.startswith("Approval: "):
+        first = rest.partition("\n")[0]
+    match = _FILE_DELETED_LINE.match(first)
+    return TraceSpecialization(kind="file_deleted", hold_id=match.group(1),
+                               display_name=_clean_text(match.group(2), 180)) if match else None
 
 
 def _video_project_specialization(name: str, content: Any) -> TraceSpecialization | None:
@@ -926,6 +1019,9 @@ def specialize_tool_result(result: Any, media_prompt: str = "") -> TraceSpeciali
         or _video_project_specialization(name, _content(result))
         or _setting_change_specialization(name, _content(result))
         or _sandbox_specialization(name, _content(result))
+        or _memory_saved_specialization(name, _content(result))
+        or _memory_updated_specialization(name, _content(result))
+        or _file_deleted_specialization(name, _content(result))
         or _skill_specialization(name, payload)
         or _agent_specialization(name, payload)
         or _card_specialization(name, payload)
@@ -950,6 +1046,8 @@ def build_trace_item(
     safe_input: str = "",
     app: dict | None = None,
     media_prompt: str = "",
+    args: Any = None,
+    refused: str = "",
 ) -> TraceItem:
     """Build one bounded item while retaining caller-owned identity/order."""
 
@@ -957,7 +1055,7 @@ def build_trace_item(
         raise ValueError("call_order_invalid")
     if type(group_order) is not int or group_order < 0:
         raise ValueError("group_order_invalid")
-    canonical = canonical_tool_name(tool_name)
+    canonical = canonical_tool_name(tool_name, args)
     group_name, group_kind = canonical_group(canonical)
     specialization = None if pending else specialize_tool_result(result, media_prompt)
     corrected = specialization is not None and specialization.kind == "request_corrected"
@@ -977,7 +1075,7 @@ def build_trace_item(
         canonical_name=canonical,
         group_name=group_name,
         group_kind=group_kind,
-        status="failed" if corrected else classify_tool_result(
+        status="failed" if corrected else REFUSED_STATUS.get(refused) or classify_tool_result(
             result, pending=pending, external_outcome=external_outcome
         ),
         safe_input=_clean_text(safe_input, 1024),
@@ -986,6 +1084,7 @@ def build_trace_item(
         content_ref="" if corrected else _identifier(content_ref, "content_ref", required=False),
         specialization=specialization,
         app=app,
+        refused=refused if refused in REFUSED_STATUS else "",
     )
 
 
@@ -1088,7 +1187,10 @@ def _public_specialization(
             **({"project_id": specialization.project_id} if specialization.project_id else {}),
             **({"pin_id": specialization.pin_id} if specialization.pin_id else {}),
             **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
+            **({"hold_id": specialization.hold_id} if specialization.hold_id else {}),
             **({"reply": specialization.reply} if specialization.reply else {}),
+            **({"memory_id": specialization.memory_id} if specialization.memory_id else {}),
+            **({"memory_action": specialization.memory_action} if specialization.memory_action else {}),
             **({"setting_change": dict(specialization.setting_change)} if specialization.setting_change else {}),
             **({"outcome": specialization.outcome,
                 "answers": [dict(answer) for answer in specialization.answers]}
@@ -1154,6 +1256,7 @@ def public_trace_group(group: TraceGroup) -> dict[str, Any]:
                 "content_ref": item.content_ref,
                 "specialization": _public_specialization(item.specialization),
                 **({"app": dict(item.app)} if item.app else {}),
+                **({"refused": item.refused} if item.refused else {}),
             }
             for item in group.items
         ],
@@ -1254,6 +1357,7 @@ def project_assistant_row_traces(
                 "tool_name": name,
                 "app": app_of_tool(raw_call.get("name"), raw_call.get("args"), known_apps, words=True),
                 "safe_input": safe_tool_input(raw_call.get("args")),
+                "args": raw_call.get("args"),
                 "media_prompt": media_prompt(raw_name, raw_call.get("media_prompt")),
                 "parent_id": parent_id,
                 "parent_output_index": len(output) - 1,
@@ -1275,6 +1379,7 @@ def project_assistant_row_traces(
         # window, so the closed wire record never fails validation on reload.
         carried = {field_name: row.pop(field_name)
                    for field_name in ("status", "error", "ok", "media", "media_error") if field_name in row}
+        refused = str(row.pop("refused", "") or "")
         call_id = str(row.get("tool_call_id") or "").strip()
         call = calls.get(call_id)
         if call is None or int(call["record_index"]) >= record_index:
@@ -1290,6 +1395,7 @@ def project_assistant_row_traces(
         }
         call["result"] = result
         call["result_row"] = row
+        call["refused"] = refused
 
     later_turns = [
         index for index, row in enumerate(output)
@@ -1319,6 +1425,8 @@ def project_assistant_row_traces(
                     safe_input=call["safe_input"],
                     app=call["app"],
                     media_prompt=call["media_prompt"],
+                    args=call["args"],
+                    refused=call.get("refused", ""),
                 )
             )
         parent_index = int(projected_calls[0]["parent_output_index"])

@@ -38,6 +38,7 @@ def _empty_workspace(command: dict, target: str, *, owner_id: str, key: str,
     result = {**(previous or {}), "command_id": command["command_id"], "setup_command_id": original,
               "status": "admitting", "resource_kind": "workspace", "setup_intent": "create",
               "draft_workspace": draft,
+              "_named_by_person": bool((previous or {}).get("_named_by_person") or _named_by_person(command["payload"])),
               "association_required": True, "confirmed_stages": (previous or {}).get("confirmed_stages", []),
               **({"conversation_id": target} if target != "resources" else {})}
     result.pop("code", None)
@@ -211,6 +212,13 @@ def _associate(kind: str, identity: str, conversation: str, revision: str,
     return resource_choice(kind, identity)
 
 
+def _named_by_person(payload: dict) -> bool:
+    """Whether the person typed a name for what they are creating (a design, a new or a draft folder)."""
+    typed = [(payload.get("artifact") or payload.get("deck") or {}).get("name"), payload.get("draft_name"),
+             (payload.get("empty_workspace") or {}).get("folder_name")]
+    return any(str(name or "").strip() for name in typed)
+
+
 def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
           authorized_folder: Any = None, validate: Any = None) -> dict:
     from row_bot import threads
@@ -231,6 +239,7 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
         if validate:
             validate()
         raw_previous = admissions.receipt(owner_id, str(payload["setup_command_id"])) or {}
+        previous["_named_by_person"] = bool(raw_previous.get("_named_by_person"))
         if raw_previous.get('_clone_workspace'):
             previous['_clone_workspace'] = raw_previous['_clone_workspace']
             previous, registration = _clone_workspace(command, target, owner_id=owner_id, key=key,
@@ -289,6 +298,7 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
                     "command_id": command["command_id"], "setup_command_id": command["command_id"],
                     "status": "admitting", "resource_id": identity, "resource_kind": kind,
                     "setup_intent": intent, "association_required": True, "confirmed_stages": [],
+                    "_named_by_person": _named_by_person(payload),
                     **({"conversation_id": target} if target != "resources" else {}),
                 })
                 if payload.get("duplicate_of") is not None:
@@ -359,7 +369,8 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
         choice = resource_choice(kind, identity, None if intent == "create" else payload.get("expected_resource_revision"))
         result = {"command_id": command["command_id"], "setup_command_id": command["command_id"],
                   "status": "partial", "resource_id": identity, "resource_kind": kind,
-                  "resource_revision": choice["revision"], "confirmed_stages": ["created"] if created else []}
+                  "resource_revision": choice["revision"], "confirmed_stages": ["created"] if created else [],
+                  "_named_by_person": intent == "create" and _named_by_person(payload)}
         if empty_result:
             if '_clone_workspace' in empty_result:
                 result.update(_clone_workspace=empty_result['_clone_workspace'],
@@ -400,7 +411,10 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
             if threads._thread_write_blocked(conversation):
                 raise ClientPlatformError("conversation_deleting")
             if not threads._thread_exists(conversation):
-                threads.create_thread(choice["name"], thread_id=conversation)
+                # A name the person typed stays; any other is automatic, so the first message names the chat (U28).
+                threads.create_thread(choice["name"], thread_id=conversation, name_source=(
+                    threads.THREAD_NAME_SOURCE_MANUAL if result.get("_named_by_person")
+                    else threads.THREAD_NAME_SOURCE_AUTO))
         service._metadata(conversation)
         result["conversation_id"] = conversation
         if "conversation" not in result["confirmed_stages"]:
@@ -484,23 +498,43 @@ def reconcile_setup_receipt(result: dict) -> dict:
             "confirmed_stages": stages, "code": result.get("code") or "setup_stage_failed"}
 
 
+def conversation_controls(identity: str, row: dict) -> dict:
+    """The chat's model, mode, agent and approval level, as its turns use them."""
+    from row_bot import full_autonomy
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.models import get_current_model
+    from row_bot.providers.selection import model_choice_value, parse_model_ref
+    from row_bot.turn_approval import capped_by_agent
+    model = model_choice_value(row.get("model_override") or get_current_model())
+    level = full_autonomy.cap_for_conversation(identity, normalize_approval_mode(row.get("approval_mode")))
+    parsed = parse_model_ref(model)
+    return {"model_selection": {"provider_id": parsed[0], "model_ref": model} if parsed else None,
+            "runtime_mode": row.get("client_runtime_mode") or "agent", "profile_id": row.get("agent_profile_id") or "",
+            # The level its turns run at: Hands-off is Auto where others share it or an editor reached it, and its
+            # agent's own level counts when that is stricter.
+            "approval_mode": capped_by_agent(level, _agent(row))}
+
+
+def _agent(row: dict) -> dict | None:
+    """The chat's agent (its saved profile), or None when it has none."""
+    from row_bot.agent_profiles import get_agent_profile
+    chosen = str(row.get("agent_profile_id") or row.get("agent_profile_slug") or "")
+    return get_agent_profile(chosen, enabled_only=False) if chosen else None
+
+
 def conversation_workspace(service: Any, identity: str) -> dict:
     from row_bot import threads
-    from row_bot.approval_policy import normalize_approval_mode
     from row_bot.agent_profiles import list_agent_profiles
-    from row_bot.conversation_resources import list_bindings, describe
-    from row_bot.providers.selection import parse_model_ref, model_choice_value
+    from row_bot.conversation_resources import list_bindings, describe, write_scope
+    from row_bot.providers.selection import model_choice_value
     from row_bot.models import get_current_model
     from row_bot.application.conversation_composer import read_conversation_composer
     row = service._metadata(identity)
-    model = model_choice_value(row.get("model_override") or get_current_model())
-    parsed = parse_model_ref(model)
     from row_bot import full_autonomy
-    shared = full_autonomy.is_shared_conversation(identity)
-    controls = {"model_selection": {"provider_id": parsed[0], "model_ref": model} if parsed else None,
-                "runtime_mode": row.get("client_runtime_mode") or "agent", "profile_id": row.get("agent_profile_id") or "",
-                # The level its turns run at: a shared conversation's Hands-off is Auto.
-                "approval_mode": full_autonomy.cap_for_conversation(identity, normalize_approval_mode(row.get("approval_mode")))}
+    from row_bot.turn_approval import agents_own
+    hands_off_available = full_autonomy.hands_off_available(identity)
+    controls = conversation_controls(identity, row)
+    model = model_choice_value(row.get("model_override") or get_current_model())
     resources = []
     for binding in list_bindings(identity).bindings:
         if binding.kind not in {"artifact", "workspace"}:
@@ -508,10 +542,10 @@ def conversation_workspace(service: Any, identity: str) -> dict:
         descriptor = describe(binding)
         resources.append({"resource_ref": identity + ":" + binding.binding_id, "conversation_revision": str(row["client_revision"]),
                           "binding": asdict(binding), "title": descriptor.title, "resource_revision": descriptor.resource_revision,
-                          "available": descriptor.available})
+                          "available": descriptor.available, "write_scope": write_scope(binding)})
     status = model_status(service, controls, identity)
-    # The backup model answers while the chat's own model can't (#140).
-    ready = status["state"] == "ready" or bool(status["backup_name"])
+    # The backup model answers while the chat's own model can't (#140); one being checked answers after it.
+    ready = status["state"] in {"ready", "checking"} or bool(status["backup_name"])
     from row_bot.application.context_status import read_usage
     from row_bot.application.reasoning_controls import reasoning_view
     from row_bot.application.conversation_writer import writer_status
@@ -531,7 +565,8 @@ def conversation_workspace(service: Any, identity: str) -> dict:
             ),
             "profiles": _people_facing_profiles(str(row.get("agent_profile_id") or "")),
             "approval": {"full_autonomy_confirmed": full_autonomy.is_confirmed(),
-                         "full_autonomy_available": not shared},
+                         "full_autonomy_available": hands_off_available,
+                         "agent_level": agents_own(_agent(row)) or None},
             "resources": resources, "actions": [
                 {"action": action, "ready": ready, "code": None if ready else "model_configuration_required"}
                 for action in ("send", "generate")] + [
@@ -577,6 +612,16 @@ def sees_images(model_ref: str) -> bool | None:
     return None
 
 
+def vision_endpoint_id(model_ref: str) -> str:
+    """The endpoint whose Vision input lets attached images be seen, when Row-Bot can't tell if its model can."""
+    try:
+        from row_bot.vision_runtime import get_vision_service
+
+        return get_vision_service().unstated_endpoint(model_ref)
+    except Exception:
+        return ""
+
+
 def unavailable_reason(model_ref: str, provider_id: str, result: Any, runtime_mode: str) -> tuple[str, str]:
     """A short reason in words and the one fix that helps (decision 10). Monitor's model check and
     /status say the same (W3)."""
@@ -598,15 +643,14 @@ def unavailable_reason(model_ref: str, provider_id: str, result: Any, runtime_mo
         from row_bot.providers.custom import custom_probe_for_model
         from row_bot.providers.model_catalog import (
             CUSTOM_ENDPOINT_CHECK_FAILED_REASON,
-            CUSTOM_ENDPOINT_NOT_CHECKED_REASON,
         )
         from row_bot.providers.selection import parse_model_ref
 
         model_id = (parse_model_ref(model_ref) or ("", ""))[1]
         probe = custom_probe_for_model(provider_id, model_id)
-        # Its chat is ready only once the endpoint's own check answered one.
+        # Its chat is ready only once the endpoint's own check answered one. Here the check found no answer in time.
         if not probe:
-            return CUSTOM_ENDPOINT_NOT_CHECKED_REASON.rstrip("."), "choose"
+            return "It took too long to answer Row-Bot's check. Send your message again to try once more", "choose"
         if probe.get("chat_ok") is not True:
             return CUSTOM_ENDPOINT_CHECK_FAILED_REASON.rstrip("."), "choose"
     errors = " ".join(chosen.errors).lower()
@@ -615,18 +659,44 @@ def unavailable_reason(model_ref: str, provider_id: str, result: Any, runtime_mo
     return "It isn't ready right now", "choose"
 
 
+def waits_for_check(model_ref: str, result: Any) -> bool:
+    """A model that isn't ready only because its server's check hasn't run or is running: a message to it is
+    taken, and its turn waits for the check (``custom.check_before_first_use``)."""
+    from row_bot.providers.custom import awaits_check
+    from row_bot.providers.selection import parse_model_ref
+
+    if not awaits_check(*(parse_model_ref(model_ref) or ("", ""))) or result.chat.credential_status == "missing":
+        return False
+    # A window known to be too small stays so; one not known yet is read by the check.
+    return not result.chat.context_window or result.chat.context_window >= result.chat.required_context
+
+
+def checking_words(model_ref: str) -> str:
+    from row_bot.providers.custom import is_being_checked
+    from row_bot.providers.model_catalog import CUSTOM_ENDPOINT_NOT_CHECKED_REASON
+    from row_bot.providers.selection import parse_model_ref
+
+    if is_being_checked(*(parse_model_ref(model_ref) or ("", ""))):
+        return "Row-Bot is checking this model. You can send your message now"
+    return CUSTOM_ENDPOINT_NOT_CHECKED_REASON.rstrip(".")
+
+
 def model_status(service: Any, controls: dict, conversation_id: str = "") -> dict:
     """What the composer's model pill shows: never "Ready" for an unavailable model."""
     selection = controls.get("model_selection")
     if not selection:
         return {"state": "missing", "reason": "No model chosen yet", "fix": "choose",
-                "local": False, "sees_images": None, "backup_name": ""}
+                "local": False, "execution_location": "unknown", "server_name": "", "sees_images": None,
+                "vision_endpoint_id": "", "backup_name": ""}
     model_ref = str(selection.get("model_ref") or "")
     provider_id = str(selection.get("provider_id") or "")
-    from row_bot.providers.catalog import provider_billing
+    from row_bot.providers.catalog import is_own_model_server
+    from row_bot.providers.resolution import where_a_model_runs
 
-    base = {"local": provider_billing(provider_id) == "local", "sees_images": sees_images(model_ref),
-            "backup_name": ""}
+    where, server_name = where_a_model_runs(model_ref)
+    base = {"local": is_own_model_server(provider_id), "execution_location": where,
+            "server_name": server_name, "sees_images": sees_images(model_ref),
+            "vision_endpoint_id": vision_endpoint_id(model_ref), "backup_name": ""}
     if service.readiness_factory is not None:
         ready = bool(service.readiness_factory(controls))
         status = {**base, "state": "ready" if ready else "unavailable",
@@ -641,6 +711,8 @@ def model_status(service: Any, controls: dict, conversation_id: str = "") -> dic
             status = {**base, "state": "unavailable", "reason": "This model can't be used right now", "fix": "choose"}
         elif (result.chat if runtime_mode == "chat_only" else result.agent).ready:
             return {**base, "state": "ready", "reason": "", "fix": None}
+        elif waits_for_check(model_ref, result):
+            return {**base, "state": "checking", "reason": checking_words(model_ref), "fix": None}
         else:
             reason, fix = unavailable_reason(model_ref, provider_id, result, runtime_mode)
             status = {**base, "state": "unavailable", "reason": reason, "fix": fix}
@@ -713,7 +785,9 @@ def _model_ready(service: Any, controls: dict, *, fresh: bool = False) -> bool:
     if not controls.get("model_selection"):
         return False
     try:
-        result = model_readiness(controls["model_selection"]["model_ref"], fresh=fresh)
-        return bool(result.chat.ready if controls["runtime_mode"] == "chat_only" else result.agent.ready)
+        model_ref = controls["model_selection"]["model_ref"]
+        result = model_readiness(model_ref, fresh=fresh)
+        return (bool(result.chat.ready if controls["runtime_mode"] == "chat_only" else result.agent.ready)
+                or waits_for_check(model_ref, result))
     except (ValueError, RuntimeError):
         return False

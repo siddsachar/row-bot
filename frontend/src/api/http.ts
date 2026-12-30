@@ -55,6 +55,7 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
     group = 'all',
     limit = 50,
+    project = '',
   ) {
     return wire.listConversations(
       this.base,
@@ -63,6 +64,7 @@ export class HttpTransport implements ClientTransport {
       cursor,
       signal,
       group,
+      project,
     );
   }
   conversationActions(conversation: string, signal?: AbortSignal) {
@@ -284,14 +286,65 @@ export class HttpTransport implements ClientTransport {
   knowledgeEntityDetail(entity: string, signal?: AbortSignal) {
     return wire.getSavedEntityDetail(this.base, this.session(), entity, signal);
   }
+  knowledgeEntityProvenance(entity: string, signal?: AbortSignal) {
+    return wire.getSavedEntityProvenance(
+      this.base,
+      this.session(),
+      entity,
+      signal,
+    );
+  }
+  knowledgeEarlierText(entity: string, signal?: AbortSignal) {
+    return wire.getEarlierMemoryText(this.base, this.session(), entity, signal);
+  }
+  changeKnowledgeEarlierText(
+    entity: string,
+    body: wire.KnowledgeEarlierRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.changeEarlierMemoryText(
+      this.base,
+      this.session(),
+      entity,
+      body,
+      signal,
+    );
+  }
+  unaskedMemoryChanges(entity: string, signal?: AbortSignal) {
+    return wire.getUnaskedMemoryChanges(
+      this.base,
+      this.session(),
+      entity,
+      signal,
+    );
+  }
+  putBackMemoryChange(
+    entity: string,
+    body: wire.KnowledgeUnaskedRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.putBackMemoryChange(
+      this.base,
+      this.session(),
+      entity,
+      body,
+      signal,
+    );
+  }
   knowledgeRecalls(signal?: AbortSignal) {
     return wire.getKnowledgeRecalls(this.base, this.session(), signal);
   }
   knowledgeChangeLog(signal?: AbortSignal) {
     return wire.getKnowledgeChangeLog(this.base, this.session(), signal);
   }
-  knowledgeGraph(limit = 250, signal?: AbortSignal) {
-    return wire.getKnowledgeGraph(this.base, this.session(), limit, signal);
+  knowledgeGraph(limit = 250, signal?: AbortSignal, project = '') {
+    return wire.getKnowledgeGraph(
+      this.base,
+      this.session(),
+      limit,
+      signal,
+      project,
+    );
   }
   monitorSnapshot(signal?: AbortSignal) {
     return wire.getMonitorSnapshot(this.base, this.session(), signal);
@@ -345,6 +398,12 @@ export class HttpTransport implements ClientTransport {
   }
   stopRecording(recordingId: string, signal?: AbortSignal) {
     return wire.stopRecording(this.base, this.session(), recordingId, signal);
+  }
+  saveRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.saveRecording(this.base, this.session(), recordingId, signal);
+  }
+  revealRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.revealRecording(this.base, this.session(), recordingId, signal);
   }
   conversationSandbox(conversationId: string, signal?: AbortSignal) {
     return wire.getConversationSandbox(
@@ -407,6 +466,15 @@ export class HttpTransport implements ClientTransport {
   page(pageId: string, signal?: AbortSignal) {
     return wire.getPage(this.base, this.session(), pageId, signal);
   }
+  linkedChats(conversationId: string, ids: string[], signal?: AbortSignal) {
+    return wire.getLinkedChats(
+      this.base,
+      this.session(),
+      conversationId,
+      ids,
+      signal,
+    );
+  }
   conversationLinks(conversationId: string, signal?: AbortSignal) {
     return wire.getConversationLinks(
       this.base,
@@ -420,6 +488,102 @@ export class HttpTransport implements ClientTransport {
       this.base,
       this.session(),
       conversationId,
+      signal,
+    );
+  }
+  listProjects(archived: boolean, signal?: AbortSignal) {
+    return wire.listProjects(this.base, this.session(), archived, signal);
+  }
+  createProject(body: wire.ProjectCreateRequest, signal?: AbortSignal) {
+    return wire.createProject(this.base, this.session(), body, signal);
+  }
+  updateProject(
+    project: string,
+    body: wire.ProjectUpdateRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.updateProject(this.base, this.session(), project, body, signal);
+  }
+  moveToProject(body: wire.ProjectMoveRequest, signal?: AbortSignal) {
+    return wire.moveToProject(this.base, this.session(), body, signal);
+  }
+  deleteProject(
+    project: string,
+    body: wire.ProjectDeleteRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.deleteProject(this.base, this.session(), project, body, signal);
+  }
+  restoreProject(project: string, signal?: AbortSignal) {
+    return wire.restoreProject(this.base, this.session(), project, signal);
+  }
+  conversationDocuments(conversation: string, signal?: AbortSignal) {
+    return wire.getConversationDocuments(
+      this.base,
+      this.session(),
+      conversation,
+      signal,
+    );
+  }
+  pointConversationAt(
+    conversation: string,
+    body: wire.ConversationDocumentsRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.pointConversationAt(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  listProjectDocuments(project: string, signal?: AbortSignal) {
+    return wire.listProjectDocuments(
+      this.base,
+      this.session(),
+      project,
+      signal,
+    );
+  }
+  addProjectDocuments(
+    project: string,
+    body: wire.ProjectDocumentsAddRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.addProjectDocuments(
+      this.base,
+      this.session(),
+      project,
+      body,
+      signal,
+    );
+  }
+  updateProjectDocument(
+    project: string,
+    document: string,
+    body: wire.ProjectDocumentUpdateRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.updateProjectDocument(
+      this.base,
+      this.session(),
+      project,
+      document,
+      body,
+      signal,
+    );
+  }
+  removeProjectDocument(
+    project: string,
+    document: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.removeProjectDocument(
+      this.base,
+      this.session(),
+      project,
+      document,
       signal,
     );
   }
@@ -638,8 +802,13 @@ export class HttpTransport implements ClientTransport {
       number,
     });
   }
-  makeVideoProject(projectId: string) {
-    return wire.makeVideoProject(this.base, this.session(), projectId);
+  stopVideoProject(projectId: string, number: number) {
+    return wire.stopVideoProject(this.base, this.session(), projectId, {
+      number,
+    });
+  }
+  makeVideoProject(projectId: string, choice: wire.VideoProjectMake = {}) {
+    return wire.makeVideoProject(this.base, this.session(), projectId, choice);
   }
   approveVideoScenes(projectId: string, approval: wire.VideoSceneApproval) {
     return wire.approveVideoScenes(
@@ -667,8 +836,14 @@ export class HttpTransport implements ClientTransport {
   waits(signal?: AbortSignal) {
     return wire.getWaits(this.base, this.session(), signal);
   }
-  stopWait(waitId: string) {
-    return wire.stopWait(this.base, this.session(), waitId);
+  stopWait(waitId: string, keepalive = false) {
+    return wire.stopWait(
+      this.base,
+      this.session(),
+      waitId,
+      undefined,
+      keepalive,
+    );
   }
   controlWatch(waitId: string, body: wire.WatchControl) {
     return wire.controlWatch(this.base, this.session(), waitId, body);
@@ -814,11 +989,28 @@ export class HttpTransport implements ClientTransport {
   storage(signal?: AbortSignal) {
     return wire.getStorage(this.base, this.session(), signal);
   }
+  dismissRestoredDamage() {
+    return wire.dismissRestoredDamage(this.base, this.session());
+  }
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
   }
   freeUpStorage(area: string) {
     return wire.freeUpStorage(this.base, this.session(), area);
+  }
+  putBackStorageHeld(area: string, holdId: string) {
+    return wire.putBackStorageHeld(this.base, this.session(), area, {
+      hold_id: holdId,
+    });
+  }
+  deleteStorageHeld(area: string) {
+    return wire.deleteStorageHeld(this.base, this.session(), area);
+  }
+  deleteStorageRemoved(area: string, copyId: string | null, lastText = false) {
+    return wire.deleteStorageRemoved(this.base, this.session(), area, {
+      copy_id: copyId,
+      last_text: lastText,
+    });
   }
   openStorageFolder(area: string) {
     return wire.openStorageFolder(this.base, this.session(), area);
@@ -841,7 +1033,9 @@ export class HttpTransport implements ClientTransport {
       | 'reset-to-pack'
       | 'save'
       | 'save-restart'
-      | 'stop-use',
+      | 'stop-use'
+      | 'lend-github'
+      | 'stop-github',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -929,6 +1123,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  diagnosticsCopy(signal?: AbortSignal) {
+    return wire.getDiagnosticsCopy(this.base, this.session(), signal);
+  }
   installCount(signal?: AbortSignal) {
     return wire.getInstallCount(this.base, this.session(), signal);
   }
@@ -964,6 +1161,22 @@ export class HttpTransport implements ClientTransport {
   applyMigration(command: wire.MigrationApplyCommand, signal?: AbortSignal) {
     return wire.applyMigration(this.base, this.session(), command, signal);
   }
+  restoreMigrationKey(
+    commandId: string,
+    request: wire.MigrationKeyRestoreRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreMigrationKey(
+      this.base,
+      this.session(),
+      commandId,
+      request,
+      signal,
+    );
+  }
+  changeKeptKey(request: wire.KeptKeyRequest, signal?: AbortSignal) {
+    return wire.changeKeptKey(this.base, this.session(), request, signal);
+  }
   migrationReceipt(commandId: string, signal?: AbortSignal) {
     return wire.getMigrationReceipt(
       this.base,
@@ -991,11 +1204,14 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
-  accountAuth(account: 'google' | 'x' | 'microsoft', signal?: AbortSignal) {
+  accountAuth(
+    account: 'google' | 'x' | 'microsoft' | 'github',
+    signal?: AbortSignal,
+  ) {
     return wire.getAccountAuth(this.base, this.session(), account, signal);
   }
   accountAuthCommand(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     command: wire.AccountAuthCommand,
     signal?: AbortSignal,
   ) {
@@ -1008,7 +1224,7 @@ export class HttpTransport implements ClientTransport {
     );
   }
   accountAuthReceipt(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ) {
@@ -1021,7 +1237,7 @@ export class HttpTransport implements ClientTransport {
     );
   }
   cancelAccountAuth(
-    account: 'google' | 'x' | 'microsoft',
+    account: 'google' | 'x' | 'microsoft' | 'github',
     commandId: string,
     signal?: AbortSignal,
   ) {
@@ -1030,6 +1246,21 @@ export class HttpTransport implements ClientTransport {
       this.session(),
       account,
       commandId,
+      signal,
+    );
+  }
+  finishAccountAuthSignIn(
+    account: 'google' | 'x' | 'microsoft' | 'github',
+    commandId: string,
+    address: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.finishAccountAuthSignIn(
+      this.base,
+      this.session(),
+      account,
+      commandId,
+      { address },
       signal,
     );
   }
@@ -1078,6 +1309,12 @@ export class HttpTransport implements ClientTransport {
   }
   repairLocalModelRuntime(signal?: AbortSignal) {
     return wire.repairLocalModelRuntime(this.base, this.session(), signal);
+  }
+  knowledgeAtAGlance(signal?: AbortSignal) {
+    return wire.getKnowledgeAtAGlance(this.base, this.session(), signal);
+  }
+  searchHealth(signal?: AbortSignal) {
+    return wire.getSearchHealth(this.base, this.session(), signal);
   }
   settingsDownloads(signal?: AbortSignal) {
     return wire.getSettingsDownloads(this.base, this.session(), signal);
@@ -1142,6 +1379,36 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  undoKnowledgeForget(command: string, signal?: AbortSignal) {
+    return wire.undoKnowledgeForget(this.base, this.session(), command, signal);
+  }
+  knowledgeForgetCopies(
+    source: wire.KnowledgeForgetSource,
+    signal?: AbortSignal,
+  ) {
+    return wire.getKnowledgeForgetCopies(
+      this.base,
+      this.session(),
+      source,
+      signal,
+    );
+  }
+  knowledgeForgetCopy(command: string, signal?: AbortSignal) {
+    return wire.getKnowledgeForgetCopy(
+      this.base,
+      this.session(),
+      command,
+      signal,
+    );
+  }
+  deleteKnowledgeForgetCopy(command: string, signal?: AbortSignal) {
+    return wire.deleteKnowledgeForgetCopy(
+      this.base,
+      this.session(),
+      command,
+      signal,
+    );
+  }
   knowledgeRelations(entity: string, cursor?: string, signal?: AbortSignal) {
     return wire.getKnowledgeRelations(
       this.base,
@@ -1190,8 +1457,14 @@ export class HttpTransport implements ClientTransport {
   wikiStatus(folderGrant?: string, signal?: AbortSignal) {
     return wire.getWikiStatus(this.base, this.session(), folderGrant, signal);
   }
+  wikiCopies(signal?: AbortSignal) {
+    return wire.getWikiCopies(this.base, this.session(), signal);
+  }
   openWikiFolder(signal?: AbortSignal) {
     return wire.openWikiFolder(this.base, this.session(), signal);
+  }
+  deleteWikiKeptNote(note: string, signal?: AbortSignal) {
+    return wire.deleteWikiKeptNote(this.base, this.session(), note, signal);
   }
   wikiArticles(folderGrant: string, cursor?: string, signal?: AbortSignal) {
     return wire.getWikiArticles(
@@ -1519,6 +1792,45 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.getDocumentProcessingReceipt(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
+  reviewDocumentKeep(
+    conversation: string,
+    body: wire.DocumentKeepReviewRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.reviewDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  executeDocumentKeep(
+    conversation: string,
+    command: wire.Command,
+    signal?: AbortSignal,
+  ) {
+    return wire.executeDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
+  documentKeepReceipt(
+    conversation: string,
+    command: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentKeepReceipt(
       this.base,
       this.session(),
       conversation,
@@ -1942,6 +2254,9 @@ export class HttpTransport implements ClientTransport {
   settleIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
     return wire.settleIntegrationItem(this.base, this.session(), body, signal);
   }
+  stopIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
+    return wire.stopIntegrationItem(this.base, this.session(), body, signal);
+  }
   uploadIntegration(file: Blob, name: string, signal?: AbortSignal) {
     return wire.uploadIntegrationFile(
       this.base,
@@ -2318,6 +2633,7 @@ export class HttpTransport implements ClientTransport {
     text: string,
     conversation?: string,
     cursor?: string,
+    project?: string,
     signal?: AbortSignal,
   ) {
     return wire.searchLibrary(
@@ -2326,6 +2642,7 @@ export class HttpTransport implements ClientTransport {
       text,
       conversation,
       cursor,
+      project || undefined,
       signal,
     );
   }
@@ -2360,6 +2677,19 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  attachmentFit(
+    conversation: string,
+    body: wire.AttachmentFitRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.fitAttachments(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   composerCommand(
     conversation: string,
     body: wire.SlashCommandRead,
@@ -2379,6 +2709,109 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.undoSettingChange(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  usedMemories(conversation: string, message_id: string, signal?: AbortSignal) {
+    return wire.getUsedMemories(
+      this.base,
+      this.session(),
+      conversation,
+      message_id,
+      signal,
+    );
+  }
+  holdUsedMemoryForReview(
+    conversation: string,
+    body: wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.holdUsedMemoryForReview(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  undoHoldUsedMemory(
+    conversation: string,
+    body: wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.undoHoldUsedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  planChatFileDelete(
+    conversation: string,
+    body: wire.ChatFileRef,
+    signal?: AbortSignal,
+  ) {
+    return wire.planChatFileDelete(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  deleteChatFile(
+    conversation: string,
+    body: wire.ChatFileRef,
+    signal?: AbortSignal,
+  ) {
+    return wire.deleteChatFile(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  undoChatFileDelete(
+    conversation: string,
+    body: wire.ChatFileUndo,
+    signal?: AbortSignal,
+  ) {
+    return wire.undoChatFileDelete(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  deletedFile(hold: string, signal?: AbortSignal) {
+    return wire.getDeletedFile(this.base, this.session(), hold, signal);
+  }
+  forgetSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryForgetRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.forgetSavedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  restoreSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreSavedMemory(
       this.base,
       this.session(),
       conversation,
@@ -2454,6 +2887,19 @@ export class HttpTransport implements ClientTransport {
   }
   saveDraft(conversation: string, body: wire.DraftSave, signal?: AbortSignal) {
     return wire.saveDraft(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  handOverDraft(
+    conversation: string,
+    body: wire.DraftHandoverRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.handOverDraft(
       this.base,
       this.session(),
       conversation,
@@ -2588,6 +3034,7 @@ export class HttpTransport implements ClientTransport {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) {
     return wire.getSavedEntities(
       this.base,
@@ -2600,6 +3047,7 @@ export class HttpTransport implements ClientTransport {
       25,
       cursor,
       signal,
+      project,
     );
   }
   savedDocuments(
@@ -2607,6 +3055,7 @@ export class HttpTransport implements ClientTransport {
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) {
     return wire.getSavedDocuments(
       this.base,
@@ -2614,6 +3063,35 @@ export class HttpTransport implements ClientTransport {
       query,
       status,
       cursor,
+      signal,
+      project,
+    );
+  }
+  documentPassage(
+    documentId: string,
+    at: { page?: number; part?: number },
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentPassage(
+      this.base,
+      this.session(),
+      documentId,
+      at,
+      signal,
+    );
+  }
+  documentDetail(
+    documentId: string,
+    sectionsCursor?: string,
+    factsCursor?: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentDetail(
+      this.base,
+      this.session(),
+      documentId,
+      sectionsCursor,
+      factsCursor,
       signal,
     );
   }
@@ -3522,6 +4000,9 @@ export class HttpTransport implements ClientTransport {
   ) {
     return wire.updateModelVisibility(this.base, this.session(), body, signal);
   }
+  checkModel(body: wire.ModelCheckRequest, signal?: AbortSignal) {
+    return wire.checkModel(this.base, this.session(), body, signal);
+  }
   agentRuntimeSettings(signal?: AbortSignal) {
     return wire.getAgentRuntimeSettings(this.base, this.session(), signal);
   }
@@ -3854,8 +4335,8 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
-  approval(identity: string, signal?: AbortSignal) {
-    return wire.getApproval(this.base, this.session(), identity, signal);
+  approval(identity: string, signal?: AbortSignal, whole = false) {
+    return wire.getApproval(this.base, this.session(), identity, signal, whole);
   }
   diff(
     conversation: string,

@@ -68,8 +68,12 @@ test('an advisory panel waits for explicit open and preserves conversation focus
   await expect.poll(pending).toBe(1);
   expect((await readLayout(page)).panels).toHaveLength(0);
   await expect(focus).toBeFocused();
-  if (testInfo.project.use.viewport!.width < 1024)
-    await headerAction(page, 'Conversation details');
+  // Nor do the details: a wide chat's toggle says something is new (5.6 K1).
+  if (testInfo.project.use.viewport!.width >= 1024)
+    await expect(
+      page.getByRole('button', { name: 'Conversation details', exact: true }),
+    ).toHaveAccessibleDescription('Something new');
+  await headerAction(page, 'Conversation details');
   const context = page.getByRole('complementary', {
     name: 'Conversation details',
   });

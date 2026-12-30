@@ -26,13 +26,14 @@ import re
 
 import pytest
 
+from row_bot.application import approval_grants
 from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from tests.fixtures.fake_desktop import FakeBar, FakeControl, FakeWindow
 from tests.subsystem.computer_use.conftest import Turn
 
 pytestmark = [pytest.mark.subsystem]
 
-_CONTROL = re.compile(r'(?:^|; )([a-z ]+) "([^"]+)" (\d+),(\d+)')
+_CONTROL = re.compile(r'(?:^|; )(?:\[\d+\] )?([a-z ]+) "([^"]+)" (\d+),(\d+)')
 
 
 def controls(result: str) -> dict[str, tuple[int, int]]:
@@ -42,9 +43,9 @@ def controls(result: str) -> dict[str, tuple[int, int]]:
     return {label: (int(x), int(y)) for _role, label, x, y in _CONTROL.findall(line[len("Controls: "):])}
 
 
-def click(turn: Turn, result: str, label: str) -> str:
+def click(turn: Turn, result: str, label: str, **named: str) -> str:
     x, y = controls(result)[label]
-    return turn.call("click", x=x, y=y)
+    return turn.call("click", x=x, y=y, **named)
 
 
 def questions_asked(turn: Turn) -> list[str]:
@@ -100,7 +101,7 @@ def test_a_click_maps_to_the_right_screen_point_on_any_monitor_and_scale(turn, d
             assert landed["control"] == label and landed["window_id"] == window_id
             assert abs(landed["screen"][0] - expected[0]) <= 2 and abs(landed["screen"][1] - expected[1]) <= 2
     # Edge sits on a monitor left of the main one, at a high resolution: its picture was scaled twice.
-    assert desktop.window(501).bounds[0] < 0 and desktop.ratios[2501] > 1.5
+    assert desktop.window(501).bounds[0] < 0 and desktop.ratios[2501_0001] > 1.5
 
 
 def smoke_notes(left: int) -> FakeWindow:
@@ -112,7 +113,7 @@ def smoke_notes(left: int) -> FakeWindow:
     (288, 392)–(528, 476) on the main monitor, where a click there before the fix never reached it.
     """
 
-    return FakeWindow(pid=5101, window_id=1101, process="python.exe", title="Smoke Notes",
+    return FakeWindow(pid=5101_0001, window_id=1101, process="python.exe", title="Smoke Notes",
                       bounds=(left, 240, 632, 438), window_dpi=96, monitor_dpi=144, border=(11, 0),
                       controls=[FakeControl("Button", "Count", (20, 100, 160, 56), colour=(255, 0, 255)),
                                 FakeControl("Edit", "Notes", (20, 190, 300, 40), colour=(0, 255, 255))])
@@ -157,15 +158,29 @@ def test_a_click_lands_on_a_window_windows_stretches_for_a_150_percent_display(t
     assert left + 37 <= count_x < left + 277 and 392 <= count_y < 476
 
 
-def test_a_click_that_lands_away_from_its_aim_says_so_and_not_that_it_clicked(turn, desktop):
+def test_a_click_is_done_where_cua_says_it_clicked_though_it_puts_the_pointer_back(turn, desktop):
+    """Cua 0.64 clicks and puts the pointer back where the person left it: the click still counts as done."""
     turn.mode = "full"
     result = turn.call("screenshot", app="Calculator")
-    desktop.pointer_drift = (40, 0)  # Cua put the pointer somewhere else than Row-Bot aimed.
+    desktop.pointer = (5, 5)
 
     x, y = controls(result)["Seven"]
     clicked = turn.call("click", x=x, y=y)
 
-    assert clicked.startswith("Error: The pointer went to ") and "so the click may have landed somewhere else" in clicked
+    assert clicked.startswith(f"Clicked at {x},{y} (Seven)."), clicked
+    assert [entry["control"] for entry in desktop.inputs if entry["kind"] == "click"] == ["Seven"]
+    assert desktop.pointer == (5, 5)
+
+
+def test_a_click_that_lands_away_from_its_aim_says_so_and_not_that_it_clicked(turn, desktop):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Calculator")
+    desktop.pointer_drift = (40, 0)  # Cua clicked somewhere else than Row-Bot aimed, and put the pointer back.
+
+    x, y = controls(result)["Seven"]
+    clicked = turn.call("click", x=x, y=y)
+
+    assert clicked.startswith("Error: Cua Driver clicked at ") and "so the click may have landed somewhere else" in clicked
     assert "Clicked" not in clicked
     assert clicked.endswith("Fix: Take a screenshot to see what happened before going on.")
 
@@ -198,6 +213,80 @@ def test_typing_says_what_the_field_shows_not_only_that_keys_were_sent(turn, des
                                       "picture to see that the words are there.")
 
 
+@pytest.mark.parametrize(("class_name", "said"), [
+    ("SysListView32", "But a list had the keyboard, not a text box, so nothing was written: letters there only pick an "
+                      "item, and Enter would open it. Open the text box first, then type."),
+    # File Explorer's list, or a search box that Windows draws there without a window of its own: never a firm no.
+    ("DirectUIHWND", "But a list seems to have the keyboard, not a text box, so probably nothing was written: check the "
+                     "picture. If the words aren't there, don't press Enter, which could open an item: open the text "
+                     "box first, then type."),
+])
+def test_typing_with_a_list_in_front_says_nothing_was_written(turn, desktop, monkeypatch, class_name, said):
+    """The gate's T1, 25 Dec: no rename box had opened, the letters only picked a file, the answer said they were
+    typed, and Enter then opened the file."""
+
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    turn.mode = "full"
+    files = FakeWindow(pid=9004_0001, window_id=9104, process="explorer.exe", title="folder - File Explorer",
+                       bounds=(100, 100, 900, 700))
+    report = FakeControl("ListItem", "report.txt", (100, 200, 400, 30), class_name=class_name)
+    files.controls = [FakeControl("List", "Items View", (100, 150, 600, 400)), report]
+    desktop.apps[9004_0001] = "File Explorer"
+    desktop.open_window(files)
+    shown = turn.call("screenshot", app="File Explorer")
+    assert "folder - File Explorer" in shown
+    desktop.focused = report
+    missed = turn.call("type", text="report-2026").splitlines()[0]
+    assert missed == f"Typed 11 characters. {said}"
+
+    # The rename box is open: a text box of its own, and nothing to warn about.
+    box = FakeControl("Edit", "report.txt", (100, 200, 400, 30), class_name="Edit")
+    files.controls.append(box)
+    turn.call("screenshot", app="File Explorer")
+    desktop.focused = box
+    assert turn.call("type", text="report-2026").splitlines()[0] == "Typed 11 characters."
+
+
+def test_words_a_long_document_already_held_are_no_proof_that_they_were_typed(turn, desktop):
+    turn.mode = "full"
+    desktop.window(701).control("Text editor").value = "Dear all, " * 300
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    turn.call("click", x=x, y=y)
+    assert turn.call("type", text="Best wishes").splitlines()[0] == "Typed 11 characters."
+
+    desktop.garble = lambda _keys: ""  # The app drops every key.
+    assert "couldn't read the field back" in turn.call("type", text="Dear all")
+
+
+def test_a_busy_app_still_taking_the_keys_isnt_read_back_as_something_else(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    turn.call("click", x=x, y=y)
+    text = ("We walk through the \u201cbefore and after\u201d.\n\nGuide: https://example.com/guide?part=2\n\n"
+            "Thanks! #garden #DIY")
+
+    # The app takes the queued keys at its own pace: the first read finds only part of them.
+    desktop.slow_keys = 40
+    typed = turn.call("type", text=text)
+
+    assert typed.splitlines()[0] == f"Typed {len(text)} characters."
+    assert desktop.window(701).control("Text editor").value == text
+    # One so slow it is still taking them when Row-Bot stops reading: not an error, which would get the words typed
+    # twice.
+    desktop.slow_keys = 1
+    slower = turn.call("type", text=" " + "x" * 40)
+    assert slower.splitlines()[0] == ("Typed 41 characters. The app was still taking the keys when Row-Bot last read "
+                                      "the field, so take a screenshot to see that all the words are there before "
+                                      "going on.")
+    desktop.slow_keys = 1_000  # It catches up.
+    # Keys the app dropped stay an error once the field has stopped changing.
+    desktop.garble = lambda keys: keys[::2]
+    assert turn.call("type", text=" and more words").startswith("Error: Typed 15 characters, but the field shows "
+                                                                 "something else")
+
+
 def test_real_mouse_input_never_lands_in_a_window_over_the_app(turn, desktop):
     from tests.fixtures.fake_desktop import FakeWindow
 
@@ -205,9 +294,9 @@ def test_real_mouse_input_never_lands_in_a_window_over_the_app(turn, desktop):
     turn.call("screenshot", app="Notepad")
     calculator = desktop.window(801)
     # An always-on-top window over Notepad's text and Calculator's Seven.
-    over = FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call", bounds=(150, 250, 1400, 400))
+    over = FakeWindow(pid=7001_0001, window_id=990, process="Teams.exe", title="Call", bounds=(150, 250, 1400, 400))
     desktop.windows.append(over)
-    desktop.apps[7001] = "Teams"
+    desktop.apps[7001_0001] = "Teams"
     desktop.overlays.append((over.window_id, over.pid, over.bounds))
     x, y = _notepad_text(turn, desktop)
 
@@ -251,7 +340,7 @@ def test_typing_is_real_keys_into_the_app_in_front_and_a_terminal_keeps_the_driv
     assert desktop.window(601).control("Email address").value == "me@example.com"
 
     # Another window took the front since: no real keys go to it; Cua types into the app's window.
-    desktop.foreground = lambda: (999, 9999)
+    desktop.foreground = lambda: (999, 9999_0001)
     click(turn, mail, "Message")
     turn.call("type", text="Hi")
     assert desktop.inputs[-1]["delivery"] == "foreground"
@@ -372,6 +461,21 @@ def test_an_app_in_full_screen_on_a_mac_comes_forward_by_activating_it(turn, des
     refused = turn.call("screenshot", app="Notepad")
     assert refused.startswith("Error: Notepad is in full screen or on another desktop, and macOS didn't switch to it")
     assert 'asking the person: "Please click Notepad in the Dock' in refused and len(desktop.inputs) == sent
+
+
+def test_a_full_screen_window_comes_forward_though_its_app_has_hidden_windows_on_this_desktop(turn, desktop,
+                                                                                            monkeypatch):
+    """Activating the app doesn't switch desktops while it has minimized or closed-but-kept windows here; raising its
+    window through Accessibility does (M1, T26 on RC11)."""
+
+    turn.mode = "full"
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    desktop.window(701).elsewhere, desktop.switches_space, desktop.raises_window = True, False, True
+    desktop.windows.append(FakeWindow(pid=desktop.window(701).pid, window_id=702, process="Notepad.exe",
+                                      title="list.txt - Notepad", bounds=(300, 300, 800, 600), minimized=True))
+
+    assert "\nNotepad · " in turn.call("screenshot", app="notes.txt")
+    assert desktop.raised == [701] and desktop.activated == [] and desktop.front == 701
 
 
 @pytest.fixture
@@ -517,10 +621,10 @@ def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn,
     turn.mode = "full"
     turn.call("screenshot", app="Notepad")
     x, y = _notepad_text(turn, desktop)
-    desktop.apps[7001] = "Teams"
-    desktop.windows.append(FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call",
+    desktop.apps[7001_0001] = "Teams"
+    desktop.windows.append(FakeWindow(pid=7001_0001, window_id=990, process="Teams.exe", title="Call",
                                       bounds=(150, 250, 1400, 400)))
-    desktop.cover_on_press = (990, 7001, (150, 250, 1400, 400))
+    desktop.cover_on_press = (990, 7001_0001, (150, 250, 1400, 400))
 
     refused = turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60)
 
@@ -634,7 +738,7 @@ def test_a_save_as_dialog_says_to_type_the_path_and_no_other_window_does(turn, d
 
     turn.mode = "full"
     desktop.windows.append(FakeWindow(
-        pid=3001, window_id=702, process="Notepad.exe", title="Save As", bounds=(300, 250, 900, 600), controls=[
+        pid=3001_0001, window_id=702, process="Notepad.exe", title="Save As", bounds=(300, 250, 900, 600), controls=[
             FakeControl("List", "Items View", (200, 80, 680, 380)),
             FakeControl("Edit", "File name:", (120, 480, 600, 30)),
             FakeControl("Button", "Save", (640, 540, 110, 34)),
@@ -651,7 +755,7 @@ def test_a_save_sheet_inside_its_apps_window_says_it_too(turn, desktop):
 
     turn.mode = "full"
     desktop.windows.append(FakeWindow(
-        pid=3201, window_id=1101, process="TextEdit", title="Untitled", bounds=(300, 250, 900, 600), controls=[
+        pid=3201_0001, window_id=1101, process="TextEdit", title="Untitled", bounds=(300, 250, 900, 600), controls=[
             FakeControl("TextField", "Save As:", (200, 40, 400, 30)),
             FakeControl("Button", "Cancel", (520, 300, 110, 34)),
             FakeControl("Button", "Save", (640, 300, 110, 34)),
@@ -679,7 +783,7 @@ def _edge(desktop, title: str, address: str = "") -> None:
     """Edge, in front, showing *title*; its address bar shows *address* (none: it can't be read)."""
 
     controls = [FakeControl("Edit", "Address and search bar", (300, 4, 900, 36), value=address)] if address else []
-    desktop.windows[0] = FakeWindow(pid=2501, window_id=501, process="msedge.exe", title=title,
+    desktop.windows[0] = FakeWindow(pid=2501_0001, window_id=501, process="msedge.exe", title=title,
                                     bounds=(0, 40, 1400, 900),
                                     controls=[*controls, FakeControl("Button", "Storyboard", (100, 200, 200, 60)),
                                               FakeControl("Button", "Approve", (100, 400, 160, 44))])
@@ -740,11 +844,11 @@ def test_a_row_bot_page_whose_address_cant_be_read_is_seen_but_its_cards_are_nev
 
 def test_a_demo_copys_own_window_is_an_ordinary_app_and_this_row_bots_stays_out(turn, desktop, this_row_bot):
     turn.mode = "full"
-    desktop.windows.append(FakeWindow(pid=5001, window_id=1201, process="Row-Bot.exe", title="Row-Bot",
+    desktop.windows.append(FakeWindow(pid=5001_0001, window_id=1201, process="Row-Bot.exe", title="Row-Bot",
                                       bounds=(100, 100, 1200, 800),
                                       controls=[FakeControl("Button", "New chat", (20, 20, 160, 40))]))
-    desktop.apps[5001] = "Row-Bot"
-    turn.monkeypatch.setattr(turn.service, "_other_instances", lambda: {5001})
+    desktop.apps[5001_0001] = "Row-Bot"
+    turn.monkeypatch.setattr(turn.service, "_other_instances", lambda: {5001_0001})
 
     listed = turn.call("list_apps")
     assert listed.count("- Row-Bot:") == 1  # The demo copy's window; this Row-Bot's own (4001) stays out.
@@ -946,6 +1050,25 @@ def test_a_step_row_bot_asked_the_person_to_do_is_expected_and_row_bot_goes_on_a
     assert questions_asked(turn) == ["Please type your Mail password, then choose Done."]
 
 
+@pytest.mark.parametrize("nobody", ["no_person", "timed_out"])
+def test_a_question_nobody_answered_isnt_the_person_using_the_computer(turn, desktop, computer, nobody):
+    """An unattended run's question (T20): nobody touched the computer, so the click aimed at Row-Bot's own
+    picture goes through, with no "The person used the computer since your last picture"."""
+    from row_bot import questions
+
+    turn.answers = [True]
+    result = turn.call("screenshot", app="Mail")
+    turn.answers = [getattr(questions, nobody)()]
+
+    answer = turn.ask_person([{"header": "Sign in", "question": "Please type your Mail password, then choose Done.",
+                               "options": [{"label": "Done"}, {"label": "Skip"}]}])
+
+    assert f'"outcome": "{nobody}"' in answer
+    assert computer.status_snapshot()["state"] == "working"
+    assert click(turn, result, "Sign in").startswith("Clicked at")
+    assert desktop.inputs[-1]["control"] == "Sign in"
+
+
 def test_a_question_in_a_chat_without_computer_use_leaves_computer_use_alone(turn, computer):
     turn.answers = [Turn.choose(0)]
 
@@ -1031,7 +1154,8 @@ def test_under_auto_the_reviewer_may_allow_an_app_but_ask_still_asks_the_person(
 @pytest.mark.parametrize(("app", "label", "question", "said_no"), [
     ("Microsoft Edge", "Confirm and pay £60", "Pay in Microsoft Edge?",
      "The person said no; Row-Bot didn't pay. Don't look for another way to pay unless they ask."),
-    ("Mail", "Send", "Send from Mail?", 'The person said no; Row-Bot didn\'t click "Send".'),
+    ("Mail", "Send", "Send from Mail?", 'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send". '
+     "Don't try it again unless they ask."),
 ])
 def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app, label, question, said_no):
     turn.mode = "full"
@@ -1045,6 +1169,22 @@ def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app
 
     assert questions_asked(turn) == [question]
     assert refused == f"Approval: asked; denied by you — did not run\n{said_no}"
+    assert len(desktop.inputs) == clicks
+
+
+def test_a_no_under_auto_says_what_the_card_asked_and_why_the_reviewer_asked(turn, desktop):
+    """The model and the person reading the chat see what was asked (a mislabelled card shows), and the
+    reviewer's reason stays."""
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    clicks = len(desktop.inputs)
+    turn.mode, turn.answers = "auto", [False]
+
+    refused = click(turn, result, "Send")
+
+    assert refused == ("Approval: asked; denied by you — did not run. The reviewer asked you: Check this one\n"
+                       'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send". Don\'t try it again '
+                       "unless they ask.")
     assert len(desktop.inputs) == clicks
 
 
@@ -1104,8 +1244,8 @@ def test_a_yes_for_another_payment_never_clicks_this_one(turn, desktop):
 
 
 @pytest.mark.parametrize(("window", "keys", "question"), [
-    (FakeWindow(7001, 7101, "Mail.exe", "Inbox – Mail", (0, 0, 800, 600)), "enter", "Send from Mail?"),
-    (FakeWindow(7002, 7102, "explorer.exe", "Downloads - File Explorer", (0, 0, 800, 600)), "shift+delete",
+    (FakeWindow(7001_0001, 7101, "Mail.exe", "New message – Mail", (0, 0, 800, 600)), "ctrl+enter", "Send from Mail?"),
+    (FakeWindow(7002_0001, 7102, "explorer.exe", "Downloads - File Explorer", (0, 0, 800, 600)), "shift+delete",
      "Delete in File Explorer?"),
 ])
 def test_keys_that_send_or_delete_files_ask_first(turn, desktop, window, keys, question):
@@ -1122,7 +1262,7 @@ def test_keys_that_send_or_delete_files_ask_first(turn, desktop, window, keys, q
 
 
 def test_changing_a_system_setting_asks_first(turn, desktop):
-    settings = FakeWindow(7201, 7301, "ApplicationFrameHost.exe", "Settings", (0, 0, 1000, 700), controls=[
+    settings = FakeWindow(7201_0001, 7301, "ApplicationFrameHost.exe", "Settings", (0, 0, 1000, 700), controls=[
         FakeControl("Button", "Bluetooth", (600, 200, 80, 40)),
         FakeControl("ListItem", "Bluetooth & devices", (20, 200, 200, 40)),
     ])
@@ -1157,21 +1297,82 @@ def test_row_bot_never_types_a_password_and_the_model_never_sees_one(turn, deskt
     assert all(abs(channel - expected) < 24 for channel, expected in zip(covered, (96, 104, 116)))
 
 
+def test_a_model_that_names_the_app_on_every_action_still_never_types_a_password(turn, desktop):
+    """23 Dec (S7 trace): qwen named the app on each action; that chose the window afresh and forgot the field
+    it had clicked, so a password field's refusal was skipped."""
+
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    click(turn, result, "Password", app="Mail")
+    refused = turn.call("type", text="hunter2", app="Mail")
+    turn.call("screenshot", app="Mail")
+    refused_again = turn.call("type", text="hunter2")
+
+    assert refused.startswith("Blocked: That's a password field.")
+    assert refused_again.startswith("Blocked: That's a password field.")
+    assert desktop.typed == []
+
+
+def test_naming_the_app_row_bot_works_in_aims_at_the_picture_the_model_saw(turn, desktop):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    read = sum(name == "get_window_state" for name, _args in desktop.calls)
+
+    click(turn, result, "Email address", app="Mail")
+    assert turn.call("type", text="me@example.com", app="Mail").startswith("Typed 14 characters.")
+
+    # One read after each action: no second read and window choice before it.
+    assert sum(name == "get_window_state" for name, _args in desktop.calls) - read == 2
+    assert turn.call("screenshot", app="Mail").startswith("Took a screenshot.")
+    assert sum(name == "get_window_state" for name, _args in desktop.calls) - read == 3
+
+
 def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, desktop):
     """5.3.1 A3: a REPL or an interactive tool works; each command asks like run_command, and nothing pastes."""
     turn.answers = [True, False, True]
     turn.call("screenshot", app="Terminal")
 
-    assert turn.call("type", text="git status").startswith("Typed 10 characters.")  # Read-only: no card.
+    assert turn.call("type", text="ls -la dir").startswith("Typed 10 characters.")  # Read-only: no card.
     assert "didn't type that command" in turn.call("type", text="npm install left-pad\n")
     assert turn.call("type", text="npm test\n").startswith("Typed 9 characters.")
-    assert turn.call("type", text="rm -rf /").startswith("Blocked: BLOCKED: that command matches a blocked")
+    assert turn.call("type", text="rm -rf /").startswith("Blocked: BLOCKED: this command would delete the root")
+    assert turn.call("type", text="rm -r /").startswith("Blocked: BLOCKED: this command would delete the root")
+    assert turn.call("type", text="mkfs /dev/sda1").startswith("Blocked: BLOCKED: that command matches a blocked")
     assert turn.call("key", keys="ctrl+v").startswith("Blocked: In a terminal Row-Bot types each command")
     assert turn.call("key", keys="Enter").startswith("Pressed Enter.")
 
     assert [card["label"] for card in turn.asked[1:]] == ["Run shell command", "Run shell command"]
     assert turn.asked[1]["args"] == {"command": "npm install left-pad"}
-    assert [text for _window, text in desktop.typed] == ["git status", "npm test\n"]
+    assert [text for _window, text in desktop.typed] == ["ls -la dir", "npm test\n"]
+
+
+@pytest.mark.parametrize("command", ["git status", 'g"i"t log', "ls\ngit status"], ids=["one", "two", "three"])
+def test_git_typed_into_a_terminal_asks_because_its_folder_isnt_known(turn, desktop, command):
+    turn.answers = [True, False]
+    turn.call("screenshot", app="Terminal")
+
+    assert "didn't type that command" in turn.call("type", text=command)
+    card = turn.asked[-1]
+    assert "can't tell which folder that terminal is in" in card["description"]
+    assert not desktop.typed
+
+    # Allowing the chat's other read-only commands doesn't cover it; allowing this one covers only its own kind.
+    others = approval_grants.approval_kinds({"tool": "run_command", "args": {"command": "ls"}})
+    own = approval_grants.approval_kinds(card)
+    assert own and others and not own & others
+
+
+def test_git_typed_into_a_terminal_follows_block_and_hands_off(turn, desktop):
+    turn.answers = [True]
+    turn.call("screenshot", app="Terminal")
+    asked = len(turn.asked)
+
+    turn.mode = "block"
+    assert "BLOCKED" in turn.call("type", text="git status")
+    assert not desktop.typed
+    turn.mode = "full"
+    assert turn.call("type", text="git status").startswith("Typed 10 characters.")
+    assert len(turn.asked) == asked
 
 
 USER_FOLDER_SEARCH = ("Blocked: Row-Bot doesn't search the person's whole user folder or drive from a terminal. "
@@ -1187,6 +1388,11 @@ USER_FOLDER_SEARCH = ("Blocked: Row-Bot doesn't search the person's whole user f
     "find ~ -name '*storyboard*'",
     "ls -R /Users/me",
     "where /r C:\\ launch.mp4",
+    # The path written into its switch, and a quoted path with spaces.
+    "Get-ChildItem -Path:C:\\Users -Recurse -Filter *.mp4",
+    "Get-ChildItem -LiteralPath:\"$env:USERPROFILE\" -Recurse",
+    "Get-ChildItem \"C:\\Users\\Jane Doe\" -Recurse -Include *storyboard*",
+    "fd launch --search-path='/Users/Jane Doe'",
 ])
 def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_typed(turn, desktop, command):
     turn.mode = "full"
@@ -1200,6 +1406,8 @@ def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_type
     "Get-ChildItem -Recurse C:\\Users\\me\\Documents\\launch -Filter *.md",
     "Get-ChildItem C:\\Users",
     "rg storyboard src",
+    "Get-ChildItem \"C:\\Users\\Jane Doe\\Documents\\launch\" -Recurse -Filter *.md",
+    "Get-ChildItem -Path:C:\\Users\\me\\Documents\\launch -Recurse",
 ])
 def test_a_terminal_search_in_one_folder_runs_as_before(turn, desktop, command):
     turn.mode = "full"
@@ -1228,7 +1436,7 @@ def test_keys_scroll_drag_and_other_clicks_map_as_the_model_names_them(turn, des
 
     assert turn.call("key", keys="ctrl+s").startswith("Pressed Ctrl+S.")
     assert turn.call("key", keys="Enter").startswith("Pressed Enter.")
-    assert turn.call("scroll", scroll="up 3").startswith("Scrolled up 3.")
+    assert turn.call("scroll", scroll="up 3").startswith("The view didn't move")  # Nothing there scrolls.
     assert turn.call("double_click", x=link[0], y=link[1]).startswith("Double-clicked at")
     assert turn.call("right_click", x=link[0], y=link[1]).startswith("Right-clicked at")
     assert turn.call("drag", x=tab[0], y=tab[1], to_x=link[0], to_y=link[1]).startswith("Dragged from")
@@ -1247,24 +1455,26 @@ def test_keys_scroll_drag_and_other_clicks_map_as_the_model_names_them(turn, des
 
 def test_open_app_opens_an_app_after_asking_and_uses_its_window(turn, desktop):
     desktop.launchable["Paint"] = lambda _desktop: FakeWindow(
-        5001, 5101, "mspaint.exe", "Untitled - Paint", (100, 100, 800, 600),
+        5001_0001, 5101, "mspaint.exe", "Untitled - Paint", (100, 100, 800, 600),
         controls=[FakeControl("Button", "Brushes", (100, 100, 90, 40))])
-    desktop.apps[5001] = "Paint"
-    turn.answers = [True]
+    desktop.apps[5001_0001] = "Paint"
+    turn.answers = [True, True]  # Paint, then Mail (open already).
 
     opened = turn.call("open_app", app="Paint")
 
     assert questions_asked(turn) == ["Let Row-Bot open and use Paint in this chat?"]
-    assert opened.startswith('Opened Paint.\nPaint · "Untitled - Paint"')
+    # Row-Bot started Paint, so it's told to close it when done unless the person used it (or to say it's open).
+    assert opened.startswith("Opened Paint. It wasn't open: when you're done, close it unless the person used it, "
+                             "or tell them it's still open.\nPaint · \"Untitled - Paint\"")
     assert desktop.front == 5101
+    assert "It wasn't open" in turn.call("open_app", app="Paint")  # Still Row-Bot's: it started it this run.
+    assert turn.call("open_app", app="Mail").startswith('Opened Mail.\n')  # Open already: the person's own.
     assert turn.call("open_app", app="C:/Windows/system32/cmd.exe").startswith("Error: open_app takes an app's name")
 
 
 @pytest.mark.parametrize(("code", "message", "fix"), [
     (ReadinessCode.NOT_INSTALLED, "Computer use isn't set up yet.",
      "Open Settings › System › Browser and computer use › Set up… › Install."),
-    (ReadinessCode.DISCLOSURE_REQUIRED, "Computer use isn't set up yet.",
-     "Open Settings › System › Browser and computer use › Set up…, review the notice, then install Cua Driver."),
     (ReadinessCode.PERMISSION_MISSING, "Row-Bot doesn't have permission to see or control this computer.",
      "Open Settings › System › Browser and computer use › Set up… › Allow on this Mac."),
 ])
@@ -1295,9 +1505,12 @@ def test_a_closed_window_a_point_off_the_picture_and_another_chat_say_what_to_do
 
 
 @pytest.mark.parametrize(("system", "said"), [
-    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front"),
-    ("Darwin", "Row-Bot couldn't bring Notepad to the front"),  # Never "Windows" on a Mac.
-    ("Linux", "Row-Bot couldn't bring Notepad to the front"),
+    # The window in front is named where Windows says which it is.
+    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front, so nothing was done. Microsoft Edge "
+                '"HomeServe – Your cover" is in front.'),
+    ("Darwin", "Row-Bot couldn't bring Notepad to the front, so nothing was done."),  # Never "Windows" on a Mac.
+    ("Linux", "Row-Bot couldn't bring Notepad to the front, so nothing was done. Microsoft Edge \"HomeServe – Your "
+              'cover" is in front.'),
 ])
 def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_clicked_and_it_says_why(
         turn, desktop, monkeypatch, system, said):
@@ -1307,8 +1520,9 @@ def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_click
 
     assert turn.call("screenshot", app="Notepad").startswith("Took a screenshot.")  # The window's own picture.
     assert turn.call("click", x=20, y=100) == (
-        f"Error: {said}, so nothing was done.\n"
-        "Fix: If the screen is locked, unlock it. Otherwise click Notepad's window once, then try again.")
+        f"Error: {said}\n"
+        "Fix: Row-Bot needs Notepad in front: ask the person to click its window once, or to leave the keyboard for a "
+        "moment, then try again. If the screen is locked, unlock it.")
     assert desktop.inputs == [] and desktop.typed == []
 
 

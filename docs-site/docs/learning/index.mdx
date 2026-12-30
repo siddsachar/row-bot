@@ -11,13 +11,13 @@ Learning is on from the start, for learning from your corrections. Reading your 
 
 ## What Learning Does
 
-- **Keeps a private record** of how Row-Bot handled your requests: what it saw, which tools it used and what happened. Only your own chats, workflows and goals, and only the sources you choose. See [What It Records](#what-it-records).
+- **Keeps a private record** of how Row-Bot handled your requests: what it saw, which tools it used and what happened. Only your own chats, workflows and Keep going, and only the sources you choose. See [What It Records](#what-it-records).
 - **Looks for things to improve** during quiet hours, from what went wrong: you corrected Row-Bot, stopped it, asked it to try again or turned down an action it asked to take, a step failed, or you used **Teach** on a reply.
 - **Drafts changes** to fix what it found. A change is one of these:
   - a **lesson**: a short "do it this way" that Row-Bot recalls when it's relevant;
   - a **way of working**: a standing instruction about how Row-Bot approaches the work, how it uses its tools, or when it hands work to a helper;
   - a **skill**: a new skill, or an edit to one you have.
-- **Tests every change** before offering it: the same tasks with and without the change, at the same budget, on work it hasn't seen. A change that isn't better is not used.
+- **Tests every change** before offering it: the same tasks with and without the change, at the same budget, on work it hasn't seen. A change that isn't better is not used. One that did better on 5 chats or fewer of its kind of work isn't offered or used either: a test that small can't tell a gain from chance, so it waits for more work like it.
 - **Asks you first.** You see why the change was drafted, what it changes and how its test went, then choose **Use this change** or not. **Undo** takes a change back out at once.
 - **Can train a personal model**, if you turn it on, on your graphics card or in your own Hugging Face account. Row-Bot compares each new version with your main model, and you decide which kinds of work it answers. See [Personal Model](/docs/learning/personal-model).
 - **Experimental learning**, if you turn it on: it practises on tasks it makes up from its own mistakes, may ask you a quick question when it can't tell what to change, and tries new ways of finding and drafting changes against the current one, keeping a new way only if it does better. See [How Row-Bot Learns](/docs/learning/how-row-bot-learns).
@@ -27,7 +27,7 @@ Learning is on from the start, for learning from your corrections. Reading your 
 - It never changes how Row-Bot works without a test. With the default **Ask me first**, it never changes anything without you.
 - It can't change approvals, tools, permissions, spending or who can reach Row-Bot, whatever you choose. A change may never add addresses, links, passwords or permissions.
 - **Teach** changes nothing right away. What you teach is evidence for Learning's next look.
-- It never records chats with other people, incognito chats, or work Row-Bot does on its own, such as briefs and drafts.
+- It never records chats with other people, incognito chats, or work Row-Bot does on its own, such as briefs and drafts, and nothing of a chat once a payment is asked about or a Google tool returns something in it.
 - It sends nothing where you didn't choose. Its own model calls go to your default model's provider, the same one your chats use. Downloads ask first. It trains on this computer, or on Hugging Face only if you choose that. See [Privacy And Safety](/docs/privacy-safety/#learning).
 - It shows no score and no "getting smarter" meter. Results are counts out of a total, such as "21 of 24 passed", and "nothing new" is a normal result.
 - A new personal-model version always asks before it's used, whatever you choose for changes.
@@ -38,7 +38,7 @@ Learning is on from the start. Home says so once, "Row-Bot learns from your corr
 
 | On from the start | Off until you turn it on |
 | --- | --- |
-| Recording your own chats, workflows and goals, on this computer | **Also learn from the last 30 days of chats** |
+| Recording your own chats, workflows and Keep going, on this computer | **Also learn from the last 30 days of chats** |
 | **Teach**, and noticing when you correct, stop or retry a reply | **Try experimental learning**: practice tasks, the quick question and comparing ways of learning |
 | Each night, finding what to improve, drafting changes, testing them and asking you first | **Train during quiet hours**: a personal model, which asks before it downloads anything |
 | **Create skills while chatting**, in Settings › Skills | |
@@ -50,10 +50,10 @@ Learning's own model calls use your default model, up to the **Monthly limit** (
 1. Open **Settings › Learning** (in the **General** group, or search for it with **Find a setting**) and choose **Turn on Learning**.
 2. The **Turn on Learning** sheet starts from your saved choices. Change any you like:
    - **What Row-Bot will keep** says what the record holds and that it stays on this computer.
-   - **Learn from**: **My chats**, **Workflows and goals**, and **Also learn from the last 30 days of chats**.
+   - **Learn from**: **My chats**, **Workflows and Keep going**, and **Also learn from the last 30 days of chats**.
    - **Using changes**: **Ask me first** (the default) or **Use changes that pass their tests**. New personal-model versions always ask.
    - **Spending**: Learning uses your default model to find and test improvements. **Monthly limit** caps how many of its tokens Learning uses each month; it's 2M tokens unless you change it. Local models don't count.
-   - **When**: quiet hours, shared with Dream Cycle. **Change** opens their hours in Settings › Memory.
+   - **When**: quiet hours, shared with Dream Cycle. **Change** opens their hours in Settings › Memory & documents.
 3. Choose **Turn on Learning**. Nothing downloads: a personal model is set up on its own, in [Personal Model](/docs/learning/personal-model#get-it-started).
 4. A notice says "Learning is on." with **Open Learning**, and a **Learning** tab appears in Home.
 
@@ -103,7 +103,7 @@ You don't have to Teach. Learning also notices when you correct Row-Bot in your 
 Learning keeps a record of how Row-Bot handled your own work, from the sources you choose in **Learn from**:
 
 - **My chats**: your chats in Row-Bot, on any device you signed in, and your own direct chats with Row-Bot on Telegram, Slack and other apps. A channel's chats count once your own user ID is set in that app's settings; Learning says so if it isn't.
-- **Workflows and goals**: the work your workflows and goals do.
+- **Workflows and Keep going**: the work your workflows and Keep going do.
 - **Also learn from the last 30 days of chats** (off unless you tick it): Row-Bot reads your chats from the last 30 days in the background. Overview shows "Reading 214 past chats · 61 done", and it waits while you chat. From a chat older than that, only its last 30 days are read.
 
 It never records:
@@ -112,7 +112,11 @@ It never records:
 - **incognito chats**: a chat that is incognito, or ever was. What Learning recorded before a chat turned incognito stays; to delete it, delete the chat, or turn incognito off and choose **Don't learn from this chat**;
 - **work Row-Bot does on its own**, such as briefs and drafts it prepares;
 - **secrets**: keys, tokens, passwords and the secrets saved in Row-Bot are removed before anything is stored, and credentials passed to a tool are dropped;
-- **a chat you switched off** with **Don't learn from this chat**.
+- **a chat you switched off** with **Don't learn from this chat**;
+- **payments**: nothing of a chat from the moment a payment is asked about in it, so totals, shops, cards and order numbers stay out;
+- **Google data**: nothing of a chat from the moment a Google tool (Gmail, Calendar, Drive and the others) returns something in it, and no past chat that holds a Google tool's result. Google's terms don't allow training on it.
+
+What it recorded from a chat holds what Row-Bot read there, memories included. If you delete a memory, a record of a chat that used it can still hold it until you delete the chat or choose **Don't learn from this chat**.
 
 Learning also keeps pictures from browser and computer use, up to 10 GB; the oldest go first.
 
@@ -125,7 +129,7 @@ Choose **Don't learn from this chat** in the chat's **⋯** menu (in the sidebar
 Learning does its work in **quiet hours**, the hours Dream Cycle uses, while Row-Bot is running and you aren't using it. If you come back to Row-Bot, it stops and carries on when you're away. Tests, and training on this computer, pause while you use Row-Bot.
 
 - **Its model.** Learning uses your default model (Settings › Models) to look for things to improve and to test changes. It can't use a Claude plan for this; choose another default model if Overview asks you to.
-- **Its spending.** Its tokens count against the **Monthly limit**. Local models, such as Ollama on this computer, don't count. When the limit is reached, testing waits for next month and local training continues. See [Settings: Learning](/docs/settings/learning#monthly-limit).
+- **Its spending.** Its tokens count against the **Monthly limit**. Local models don't count: Ollama or a server of your own, on this computer or your network. A model that Ollama runs in its cloud does count, and so does an endpoint you marked **Remote**. When the limit is reached, testing waits for next month and local training continues. See [Settings: Learning](/docs/settings/learning#monthly-limit).
 - **The next morning**, Overview's **Overnight** says what it did, and a notification says when changes are ready to review or went into use by themselves.
 
 ## Kinds Of Work
@@ -149,7 +153,7 @@ Changes you use live where Row-Bot keeps them anyway: a lesson in use is a memor
 
 - **Pause**: in the Learning tab's **⋯** menu, choose **Pause** (or **Pause Learning** in Settings › Learning's page menu). "Pausing…" shows until it's done. While paused, nothing new is recorded, tested or trained; changes and models in use stay in use. **Resume** carries on.
 - **Turn off**: switch off **Learning** in Settings › Learning. "Turn off Learning?" says that Row-Bot stops recording, testing and training, that changes and models in use stay in use (undo them in Learning), and that your learning data is kept until you delete it. Choose **Turn off**, or **Keep it on**. The Learning tab and Teach go away.
-- **Delete learning data…**: in the Learning tab's **⋯** menu, or under **Learning data** in Settings › Learning. The confirm lists what goes: everything Learning recorded from your chats, workflows and goals, what you taught Row-Bot, and its test results and the tasks it tests with. It can't be undone. Learning's settings are kept, chats you switched off stay switched off, and changes in use and your personal-model versions stay. To delete a version, use its **Versions** menu on the [Personal model](/docs/learning/personal-model#the-versions-menu) view.
+- **Delete learning data…**: in the Learning tab's **⋯** menu, or under **Learning data** in Settings › Learning. The confirm lists what goes: everything Learning recorded from your chats, workflows and Keep going, what you taught Row-Bot, lessons and other changes that aren't in use, and its test results and the tasks it tests with. It can't be undone. Learning's settings are kept, chats you switched off stay switched off, and changes in use and your personal-model versions stay. To delete a version, use its **Versions** menu on the [Personal model](/docs/learning/personal-model#the-versions-menu) view.
 - **Delete a chat**: Learning deletes what it recorded from it. A personal model already trained on that chat keeps what it learned until it's retrained: Overview offers **Retrain without it**.
 
 ## On A Phone Or Another Device

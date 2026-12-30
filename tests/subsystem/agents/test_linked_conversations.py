@@ -14,6 +14,7 @@ from tests.contracts.client_platform.test_headless_lifecycle import command, pla
 from tests.subsystem.workflows.test_workflow_runs_as_chat import Recording, reply
 
 pytestmark = pytest.mark.subsystem
+AFTER_A_NO = "You said no, so Row-Bot stopped there."
 
 
 @pytest.fixture
@@ -81,6 +82,19 @@ def test_a_started_conversation_runs_its_first_turn_as_a_message_from_this_one(l
     assert "not from the person" in fake.prompts[0], "the model reads it fenced as another conversation's"
     assert platform.get_conversation(target)["started_from"] == "conversation-a"
     assert [link["state"] for link in linked.links("conversation-a")] == ["done"]
+
+
+def test_a_started_conversation_keeps_the_apps_this_one_switched_off(linked, platform):  # noqa: F811
+    from row_bot import threads
+
+    threads.set_thread_app("conversation-a", "app:gmail", False)
+    threads.set_thread_app("conversation-a", "mcp:calendar", False)
+    platform.stream_factory = Recording(reply("On it.")).stream
+
+    target = linked.start("Sort the inbox", "Sort my inbox.")["conversation_id"]
+    settle(platform, target)
+
+    assert sorted(threads.get_thread_apps_off(target)) == ["app:gmail", "mcp:calendar"]
 
 
 def test_a_started_conversation_can_answer_by_id_after_its_sender_is_renamed(linked, platform):  # noqa: F811
@@ -222,13 +236,14 @@ def long_chain(linked, platform, monkeypatch):  # noqa: F811
     pauses at "Keep going?": its waiting cards, as a function."""
     from row_bot import agent, threads
     from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
-    from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+    from tests.helpers.learning_turns import AgentTurns, ChatModels, asks, call, says
 
     monkeypatch.setattr(linked, "origin", linked.real_origin)
     tools = [tool for tool in LinkedConversationsTool().as_langchain_tools() if tool.name == "conversation_send"]
-    model = ScriptedModel(responses=[asks(call("conversation_send", "c1", conversation="conversation-b",
-                                               message="And again.", reply=False)), says("That's where it stands."),
-                                     says("Okay."), says("Okay.")], seen=[])
+    model = ChatModels(responses=[], seen=[], asked={}, replies={
+        "conversation-a": [asks(call("conversation_send", "c1", conversation="conversation-b", message="And again.",
+                                     reply=False)), says("That's where it stands."), says("Okay."), says("Okay.")],
+        "conversation-b": [says("Okay."), says("Okay.")]})
     AgentTurns(monkeypatch, model, tools, thread_id="conversation-a")
     threads._set_thread_model_override("conversation-a", "fixture/model")
     platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
@@ -262,7 +277,8 @@ def test_the_persons_answer_to_a_long_chain_holds_when_the_turn_goes_on_and_its_
 
     got = said(platform, "conversation-b")
     assert any("And again." in text for text in got) is approved
-    assert any("That's where it stands." in text for text in got), "its answer still goes back to who asked"
+    answer = "That's where it stands." if approved else AFTER_A_NO
+    assert any(answer in text for text in got), "its answer still goes back to who asked"
 
 
 @pytest.mark.parametrize("ends", ["stop", "a day without an answer"])
@@ -303,7 +319,7 @@ def test_an_answer_whose_turn_could_not_start_can_be_given_again_and_the_chain_h
     platform._resolve_approval(asked, {"decision": "reject"})
     settle(platform, "conversation-a", "conversation-b")
     assert not any("And again." in text for text in said(platform, "conversation-b")), "only the answer used counts"
-    assert any("That's where it stands." in text for text in said(platform, "conversation-b"))
+    assert any(AFTER_A_NO in text for text in said(platform, "conversation-b"))
 
 
 def test_a_turn_starts_at_most_five_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811
@@ -403,3 +419,23 @@ def test_a_note_for_a_workflows_next_run_waits_for_it_and_is_read_once(linked, p
     assert "not the person's request" in first
     again = workflow_turns.with_notes(tasks.get_task(task_id), "Report today's numbers.")
     assert "X content drafted" not in again, "read once"
+
+
+def test_every_tool_that_names_a_chat_gives_a_link_to_it_and_takes_one(linked, platform):  # noqa: F811
+    import json
+
+    from row_bot.tools import linked_conversations_tool as tool
+
+    platform.stream_factory = Recording(reply("Drafted."), reply("Shorter now.")).stream
+    started = json.loads(tool._start("Demo video", "Draft the script."))
+    target = started["conversation_id"]
+    link = f"[Demo video](/conversations/{target})"
+    settle(platform, target, "conversation-a")
+
+    assert started["link"] == link
+    assert f"- {link}: done" in tool._links()
+    assert tool._read(link).startswith(f"{link}: done")
+    assert tool._send(f"/conversations/{target}", "Make it shorter.", reply=False).startswith("Sent to “Demo video”")
+    settle(platform, target, "conversation-a")
+    proposed = json.loads(tool._start("Later", "Maybe.", propose=True))
+    assert "link" not in proposed, "a proposal has no chat to open yet"

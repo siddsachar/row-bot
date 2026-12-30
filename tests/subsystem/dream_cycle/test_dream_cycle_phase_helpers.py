@@ -58,12 +58,12 @@ def test_pair_candidates_use_calibrated_similarity_type_family_and_skip_user_arc
               "l1": {"l2": 0.99}}
     searched: list[str] = []
 
-    def fake_semantic_search(text, top_k, threshold, stats=None):
+    def fake_semantic_search(text, top_k, threshold, stats=None, accept=None, calibrated_min=0.0):
         [entity] = [e for e in entities if e["description"] == text]
         searched.append(entity["id"])
         stats["mean"] = 0.5  # calibrated: (0.9 - 0.5) / 0.5 = 0.8; (0.7 - 0.5) / 0.5 = 0.4
         return [{**other, "score": scores.get(entity["id"], {}).get(other["id"], 0.0)}
-                for other in entities if other["id"] in scores.get(entity["id"], {})]
+                for other in filter(accept, entities) if other["id"] in scores.get(entity["id"], {})]
 
     monkeypatch.setattr(kg, "_entity_text", lambda entity: entity["description"])
     monkeypatch.setattr(kg, "semantic_search", fake_semantic_search)

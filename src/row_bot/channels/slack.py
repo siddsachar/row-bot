@@ -23,14 +23,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import queue
 import re as _re
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -109,12 +108,18 @@ def _md_to_mrkdwn(text: str) -> str:
 
     # Markdown links [text](url) → <url|text>; the url may hold balanced brackets (…/ISBN_(identifier))
     text = _re.sub(r"\[([^\]]+)\]\((?!\))([^()]*(?:\([^()]*\)[^()]*)*)\)", r"<\2|\1>", text)
-    # Bold **text** → *text*  (must come before italic)
-    text = _re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
-    # Italic *text* → _text_  (only standalone, not inside bold markers)
+    # Bold **text** → *text*, held aside until italic is done: the italic rule would read *text* as italic.
+    bolds: list[str] = []
+    def _stash_bold(m):
+        bolds.append(m.group(1))
+        return f"\x00BOLD{len(bolds) - 1}\x00"
+    text = _re.sub(r"\*\*(.+?)\*\*", _stash_bold, text)
+    # Italic *text* → _text_  (only standalone)
     text = _re.sub(r"(?<!\w)\*([^*]+?)\*(?!\w)", r"_\1_", text)
     # Headings (# ... at start of line) → bold
     text = _re.sub(r"^#{1,6}\s+(.+)$", r"*\1*", text, flags=_re.MULTILINE)
+    for i, bold in enumerate(bolds):
+        text = text.replace(f"\x00BOLD{i}\x00", f"*{bold}*")
 
     # Restore code
     for i, blk in enumerate(blocks):
@@ -138,6 +143,7 @@ _interrupt_by_message: dict[str, str] = {}   # approval message ts -> context_ke
 _interrupt_by_channel: dict[str, str] = {}   # channel_id -> latest context_key
 _pending_task_approvals: dict[str, dict] = {}  # message_ts → {resume_token, task_name, dm_channel_id, _ts}
 _approval_by_channel: dict[str, str] = {}        # dm_channel_id → message_ts (secondary index)
+_thread_status_refused = False  # Slack refused a thread's working status once: the 👀 alone shows it (S19)
 _pending_lock = threading.Lock()
 
 
@@ -254,7 +260,7 @@ def _mentions_bot(text: str) -> bool:
 # Agent execution
 # ──────────────────────────────────────────────────────────────────────
 def build_channel_runtime_config(config: dict, purpose: str) -> dict:
-    from row_bot.channels.runtime import approval_mode_for_config
+    from row_bot.channels.runtime import level_for_config
 
     if purpose == "approval":
         runtime_surface = "approval"
@@ -269,7 +275,7 @@ def build_channel_runtime_config(config: dict, purpose: str) -> dict:
             "runtime_surface": runtime_surface,
             "runtime_mode": runtime_mode,
             "channel_streaming": purpose != "approval",
-            "approval_mode": approval_mode_for_config(config),
+            **level_for_config(config, purpose),
         },
     }
 
@@ -278,7 +284,7 @@ def _run_agent_sync(user_text: str, config: dict,
                     event_queue=None) -> tuple[str, dict | None, list[bytes], list[str]]:
     """Run the agent synchronously, returning (answer, interrupt_data, images, video_paths)."""
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "message")
@@ -326,6 +332,10 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -341,13 +351,9 @@ def _run_agent_sync(user_text: str, config: dict,
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
@@ -366,7 +372,7 @@ def _resume_agent_sync(
 
     forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.tools import registry as tool_registry
-    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
+    from row_bot.channels.media_capture import grab_vision_capture, grab_generated_images, grab_generated_videos
 
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []
@@ -408,6 +414,10 @@ def _resume_agent_sync(
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
+    from row_bot.channels.media_capture import note_left_out
+
+    note_left_out(config, full_answer, event_queue)
+
     from row_bot.channels.agent_output import assemble_agent_answer
 
     answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
@@ -423,89 +433,13 @@ def _resume_agent_sync(
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image(config)
-        if img:
-            captured_images.append(img)
+        captured_images.extend(grab_generated_images(config))
     if used_video_gen:
-        vid_path = grab_generated_video(config)
-        if vid_path:
-            captured_video_paths.append(vid_path)
+        captured_video_paths.extend(grab_generated_videos(config))
     return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
-# ──────────────────────────────────────────────────────────────────────
-# Streaming: rate-limited edit consumer
-# ──────────────────────────────────────────────────────────────────────
 SLACK_MAX_MSG_LEN = 4000
-_STREAM_EDIT_INTERVAL = 1.5
-
-
-async def _slack_edit_consumer(app_client, channel_id: str, msg_ts: str,
-                               event_queue: queue.Queue, loop) -> str | None:
-    """Read events from queue and edit the Slack placeholder progressively.
-
-    Returns the final display text, or None if it overflowed.
-    """
-    accumulated = ""
-    tool_lines: list[str] = []
-    last_edit = 0.0
-    overflow = False
-    last_sent_display = ""
-
-    while True:
-        try:
-            event = await loop.run_in_executor(
-                None, lambda: event_queue.get(timeout=0.2))
-        except Exception:
-            continue
-        if event is None:
-            break
-
-        event_type, payload = event
-        if event_type == "token":
-            accumulated += payload
-        elif event_type == "tool_call":
-            tool_lines.append(f"🔧 Using {payload}…")
-        elif event_type == "tool_done":
-            name = payload['name'] if isinstance(payload, dict) else payload
-            tool_lines.append(f"✅ {name} done")
-
-        now = time.monotonic()
-        if now - last_edit >= _STREAM_EDIT_INTERVAL and not overflow:
-            display = _build_stream_display(tool_lines, accumulated)
-            if len(display) > SLACK_MAX_MSG_LEN:
-                overflow = True
-                continue
-            try:
-                await app_client.chat_update(
-                    channel=channel_id, ts=msg_ts,
-                    text=_md_to_mrkdwn(display) if display else "⏳",
-                )
-                last_sent_display = display
-            except Exception:
-                pass
-            last_edit = now
-
-    display = _build_stream_display(tool_lines, accumulated)
-    if display and not overflow:
-        try:
-            await app_client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=_md_to_mrkdwn(display),
-            )
-            last_sent_display = display
-        except Exception:
-            pass
-    return display if not overflow and last_sent_display == display else None
-
-
-def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
-    parts = []
-    if tool_lines:
-        parts.append("\n".join(tool_lines))
-    if accumulated:
-        parts.append(accumulated)
-    return ("\n\n".join(parts)) if parts else ""
 
 
 def _slack_retry_after(exc: Exception) -> float | None:
@@ -941,37 +875,88 @@ def _slack_interrupt_context_key(channel_id: str, thread_ts: str | None = None) 
     return f"{channel_id}:{suffix}" if suffix else str(channel_id)
 
 
-def _slack_interrupt_blocks(interrupt_data: Any, resume_token: str = "") -> list[dict[str, Any]]:
+SLACK_BLOCK_LEN = 2900  # Slack refuses a block's text past 3,000 characters.
+
+
+def _slack_approval_blocks(text: str, *, approve: bool, kind: str = "interrupt",
+                           value: str = "") -> list[dict[str, Any]]:
+    """An approval's words as Slack shows them unchanged (plain text, never its Markdown), over Approve and Deny, or
+    Deny alone under a request that isn't shown whole."""
+    def button(label: str, style: str, answer: str) -> dict[str, Any]:
+        return {"type": "button", "text": {"type": "plain_text", "text": label}, "style": style,
+                "action_id": f"{kind}_{answer}", "value": value or answer}
+
+    return [*_slack_plain_blocks(text), {"type": "actions", "elements": [
+        *([button("✅ Approve", "primary", "approve")] if approve else []), button("❌ Deny", "danger", "deny")]}]
+
+
+def _slack_plain_blocks(text: str) -> list[dict[str, Any]]:
+    return [{"type": "section", "text": {"type": "plain_text", "text": text, "emoji": False}}]
+
+
+def _slack_literal(text: str) -> str:
+    """Words for a message's own text (its notification), with the signs Slack reads as links and mentions escaped."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+async def _show_slack_working(client, channel_id: str, thread_ts: str | None, status: str) -> None:
+    """In a channel's Slack thread, Slack's own working status under the thread while a turn runs (S19): *status*
+    ("is working…"), or "" to clear it (a reply clears it too). A DM keeps its 👀 alone: Row-Bot answers a DM
+    outside any thread, and the status would open one. Once Slack refuses it, it isn't asked for again."""
+    global _thread_status_refused
+    if _thread_status_refused or not thread_ts or _is_dm_channel(channel_id):
+        return
+    try:
+        await client.assistant_threads_setStatus(channel_id=channel_id, thread_ts=thread_ts, status=status)
+    except Exception as exc:
+        _thread_status_refused = True
+        log.info("Slack shows no working status in this workspace's threads (%s); the 👀 shows it instead", exc)
+
+
+def _slack_question_blocks(item: dict, progress: dict) -> list[dict[str, Any]]:
+    """Row-Bot's question (S19) as Block Kit: the question, then a button per option (toggles for several), Done
+    and Skip, each ``rowbot_q_<n>`` carrying ``<token>:<step>:<choice>``. Done is the primary button, so the
+    finish step stands out from the options."""
     from row_bot.channels import approval as approval_helpers
 
-    detail = _md_to_mrkdwn(approval_helpers.format_interrupt_text(interrupt_data))
-    if len(detail) > 2800:
-        detail = detail[:2797].rstrip() + "..."
+    text = _md_to_mrkdwn(approval_helpers.question_card_text(item, progress["step"]))
+    prefix = f"{progress['token']}:{progress['step']}:"
     return [
-        {
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": detail},
-        },
-        {
-            "type": "actions",
-            "elements": [
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Approve"},
-                    "style": "primary",
-                    "action_id": "interrupt_approve",
-                    "value": resume_token or "approve",
-                },
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Deny"},
-                    "style": "danger",
-                    "action_id": "interrupt_deny",
-                    "value": resume_token or "deny",
-                },
-            ],
-        },
+        {"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}},
+        {"type": "actions", "elements": [
+            {"type": "button", "text": {"type": "plain_text", "text": label[:75]},
+             "action_id": f"rowbot_q_{index}", "value": prefix + choice, **({"style": "primary"} if choice == "d" else {})}
+            for index, (label, choice) in enumerate(approval_helpers.question_buttons(item, progress))
+        ]},
     ]
+
+
+def _slack_question_text(item: dict, step: int) -> str:
+    """A question card's notification text: the question, with its options."""
+    from row_bot.channels import approval as approval_helpers
+
+    return _md_to_mrkdwn(approval_helpers.question_prompt(item, step, numbered=False))
+
+
+async def _show_slack_question(client, entry: dict, channel_id: str, message_ts: str) -> None:
+    """The card moves on to its question's next step (or shows a toggle), in place."""
+    from row_bot.channels import approval as approval_helpers
+
+    item = approval_helpers.question_of(entry["data"])
+    progress = approval_helpers.question_progress(entry)
+    try:
+        await client.chat_update(channel=channel_id, ts=message_ts, text=_slack_question_text(item, progress["step"]),
+                                 blocks=_slack_question_blocks(item, progress))
+    except Exception:
+        log.warning("A Slack question card could not be updated", exc_info=True)
+
+
+async def _close_slack_card(client, channel_id: str, message_ts: str, text: str) -> None:
+    """A card is done: it shows *text*, with no buttons left to tap."""
+    try:
+        await client.chat_update(channel=channel_id, ts=message_ts, text=text, blocks=[])
+    except Exception:
+        log.debug("A Slack card could not be closed", exc_info=True)
 
 
 def _store_slack_interrupt(
@@ -981,19 +966,27 @@ def _store_slack_interrupt(
     config: dict,
     thread_ts: str | None = None,
     message_ts: str | None = None,
+    question_progress: dict | None = None,
+    how: dict | None = None,
 ) -> str:
+    """Keep a waiting request; ``how`` it may be answered comes from ``approval.answerable``."""
     import time as _time
 
     context_key = _slack_interrupt_context_key(channel_id, thread_ts)
     with _pending_lock:
         _pending_interrupts[context_key] = {
+            **(how or {}),
             "data": interrupt_data,
             "config": config,
             "channel_id": channel_id,
             "thread_ts": thread_ts,
+            "message_ts": message_ts,
             "_ts": _time.time(),
+            **({"question_progress": question_progress} if question_progress is not None else {}),
         }
         _interrupt_by_channel[str(channel_id)] = context_key
+        for older in [ts for ts, key in _interrupt_by_message.items() if key == context_key]:
+            _interrupt_by_message.pop(older)  # An earlier card's buttons never answer this request.
         if message_ts:
             _interrupt_by_message[str(message_ts)] = context_key
     return context_key
@@ -1006,11 +999,14 @@ def _pop_slack_interrupt(
     message_ts: str | None = None,
     exact: bool = False,
 ) -> dict | None:
-    """Take a pending approval. ``exact`` keeps a channel's other threads out of it."""
+    """Take a pending approval. ``exact`` keeps a channel's other threads out of it. ``message_ts``: the card whose
+    button was pressed, which answers only its own request."""
     with _pending_lock:
         context_key = None
         if message_ts:
             context_key = _interrupt_by_message.pop(str(message_ts), None)
+            if context_key is None:
+                return None
         if context_key is None:
             exact_key = _slack_interrupt_context_key(channel_id, thread_ts)
             if exact_key in _pending_interrupts:
@@ -1079,15 +1075,17 @@ async def _send_slack_interrupt_approval_card(
 ) -> str | None:
     from row_bot.channels import approval as approval_helpers
 
-    question = approval_helpers.question_of(interrupt_data) is not None
-    # Row-Bot's question (N4) is numbered text, answered by reply; an approval has its buttons.
-    detail = (approval_helpers.interrupt_prompt(interrupt_data, "") if question
-              else approval_helpers.format_interrupt_text(interrupt_data))
+    item = approval_helpers.question_of(interrupt_data)
+    # Row-Bot's question (N4) has a button per option (S19); an approval has Approve and Deny.
+    progress = approval_helpers.start_question({}) if item is not None else None
+    if item is None:
+        return await _send_slack_approval_card(client, channel_id=channel_id, interrupt_data=interrupt_data,
+                                               config=config, thread_ts=thread_ts)
     try:
         resp = await client.chat_postMessage(
             channel=channel_id,
-            text=_md_to_mrkdwn(detail),
-            **({} if question else {"blocks": _slack_interrupt_blocks(interrupt_data)}),
+            text=_slack_question_text(item, 0),
+            blocks=_slack_question_blocks(item, progress),
             **({"thread_ts": thread_ts} if thread_ts else {}),
         )
         msg_ts = _response_ts(resp)
@@ -1097,21 +1095,62 @@ async def _send_slack_interrupt_approval_card(
             config=config,
             thread_ts=thread_ts,
             message_ts=msg_ts or None,
+            question_progress=progress if msg_ts else None,
         )
         return msg_ts or None
     except Exception:
-        log.warning("Failed to send Slack interrupt approval card", exc_info=True)
+        log.warning("Failed to send Slack question card", exc_info=True)
         _store_slack_interrupt(
             channel_id=channel_id,
             interrupt_data=interrupt_data,
             config=config,
             thread_ts=thread_ts,
         )
-        kwargs: dict[str, Any] = {"channel": channel_id}
-        if thread_ts:
-            kwargs["thread_ts"] = thread_ts
-        await say(_md_to_mrkdwn(detail) + ("" if question else "\n\nReply *yes* or *no*."), **kwargs)
+        # With no card, the question is numbered text, answered by reply.
+        await say(_md_to_mrkdwn(approval_helpers.interrupt_prompt(interrupt_data, "")), channel=channel_id,
+                  **({"thread_ts": thread_ts} if thread_ts else {}))
         return None
+
+
+async def _send_slack_approval_card(client, *, channel_id: str, interrupt_data: Any, config: dict,
+                                    thread_ts: str | None) -> str | None:
+    """Ask for a turn's approval, all of it, with the buttons on its last message."""
+    from row_bot.channels import approval as approval_helpers
+
+    words = approval_helpers.asked_words(interrupt_data)
+    messages = approval_helpers.approval_messages(words.text, words.whole, limit=SLACK_BLOCK_LEN)
+    place = {"channel": channel_id, **({"thread_ts": thread_ts} if thread_ts else {})}
+    key = _slack_interrupt_context_key(channel_id, thread_ts)
+
+    async def send(text: str) -> Any:
+        return await client.chat_postMessage(**place, text=_slack_literal(text), blocks=_slack_plain_blocks(text))
+
+    async def last(text: str, approve: bool) -> Any:
+        return await client.chat_postMessage(**place, text=_slack_literal(text),
+                                             blocks=_slack_approval_blocks(text, approve=approve))
+
+    with approval_helpers.sending("slack", key):
+        with _pending_lock:
+            # With the one this replaces, if any: a yes may still be on its way for that.
+            others = [_pending_interrupts.pop(key, None), _waiting_task_approval(_slack_target(channel_id, thread_ts)), _waiting_task_approval(channel_id)]
+        how = approval_helpers.answerable(messages, others, ("slack", channel_id))
+        try:
+            resp, how["approve"] = await approval_helpers.deliver_approval_async(messages, send, last)
+            msg_ts = _response_ts(resp) or None
+        except Exception:
+            # Nothing got through. It still waits, so the person's next message is told about it, with only no.
+            how.update(approve=False, refusal=f"{approval_helpers.NOT_ALL_SENT} {approval_helpers.ASK_IN_APP}")
+            msg_ts = None
+            log.error("An approval request couldn't be sent to Slack", exc_info=True)
+        _store_slack_interrupt(channel_id=channel_id, interrupt_data=interrupt_data, config=config,
+                               thread_ts=thread_ts, message_ts=msg_ts, how=how)
+    return msg_ts
+
+
+def _waiting_task_approval(place: str) -> dict | None:
+    """The newest helper's request waiting in a DM or Slack thread (call with the lock held)."""
+    return next((entry for entry in reversed(_pending_task_approvals.values())
+                 if entry.get("lookup_key", entry.get("dm_channel_id")) == place), None)
 
 
 async def _upload_captured_media(
@@ -1316,9 +1355,26 @@ async def _handle_dm(
     with _pending_lock:
         _ts_key = _approval_by_channel.get(approval_key)
         task_approval = _pending_task_approvals.get(_ts_key) if _ts_key else None
-    if task_approval and task_approval.get("data") is not None:
+        waiting = [(ts, entry) for ts, entry in reversed(_pending_task_approvals.items())
+                   if entry.get("lookup_key", entry.get("dm_channel_id")) == approval_key and entry.get("data") is None]
+    # In a channel only this Slack thread's own approval counts; another thread's is not answered here.
+    incoming_thread_ts = event.get("thread_ts") or event.get("ts")
+    interrupt = _peek_slack_interrupt(
+        channel_id=channel_id,
+        thread_ts=incoming_thread_ts,
+        exact=conv_ts is not None,
+    )
+    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
+    # A reply with a waiting approval's code is for that one, also while a question waits.
+    coded = approval_helpers.names_one(
+        text, [*([interrupt] if asks_approval else []), *(entry for _ts, entry in waiting)])
+    if task_approval and task_approval.get("data") is not None and not coded:
         # Row-Bot's question from a workflow or a helper (N4): one reply per question, then it goes on.
-        state, value = approval_helpers.question_reply(task_approval, text)
+        buttons = bool(approval_helpers.question_progress(task_approval).get("token"))
+        state, value = approval_helpers.question_reply(task_approval, text, numbered=not buttons)
+        if state == "next" and buttons:
+            await _show_slack_question(client, task_approval, task_approval["dm_channel_id"], _ts_key)
+            return
         if state in {"again", "next"}:
             await say(_md_to_mrkdwn(value), **reply_kwargs)
             return
@@ -1329,99 +1385,66 @@ async def _handle_dm(
         result = await asyncio.get_event_loop().run_in_executor(
             None, lambda: respond_to_approval(task_approval["resume_token"], state == "answered", answer=value,
                                               note="Answered via Slack", source="slack"))
-        await say(approval_helpers.answered_text(task_approval["data"], value) if result
-                  else "This question can no longer be answered.", **reply_kwargs)
+        done = (approval_helpers.answered_text(task_approval["data"], value) if result
+                else "This question can no longer be answered.")
+        if buttons:
+            await _close_slack_card(client, task_approval["dm_channel_id"], _ts_key, done)
+        else:
+            await say(done, **reply_kwargs)
         return
-    if task_approval:
-        decision = approval_helpers.is_approval_text(text)
-        if decision is None:
-            await say(
-                "There's a pending approval - use the buttons, or reply yes/no.",
-                **reply_kwargs,
-            )
+    if any(approval_helpers.said_while_sending(text, "slack", place)
+           for place in {"", _slack_interrupt_context_key(channel_id, incoming_thread_ts), str(channel_id)}):
+        await say(approval_helpers.STILL_SENDING, **reply_kwargs)
+        return
+    decision = None
+    if not waiting and interrupt is None and (gone := approval_helpers.old_code(text, "slack", channel_id)):
+        await say(gone, **reply_kwargs)
+        return
+    if waiting or asks_approval:
+        decision, answered, reply = approval_helpers.answer_in_words(
+            text, [*([interrupt] if asks_approval else []), *(entry for _ts, entry in waiting)],
+            ask="There's a pending approval - use the buttons, or reply yes/no.")
+        where = {"channel": channel_id, "thread_ts": interrupt["thread_ts"]} if (
+            asks_approval and not waiting and interrupt.get("thread_ts")) else reply_kwargs
+        if not answered:
+            await say(reply, **where)
             return
-        if decision is not None:
-            with _pending_lock:
-                _pending_task_approvals.pop(_ts_key, None)
-                _approval_by_channel.pop(approval_key, None)
-            try:
-                from row_bot.tasks import respond_to_approval
-                loop = asyncio.get_event_loop()
-                result = await loop.run_in_executor(
-                    None,
-                    lambda: respond_to_approval(
-                        task_approval["resume_token"], decision,
-                        note=f"{'Approved' if decision else 'Denied'} via Slack",
-                        source="slack",
-                    ),
-                )
-                action = "✅ Approved" if decision else "❌ Denied"
-                if result:
-                    # Edit the original button message to show resolution
-                    if _ts_key:
-                        try:
-                            _update_message_blocks(
-                                channel_id, _ts_key,
-                                f"{action} — {task_approval['task_name']}",
-                            )
-                        except Exception:
-                            await say(f"{action} — {task_approval['task_name']}",
-                                      **reply_kwargs)
-                    else:
-                        await say(f"{action} — {task_approval['task_name']}",
-                                  **reply_kwargs)
-                else:
-                    from row_bot.channels import approval as approval_helpers
-
-                    await say(approval_helpers.not_taken_text(
-                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."),
-                        **reply_kwargs)
-            except Exception as exc:
-                log.error("Task approval error: %s", exc)
-                await say(f"⚠️ Error processing approval: {exc}",
-                          **reply_kwargs)
+        if len(answered) > 1 and asks_approval:
+            await say(f"❌ Denied — {approval_helpers.request_name(interrupt)}", **where)
+        for ts, entry in waiting:
+            if any(entry is one for one in answered):
+                await _answer_slack_task_in_words(say, channel_id, ts, entry, decision, reply_kwargs)
+        if not any(entry is interrupt for entry in answered):
             return
 
-    # Check pending live-chat interrupts. In a channel only this Slack
-    # thread's own approval counts; another thread's is not answered here.
-    incoming_thread_ts = event.get("thread_ts") or event.get("ts")
-    interrupt = _peek_slack_interrupt(
-        channel_id=channel_id,
-        thread_ts=incoming_thread_ts,
-        exact=conv_ts is not None,
-    )
-
+    # Check pending live-chat interrupts
     if interrupt:
         resume_values = None
         where = {"channel": channel_id,
                  **({"thread_ts": interrupt.get("thread_ts")} if interrupt.get("thread_ts") else {})}
         if approval_helpers.question_of(interrupt.get("data")) is not None:
             # Row-Bot's question (N4): one reply per question; only the question goes on with the answer.
-            state, value = approval_helpers.question_reply(interrupt, text)
+            card_ts = interrupt.get("message_ts") if approval_helpers.question_progress(interrupt).get("token") else None
+            state, value = approval_helpers.question_reply(interrupt, text, numbered=not card_ts)
+            if state == "next" and card_ts:
+                await _show_slack_question(client, interrupt, channel_id, card_ts)
+                return
             if state in {"again", "next"}:
                 await say(_md_to_mrkdwn(value), **where)
                 return
             resume_values = approval_helpers.question_resume(interrupt.get("data"), value)
             chosen = approval_helpers.answered_text(interrupt.get("data"), value)
             decision = True
-        else:
-            decision = approval_helpers.is_approval_text(text)
-        if decision is None:
-            await say(
-                "There's a pending approval - please use the approval buttons "
-                "or reply yes/no first.",
-                **where,
-            )
-            return
-        interrupt = _pop_slack_interrupt(
+        if _pop_slack_interrupt(
             channel_id=channel_id,
             thread_ts=interrupt.get("thread_ts") or incoming_thread_ts,
             exact=conv_ts is not None,
-        )
-        if interrupt is None:
-            await say("This approval is no longer pending.", **reply_kwargs)
+        ) is not interrupt:
+            await say(NO_LONGER_PENDING, **reply_kwargs)
             return
-        if resume_values is not None:
+        if resume_values is not None and card_ts:
+            await _close_slack_card(client, channel_id, card_ts, chosen)
+        elif resume_values is not None:
             await say(chosen, **where)
         approved = bool(decision)
         config = interrupt.get("config", {})
@@ -1506,6 +1529,7 @@ async def _handle_dm(
                                         timestamp=ts)
     except Exception:
         pass
+    await _show_slack_working(client, channel_id, reply_ts, "is working…")
 
     try:
         answer, interrupt_data, captured_images, captured_video_paths, delivery = await _stream_agent_turn_to_slack(
@@ -1595,6 +1619,7 @@ async def _handle_dm(
             return
 
     # Success — update reaction
+    await _show_slack_working(client, channel_id, reply_ts, "")
     try:
         if ts:
             await client.reactions_remove(channel=channel_id, name="eyes",
@@ -1748,6 +1773,40 @@ def _clicked_by_owner(body: dict) -> bool:
     return False
 
 
+async def _answer_slack_task_in_words(say, channel_id: str, ts: str, entry: dict, decision: bool,
+                                      reply_kwargs: dict) -> None:
+    """A helper's request answered by a reply: its card says how it ended."""
+    from row_bot.channels import approval as approval_helpers
+
+    with _pending_lock:
+        _pending_task_approvals.pop(ts, None)
+        _forget_slack_lookup(entry, ts)
+    try:
+        from row_bot.tasks import respond_to_approval
+
+        result = await asyncio.get_event_loop().run_in_executor(
+            None, lambda: respond_to_approval(entry["resume_token"], decision, source="slack",
+                                              note=f"{'Approved' if decision else 'Denied'} via Slack"))
+        if not result:
+            await say(approval_helpers.not_taken_text(entry["resume_token"]), **reply_kwargs)
+            return
+        done = f"{'✅ Approved' if decision else '❌ Denied'} — {entry['task_name']}"
+        try:
+            _update_message_blocks(channel_id, ts, done)
+        except Exception:
+            await say(done, **reply_kwargs)
+    except Exception as exc:
+        log.error("Task approval error: %s", exc)
+        await say(f"⚠️ Error processing approval: {exc}", **reply_kwargs)
+
+
+def _forget_slack_lookup(info: dict, msg_ts: str) -> None:
+    """A helper's request is done: a reply no longer finds it. A newer one asked there meanwhile still is found."""
+    lookup_key = info.get("lookup_key") or info.get("dm_channel_id", "")
+    if _approval_by_channel.get(lookup_key) in (None, msg_ts):
+        _approval_by_channel.pop(lookup_key, None)
+
+
 async def _handle_approval_button(body: dict, client, *, approved: bool) -> None:
     """Handle a Block Kit approval button press (task_approve / task_deny)."""
     if not _clicked_by_owner(body):
@@ -1756,42 +1815,40 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
     msg_ts = message.get("ts", "")
     channel_id = body.get("channel", {}).get("id", "")
 
-    with _pending_lock:
-        info = _pending_task_approvals.pop(msg_ts, None)
-        if info:
-            _approval_by_channel.pop(
-                info.get("lookup_key") or info.get("dm_channel_id", ""), None,
-            )
+    from row_bot.channels import approval as approval_helpers
 
+    with _pending_lock:
+        info = _pending_task_approvals.get(msg_ts)
+        unread = approved and not approval_helpers.may_approve(info)
+        if info and not unread:
+            _pending_task_approvals.pop(msg_ts, None)
+            _forget_slack_lookup(info, msg_ts)
+
+    if unread:
+        await _post_slack_safe_text(client, channel_id, approval_helpers.READ_IN_APP, thread_ts=info.get("thread_ts"))
+        return
     if info is None:
         # Already handled (e.g. via text reply or another channel)
         try:
             await client.chat_update(
                 channel=channel_id, ts=msg_ts,
-                text="ℹ️ This approval is no longer pending.",
+                text=NO_LONGER_PENDING,
                 blocks=[],
             )
         except Exception:
             pass
         return
 
-    from row_bot.channels import approval as approval_helpers
+    task_name = info.get("task_name", "Task")
 
-    # A payment's card is answered only in the app (D3): it is never marked answered here.
-    in_app = approval_helpers.waits_for_app(info["resume_token"])
-    if not in_app:
-        task_name = info.get("task_name", "Task")
-        status_text = f"{'Approved ✅' if approved else 'Denied ❌'} — {task_name}"
-
-        # Edit the message to show resolution (remove buttons)
+    async def show(text: str) -> None:
+        # The card's buttons go and it says how the request ended.
         try:
-            await client.chat_update(
-                channel=channel_id, ts=msg_ts,
-                text=status_text, blocks=[],
-            )
+            await client.chat_update(channel=channel_id, ts=msg_ts, text=text, blocks=[])
         except Exception as exc:
             log.warning("Failed to update Slack approval message: %s", exc)
 
+    # The card says what happened only once the store answered (L2): a refused press never reads "Approved".
     # Run respond_to_approval in executor to avoid blocking
     try:
         from row_bot.tasks import respond_to_approval
@@ -1804,15 +1861,13 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
                 source="slack",
             ),
         )
-        if not result:
-            reply = approval_helpers.not_taken_text(
-                info["resume_token"], "⚠️ Could not process approval — it may have expired.")
-            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
-                try:
-                    await client.chat_update(channel=channel_id, ts=msg_ts,
-                                             text=approval_helpers.PAYMENT_CARD_WAITS, blocks=[])
-                except Exception:
-                    log.debug("Could not edit a Slack payment card", exc_info=True)
+        if result:
+            await show(f"{approval_helpers.resolution_words('approved' if approved else 'denied')} — {task_name}")
+        else:
+            reply = approval_helpers.not_taken_text(info["resume_token"])
+            card = approval_helpers.card_after_refusal(info["resume_token"])
+            if card is not None:
+                await show(card if card == approval_helpers.PAYMENT_CARD_WAITS else f"{card} — {task_name}")
             try:
                 await client.chat_postMessage(
                     channel=channel_id,
@@ -1845,6 +1900,13 @@ async def _handle_interrupt_button(body: dict, client, *, approved: bool) -> Non
     )
     thread_ts = str(message.get("thread_ts") or "") or None
 
+    from row_bot.channels import approval as approval_helpers
+
+    with _pending_lock:
+        waits = _pending_interrupts.get(_interrupt_by_message.get(msg_ts, ""))
+    if approved and not approval_helpers.may_approve(waits):
+        await _post_slack_safe_text(client, channel_id, waits["refusal"], thread_ts=waits.get("thread_ts"))
+        return
     pending = _pop_slack_interrupt(
         channel_id=channel_id,
         thread_ts=thread_ts,
@@ -1855,7 +1917,7 @@ async def _handle_interrupt_button(body: dict, client, *, approved: bool) -> Non
             await client.chat_update(
                 channel=channel_id,
                 ts=msg_ts,
-                text="This approval is no longer pending.",
+                text=NO_LONGER_PENDING,
                 blocks=[],
             )
         except Exception:
@@ -1872,6 +1934,67 @@ async def _handle_interrupt_button(body: dict, client, *, approved: bool) -> Non
         )
     except Exception:
         log.debug("Failed to update Slack interrupt approval message", exc_info=True)
+    await _resume_slack_interrupt(client, channel_id, pending, approved, thread_ts)
+
+
+async def _handle_question_button(body: dict, client) -> None:
+    """A tap on Row-Bot's question card (S19): pick, toggle, Done or Skip, for the step its buttons belong to."""
+    from row_bot.channels import approval as approval_helpers
+
+    if not _clicked_by_owner(body):
+        return
+    message = body.get("message", {}) or {}
+    msg_ts = str(message.get("ts") or "")
+    channel_id = str((body.get("channel") or {}).get("id") or message.get("channel") or "")
+    action = next(iter(body.get("actions") or []), {}) or {}
+    try:
+        token, step_text, choice = str(action.get("value") or "").split(":")
+        step = int(step_text)
+    except ValueError:
+        return
+    with _pending_lock:
+        task = _pending_task_approvals.get(msg_ts)
+        interrupt = _pending_interrupts.get(_interrupt_by_message.get(msg_ts, ""))
+        pending = next((entry for entry in (task, interrupt)
+                        if entry is not None and entry.get("question_progress", {}).get("token") == token), None)
+    if pending is None:
+        await _close_slack_card(client, channel_id, msg_ts, "This question is no longer waiting.")
+        return
+    state, value = approval_helpers.question_tap(pending, step, choice)
+    if state in {"stale", "ignored"}:
+        return  # A second tap on a step already answered (its next one is showing), or Done with none picked.
+    if state in {"toggled", "next"}:
+        await _show_slack_question(client, pending, channel_id, msg_ts)
+        return
+    chosen = approval_helpers.answered_text(pending["data"], value)
+    if pending is task:
+        with _pending_lock:
+            taken = _pending_task_approvals.pop(msg_ts, None)
+            if taken is not None:
+                _approval_by_channel.pop(taken.get("lookup_key") or taken.get("dm_channel_id", ""), None)
+        if taken is None:
+            await _close_slack_card(client, channel_id, msg_ts, "This question is no longer waiting.")
+            return
+        from row_bot.tasks import respond_to_approval
+
+        result = await asyncio.get_event_loop().run_in_executor(
+            None, lambda: respond_to_approval(task["resume_token"], state == "answered", answer=value,
+                                              note="Answered via Slack", source="slack"))
+        await _close_slack_card(client, channel_id, msg_ts,
+                                chosen if result else "This question can no longer be answered.")
+        return
+    thread_ts = str(message.get("thread_ts") or "") or None
+    if _pop_slack_interrupt(channel_id=channel_id, thread_ts=thread_ts, message_ts=msg_ts) is not pending:
+        await _close_slack_card(client, channel_id, msg_ts, "This question is no longer waiting.")
+        return
+    await _close_slack_card(client, channel_id, msg_ts, chosen)
+    await _resume_slack_interrupt(client, channel_id, pending, True, thread_ts,
+                                  resume_values=approval_helpers.question_resume(pending["data"], value))
+
+
+async def _resume_slack_interrupt(client, channel_id: str, pending: dict, approved: bool, thread_ts: str | None, *,
+                                  resume_values: dict | None = None) -> None:
+    """The turn that waited on an approval or a question goes on, and its reply (and any next card) is posted."""
 
     async def _say(text: str, **kwargs: Any) -> None:
         await client.chat_postMessage(text=text, **kwargs)
@@ -1897,6 +2020,7 @@ async def _handle_interrupt_button(body: dict, client, *, approved: bool) -> Non
             approved,
             interrupt_ids=interrupt_ids,
             thread_ts=resume_thread_ts,
+            **({"resume_values": resume_values} if resume_values is not None else {}),
         )
     except Exception as exc:
         log.error("Slack interrupt resume error: %s", exc)
@@ -2153,6 +2277,12 @@ async def start_bot() -> bool:
             await ack()
             await _handle_interrupt_button(body, client, approved=False)
 
+        # Row-Bot's question card (S19): one action id per button in its message.
+        @_app.action(_re.compile(r"^rowbot_q_\d+$"))
+        async def _on_question_button(ack, body, client):
+            await ack()
+            await _handle_question_button(body, client)
+
         # An interface's buttons (generative UI): one action id per button in its message.
         @_app.action(_re.compile(r"^rowbot_ui_\d+$"))
         async def _on_surface_button(ack, body, client):
@@ -2367,70 +2497,46 @@ class SlackChannel(Channel):
         approval_kind = str(config.get("approval_kind") or "task")
         subject_label = "Agent" if approval_kind == "agent_run" else "Task"
         task_name = config.get("task_name", "Unknown task")
-        message = config.get("message", "Approval required to continue.")
         resume_token = config.get("resume_token", "")
         from row_bot.channels import approval as approval_helpers
 
         question = approval_helpers.question_of(interrupt_data)
-        fallback_text = (
-            f"⚠️ Approval Required\n"
-            f"{subject_label}: {task_name}\n"
-            f"{message}"
-        )
-        if question:
-            # Row-Bot's question (N4): numbered options, answered by reply in the same place.
-            fallback_text = f"{subject_label}: {task_name}\n{approval_helpers.question_prompt(question)}"
-        blocks = None if question else [
-            {
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": (
-                        f"⚠️ *Approval Required*\n\n"
-                        f"*{subject_label}:* {task_name}\n"
-                        f"{message}"
-                    ),
-                },
-            },
-            {
-                "type": "actions",
-                "elements": [
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "✅ Approve"},
-                        "style": "primary",
-                        "action_id": "task_approve",
-                        "value": resume_token,
-                    },
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "❌ Deny"},
-                        "style": "danger",
-                        "action_id": "task_deny",
-                        "value": resume_token,
-                    },
-                ],
-            },
-        ]
+        import time as _time
+
+        entry: dict[str, Any] = {"resume_token": resume_token, "task_name": task_name, "_ts": _time.time()}
         try:
-            dm_channel_id, msg_ts = _send_and_capture_channel(
-                str(target), fallback_text, blocks=blocks,
-            )
             # A channel conversation's approval waits in its Slack thread, and
             # a yes/no reply is read there; a DM's anywhere in the DM.
             _channel, thread_ts = _split_slack_target(target)
-            lookup_key = _slack_target(dm_channel_id, thread_ts)
-            import time as _time
+            entry["thread_ts"] = thread_ts
+            if question:
+                # Row-Bot's question (N4): a button per option (S19), or a reply in the same place.
+                progress = approval_helpers.start_question({})
+                entry.update(data=question, question_progress=progress)
+                dm_channel_id, msg_ts = _send_and_capture_channel(
+                    str(target), f"{subject_label}: {task_name}\n{_slack_question_text(question, 0)}",
+                    blocks=_slack_question_blocks(question, progress))
+            else:
+                words = approval_helpers.pushed_words(f"⚠️ Approval Required\n\n{subject_label}: {task_name}", config)
+                messages = approval_helpers.approval_messages(words.text, words.whole, limit=SLACK_BLOCK_LEN,
+                                                              in_app=True)
+                with approval_helpers.sending("slack", ""):  # A person's id doesn't name their DM yet.
+                    (dm_channel_id, msg_ts), approve = approval_helpers.deliver_approval(
+                        messages,
+                        lambda text: _send_and_capture_channel(str(target), _slack_literal(text),
+                                                               blocks=_slack_plain_blocks(text)),
+                        lambda text, approve: _send_and_capture_channel(
+                            str(target), _slack_literal(text),
+                            blocks=_slack_approval_blocks(text, approve=approve, kind="task", value=resume_token)))
+                with _pending_lock:
+                    others = [_waiting_task_approval(_slack_target(dm_channel_id, thread_ts)),
+                              _pending_interrupts.get(_slack_interrupt_context_key(dm_channel_id, thread_ts)),
+                              _pending_interrupts.get(_interrupt_by_channel.get(dm_channel_id, ""))]
+                entry.update(approval_helpers.answerable(messages, others, ("slack", dm_channel_id)), approve=approve)
+            entry["dm_channel_id"] = dm_channel_id
+            entry["lookup_key"] = lookup_key = _slack_target(dm_channel_id, thread_ts)
             with _pending_lock:
-                _pending_task_approvals[msg_ts] = {
-                    "resume_token": resume_token,
-                    "task_name": task_name,
-                    "dm_channel_id": dm_channel_id,
-                    "thread_ts": thread_ts,
-                    "lookup_key": lookup_key,
-                    "_ts": _time.time(),
-                    **({"data": question} if question else {}),
-                }
+                _pending_task_approvals[msg_ts] = entry
                 _approval_by_channel[lookup_key] = msg_ts
             return msg_ts
         except Exception as exc:
@@ -2444,9 +2550,7 @@ class SlackChannel(Channel):
         with _pending_lock:
             info = _pending_task_approvals.pop(message_ref, None)
             if info:
-                _approval_by_channel.pop(
-                    info.get("lookup_key") or info.get("dm_channel_id", ""), None,
-                )
+                _forget_slack_lookup(info, message_ref)
         from row_bot.channels.approval import resolution_words
 
         action = resolution_words(status)

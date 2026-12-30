@@ -156,12 +156,16 @@ def test_parallel_sources_and_cancellation_suppress_late_results(catalogs, monke
 def test_deadline_keeps_partial_results(catalogs, monkeypatch):
     release, entered = threading.Event(), threading.Event()
     original = api._search_source
+    # The order is fixed, never timed: clawhub holds until the search has
+    # returned, and recommended searches once clawhub is under way, so it is
+    # the one that finishes first, at clock 0. The long waits only stop a
+    # broken test from hanging.
     def source(name, **kwargs):
         if name == "clawhub":
             entered.set()
-            release.wait(timeout=1)
+            release.wait(timeout=30)
             return [], [], {}, 0
-        assert entered.wait(timeout=1)
+        assert entered.wait(timeout=30)
         return original(name, **kwargs)
     monkeypatch.setattr(api, "_search_source", source)
     # Coordinator clock advances once the quick source has returned; no sleeps.
@@ -307,7 +311,7 @@ def test_clawhub_install_rejects_moderation_after_preview(catalogs, monkeypatch)
 def test_registry_setup_revalidated_from_envelope_at_configuration_publication(service, catalogs, monkeypatch, change, tmp_path):
     from row_bot.integrations import sources
     from row_bot.mcp_client import config, registry_snapshot
-    from tests.subsystem.client_protocol.test_mcp_configuration_api import review, send
+    from row_bot.application import capability_configuration_controls as configuration
     envelope = {"server": {"name": "org.fixture/tool", "version": "1.0.0", "description": "Fixture tool for tests",
                            "remotes": [{"type": "streamable-http", "url": "https://example.test/mcp"}]},
         "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
@@ -331,7 +335,14 @@ def test_registry_setup_revalidated_from_envelope_at_configuration_publication(s
         description = sources.import_json(registry_snapshot.revalidate_entry(listed))
         imported = json.loads(description)["mcpServers"]
         assert next(iter(imported.values()))["source"]["registry_setup_digest"]
-        command = review(client, headers, {"operation": "import", "import_json": description})
+        payload = {"configuration_revision": configuration.read_mcp_configuration().revision,
+                   "intent": {"operation": "import", "import_json": description}}
+        configuration.review_mcp_configuration_command(**payload, validate=lambda: None, own_install=True)
+        command = {"command_id": str(uuid4()), "type": "mcp.configuration.save", "expected_revision": "0", "payload": payload}
+
+        def save():
+            return configuration.execute_mcp_configuration_command(owner_id="owner", key=command["command_id"], command=command,
+                validate=lambda: None, validate_review=lambda _review: None, own_install=True)
         before = config.CONFIG_PATH.read_bytes()
         if change == "deleted": envelope["_meta"]["io.modelcontextprotocol.registry/official"]["status"] = "deleted"
         elif change == "headers": envelope["server"]["remotes"][0]["headers"] = [{"name": "X-Tenant", "value": "alpha", "isRequired": True}]
@@ -343,12 +354,12 @@ def test_registry_setup_revalidated_from_envelope_at_configuration_publication(s
         if change not in {"unchanged", "unchanged_package"}:
             with pytest.raises(ValueError):  # Consent re-checks the entry first.
                 registry_snapshot.revalidate_entry(listed)
-        response = send(client, headers, command)
         if change in {"unchanged", "unchanged_package"}:
-            assert response.status_code == 200, response.text
+            assert save()["mcp_configuration"]["status"] == "saved"
             saved = config.read_saved_configuration().document["servers"][next(iter(imported))]
             assert saved["source"]["registry_setup_digest"] == original.metadata["setup_digest"]
             assert not saved["enabled"]
         else:
-            assert response.status_code >= 400
+            with pytest.raises(ValueError):
+                save()
             assert config.CONFIG_PATH.read_bytes() == before

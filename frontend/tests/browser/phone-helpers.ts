@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './evidence';
+import { expect, onlyInChromium, test } from './evidence';
+import { fixtureHeaders } from './surface-helpers';
 import { blockFixtureServiceWorkers } from './unified-helpers';
 
 const ANDROID =
@@ -24,6 +25,21 @@ export function onPhone(phone: (typeof PHONES)[number]): void {
     ({ browserName }) => browserName === 'firefox',
     'Firefox has no mobile emulation',
   );
+}
+
+/**
+ * After a test that used a "c1 … fixture" message: its replies finish and its
+ * cards are answered no, also when it failed halfway. A card left waiting on
+ * the shared server fails later specs. The page is left first: one still open
+ * would read a card that is answered now, and get an error.
+ */
+export async function clearPhoneFixture(page: Page): Promise<void> {
+  await page.context().setOffline(false);
+  await page.goto('about:blank');
+  const response = await page.request.post('/__phone_c1_fixture/clear', {
+    headers: fixtureHeaders(),
+  });
+  expect(response.ok(), await response.text()).toBe(true);
 }
 
 /**
@@ -101,7 +117,7 @@ export async function openHomeTab(page: Page, name: string): Promise<void> {
 const PHONE_ROW_BOT_PAGES = new Set([
   'Models',
   'Voice',
-  'Memory',
+  'Memory & documents',
   'Apps',
   'Activity',
   'Buddy & Proactive',
@@ -136,4 +152,47 @@ export async function revealConnect(page: Page): Promise<void> {
     await page
       .locator('.settings-advanced summary', { hasText: 'Advanced' })
       .click();
+}
+
+/** Every control on the page a finger has less than 44 px of, up and down or across. */
+export const smallControls = (page: Page) =>
+  page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        'a, button, input, textarea, [role="radio"], [role="menuitem"]',
+      ),
+    ]
+      .map((control) => ({
+        name: control.getAttribute('aria-label') ?? control.textContent ?? '',
+        box: control.getBoundingClientRect(),
+        hidden:
+          control.tabIndex < 0 &&
+          !['radio', 'menuitem'].includes(control.role ?? ''),
+      }))
+      .filter(
+        ({ box, hidden }) =>
+          !hidden &&
+          box.width > 1 &&
+          (Math.round(box.height) < 44 || Math.round(box.width) < 44),
+      )
+      .map(({ name, box }) => `${name}: ${box.width}x${box.height}`),
+  );
+
+/** A finger resting on the element until its long-press fires. */
+export async function longPress(page: Page, target: Locator): Promise<void> {
+  onlyInChromium(
+    'Touch gestures go through a CDP session, which only Chromium has',
+  );
+  const box = (await target.boundingBox())!;
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [point],
+  });
+  await page.waitForTimeout(700);
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  });
 }

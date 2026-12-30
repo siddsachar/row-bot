@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   IntegrationDetail,
@@ -186,6 +186,9 @@ function show(
       })),
     })),
     integrationApps: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    skill: vi.fn(async () => {
+      throw { code: 'not_found' };
+    }),
     // The client's store: Row-Bot on this computer, not a sandbox.
     subscribe: () => () => undefined,
     getSnapshot: () => ({
@@ -318,7 +321,7 @@ it('says where a local app runs: this computer here, the Row-Bot server elsewher
   );
 });
 
-it('puts your apps first, attention first, and only searches online when asked', async () => {
+it('puts your apps first, attention first, and only refreshes catalogs when asked', async () => {
   const integrationItems = vi.fn(async ({ scope }: { scope: string }) =>
     scope === 'installed'
       ? page([
@@ -368,9 +371,11 @@ it('puts your apps first, attention first, and only searches online when asked',
     ),
   );
   expect(searchIntegrationItems).not.toHaveBeenCalled();
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Search online catalogs' }),
-  );
+  const refresh = await screen.findByRole('button', {
+    name: 'Refresh catalogs',
+  });
+  expect(refresh).toHaveAccessibleDescription(/What you typed isn’t sent/);
+  fireEvent.click(refresh);
   await waitFor(() =>
     expect(searchIntegrationItems).toHaveBeenCalledWith(
       expect.objectContaining({ query: 'notes', refresh: true, kind: 'app' }),
@@ -381,6 +386,48 @@ it('puts your apps first, attention first, and only searches online when asked',
     expect.stringContaining('item?id=mcp%3Aonline&r='),
   );
 });
+
+it.each([
+  ['/settings/apps', 'No apps'],
+  ['/settings/skills', 'No skills'],
+  ['/settings/apps?q=notes', 'No apps'],
+])(
+  'says the catalog could not be checked, never that there is nothing (%s)',
+  async (path, empty) => {
+    const integrationItems = vi.fn(async ({ scope }: { scope: string }) =>
+      scope === 'installed'
+        ? page([
+            entry({
+              id: 'mcp:a',
+              name: 'My notes',
+              installed: true,
+              lifecycle: 'installed',
+              readiness: 'ready',
+            }),
+          ])
+        : page(
+            [],
+            [
+              { source: 'builtin', status: 'cached', message: 'Built in.' },
+              {
+                source: 'recommended',
+                status: 'unavailable',
+                message: 'Update or reinstall Row-Bot to get it back.',
+              },
+            ],
+          ),
+    );
+    show(path, { integrationItems });
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent("Couldn't check the app catalog");
+    expect(notice).toHaveTextContent('Update or reinstall Row-Bot');
+    expect(screen.queryByText(new RegExp(empty))).toBeNull();
+    if (path.startsWith('/settings/apps'))
+      expect(
+        await screen.findByRole('link', { name: /^My notes.*Ready/ }),
+      ).toBeVisible();
+  },
+);
 
 it('a category with nothing on the first page reads on with a loading sign, never "No apps here yet" (G24)', async () => {
   const files = entry({
@@ -439,6 +486,54 @@ it('a result opened while the search is settling stays open', async () => {
   }
 });
 
+it.each([
+  ['/settings/apps?q=pdf', 'Skills'],
+  ['/settings/skills?q=pdf', 'Apps'],
+])(
+  'says what leaves by what is searched, not by the page (%s, then %s)',
+  async (path, other) => {
+    const searchIntegrationItems = vi.fn(async () => page([]));
+    show(path, {
+      integrationItems: vi.fn(async () => page([])),
+      searchIntegrationItems,
+    });
+    const filters = await screen.findByRole('group', { name: 'Filters' });
+    const button = (name: string) =>
+      screen.queryAllByRole('button', { name })[0];
+    const says = () => {
+      if (button('Search online catalogs')) {
+        expect(button('Refresh catalogs')).toBeUndefined();
+        expect(button('Search online catalogs')).toHaveAccessibleDescription(
+          /may get what you typed/,
+        );
+        return 'skill';
+      }
+      expect(button('Refresh catalogs')).toHaveAccessibleDescription(
+        /What you typed isn’t sent/,
+      );
+      return 'app';
+    };
+    expect(says()).toBe(other === 'Skills' ? 'app' : 'skill');
+    fireEvent.click(within(filters).getByRole('button', { name: other }));
+    expect(says()).toBe(other === 'Skills' ? 'skill' : 'app');
+    fireEvent.click(
+      button(
+        other === 'Skills' ? 'Search online catalogs' : 'Refresh catalogs',
+      )!,
+    );
+    await waitFor(() =>
+      expect(searchIntegrationItems).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: other === 'Skills' ? 'skill' : 'app',
+          refresh: true,
+        }),
+      ),
+    );
+    fireEvent.click(within(filters).getByRole('button', { name: 'Plugins' }));
+    expect(says()).toBe('app');
+  },
+);
+
 it('offers a way on when nothing matches', async () => {
   show('/settings/apps?q=zzz', {
     integrationItems: vi.fn(async () => page([])),
@@ -448,7 +543,7 @@ it('offers a way on when nothing matches', async () => {
   });
   const state = empty.closest('.empty-state') as HTMLElement;
   expect(
-    within(state).getByRole('button', { name: 'Search online catalogs' }),
+    within(state).getByRole('button', { name: 'Refresh catalogs' }),
   ).toBeVisible();
   expect(
     within(state).getByRole('button', { name: 'Add from link or file' }),
@@ -486,7 +581,7 @@ it('loads every icon on screen in one local request, and draws letters itself', 
   expect(document.querySelectorAll('.app-icon img[data-mono]')).toHaveLength(1);
 });
 
-it("lists an app's other ways to connect, recommended first", async () => {
+it("folds an app's other ways to connect away, each opening its own page", async () => {
   const value = detail();
   value.about.ways = [
     {
@@ -511,13 +606,16 @@ it("lists an app's other ways to connect, recommended first", async () => {
   show('/settings/apps/item?id=mcp:curated:notion', {
     integrationDetail: vi.fn(async () => value),
   });
-  const group = (
-    await screen.findByRole('heading', { name: 'Ways to connect' })
-  ).closest('section') as HTMLElement;
-  expect(within(group).getByText('This one')).toBeVisible();
-  expect(within(group).getByText(/Recommended/)).toBeVisible();
+  // The way you're on is the page itself: only the others are listed, folded away.
+  const others = (await screen.findByText('Other ways to connect')).closest(
+    'details',
+  ) as HTMLElement;
+  expect(others).not.toHaveAttribute('open');
+  fireEvent.click(screen.getByText('Other ways to connect'));
+  expect(within(others).queryByText(/Notion MCP/)).toBeNull();
+  expect(screen.queryByText('This one')).toBeNull();
   expect(
-    within(group).getByRole('link', { name: /notion-mcp-server/ }),
+    within(others).getByRole('link', { name: /notion-mcp-server/ }),
   ).toHaveAttribute(
     'href',
     expect.stringContaining(
@@ -533,7 +631,7 @@ it('shows what a server wrote when it failed to start (F22)', async () => {
     plan_id: 'b1b1b1b1-0000-4000-8000-000000000009',
     state: 'failed',
     current_step: 'test',
-    message: "It didn't start. What it wrote last is below.",
+    message: "It didn't start. What it wrote says why.",
     steps: [
       step('consent', 'done'),
       step('test', 'failed', { log: ['Could not reach the database'] }),
@@ -546,6 +644,164 @@ it('shows what a server wrote when it failed to start (F22)', async () => {
   show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
   fireEvent.click(await screen.findByText('What it wrote'));
   expect(await screen.findByText('Could not reach the database')).toBeVisible();
+});
+
+it('follows an app that is still connecting in the list, through a read that fails', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const notion = (fields: Partial<IntegrationEntry>) =>
+    page([
+      entry({
+        id: 'mcp:notion',
+        installed: true,
+        lifecycle: 'installed',
+        ...fields,
+      }),
+    ]);
+  const settled = notion({
+    readiness: 'ready',
+    next_action: { kind: 'try', label: 'Try it' },
+  });
+  let reads = 0;
+  show('/settings/apps', {
+    integrationItems: vi.fn(async ({ scope }: { scope: string }) => {
+      if (scope !== 'installed') return page([]);
+      reads += 1;
+      if (reads === 2) throw new Error('offline');
+      return reads > 2
+        ? settled
+        : notion({
+            readiness: 'working',
+            blockers: [
+              {
+                code: 'connecting',
+                severity: 'blocking',
+                message: 'Row-Bot is connecting to it.',
+                subject: '',
+              },
+            ],
+            next_action: { kind: 'none', label: '' },
+          });
+    }),
+  });
+  const yours = await screen.findByRole('region', { name: 'Your apps' });
+  expect(await within(yours).findByText('Connecting…')).toBeVisible();
+  expect(within(yours).queryByText(/Continue setup|Finish setup/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(within(yours).getByText('Connecting…')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(await within(yours).findByText('Ready')).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('names the app that is still being set up, and goes to it', async () => {
+  const failed = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000011',
+    state: 'failed',
+    current_step: 'test',
+    message:
+      'Linear is still being set up or signed in to. Finish or stop that, then try again.',
+    blocked_by: { item_id: 'mcp:linear', name: 'Linear' },
+    steps: [step('consent', 'done'), step('test', 'failed')],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: failed })),
+    reviewInstallPlan: vi.fn(async () => failed),
+  });
+  expect(
+    await screen.findByRole('link', { name: 'Go to Linear' }),
+  ).toHaveAttribute('href', expect.stringContaining('mcp%3Alinear'));
+});
+
+it('shows a waiting sign-in again when the person comes back, with Stop in the menu too (U46)', async () => {
+  const waiting = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000046',
+    item_id: 'mcp:curated:notion',
+    installed_id: 'mcp:notion',
+    state: 'paused',
+    pause: 'sign_in',
+    current_step: 'sign_in',
+    steps: [
+      step('consent', 'done'),
+      step('sign_in', 'waiting', {
+        sign_in: {
+          method: 'oauth_dcr',
+          authorization_url: 'https://auth.example.test/authorize',
+          delivery: 'this_computer',
+          expires_in: 200,
+        },
+      }),
+      step('access', 'pending'),
+      step('enable', 'pending'),
+    ],
+  });
+  const stopped = plan({ ...waiting, state: 'cancelled', pause: null });
+  const cancelInstallPlan = vi.fn(async () => stopped);
+  const { platform } = show('/settings/apps/item?id=mcp%3Anotion', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:notion',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'needs_sign_in',
+          next_action: { kind: 'sign_in', label: 'Sign in' },
+        }),
+        plan: waiting,
+        about: { ...detail().about, actions: ['turn_off', 'remove'] },
+      }),
+    ),
+    reviewInstallPlan: vi.fn(async () => waiting),
+    installPlan: vi.fn(async () => waiting),
+    cancelInstallPlan,
+  });
+  const again = await screen.findByRole('button', {
+    name: 'Open the sign-in page again',
+  });
+  // Coming back only shows it: the browser opened its page when the sign-in began.
+  expect(platform.openExternal).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  fireEvent.click(again);
+  expect(platform.openExternal).toHaveBeenCalledWith(
+    'https://auth.example.test/authorize',
+  );
+  fireEvent.pointerDown(
+    screen.getByRole('button', { name: 'More for Notion' }),
+    { button: 0 },
+  );
+  const stop = await screen.findByRole('menuitem', { name: 'Stop' });
+  // What it does once it is set up waits until then.
+  expect(screen.queryByRole('menuitem', { name: 'Turn off' })).toBeNull();
+  fireEvent.click(stop);
+  await waitFor(() =>
+    expect(cancelInstallPlan).toHaveBeenCalledWith(waiting.plan_id),
+  );
+});
+
+it('counts no actions for an app Row-Bot has not looked at yet', async () => {
+  show('/settings/apps/item?id=mcp%3Aabc', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:abc',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'needs_sign_in',
+          next_action: { kind: 'sign_in', label: 'Sign in' },
+        }),
+        plan: null,
+        about: {
+          ...detail().about,
+          access: { preset: 'ask', tools: [], tools_digest: '', note: '' },
+        },
+      }),
+    ),
+  });
+  expect(
+    await screen.findByText(
+      'What it can do shows here once Row-Bot has connected to it.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/0 of 0/)).toBeNull();
 });
 
 it('says a failure once, and Close after it was added shows what was added, not Add again (R4)', async () => {
@@ -651,6 +907,29 @@ it('a stopped setup stays on its page when what it saved is gone', async () => {
   expect(screen.queryByText("Couldn't open this")).toBeNull();
 });
 
+it.each([
+  ['https://*.elevenlabs.io', 'What you ask goes to elevenlabs.io.'],
+  [
+    'https://*.datadoghq.com or *.datadoghq.eu',
+    'What you ask goes to datadoghq.com or datadoghq.eu.',
+  ],
+])(
+  'names the service before a region is chosen (%s)',
+  async (destination, said) => {
+    const waiting = plan();
+    waiting.consent.destinations = [destination];
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => waiting),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog', {
+      name: 'Connect Notion',
+    });
+    expect(within(consent).getByText(said)).toBeVisible();
+  },
+);
+
 it('connects after one consent, follows the plan, and shows the access chosen there rather than asking again', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const running = plan({
@@ -733,7 +1012,7 @@ it('connects after one consent, follows the plan, and shows the access chosen th
   // Asked once, in the consent: the sheet shows the tools and that choice, with single tools to adjust.
   expect(within(sheet).queryByRole('radio')).toBeNull();
   expect(
-    within(sheet).getByText(/asks you before every change, as you chose/),
+    within(sheet).getByText(/changes need approval, as you chose/),
   ).toBeVisible();
   fireEvent.click(within(sheet).getByText('Customise'));
   const locked = within(sheet).getByRole('combobox', {
@@ -763,6 +1042,368 @@ it('connects after one consent, follows the plan, and shows the access chosen th
     ),
   );
 });
+
+it.each([
+  [
+    false,
+    { preset: 'read_only' },
+    'Look things upSee your voices. It can’t make speech or change your flows.',
+    'Look things up and make changesMake speech and change your flows.',
+  ],
+  [
+    true,
+    { preset: 'read_only', spends: ['speech'] },
+    'Make thingsMake speech and see your voices. It can’t change your flows.',
+    'Make things and change your accountAlso change your flows.',
+  ],
+])(
+  'opens with what does its job allowed (makes: %s) and nothing that changes the account, and says what each choice does',
+  async (makes, sent, first, second) => {
+    const reviewed = plan();
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          makes,
+          permissions: [
+            {
+              name: 'flows',
+              label: 'Change your flows',
+              kind: 'changes' as const,
+            },
+            {
+              name: 'voices',
+              label: 'See your voices',
+              kind: 'reads' as const,
+            },
+            { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+          ],
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog', {
+      name: 'Connect Notion',
+    });
+    const [look, make] = within(consent).getAllByRole('radio');
+    expect(look.closest('label')).toHaveTextContent(first);
+    expect(make.closest('label')).toHaveTextContent(
+      `${second} Changes need approval. Using your Notion credits asks the first time in each chat.`,
+    );
+    expect(look).toBeChecked();
+    fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));
+    await waitFor(() =>
+      expect(controller.startInstallPlan).toHaveBeenCalledWith(
+        expect.objectContaining(sent),
+      ),
+    );
+    const [started] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      { spends?: string[] },
+    ];
+    expect(started.spends).toEqual('spends' in sent ? sent.spends : undefined);
+  },
+);
+
+it('never says an app can’t do what the only permission it has covers', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          {
+            name: 'mcp',
+            label: 'Use Notion tools as you',
+            kind: 'changes' as const,
+          },
+          // Staying signed in lets an app read nothing (Salesforce).
+          {
+            name: 'refresh_token',
+            label: 'Stay signed in',
+            kind: 'account' as const,
+          },
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const [look, make] = within(consent).getAllByRole('radio');
+  expect(look.closest('label')).toHaveTextContent(
+    'Look things upReads and searches. Notion’s sign-in can’t be for reading only, so Row-Bot keeps changes off.',
+  );
+  // Whichever they choose, that permission is what Row-Bot asks for, and it stays named as one that makes changes.
+  for (const choice of [look, make]) {
+    fireEvent.click(choice);
+    expect(
+      within(consent).getByText('Use Notion tools as you').closest('li'),
+    ).toHaveTextContent('Makes changes');
+    expect(within(consent).getByText('Stay signed in')).toBeInTheDocument();
+  }
+});
+
+it('asks to stay signed in while looking things up, without calling that reading', async () => {
+  const reviewed = plan();
+  const permission = (
+    name: string,
+    kind: 'reads' | 'changes' | 'spends' | 'account',
+  ) => ({ name, label: name, kind });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          permission('Stay signed in', 'account'),
+          permission('Read pages', 'reads'),
+          permission('Edit pages', 'changes'),
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const [look] = within(consent).getAllByRole('radio');
+  fireEvent.click(look);
+  expect(look.closest('label')).toHaveTextContent(
+    'Look things upRead pages. It can’t edit pages.',
+  );
+  const asked = within(consent)
+    .getAllByRole('listitem', { hidden: true })
+    .map((item) => item.textContent);
+  expect(asked).toContain('Stay signed in');
+  expect(asked).toContain('Read pages');
+  expect(asked).not.toContain('Edit pagesMakes changes');
+});
+
+it.each([
+  ['off', 'Read access only.'],
+  ['ask', 'Read access and your credits only.'],
+] as const)(
+  'says what the sign-in covers when a use of credits is %s',
+  async (state, said) => {
+    const value = detail();
+    const [reads, speaks] = access.tools;
+    show('/settings/apps/item?id=mcp%3Anotes', {
+      integrationDetail: vi.fn(async () => ({
+        ...value,
+        entry: entry({ installed: true, lifecycle: 'installed' }),
+        about: {
+          ...value.about,
+          signed_in: true,
+          access: {
+            ...access,
+            limited: true,
+            tools: [reads, { ...speaks, effect: 'spends' as const, state }],
+          },
+        },
+      })),
+    });
+    expect(
+      await screen.findByText(`Saved in your system keychain. ${said}`),
+    ).toBeVisible();
+  },
+);
+
+it('looks things up only once every use of credits is unticked', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        makes: true,
+        permissions: [
+          { name: 'voices', label: 'See your voices', kind: 'reads' as const },
+          { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const speech = within(consent).getByRole('checkbox', { name: 'Make speech' });
+  expect(speech).toBeChecked();
+  fireEvent.click(speech);
+  expect(
+    within(consent).getByRole('radio', { name: /^Look things up/ }),
+  ).toBeChecked();
+});
+
+it.each([
+  [
+    { reads_only: false, spends: [] },
+    /^Look things up and make changes/,
+    false,
+  ],
+  [{ reads_only: true, spends: ['speech'] }, /^Look things up/, true],
+])(
+  'starts signing in again from what was chosen before: %o',
+  async (signed_before, chosen, speech) => {
+    const reviewed = plan({ intent: 'fix' });
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          signed_before,
+          permissions: [
+            {
+              name: 'voices',
+              label: 'See your voices',
+              kind: 'reads' as const,
+            },
+            { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+            { name: 'video', label: 'Make videos', kind: 'spends' as const },
+          ],
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog');
+    expect(
+      within(consent)
+        .getAllByRole('radio', { name: chosen })
+        .some((radio) => (radio as HTMLInputElement).checked),
+    ).toBe(true);
+    if (speech) {
+      expect(
+        within(consent).getByRole('checkbox', { name: 'Make speech' }),
+      ).toBeChecked();
+      expect(
+        within(consent).getByRole('checkbox', { name: 'Make videos' }),
+      ).not.toBeChecked();
+    }
+    fireEvent.click(
+      within(consent).getAllByRole('button').at(-1) as HTMLElement,
+    );
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      object,
+    ];
+    expect(sent).toMatchObject(
+      signed_before.reads_only
+        ? { preset: 'read_only', spends: ['speech'] }
+        : { preset: 'ask' },
+    );
+  },
+);
+
+it('says what a sign-in asks for, and leaves out what uses credits unless it is ticked', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          { name: 'voices', label: 'See your voices', kind: 'reads' as const },
+          {
+            name: 'agents',
+            label: 'Change your agents',
+            kind: 'changes' as const,
+          },
+          { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+        ],
+      },
+    })),
+    startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+    installPlan: vi.fn(async () => plan({ state: 'running' })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  fireEvent.click(within(consent).getByText('What Row-Bot asks Notion for'));
+  const asked = () =>
+    within(consent)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+      .filter((text) => /voices|agents|speech/.test(text ?? ''));
+  expect(asked()).toEqual(['See your voices']);
+  const speech = within(consent).getByRole('checkbox', { name: 'Make speech' });
+  expect(speech).not.toBeChecked();
+  expect(
+    within(consent).queryByText(/first time it uses your credits/),
+  ).toBeNull();
+  fireEvent.click(speech);
+  expect(asked()).toEqual(['See your voices', 'Make speechUses your credits']);
+  expect(
+    within(consent).getByText(/first time it uses your credits/),
+  ).toBeVisible();
+  fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));
+  await waitFor(() =>
+    expect(controller.startInstallPlan).toHaveBeenCalledWith(
+      expect.objectContaining({ preset: 'read_only', spends: ['speech'] }),
+    ),
+  );
+});
+
+it.each([true, false])(
+  'carrying on after the sign-in shows what was allowed, with nothing left to tick (limited: %s)',
+  async (limited) => {
+    const reviewed = plan({
+      intent: 'fix',
+      steps: [
+        step('consent', 'pending'),
+        step('sign_in', 'done'),
+        step('access', 'pending'),
+        step('enable', 'pending'),
+      ],
+    });
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          signed_in: {
+            allowed: [{ name: 'voices', label: 'See your voices' }],
+            limited,
+          },
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const sheet = await screen.findByRole('dialog');
+    expect(sheet).toHaveTextContent('You’re signed in already.');
+    expect(within(sheet).queryAllByRole('checkbox')).toEqual([]);
+    expect(within(sheet).queryAllByRole('radio')).toEqual([]);
+    fireEvent.click(within(sheet).getByText('Allowed when you signed in'));
+    expect(within(sheet).getByText('See your voices')).toBeVisible();
+    // Only a sign-in that allows changes leaves something to choose next.
+    const later = /its Access can allow more later/;
+    const next = /Next, you choose what it can do/;
+    expect(within(sheet).queryAllByText(later)).toHaveLength(limited ? 1 : 0);
+    expect(within(sheet).queryAllByText(next)).toHaveLength(limited ? 0 : 1);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      object,
+    ];
+    expect(sent).not.toHaveProperty('preset');
+    expect(sent).not.toHaveProperty('spends');
+  },
+);
 
 it('carries on by itself when what a step started has finished, once a step, never spinning beside Continue (G25)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -834,7 +1475,9 @@ it('shows the recovery banner for an unfinished change, and Retry continues the 
     })),
   };
   show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
-  expect(await screen.findByText('Finishing your last change…')).toBeVisible();
+  expect(
+    await screen.findByText("Row-Bot couldn't confirm your last change."),
+  ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() =>
     expect(controller.continueInstallPlan).toHaveBeenCalledWith(
@@ -843,6 +1486,33 @@ it('shows the recovery banner for an unfinished change, and Retry continues the 
     ),
   );
 });
+
+it.each([
+  [['Node.js', 'an npm package'], 'Downloads Node.js and an npm package.'],
+  [
+    ['a Python package, and Python 3.12 the first time (about 25 MB)'],
+    'Downloads a Python package, and Python 3.12 the first time (about 25 MB).',
+  ],
+])(
+  'says what setting up downloads as one sentence',
+  async (downloads, said) => {
+    show('/settings/apps/item?id=mcp%3Acurated%3Aredis-mcp', {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () =>
+        plan({
+          consent: {
+            ...plan({}).consent,
+            destinations: [],
+            runs_locally: true,
+            downloads,
+          },
+        }),
+      ),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText(said)).toBeVisible();
+  },
+);
 
 it('removes only with a danger confirmation, and cleanup is part of what is agreed', async () => {
   const installed = entry({
@@ -906,6 +1576,153 @@ it('removes only with a danger confirmation, and cleanup is part of what is agre
   );
 });
 
+describe('Remove while a setup is not finished (U71)', () => {
+  const setup = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000071',
+    state: 'paused',
+    pause: 'resume',
+    current_step: 'enable',
+    steps: [step('test', 'done'), step('enable', 'waiting')],
+  });
+  const remove = plan({
+    intent: 'remove',
+    item_id: 'mcp:abc',
+    steps: [step('consent', 'pending'), step('enable', 'pending')],
+  });
+  const page = (answer: InstallPlan) => ({
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:abc',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+        }),
+        plan: setup,
+        about: { ...detail().about, actions: ['turn_off', 'remove'] },
+      }),
+    ),
+    reviewInstallPlan: vi.fn(async ({ intent }: { intent?: string }) =>
+      intent === 'remove' ? answer : setup,
+    ),
+  });
+  const choose = async () => {
+    await screen.findByRole('button', { name: 'Continue' });
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'More for Notion' }),
+      { button: 0 },
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove…' }));
+  };
+
+  it('opens its box while the setup waits, and closing that leaves the setup waiting', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', page(remove));
+    await choose();
+    const dialog = await screen.findByRole('dialog', { name: 'Remove Notion' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(
+      await screen.findByRole('button', { name: 'Continue' }),
+    ).toBeEnabled();
+  });
+
+  it('says why not when another change is still under way', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', page(setup));
+    await choose();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Notion has a change that isn't finished yet. Finish or stop it, then try again.",
+    );
+  });
+});
+
+it('says how many packages there are when its list leaves some out (U73)', async () => {
+  const waiting = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000073',
+    state: 'paused',
+    pause: 'digest_changed',
+    current_step: 'runtime',
+    steps: [
+      step('runtime', 'waiting', {
+        review: {
+          summary: 'fixture-mcp 1.0.0',
+          lines: ['1,235 npm packages.'],
+          items: [{ name: 'dep-a', version: '1.0.0', integrity: 'sha512-x' }],
+          total: 1235,
+          digest: 'sha256:' + '0'.repeat(64),
+        },
+      }),
+    ],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: waiting })),
+    reviewInstallPlan: vi.fn(async () => waiting),
+  });
+  const summary = await screen.findByText('Exactly what will be installed');
+  expect(summary.closest('details, div')).toHaveTextContent('1,235');
+  fireEvent.click(summary);
+  expect(
+    await screen.findByText('And 1,234 more, checked the same way'),
+  ).toBeVisible();
+});
+
+it('asks for a database address as a setting, kept like a key (U70)', async () => {
+  const connect = plan({
+    steps: [
+      step('consent', 'pending'),
+      step('inputs', 'pending', {
+        title: 'Add your settings',
+        inputs: [
+          {
+            key: 'dsn',
+            label: 'Database address',
+            secret: true,
+            required: true,
+            target: 'env',
+            name: 'DSN',
+            template: '',
+            default: '',
+            choices: [],
+            help_url: '',
+            description: '',
+            format: 'string',
+          },
+        ],
+      }),
+    ],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: connect })),
+    reviewInstallPlan: vi.fn(async () => connect),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  expect(
+    await screen.findByText(
+      'You add its database address. It is kept in your system keychain.',
+    ),
+  ).toBeVisible();
+});
+
+it('names an app in its steps as its page does', async () => {
+  setPlace({ kind: 'server' });
+  onTestFinished(() => setPlace(null));
+  const waiting = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000074',
+    name: 'Files on this computer',
+    state: 'paused',
+    pause: 'resume',
+    current_step: 'enable',
+    steps: [
+      step('enable', 'waiting', { title: 'Turn on Files on this computer' }),
+    ],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: waiting })),
+    reviewInstallPlan: vi.fn(async () => waiting),
+  });
+  expect(
+    await screen.findByText('Turn on Files on your Row-Bot server'),
+  ).toBeVisible();
+});
+
 it('renders a step type it has never seen as title, state and message', async () => {
   const future = plan({
     plan_id: 'b1b1b1b1-0000-4000-8000-000000000003',
@@ -928,6 +1745,31 @@ it('renders a step type it has never seen as title, state and message', async ()
   expect(steps).toHaveTextContent('Add your own sign-in app: waiting');
   expect(steps).toHaveTextContent('Paste its client ID.');
   expect(screen.getByRole('button', { name: 'Continue' })).toBeVisible();
+});
+
+it('says one file, not one files, inside a skill', async () => {
+  show('/settings/skills/pdf-helper', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'skill:pdf-helper',
+          kind: 'skill',
+          name: 'pdf-helper',
+          method: '',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+        }),
+        plan: null,
+        about: {
+          ...detail().about,
+          files: [{ path: 'SKILL.md', size_bytes: 10, executable: false }],
+        },
+      }),
+    ),
+  });
+  const inside = await screen.findByText("What's inside");
+  expect(inside.closest('summary')).toHaveTextContent(/1 file$/);
 });
 
 it('shows what is inside a skill, its chat command, and Try it only drafts a new chat', async () => {
@@ -969,6 +1811,35 @@ it('shows what is inside a skill, its chat command, and Try it only drafts a new
   expect(newChat).toHaveBeenCalledWith('/pdf-helper ');
 });
 
+it("asks for the words that run a skill only for the person's own skills, never for an app's", async () => {
+  const skill = vi.fn(async () => {
+    throw { code: 'invalid_skill_target' };
+  });
+  const id = 'plugin:local-text-tools:skill:p_concise_writing';
+  show(`/settings/skills/item?id=${encodeURIComponent(id)}`, {
+    skill,
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id,
+          kind: 'skill',
+          name: 'concise-writing',
+          method: '',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+          parent_id: 'plugin:local-text-tools',
+        }),
+        plan: null,
+      }),
+    ),
+  });
+  expect(
+    await screen.findByText(/Available in every chat without a profile/),
+  ).toBeVisible();
+  expect(skill).not.toHaveBeenCalled();
+});
+
 it('adds from a pasted link without fetching anything, then opens what it found', async () => {
   const resolveIntegration = vi.fn(async () =>
     page([
@@ -1008,6 +1879,65 @@ it('adds from a pasted link without fetching anything, then opens what it found'
     ),
   );
 });
+
+it('an install link fills in Add from link or file, and nothing is looked up before Continue (EC-M1)', async () => {
+  const resolveIntegration = vi.fn(async () =>
+    page([
+      entry({ id: 'mcp:link:abc', name: 'mcp.example.com', source: 'link' }),
+    ]),
+  );
+  show('/settings/apps?add=https%3A%2F%2Fmcp.example.com%2Fmcp&kind=mcp', {
+    integrationItems: vi.fn(async () => page([])),
+    integrationDetail: vi.fn(() => new Promise(() => {})),
+    resolveIntegration,
+  });
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Add from link or file',
+  });
+  expect(dialog).toHaveTextContent(/A link from a web page filled this in/);
+  expect(within(dialog).getByRole('textbox', { name: /^Link/ })).toHaveValue(
+    'https://mcp.example.com/mcp',
+  );
+  expect(within(dialog).getByRole('combobox', { name: 'This is' })).toHaveValue(
+    'mcp',
+  );
+  expect(screen.getByLabelText('Location')).toHaveTextContent(
+    /^\/settings\/apps$/,
+  );
+  expect(resolveIntegration).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await waitFor(() =>
+    expect(resolveIntegration).toHaveBeenCalledWith({
+      reference: 'https://mcp.example.com/mcp',
+      kind: 'mcp',
+    }),
+  );
+});
+
+it.each([
+  '/settings/apps?add=http%3A%2F%2Fmcp.example.com%2Fmcp',
+  '/settings/apps?add=https%3A%2F%2Fuser%3Apass%40mcp.example.com',
+  '/settings/apps?add_refused=1',
+])(
+  'a link Row-Bot does not open shows the dialog empty, saying why (EC-M1): %s',
+  async (path) => {
+    const resolveIntegration = vi.fn();
+    show(path, {
+      integrationItems: vi.fn(async () => page([])),
+      resolveIntegration,
+    });
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Add from link or file',
+    });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      "That link wasn't safe to open, so nothing was filled in. If you trust the app, paste its https address below.",
+    );
+    expect(within(dialog).getByRole('textbox', { name: /^Link/ })).toHaveValue(
+      '',
+    );
+    expect(resolveIntegration).not.toHaveBeenCalled();
+  },
+);
 
 it('saving access says Saving…, then the page shows the saved access with no setup steps (B346)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1135,6 +2065,89 @@ it('keeps a custom access policy as it is when the person saves without changing
   });
 });
 
+it('offers to set the app up again once Retry cannot settle a change, and that clears the banner', async () => {
+  const saved = {
+    id: 'mcp:notion',
+    installed: true,
+    lifecycle: 'installed' as const,
+  };
+  const stuck = entry({
+    ...saved,
+    readiness: 'attention',
+    blockers: [
+      {
+        code: 'change_unconfirmed',
+        severity: 'blocking',
+        message: '',
+        subject: '',
+      },
+    ],
+    next_action: { kind: 'retry', label: 'Retry' },
+  });
+  const fix = plan({ item_id: 'mcp:notion', intent: 'fix' });
+  let settled = false;
+  const now = () =>
+    detail({
+      entry: settled
+        ? entry({
+            ...saved,
+            readiness: 'ready',
+            next_action: { kind: 'none', label: '' },
+          })
+        : stuck,
+      plan: settled ? null : fix,
+    });
+  const controller = {
+    integrationDetail: vi.fn(async () => now()),
+    settleIntegration: vi.fn(async () => now()),
+    reviewInstallPlan: vi.fn(async () => fix),
+    startInstallPlan: vi.fn(async () => {
+      settled = true;
+      return { ...fix, plan_id: 'b1', state: 'completed' as const };
+    }),
+  };
+  show('/settings/apps/item?id=mcp%3Anotion', controller);
+  await screen.findByText("Row-Bot couldn't confirm your last change.");
+  expect(screen.queryByRole('button', { name: 'Set up again' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByText(
+    "Row-Bot still can't confirm it. Set Notion up again to clear this.",
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Set up again' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Set up again' }));
+  await waitFor(() =>
+    expect(screen.queryByText(/confirm (it|your last change)/i)).toBeNull(),
+  );
+  expect(controller.startInstallPlan).toHaveBeenCalledTimes(1);
+});
+
+it('a setup stuck on a change ends before the app is set up again', async () => {
+  const uncertain = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000003',
+    state: 'uncertain',
+  });
+  const calls: string[] = [];
+  const controller = {
+    integrationDetail: vi.fn(async () => detail({ plan: uncertain })),
+    reviewInstallPlan: vi.fn(async () => {
+      calls.push('review');
+      return calls.includes('cancel') ? plan() : uncertain;
+    }),
+    continueInstallPlan: vi.fn(async () => uncertain),
+    cancelInstallPlan: vi.fn(async () => {
+      calls.push('cancel');
+      return { ...uncertain, state: 'cancelled' as const };
+    }),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  await screen.findByText("Row-Bot couldn't confirm your last change.");
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Set up again' }));
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  expect(calls).toEqual(['review', 'cancel', 'review']);
+});
+
 it('checks an unfinished change again when no plan owns it, and never starts a new one', async () => {
   const stuck = entry({
     id: 'plugin:kit',
@@ -1168,7 +2181,9 @@ it('checks an unfinished change again when no plan owns it, and never starts a n
     reviewInstallPlan: vi.fn(),
   };
   show('/settings/apps/item?id=plugin%3Akit', controller);
-  expect(await screen.findByText('Finishing your last change…')).toBeVisible();
+  expect(
+    await screen.findByText("Row-Bot couldn't confirm your last change."),
+  ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() =>
     expect(controller.settleIntegration).toHaveBeenCalledWith({
@@ -1177,7 +2192,7 @@ it('checks an unfinished change again when no plan owns it, and never starts a n
   );
   await waitFor(() =>
     expect(
-      screen.queryByText('Finishing your last change…'),
+      screen.queryByText("Row-Bot couldn't confirm your last change."),
     ).not.toBeInTheDocument(),
   );
   expect(controller.reviewInstallPlan).not.toHaveBeenCalled();
@@ -1296,19 +2311,21 @@ it('after an abandoned sign-in, Retry leads back to one clear way to finish conn
     reviewInstallPlan: vi.fn(async () => ready),
   };
   show('/settings/apps/item?id=mcp%3Asentry', controller);
-  expect(await screen.findByText('Finishing your last change…')).toBeVisible();
+  expect(
+    await screen.findByText("Row-Bot couldn't confirm your last change."),
+  ).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Continue setup' }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(
     await screen.findByText(
-      'Still finishing your last change. Try again in a minute.',
+      "Row-Bot still can't confirm it. Set Sentry up again to clear this.",
     ),
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   const next = await screen.findByRole('button', { name: 'Continue setup' });
-  expect(screen.queryByText(/finishing your last change/i)).toBeNull();
+  expect(screen.queryByText(/confirm your last change/i)).toBeNull();
   expect(
     // What is left, in words (G33).
     screen.getByText(
@@ -1819,6 +2836,14 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
       choices: ['true', 'false'],
       format: 'boolean',
     }),
+    input({
+      key: 'region',
+      label: 'Where your account is',
+      name: 'region',
+      default: 'api.eu',
+      choices: ['api', 'api.eu'],
+      choice_labels: ['US / global', 'EU'],
+    }),
   ];
   const ready = entry({
     id: 'mcp:github',
@@ -1863,6 +2888,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     within(section).getByText('Saved in your system keychain'),
   ).toBeVisible();
   expect(within(section).queryByText('true')).toBeNull();
+  expect(within(section).getByText('EU')).toBeVisible();
   fireEvent.click(
     within(section).getByRole('button', { name: 'Change settings' }),
   );
@@ -1882,7 +2908,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     expect(controller.startInstallPlan).toHaveBeenCalledWith(
       expect.objectContaining({
         intent: 'settings',
-        inputs: { token: '', read_only: 'false' },
+        inputs: { token: '', read_only: 'false', region: 'api.eu' },
       }),
     ),
   );
@@ -1933,6 +2959,15 @@ it('starts the fix at once when opened from Needs you, and only once', async () 
   await waitFor(() =>
     expect(screen.getByLabelText('Location')).not.toHaveTextContent('fix=1'),
   );
+});
+
+it('a link to Find or add skills lands on the search of the skills', async () => {
+  show('/settings/skills', { integrationItems: vi.fn(async () => page([])) });
+  expect(
+    (await screen.findByRole('searchbox', { name: 'Search skills' })).closest(
+      '[data-setting-anchor]',
+    ),
+  ).toHaveAttribute('data-setting-anchor', 'skill-library');
 });
 
 it('lists two skills for one app by their own names, never twice as the app', async () => {
@@ -2024,7 +3059,42 @@ it('folds ready built-in skills into one row after your own, and keeps one needi
   ).toBeInTheDocument();
 });
 
-it('names a built-in way as itself, not as the app it is one way to', async () => {
+it('has its filters on the Skills page before anything is typed, with your skills still there', async () => {
+  const yours = entry({
+    id: 'skill:weekly',
+    kind: 'skill',
+    name: 'Weekly review',
+    source: 'user',
+    app: null,
+    installed: true,
+    lifecycle: 'installed',
+    readiness: 'ready',
+    next_action: { kind: 'none', label: '' },
+  });
+  const integrationItems = vi.fn(async (options: { scope?: string }) =>
+    page(options.scope === 'installed' ? [yours] : []),
+  );
+  show('/settings/skills', { integrationItems });
+  await screen.findByRole('region', { name: 'Your skills' });
+  const filters = screen.getByRole('group', { name: 'Filters' });
+  fireEvent.click(within(filters).getByRole('button', { name: 'No sign-in' }));
+  await waitFor(() =>
+    expect(integrationItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope: 'catalog',
+        kind: 'skill',
+        no_sign_in: 'true',
+      }),
+      expect.anything(),
+    ),
+  );
+  expect(
+    await screen.findByText('Nothing matches these filters'),
+  ).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Your skills' })).toBeVisible();
+});
+
+it('opens a built-in account as its app, signed in, with no Built in chip', async () => {
   const account = entry({
     id: 'builtin:account:github',
     kind: 'builtin',
@@ -2046,6 +3116,7 @@ it('names a built-in way as itself, not as the app it is one way to', async () =
     enabled: true,
     lifecycle: 'installed',
     readiness: 'ready',
+    account_label: 'octocat',
     next_action: { kind: 'none', label: '' },
   });
   show('/settings/apps/item?id=builtin%3Aaccount%3Agithub', {
@@ -2053,19 +3124,67 @@ it('names a built-in way as itself, not as the app it is one way to', async () =
       detail({ entry: account, plan: null }),
     ),
   });
-  expect(
-    await screen.findByRole('heading', { name: 'GitHub account' }),
-  ).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'GitHub' })).toBeVisible();
+  expect(screen.queryByText('Built in')).toBeNull();
   expect(
     screen.getByText('Lets Row-Bot work with GitHub for skills and Developer.'),
   ).toBeVisible();
   expect(
     screen.getByText(
-      'Part of Row-Bot: it works through your own GitHub sign-in or key.',
+      'Part of Row-Bot: it works through your GitHub sign-in, the GitHub CLI or a token.',
     ),
   ).toBeVisible();
+  // An account says whether you're signed in: "Ready" would say neither.
+  expect(screen.getByText('Signed in as octocat')).toBeVisible();
+  expect(screen.queryByText('Ready')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Try it' })).toBeNull();
 });
+
+it.each([
+  [false, 'ready', false, 'Not signed in'],
+  [true, 'ready', false, 'Signed in'],
+  [true, 'ready', true, 'Not checked yet'],
+  [true, 'needs_sign_in', false, 'Sign-in expired'],
+] as const)(
+  'an account’s page uses its settings’ words: installed %s, %s, unchecked %s reads %s',
+  async (installed, readiness, account_unchecked, words) => {
+    const google = entry({
+      id: 'builtin:account:google',
+      kind: 'builtin',
+      name: 'Google account',
+      description: 'Gmail, Calendar, Drive, Docs, Sheets and Tasks.',
+      app: {
+        id: 'google',
+        name: 'Google',
+        publisher: 'Google',
+        category: 'productivity',
+        icon: 'si:google',
+        verified: true,
+        featured_rank: 1,
+      },
+      source: 'builtin',
+      method: 'built_in',
+      publisher: 'Row-Bot',
+      installed,
+      enabled: installed,
+      lifecycle: installed ? 'installed' : 'available',
+      readiness,
+      account_unchecked,
+      next_action: { kind: 'none', label: '' },
+    });
+    show('/settings/apps/item?id=builtin%3Aaccount%3Agoogle', {
+      integrationDetail: vi.fn(async () =>
+        detail({ entry: google, plan: null }),
+      ),
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Google' }),
+    ).toBeVisible();
+    expect(screen.getByText(words, { exact: true })).toBeVisible();
+    expect(screen.queryByText('Sign in needed')).toBeNull();
+    expect(screen.queryByText('Ready')).toBeNull();
+  },
+);
 
 it('says an Outlook account works through Row-Bot’s Microsoft app or the person’s own, never a key (U8, O1)', async () => {
   const outlook = entry({
@@ -2375,17 +3494,17 @@ it("lists on an app's page the skills made for it, and which of its ways are you
     within(skills).getByRole('link', { name: /^Fix failing CI/ }),
   ).toHaveAttribute('href', expect.stringContaining('/settings/skills/item'));
   expect(within(skills).queryByRole('link', { name: /^Meeting/ })).toBeNull();
+  fireEvent.click(screen.getByText('Other ways to connect'));
   const ways = screen
-    .getByRole('heading', { name: 'Ways to connect' })
-    .closest('section') as HTMLElement;
+    .getByText('Other ways to connect')
+    .closest('details') as HTMLElement;
   await waitFor(() =>
     expect(
       within(ways).getByRole('link', { name: /GitHub MCP.*Key needed/ }),
     ).toBeVisible(),
   );
-  // This way's own status is the heading's, said once.
-  expect(within(ways).queryAllByText('Ready')).toHaveLength(0);
-  expect(within(ways).getByText('This one')).toBeVisible();
+  // This way is the page itself, so it isn't listed again.
+  expect(within(ways).queryByText(/GitHub account/)).toBeNull();
 });
 
 it.each([
@@ -2421,3 +3540,238 @@ it.each([
     ).toHaveLength(offered ? 1 : 0);
   },
 );
+
+describe('what a sign-in was allowed', () => {
+  const connected = (missing: string[], needed = true) =>
+    detail({
+      entry: entry({
+        id: 'mcp:abc',
+        kind: 'mcp',
+        installed: true,
+        lifecycle: 'installed',
+        readiness: 'ready',
+      }),
+      plan: null,
+      about: {
+        ...detail().about,
+        signed_in: true,
+        access,
+        permissions: {
+          allowed: [{ name: 'agents', label: 'Agents' }],
+          not_allowed: missing.map((label) => ({ name: label, label })),
+          needed,
+        },
+      },
+    });
+
+  it('names what the service left out, and signs in again to ask for it', async () => {
+    const start = vi.fn(async () =>
+      plan({
+        plan_id: 'b1b1b1b1-0000-4000-8000-000000000011',
+        intent: 'sign_in',
+        state: 'running',
+      }),
+    );
+    const review = vi.fn(async () => plan({ intent: 'sign_in' }));
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () => connected(['Make speech'])),
+      reviewInstallPlan: review,
+      startInstallPlan: start,
+      installPlan: vi.fn(() => new Promise(() => undefined)),
+    });
+    expect(await screen.findByText(/Not allowed: Make speech/)).toBeVisible();
+    fireEvent.click(screen.getByText('Allowed when you signed in'));
+    expect(screen.getByText('Agents')).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Sign in again to allow more' }),
+    );
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    expect(review).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: 'sign_in' }),
+    );
+    // Nothing chosen for its tools is sent: what was accepted stays as it is.
+    expect(start).toHaveBeenCalledWith(
+      expect.not.objectContaining({ preset: expect.anything() }),
+    );
+  });
+
+  it('asks for nothing when everything was allowed', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () => connected([])),
+    });
+    expect(await screen.findByText('Allowed when you signed in')).toBeVisible();
+    expect(screen.queryByText(/Not allowed/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Sign in again/ })).toBeNull();
+  });
+
+  it.each([
+    [true, 'warning'],
+    [false, 'neutral'],
+  ])(
+    'warns only when the chosen access needs what is missing (%s)',
+    async (needed, tone) => {
+      show('/settings/apps/item?id=mcp%3Aabc', {
+        integrationDetail: vi.fn(async () =>
+          connected(['Pages write'], needed),
+        ),
+      });
+      const line = await screen.findByText(/Not allowed: Pages write/);
+      expect(line.closest('[data-tone]')).toHaveAttribute('data-tone', tone);
+      expect(
+        screen.getByRole('button', { name: 'Sign in again to allow more' }),
+      ).toBeVisible();
+    },
+  );
+
+  it('keeps a long list short, with all of it one click away', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () =>
+        connected(['One', 'Two', 'Three', 'Four', 'Five']),
+      ),
+    });
+    expect(
+      await screen.findByText(/Not allowed: One, Two, Three and 2 more/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByText('Not allowed'));
+    expect(screen.getByText('Five')).toBeVisible();
+  });
+});
+
+it("setup says how far the check of an app's files is, and Stop ends it", async () => {
+  const said = 'Checking its files before it starts (12,000 of 18,000)';
+  const running = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000003',
+    state: 'running',
+    current_step: 'test',
+    steps: [
+      step('consent', 'done'),
+      step('test', 'running', { message: said, can_stop: true }),
+      step('access', 'pending'),
+      step('enable', 'pending'),
+    ],
+    next_action: { kind: 'none', label: '' },
+  });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail({ plan: running })),
+    installPlan: vi.fn(async () => running),
+    reviewInstallPlan: vi.fn(async () => running),
+    cancelInstallPlan: vi.fn(async () => ({
+      ...running,
+      state: 'cancelled' as const,
+      message: 'Stopped. Anything already done is kept.',
+      steps: running.steps.map((item) => ({
+        ...item,
+        message: '',
+        can_stop: false,
+      })),
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  expect(await screen.findByText(said)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(
+    await screen.findByText('Stopped. Anything already done is kept.'),
+  ).toBeVisible();
+  expect(controller.cancelInstallPlan).toHaveBeenCalledWith(running.plan_id);
+  expect(screen.queryByText(said)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+it('a step that ends by itself in a moment offers no Stop', async () => {
+  const running = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000004',
+    state: 'running',
+    current_step: 'access',
+    steps: [step('consent', 'done'), step('access', 'running')],
+    next_action: { kind: 'none', label: '' },
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: running })),
+    installPlan: vi.fn(async () => running),
+    reviewInstallPlan: vi.fn(async () => running),
+  });
+  expect(await screen.findByText('Step access')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+describe("an app Row-Bot is starting, whose files it's checking", () => {
+  const starting = (done: string) =>
+    entry({
+      id: 'mcp:notion',
+      installed: true,
+      lifecycle: 'installed',
+      readiness: 'working',
+      blockers: [
+        {
+          code: 'checking_files',
+          severity: 'blocking',
+          message: `Checking its files before it starts (${done} of 18,000)`,
+          subject: '',
+        },
+      ],
+      next_action: { kind: 'none', label: '' },
+    });
+  const settled = (fields: Partial<IntegrationEntry>) =>
+    detail({
+      entry: entry({
+        id: 'mcp:notion',
+        installed: true,
+        lifecycle: 'installed',
+        ...fields,
+      }),
+      plan: null,
+    });
+
+  it('shows how far it is on its page, kept up to date until it is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const integrationDetail = vi
+      .fn(async () =>
+        settled({
+          readiness: 'ready',
+          next_action: { kind: 'try', label: 'Try it' },
+        }),
+      )
+      .mockResolvedValueOnce(detail({ entry: starting('4,000'), plan: null }))
+      .mockResolvedValueOnce(detail({ entry: starting('12,000'), plan: null }));
+    show('/settings/apps/item?id=mcp%3Anotion', { integrationDetail });
+    expect(await screen.findByText(/4,000 of 18,000/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByText(/12,000 of 18,000/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByRole('button', { name: 'Try it' })).toBeVisible();
+    expect(screen.queryByText(/Checking its files/)).not.toBeInTheDocument();
+    const reads = integrationDetail.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(integrationDetail.mock.calls.length).toBe(reads);
+  });
+
+  it('stops it, says so, and offers to try again', async () => {
+    const stopIntegration = vi.fn(async () =>
+      settled({
+        readiness: 'attention',
+        blockers: [
+          {
+            code: 'start_stopped',
+            severity: 'blocking',
+            message: 'You stopped it before it started.',
+            subject: '',
+          },
+        ],
+        next_action: { kind: 'fix', label: 'Try again' },
+      }),
+    );
+    show('/settings/apps/item?id=mcp%3Anotion', {
+      integrationDetail: vi.fn(async () =>
+        detail({ entry: starting('4,000'), plan: null }),
+      ),
+      stopIntegration,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(
+      await screen.findByText('You stopped it before it started.'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(screen.getByText('Stopped')).toBeVisible(); // Not "Needs attention".
+    expect(stopIntegration).toHaveBeenCalledWith({ item_id: 'mcp:notion' });
+  });
+});

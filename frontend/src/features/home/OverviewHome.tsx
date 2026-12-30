@@ -60,6 +60,8 @@ import { writeClipboardText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
 import { Hint, IconButton } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
+import { useLargeText } from '../../ui/text-size';
+import { noticesAbove } from '../../ui/notice-clearance';
 import { useRootMark } from '../../ui/root-mark';
 import { fitField, useTouchFirst } from '../../ui/use-media';
 import { updateReminderPending, UpdateLink } from '../shell/AttentionIndicator';
@@ -89,19 +91,30 @@ import {
 import { usePendingApprovals } from '../shell/pending-approvals';
 import FixAction, { RunAgain } from './FixAction';
 import MemoryNoticeActions from './MemoryNotice';
-import { setHomeDraft, type HomeVoice } from '../shell/new-chat';
+import { setHomeDraft, useHomeDraft, type HomeVoice } from '../shell/new-chat';
 import type { ProcessIo } from '../shell/background-processes';
 import PhoneApprovalCard from './PhoneApprovalCard';
 import { usePhoneNow, working } from './PhoneNow';
 import '../../ui/styles/phone-home.css';
 import { useWaits, waitHow } from '../shell/Waits';
 import { When, greeting, plural } from './home-format';
+import { FOR_YOU_PATH } from '../proactive/moment-actions';
 import { useProactive, useProactiveOn } from '../proactive/proactive-state';
 import { daysAhead, forYouLead } from '../proactive/words';
 import { voiceReasons } from '../shell/voice-reasons';
 
+/** How much Knowledge holds; a number not read (yet) is left out. */
+export type KnowledgeCounts = {
+  memories?: number;
+  documents?: number;
+  /** Search needs the person: what it says, in a line. */
+  search?: string;
+};
+
 export type OverviewHomeProps = {
   conversations: readonly ConversationView[];
+  /** Row-Bot isn't answering: Buddy's dot says so with the banner (R12). */
+  reconnecting?: boolean;
   setup: OnboardingSnapshot | null;
   monitor: MonitorSnapshot | null;
   /** Absent until the workspace is connected. */
@@ -143,9 +156,11 @@ export type OverviewHomeProps = {
    * Proactive's For you, in place of Today while Proactive is on: it gets
    * Today's fact rows (for Later today), those on a later day (`ahead`, under
    * that day's heading) and its memories line (its footer), and renders its
-   * own section. Off, Today shows as it always has.
+   * own section. Off, Today shows as it always has. `settled` once what stands
+   * above it (Needs you) is read.
    */
   forYou?: (today: {
+    settled: boolean;
     rows: ReactNode[];
     ahead: { at: Date; row: ReactNode }[];
     footer?: string;
@@ -165,6 +180,8 @@ export type OverviewHomeProps = {
   /** Workflows tab, optionally with one workflow's runs open. */
   onOpenWorkflows: (taskId?: string) => void;
   onOpenTab: (tab: 'knowledge' | 'monitor') => void;
+  /** What the phone's Knowledge row counts. */
+  knowledge?: KnowledgeCounts;
   onHideSetup?: () => void;
   setupError?: string;
   /** Re-read one listed conversation (approvals and runs change live). */
@@ -222,6 +239,20 @@ function slotWords(at: string, now: Date) {
   return when.toDateString() === now.toDateString()
     ? `Today, ${time}`
     : `${when.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+/** "240 memories · 3 documents", then what search needs; what Knowledge is until they are counted. */
+function knowledgeWords({ memories, documents, search }: KnowledgeCounts) {
+  return (
+    [
+      memories === undefined ? '' : plural(memories, 'memory', 'memories'),
+      documents ? plural(documents, 'document') : '',
+      // Its first sentence; Knowledge says the rest and has the fix.
+      search ? search.split('. ')[0].replace(/\.$/, '') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'What Row-Bot remembers'
+  );
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -325,14 +356,16 @@ function AskBox({
   docked?: boolean;
   voice?: OverviewHomeProps['voice'];
 }) {
-  // Shared while Home shows: a New chat opening as the person types takes it along (M12).
-  const [text, setText] = useState('');
-  useEffect(() => () => setHomeDraft(''), []);
+  const text = useHomeDraft();
   const touchFirst = useTouchFirst();
+  const largeText = useLargeText();
   const [focused, setFocused] = useState(false);
   useRootMark('phone-asking', Boolean(docked) && focused);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => fitField(fieldRef.current, 36, 180), [text]);
+  useLayoutEffect(
+    () => fitField(fieldRef.current, docked ? 44 : 36, 180),
+    [docked, text],
+  );
   function submit(event: SyntheticEvent) {
     event.preventDefault();
     const value = text.trim();
@@ -345,16 +378,19 @@ function AskBox({
       className={docked ? 'phone-ask-input' : 'overview-ask-input'}
       rows={1}
       aria-label="Ask Row-Bot"
-      placeholder={docked ? 'Ask Row-Bot anything' : 'Ask Row-Bot anything…'}
+      placeholder={
+        largeText
+          ? 'Ask'
+          : docked
+            ? 'Ask Row-Bot anything'
+            : 'Ask Row-Bot anything…'
+      }
       enterKeyHint={touchFirst ? 'enter' : 'send'}
       autoComplete="off"
       value={text}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      onChange={(event) => {
-        setText(event.target.value);
-        setHomeDraft(event.target.value);
-      }}
+      onChange={(event) => setHomeDraft(event.target.value)}
       onKeyDown={(event) => {
         if (
           event.key !== 'Enter' ||
@@ -369,17 +405,22 @@ function AskBox({
   );
   if (docked)
     return (
-      <form className="phone-ask" onSubmit={submit}>
+      // One line until there are words, which then get the whole width.
+      <form
+        className="phone-ask"
+        data-draft={text ? 'text' : 'empty'}
+        onSubmit={submit}
+      >
         {field}
-        <div className="phone-ask-controls">
-          <IconButton
-            label="Add photos or files in a new chat"
-            className="phone-ask-plus"
-            disabled={asking}
-            onClick={() => onAsk(text, { send: false })}
-          >
-            <Plus size={20} aria-hidden />
-          </IconButton>
+        <IconButton
+          label="Add photos or files in a new chat"
+          className="phone-ask-plus"
+          disabled={asking}
+          onClick={() => onAsk(text, { send: false })}
+        >
+          <Plus size={20} aria-hidden />
+        </IconButton>
+        <div className="phone-ask-actions">
           {text.trim() ? (
             <IconButton
               label="Start chat"
@@ -601,6 +642,7 @@ function ModelStepWords() {
 
 export default function OverviewHome({
   conversations,
+  reconnecting = false,
   setup,
   monitor,
   loadTasks,
@@ -622,6 +664,7 @@ export default function OverviewHome({
   onOpenConversation,
   onOpenWorkflows,
   onOpenTab,
+  knowledge = {},
   onHideSetup,
   setupError = '',
   refreshConversation,
@@ -852,6 +895,13 @@ export default function OverviewHome({
     problems,
     conversations,
   });
+  // While Row-Bot isn't answering, Buddy's dot says so with the banner,
+  // never a green "all calm" (R12).
+  const buddyState = reconnecting
+    ? 'reconnecting'
+    : attention
+      ? 'waiting'
+      : 'calm';
   const conversationNeeds = conversationsWaiting(conversations, waiting).map(
     (row): Item => {
       const title = titleOf(row);
@@ -865,7 +915,7 @@ export default function OverviewHome({
         meta: work
           ? 'Agent work was interrupted'
           : goal
-            ? 'Goal waiting for your answer'
+            ? 'Keep going is waiting for your answer'
             : row.activity_state === 'attention' &&
                 row.activity_phase !== 'waiting_approval'
               ? 'Agent work needs your attention'
@@ -874,7 +924,7 @@ export default function OverviewHome({
         label: work
           ? `Review agent work in ${title}`
           : goal
-            ? `Answer the goal in ${title}`
+            ? `Answer Keep going in ${title}`
             : `Review approval in ${title}`,
         onOpen: () => onOpenConversation(row.id),
         actions: work && (
@@ -1231,21 +1281,29 @@ export default function OverviewHome({
                 className="overview-buddy"
                 to="/settings/buddy"
                 aria-label="Buddy settings"
-                data-state={attention ? 'waiting' : 'calm'}
+                data-state={buddyState}
               >
                 {buddy}
               </Link>
             ) : (
-              <span
-                className="overview-buddy"
-                data-state={attention ? 'waiting' : 'calm'}
-              >
+              <span className="overview-buddy" data-state={buddyState}>
                 {buddy}
               </span>
             ))}
           <div className="overview-greet-text">
             <h2 id="overview-title">{greeting(now)}</h2>
-            {!needsModel && lead && <p className="overview-summary">{lead}</p>}
+            {!needsModel && lead && (
+              <p className="overview-summary">
+                {phone && lead === forYouLine ? (
+                  <Link className="phone-home-for-you" to={FOR_YOU_PATH}>
+                    {lead}
+                    <ChevronRight size={13} aria-hidden />
+                  </Link>
+                ) : (
+                  lead
+                )}
+              </p>
+            )}
           </div>
         </div>
         {needsModel ? (
@@ -1552,10 +1610,12 @@ export default function OverviewHome({
         </Section>
       )}
 
+      {/* A phone's lists only what waits, and opens a draft or Why this? its address names
+          whether anything still waits or not. */}
       {!needsModel &&
-        !phone &&
-        proactiveOn &&
+        (proactiveOn || phone) &&
         forYou?.({
+          settled: !readingNeeds,
           rows: today
             .filter(
               (item) =>
@@ -1594,6 +1654,23 @@ export default function OverviewHome({
             ))}
           </ul>
         </Section>
+      )}
+
+      {/* The phone has no Home tabs: Knowledge is one tap from here. */}
+      {!needsModel && phone && (
+        <ul className="overview-rows phone-home-knowledge">
+          <Row
+            item={{
+              key: 'knowledge',
+              icon: <Brain size={16} />,
+              tone: '3',
+              title: 'Knowledge',
+              meta: knowledgeWords(knowledge),
+              label: `Open Knowledge: ${knowledgeWords(knowledge)}`,
+              onOpen: () => onOpenTab('knowledge'),
+            }}
+          />
+        </ul>
       )}
 
       {!needsModel && phone && learningIntro}
@@ -1660,7 +1737,7 @@ export default function OverviewHome({
         )}
 
       {phone && !needsModel && onAsk && (
-        <div className="phone-home-dock">
+        <div ref={noticesAbove} className="phone-home-dock">
           <AskBox onAsk={onAsk} asking={asking} docked voice={voice} />
         </div>
       )}

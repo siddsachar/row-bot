@@ -23,13 +23,13 @@ import tempfile
 from typing import Any
 from uuid import UUID
 
-from row_bot import file_replace, learning
+from row_bot import file_replace, google_mcp, learning
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
 
 from . import settings_downloads
-from .settings_snapshot import read_settings_snapshot
+from .settings_snapshot import read_settings_snapshot, same_revision
 
 _PAGES = {
     "voice",
@@ -42,6 +42,20 @@ _PAGES = {
     "utilities",
     "preferences",
     "learning",
+}
+# The search model serves memories and documents, so it is set in Settings › Models (A1). Its fields keep
+# their Documents names and files, and either page may send them: an older client still sends "documents".
+_SEARCH_MODEL_FIELDS = {
+    "embedding.provider",
+    "embedding.local_model",
+    "embedding.cloud_model",
+    "embedding.dimension",
+    "embedding.auto_unload",
+    "vectors.rebuild",
+    "memory_index.rebuild",
+    "local_model.retry",
+    "local_model.download",
+    "local_model.repair",
 }
 _TOOL_IDS = {
     "web_search",
@@ -143,19 +157,20 @@ _BOOL_FIELDS = {
     ("system", "shell.allow_data_folder"),
     ("system", "browser.enabled"),
     ("system", "computer_use.enabled"),
-    ("system", "computer_use.disclosure_acknowledged"),
     ("system", "file_operations.enabled"),
     ("tracker", "enabled"),
     ("knowledge", "memory_enabled"),
     ("documents", "embedding.auto_unload"),
     ("accounts", "gmail.enabled"),
     ("accounts", "calendar.enabled"),
+    *(("accounts", f"{product}.enabled") for product in google_mcp.OPERATIONS),
     ("accounts", "x.enabled"),
     ("accounts", "outlook_mail.enabled"),
     ("accounts", "outlook_calendar.enabled"),
     ("preferences", "identity.self_improvement_enabled"),
     ("preferences", "dream_cycle.enabled"),
     ("preferences", "desktop_notifications"),
+    ("preferences", "keep_awake"),
     ("learning", "enabled"),
     ("learning", "paused"),
     ("learning", "sources.my_chats"),
@@ -256,9 +271,9 @@ _LIST_FIELDS = {
         "create_calendar_event",
         "create_calendar_events",
         "update_calendar_event",
-        "move_calendar_event",
         "delete_calendar_event",
     },
+    **{("accounts", f"{product}.operations"): set(operations) for product, operations in google_mcp.OPERATIONS.items()},
     ("accounts", "x.read_operations"): {
         "x_search",
         "x_read_tweet",
@@ -302,7 +317,13 @@ def _uuid(value: Any) -> str:
     return value
 
 
+def _owner_page(page: Any, field: Any) -> Any:
+    """The page that saves a field: Models sends the search model's, which Documents saves."""
+    return "documents" if page == "models" and field in _SEARCH_MODEL_FIELDS else page
+
+
 def _normal_value(page: Any, field: Any, value: Any) -> tuple[str, str, Any, bool]:
+    page = _owner_page(page, field)
     if page not in _PAGES or type(field) is not str or not 1 <= len(field) <= 128:
         raise SettingsCommandError("invalid_settings_command")
     key = (page, field)
@@ -470,8 +491,11 @@ def review_settings_update(
 ) -> dict[str, Any]:
     validate()
     intent = _intent(settings_revision, page, field, value)
+    # The review names the page that asked; the change is the saving page's, on either page.
+    requested_page, page = page, intent["page"]
     current = read_settings_snapshot(validate=validate)
-    if current["revision"] != settings_revision:
+    deletes_trackers = page == "tracker" and field in {"delete_all", "delete_tracker"}
+    if not same_revision(current["revision"], settings_revision, trackers=deletes_trackers):
         raise SettingsCommandError("settings_changed", current["revision"])
     if (page, field) == ("system", "workspace.folder_grant"):
         if resolve_folder_grant is None:
@@ -568,7 +592,9 @@ def review_settings_update(
 
         summary = f"Download the selected Whisper speech recognition model from Hugging Face and keep it {on_server()}"
     elif (page, field) == ("system", "browser.install"):
-        summary = "Download and install Row-Bot's managed Playwright Chromium runtime"
+        from row_bot.browser.runtime import browser_download
+
+        summary = f"Download and install Row-Bot's own browser, Chromium ({browser_download().words})"
     elif (page, field) == ("system", "computer_use.install"):
         summary = (
             "Download and install the reviewed Cua Driver runtime for this platform"
@@ -589,12 +615,6 @@ def review_settings_update(
         summary = "Show Row-Bot in Finder, to drag into a macOS permission list"
     elif (page, field) == ("system", "computer_use.restart"):
         summary = "Restart Row-Bot so it can use the permissions macOS gave it"
-    elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
-        summary = (
-            "Accept the reviewed Cua Driver telemetry notice"
-            if intent["value"]
-            else "Withdraw Cua Driver telemetry acceptance"
-        )
     elif (page, field) == ("system", "tunnel.check"):
         summary = "Check saved ngrok configuration without opening a tunnel"
     elif (page, field) == ("system", "tunnel.start_main"):
@@ -622,7 +642,7 @@ def review_settings_update(
         "schema_version": 1,
         "operation": "settings.update",
         "settings_revision": settings_revision,
-        "page": page,
+        "page": requested_page,
         "field": field,
         "value_summary": summary,
         "secret": intent["secret"],
@@ -704,8 +724,8 @@ def _write_json_setting(root: Path, page: str, field: str, value: Any) -> None:
         path, keys = root / "user_config.json", ("identity", key)
     elif page == "preferences" and field == "window_mode":
         path, keys = root / "app_config.json", ("window_mode",)
-    elif page == "preferences" and field == "desktop_notifications":
-        path, keys = root / "user_config.json", ("desktop_notifications",)
+    elif page == "preferences" and field in {"desktop_notifications", "keep_awake"}:
+        path, keys = root / "user_config.json", (field,)
     elif page == "preferences" and field.startswith("dream_cycle."):
         path, keys = root / "dream_config.json", (field.split(".", 1)[1],)
     elif page == "preferences" and field == "updates.channel":
@@ -780,6 +800,9 @@ def _write_tool_setting(root: Path, page: str, field: str, value: Any) -> None:
         if page == "tracker" and field == "enabled":
             tools["tracker"] = value
         elif page == "knowledge" and field == "memory_enabled":
+            from row_bot import memory_switch
+
+            memory_switch.note_switch(document, value)
             tools["memory"] = value
         elif page == "utilities" and field.endswith(".enabled"):
             tools[field.removesuffix(".enabled")] = value
@@ -812,7 +835,7 @@ def _write_tool_setting(root: Path, page: str, field: str, value: Any) -> None:
             tools[field.removesuffix(".enabled")] = value
         elif page == "accounts" and (page, field) in _LIST_FIELDS:
             identity, name = field.split(".", 1)
-            key = "selected_operations" if identity in {"gmail", "calendar"} else name
+            key = "selected_operations" if identity in {"gmail", "calendar", *google_mcp.OPERATIONS} else name
             configs.setdefault(identity, {})[key] = value
         else:
             raise SettingsCommandError("settings_action_unavailable")
@@ -846,7 +869,7 @@ def _delete_tracker(
         connection.execute("BEGIN IMMEDIATE")
         validate()
         current = read_settings_snapshot(validate=validate)
-        if current["revision"] != settings_revision:
+        if not same_revision(current["revision"], settings_revision, trackers=True):
             raise SettingsCommandError("settings_changed", current["revision"])
         _saved_tracker(current, tracker_id)
         connection.execute("DELETE FROM entries WHERE tracker_id = ?", (tracker_id,))
@@ -885,7 +908,7 @@ def _clear_tracker_data(
         connection.execute("BEGIN IMMEDIATE")
         validate()
         current = read_settings_snapshot(validate=validate)
-        if current["revision"] != settings_revision:
+        if not same_revision(current["revision"], settings_revision, trackers=True):
             raise SettingsCommandError("settings_changed", current["revision"])
         tables = {
             str(row[0])
@@ -1144,12 +1167,13 @@ def _run_system_action(field: str) -> dict[str, str] | None:
     raise SettingsCommandError("settings_action_unavailable")
 
 
-def _run_documents_action(field: str, root: Path) -> None:
+def _run_documents_action(field: str, root: Path) -> dict | None:
     if field == "vectors.rebuild":
         from row_bot.documents import rebuild_vector_store_from_vault
 
-        rebuild_vector_store_from_vault()
-        return
+        if rebuild_vector_store_from_vault() == 0:
+            return {"code": "document_index_empty", "message": "There are no documents to index.", "remediation": ""}
+        return None
     if field == "memory_index.rebuild":
         from row_bot import knowledge_graph
 
@@ -1196,24 +1220,9 @@ def _apply(
         _clear_tracker_data(root, intent["settings_revision"], validate=validate)
     elif (page, field) == ("tracker", "delete_tracker"):
         _delete_tracker(root, intent["settings_revision"], value, validate=validate)
-    elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
-        from row_bot.computer_use.readiness import (
-            acknowledge_disclosure,
-            cancel_disclosure,
-        )
-
-        if value:
-            acknowledge_disclosure()
-        else:
-            cancel_disclosure()
     elif (page, field) == ("system", "computer_use.system_binary_verify"):
-        from row_bot.computer_use.readiness import (
-            configure_system_cua,
-            require_cua_disclosure,
-            verify_system_cua,
-        )
+        from row_bot.computer_use.readiness import configure_system_cua, verify_system_cua
 
-        require_cua_disclosure()
         configure_system_cua(value, enabled=True)
         state = verify_system_cua()
         action_result = {
@@ -1248,7 +1257,7 @@ def _apply(
             action_result = _run_system_action(field)
     elif page == "documents" and (page, field) in _ACTION_FIELDS:
         with settings_downloads.running(field):
-            _run_documents_action(field, root)
+            action_result = _run_documents_action(field, root)
     elif intent["secret"]:
         from row_bot import api_keys
 
@@ -1273,10 +1282,6 @@ def _apply(
         }
         or page == "accounts"
     ):
-        if page == "system" and field == "computer_use.enabled" and value:
-            from row_bot.computer_use.readiness import require_cua_disclosure
-
-            require_cua_disclosure()
         _write_tool_setting(root, page, field, value)
         if page == "system" and field == "computer_use.enabled" and not value:
             from row_bot.computer_use.service import get_computer_use_service
@@ -1334,7 +1339,7 @@ def execute_settings_update(
         return replay
     review = review_settings_update(
         intent["settings_revision"],
-        intent["page"],
+        payload["page"],
         intent["field"],
         intent["value"],
         validate=validate,
@@ -1392,6 +1397,15 @@ def execute_settings_update(
                 "action_result": {"code": "failed", "message": search_model.detail,
                                   "remediation": fallback_next_action(search_model.code)},
             }
+        elif (refused := _rebuild_refused(exc)) is not None:
+            result = {
+                "command_id": command_id,
+                "status": "rejected",
+                "code": "settings_action_failed",
+                "settings_revision": None,
+                "snapshot": None,
+                "action_result": {"code": "failed", "message": refused.detail, "remediation": refused.fix},
+            }
         elif failure is None:
             result = {
                 "command_id": command_id,
@@ -1405,6 +1419,14 @@ def execute_settings_update(
                 _LOG.warning("Settings action %s.%s failed: %s", intent["page"], intent["field"], _why(exc))
             else:
                 _LOG.warning("Settings action %s.%s failed", intent["page"], intent["field"], exc_info=True)
+            remediation = _ACTION_REMEDIATION.get(
+                (intent["page"], intent["field"]),
+                "Check your connection and try again. Settings › System › Logs says why.")
+            if intent["page"] == "documents" and intent["field"] in {"local_model.download", "local_model.repair"}:
+                # Says why it stopped, and that pressing Download again carries on from the files it has.
+                from row_bot.search_model_files import download_failure
+
+                failure, remediation = download_failure(exc, repair=intent["field"] == "local_model.repair")
             result = {
                 "command_id": command_id,
                 "status": "rejected",
@@ -1414,12 +1436,16 @@ def execute_settings_update(
                 "action_result": {
                     "code": "failed",
                     "message": failure,
-                    "remediation": _ACTION_REMEDIATION.get(
-                        (intent["page"], intent["field"]),
-                        "Check your connection and try again. Settings › System › Logs says why."),
+                    "remediation": remediation,
                 },
             }
     return admissions.complete_command(owner_id, key, result)
+
+
+def _rebuild_refused(exc: BaseException):
+    """The document rebuild's own refusal, or None. It changed nothing, so nothing is unconfirmed."""
+    documents = sys.modules.get("row_bot.documents")
+    return exc if documents is not None and isinstance(exc, documents.DocumentRebuildRefused) else None
 
 
 def _why(exc: BaseException) -> str:

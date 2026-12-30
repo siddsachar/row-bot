@@ -7,7 +7,13 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 
 // Settings on a phone (C3, D6 A, D7 A, D13 A): one grouped list (This phone
 // with the notifications switch and the theme, Row-Bot's six pages, and More
@@ -90,7 +96,7 @@ const notifications = (page: Page) =>
 const ROW_BOT = [
   'Models',
   'Voice',
-  'Memory',
+  'Memory & documents',
   'Apps',
   'Activity',
   'Buddy & Proactive',
@@ -223,6 +229,99 @@ for (const phone of PHONES)
       }
     });
 
+    test('Settings starts where the other tabs do, and every control keeps a finger’s size, also with larger text', async ({
+      page,
+    }) => {
+      for (const path of [
+        '',
+        '?view=more',
+        '/appearance',
+        '/models',
+        '/voice',
+        '/activity',
+        '/proactive',
+      ]) {
+        await page.goto(`/app-v2/settings${path}`);
+        await expect(title(page)).toBeVisible();
+        // Past ‹, a page's name starts where Knowledge's does.
+        const { x } = (await title(page).boundingBox())!;
+        expect(x).toBeLessThanOrEqual(path ? 52 : 17);
+        await expect
+          .poll(() => smallControls(page), { message: path })
+          .toEqual([]);
+        await page.addStyleTag({
+          content: ':root { font-size: 140% !important }',
+        });
+        await expect
+          .poll(() => smallControls(page), { message: `${path}, larger` })
+          .toEqual([]);
+        await assertNoOverflow(page);
+        // At twice the size no line runs into the next: line heights grow too.
+        await page.addStyleTag({
+          content: ':root { font-size: 200% !important }',
+        });
+        await expect
+          .poll(
+            () =>
+              page.locator('.settings-shell').evaluate((shell) =>
+                [...shell.querySelectorAll('p, span, h2, h3, label, strong')]
+                  .filter((node) => node.checkVisibility())
+                  .filter((node) => {
+                    const { fontSize, lineHeight } = getComputedStyle(node);
+                    return parseFloat(lineHeight) < parseFloat(fontSize);
+                  })
+                  .map((node) => node.textContent?.slice(0, 40)),
+              ),
+            { message: `${path}, twice the size` },
+          )
+          .toEqual([]);
+        // And no choice or setting's name is cut.
+        await expect
+          .poll(
+            () =>
+              page
+                .locator('.segmented-option, .phone-settings .phone-row-title')
+                .evaluateAll((nodes) =>
+                  nodes
+                    .filter(
+                      (node) =>
+                        node.checkVisibility() &&
+                        node.scrollWidth > node.clientWidth + 1,
+                    )
+                    .map((node) => node.textContent),
+                ),
+            { message: `${path}, twice the size, whole` },
+          )
+          .toEqual([]);
+      }
+    });
+
+    test('Activity’s choices stay on one row that scrolls, also at twice the size', async ({
+      page,
+    }) => {
+      await page.goto('/app-v2/settings/activity');
+      const show = page.getByRole('radiogroup', { name: 'Show', exact: true });
+      const last = show.getByRole('radio').last();
+      const rows = () =>
+        show
+          .getByRole('radio')
+          .evaluateAll(
+            (all) =>
+              new Set(all.map((one) => one.getBoundingClientRect().top)).size,
+          );
+      await expect(last).toBeAttached();
+      expect(await rows()).toBe(1);
+      await page.addStyleTag({
+        content: ':root { font-size: 200% !important }',
+      });
+      await expect(show).toHaveClass(/alog-clip-end/);
+      expect(await rows()).toBe(1);
+      await last.tap();
+      await expect(last).toBeChecked();
+      await expect(last).toBeInViewport({ ratio: 0.99 });
+      await assertNoOverflow(page);
+    });
+
     test('More settings reaches every other page; Updates is three taps and goes back to More settings', async ({
       page,
     }, info) => {
@@ -237,7 +336,6 @@ for (const phone of PHONES)
       for (const name of [
         'Preferences',
         'Appearance',
-        'Documents',
         'Tracker',
         'Tools',
         'Skills',
@@ -295,11 +393,38 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-settings-devices-${width}`);
     });
 
+    test('a sheet’s title and the words under it clear its handle', async ({
+      page,
+    }, info) => {
+      await page.goto('/app-v2/settings/access#editors');
+      await page
+        .getByRole('button', { name: 'Connect an editor', exact: true })
+        .tap();
+      const sheet = page.getByRole('dialog', { name: 'Connect an editor' });
+      await expect(sheet).toBeVisible();
+      await expect(
+        sheet.getByText('Row-Bot makes the editor its own key'),
+      ).toBeVisible();
+      // Measured against the sheet itself, which may still be sliding up.
+      const gap = await sheet.evaluate(
+        (element) =>
+          element.querySelector('.dialog-title')!.getBoundingClientRect().top -
+          element.getBoundingClientRect().top,
+      );
+      expect(gap).toBeGreaterThanOrEqual(12);
+      await assertNoOverflow(page);
+      await screenshot(
+        page,
+        info,
+        `phone-settings-sheet-${phone.use.viewport.width}`,
+      );
+    });
+
     test('deep links open their page with ‹ back to its list, and Home’s card leads to This phone', async ({
       page,
     }) => {
       await page.goto('/app-v2/settings/knowledge');
-      await expectOneHeaderRow(page, 'Memory', 'Back to Settings');
+      await expectOneHeaderRow(page, 'Memory & documents', 'Back to Settings');
       await page.goto('/app-v2/settings/access#notifications');
       await expectOneHeaderRow(
         page,

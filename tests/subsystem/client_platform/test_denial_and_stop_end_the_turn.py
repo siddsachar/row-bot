@@ -145,6 +145,81 @@ def test_after_a_no_the_reply_says_what_the_turn_already_found(platform, monkeyp
     assert "Revenue by region: North 120, South 80." in json.dumps(last)
 
 
+def _denied_after(platform, monkeypatch, *steps, refusal):
+    """A turn's saved *steps*, then a card the person denies: (what the reply was asked with, the reply)."""
+    from langchain_core.messages import AIMessage
+
+    from tests.helpers.client_platform_fakes import CheckpointCommit
+
+    prompts: list = []
+
+    class Model:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return AIMessage(content="It wasn't changed.")
+
+    monkeypatch.setattr("row_bot.models.get_llm_for", lambda *_args, **_kwargs: Model())
+    fake = ScriptedAgentStream(
+        (CheckpointCommit(tuple(steps)), ("interrupt", APPROVAL)),
+        (CheckpointCommit((refusal,)), ("tool_done", {"name": refusal.name, "tool_call_id": refusal.tool_call_id,
+                                                      "content": refusal.content}), ("done", "Trying another way")))
+    first = _waiting(platform, fake, "denied-after")
+    resumed = platform.registry.get(_resolve(platform, first.approval_id, "deny", "deny-after")["execution_id"])
+    assert resumed.producer_done.wait(10)
+    return prompts, json.dumps(platform.transcript("conversation-a")["rows"][-1])
+
+
+def test_a_no_to_the_first_step_is_answered_in_one_line_without_asking_the_model(platform, monkeypatch):
+    """The refused step's own words ("The person said no: …") counted as something found."""
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from row_bot.tools.approval_gate import APPROVAL_DENIED
+    from tests.helpers.client_platform_fakes import fixture_id
+
+    prompts, reply = _denied_after(
+        platform, monkeypatch,
+        AIMessage(content="", id=fixture_id("make-step"), tool_calls=[
+            {"name": "task_create", "args": {"name": "Tidy up"}, "id": "call-make"}]),
+        refusal=ToolMessage(content=f"{APPROVAL_DENIED}\nThe person said no: no workflow was made.", name="task_create",
+                            tool_call_id="call-make", id=fixture_id("make-result")))
+    assert prompts == [] and "You said no, so Row-Bot stopped there." in reply
+
+
+def test_the_reply_after_a_no_is_written_without_internal_ids(platform, monkeypatch):
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from row_bot.tools.approval_gate import APPROVAL_DENIED
+    from tests.helpers.client_platform_fakes import fixture_id
+
+    known = "f9585bf7-e450-5701-b3ef-4be1014bf353"
+    prompts, reply = _denied_after(
+        platform, monkeypatch,
+        AIMessage(content=f"Found it, id {known}.", id=fixture_id("list-step"), tool_calls=[
+            {"name": "task_list", "args": {}, "id": "call-list"}]),
+        ToolMessage(content=json.dumps([{"id": known, "name": "Tidy up", "messages": 3}]), name="task_list",
+                    tool_call_id="call-list", id=fixture_id("list-result")),
+        AIMessage(content="", id=fixture_id("change-step"), tool_calls=[
+            {"name": "task_update", "args": {"task_id": known, "enabled": True}, "id": "call-change"}]),
+        refusal=ToolMessage(content=f"{APPROVAL_DENIED}\nThe person said no.", name="task_update",
+                            tool_call_id="call-change", id=fixture_id("change-result")))
+    assert known not in str(prompts) and "Tidy up" in str(prompts) and "It wasn't changed." in reply
+
+
+def test_after_a_no_the_reply_says_what_the_card_offers_instead(platform):
+    """5.6: the model isn't asked to go on after a no, so a card with another way names it in the reply itself."""
+    card = {**APPROVAL, "tool": "speak", "after_no": "To have it in Row-Bot's own voice, say so."}
+    fake = ScriptedAgentStream(
+        (("interrupt", card),),
+        (("tool_done", {"name": "speak", "tool_call_id": "call-1", "content": "The person said no."}),
+         ("done", "Trying another way")))
+    first = _waiting(platform, fake, "narration-denial")
+
+    resumed = platform.registry.get(_resolve(platform, first.approval_id, "deny", "deny-voice")["execution_id"])
+    assert resumed.producer_done.wait(10)
+    last = json.dumps(platform.transcript("conversation-a")["rows"][-1])
+    assert "You said no, so Row-Bot stopped there. To have it in Row-Bot's own voice, say so." in last
+
+
 def test_a_new_message_withdraws_the_approval_its_turn_was_waiting_on(platform):
     """R14: a message sent while a card waited left that card pending for good: approving it later failed."""
     from row_bot.application.client_platform import ClientPlatformError

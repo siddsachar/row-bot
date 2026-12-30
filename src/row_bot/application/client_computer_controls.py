@@ -64,6 +64,13 @@ def _belongs(raw: dict[str, Any], conversation_id: str) -> bool:
     return raw.get("active") is True and raw.get("thread_id") == conversation_id
 
 
+def _held(raw: dict[str, Any], conversation_id: str, generation_id: str) -> bool:
+    """The turn holds a session, in use or set aside while it does other work."""
+
+    held = raw.get("holds") is True or raw.get("active") is True
+    return held and raw.get("thread_id") == conversation_id and raw.get("generation_id") == generation_id
+
+
 def _plain(value: object, maximum: int) -> str:
     text = str(value or "").strip()
     return "".join(character for character in text if ord(character) >= 32)[:maximum]
@@ -95,8 +102,7 @@ def stop_computer_use(conversation_id: str, *, generation_id: str = "", computer
         if not generation_id:
             service.close_for_thread(conversation_id, by_person=True)
         else:
-            raw = _status(service)
-            if _belongs(raw, conversation_id) and raw.get("generation_id") == generation_id:
+            if _held(_status(service), conversation_id, generation_id):
                 service.stop(by_person=True)
     return []
 
@@ -109,8 +115,7 @@ def release_after_turn(
     if status == "waiting_approval":
         return
     service = _service(computer)
-    raw = _status(service)
-    if _belongs(raw, conversation_id) and raw.get("generation_id") == generation_id:
+    if _held(_status(service), conversation_id, generation_id):
         service.stop()
 
 

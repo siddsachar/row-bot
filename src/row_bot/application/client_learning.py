@@ -37,12 +37,12 @@ _ACTIONS = frozenset({
     "export_version", "delete_version", "save_advanced", "reset_advanced", "retrain_without", "dismiss",
     "review_version", "use_smaller_model", "change_starting_model",
     "test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change", "edit_change",
-    "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
+    "turn_on_change", "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
 })
 # Changes Learning drafted (L3b): test, use, undo, not now, don't suggest again, edit; a lesson Row-Bot saved
 # for itself tested, or deleted. Every one is the person's own choice (D24).
 _CHANGE_ACTIONS = frozenset({"test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change",
-                             "edit_change", "test_lesson", "delete_lesson"})
+                             "edit_change", "turn_on_change", "test_lesson", "delete_lesson"})
 _CHANGE_ERRORS = {
     "not_found": "learning_change_changed", "not_ready": "learning_change_changed",
     "edited": "learning_change_changed", "not_in_use": "learning_change_changed",
@@ -51,6 +51,7 @@ _CHANGE_ERRORS = {
     "unknown_slot": "invalid_learning_command", "slot_full": "learning_change_refused",
     "apply_failed": "learning_change_changed", "running": "learning_change_busy",
     "skill_changed": "learning_skill_changed", "skill_changed_since_use": "learning_skill_changed_in_use",
+    "needs_more_work": "learning_change_needs_more_work", "source_gone": "learning_change_source_gone",
 }
 # Using the personal model (L2c2): its comparison, trial, keep and undo, Export…, Delete version,
 # Advanced and Retrain without it. Every one of them is the person's own choice (D24).
@@ -120,9 +121,10 @@ _NOT_USED = {
     "not_owner": "Chats with other people are never used.",
     "unknown_source": "Learning can’t tell who this chat is with, so it isn’t used.",
     "my_chats_off": "Learning from your chats is off in Settings › Learning.",
-    "workflows_and_goals_off": "Learning from workflows and goals is off in Settings › Learning.",
+    "workflows_and_goals_off": "Learning from workflows and Keep going is off in Settings › Learning.",
     "incognito_chat": "Learning doesn’t use chats that are or were incognito.",
     "payment_chat": "Learning doesn’t use a chat from the moment a payment is asked about in it.",
+    "google_chat": "Learning doesn’t use a chat from the moment Google’s mail, events, files or tasks come into it.",
     "background_work": "Learning doesn’t use what Row-Bot prepares on its own, such as briefs and drafts.",
 }
 _LESSON_LIMIT = 200
@@ -151,20 +153,20 @@ def _next_month(today: date) -> date:
     return date(today.year + (today.month == 12), today.month % 12 + 1, 1)
 
 
-def _default_model_local() -> bool:
-    """Whether the default chat model runs on this computer (Learning's calls on it count against no limit)."""
+def _default_model_local() -> tuple[bool, str]:
+    """Whether Learning's calls on the default chat model count against no limit, and the name of the person's
+    server it runs on when that is another computer."""
 
     try:
         from row_bot.application.client_first_run import saved_default_model
-        from row_bot.learning.spending import is_local_provider
-        from row_bot.providers.selection import parse_model_ref
+        from row_bot.learning.spending import is_local_ref
+        from row_bot.providers.resolution import where_a_model_runs
 
         ref = saved_default_model()
-        parsed = parse_model_ref(ref) if ref else None
-        return bool(parsed) and is_local_provider(parsed[0])
+        return is_local_ref(ref), where_a_model_runs(ref)[1] if ref else ""
     except Exception:
         logger.debug("Learning could not tell where the default model runs", exc_info=True)
-        return False
+        return False, ""
 
 
 def _default_model_name() -> str:
@@ -190,7 +192,11 @@ def _default_model_name() -> str:
                     return _text(value.strip(), 256)
         except Exception:
             logger.debug("Learning could not read the model catalog", exc_info=True)
-        return _text(model_id, 256)
+        from row_bot.local_runtime import is_local_runtime_provider, models
+
+        # Row-Bot's own download ("Qwen3.8 27B · 4-bit", as Setup names it), not its id (P2-3).
+        local = models.get(model_id) if is_local_runtime_provider(parsed[0]) else None
+        return _text(local.label if local else model_id, 256)
     except Exception:
         logger.debug("Learning could not read the default model", exc_info=True)
         return ""
@@ -206,13 +212,15 @@ def _spending(settings: learning.LearningSettings) -> dict[str, Any]:
         kept = spending.kept_for_trials(limit)
     except Exception:
         logger.debug("Learning could not read this month's tokens", exc_info=True)
+    model_local, model_server = _default_model_local()
     return {
         # Shown whatever the limit is, no limit included.
         "used_tokens": max(0, int(used)),
         "limit_tokens": limit,
         "resets_on": _next_month(date.today()).isoformat(),
         "model_name": _default_model_name(),
-        "model_local": _default_model_local(),
+        "model_local": model_local,
+        "model_server": model_server if model_local else "",
         # What comparing methods still has of its share: the rest of Learning's work stops before it (O178).
         "kept_for_comparing": max(0, int(kept)),
         "limit_reached": settings.enabled and limit is not None and (limit == 0 or used >= limit - kept),
@@ -395,7 +403,7 @@ def _testing_now() -> dict[str, Any] | None:
 
 
 _CHANGE_OF = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "skill", "patch_skill": "skill"}
-_CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere"})
+_CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere", "too_few"})
 _KINDS = ("document_lookups", "structured_transforms", "small_coding", "tool_workflows", "other")
 _WHY = ("chats", "corrections", "held_back", "stops", "retries", "denials", "failures", "imported")
 
@@ -404,6 +412,13 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
     test = meta.get("test")
     if not isinstance(test, dict) or test.get("verdict") not in _CHANGE_VERDICTS:
         return None
+    from row_bot.learning.changes import too_small_to_tell
+
+    verdict = test["verdict"]
+    if verdict == "better" and too_small_to_tell(test):
+        verdict = "too_few"  # a gain recorded before X10 on too few chats to tell: it's tested again, never Ready
+    if verdict == "too_few" and not (too_small_to_tell(test) and test.get("rows")):
+        return None  # nothing of its kind was counted: there's no test to show yet
     rows = [{"label": _text(row.get("label"), 120), "total": max(0, int(row.get("total") or 0)),
              "without": max(0, int(row.get("without") or 0)), "with_change": max(0, int(row.get("with") or 0))}
             for row in (test.get("rows") or ())[:4] if isinstance(row, dict)]
@@ -412,8 +427,8 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
     def points(value: Any) -> float | None:
         return None if value is None else round(float(value) * 100, 1)
 
-    return {"verdict": test["verdict"], "rows": rows, "note": _text(test.get("note"), 300),
-            "small": bool(test.get("small")), "too_small": bool(test.get("too_small")),
+    return {"verdict": verdict, "rows": rows, "note": _text(test.get("note"), 300),
+            "small": bool(test.get("small")), "too_small": too_small_to_tell(test),
             "tested_at": _iso(test.get("tested_at")),
             "difference": points(own.get("difference")), "low": points(own.get("low")),
             "high": points(own.get("high"))}
@@ -487,10 +502,14 @@ def _changes() -> list[dict[str, Any]]:
             "used_at": _iso(meta.get("used_at")) if state == "in_use" else None,
             "not_used": ({"turned_down": "turned_down", "undone": "undone"}.get(reason, "not_better")
                          if state == "not_used" else None),
+            "can_turn_on": changes.can_turn_on(proposal, store) == "yes",
             "snoozed": bool(meta.get("snoozed_at")) and state == "ready",
             "agent_saved": meta.get("origin") == "agent_saved",
             "skill": _text(changes.skill_of(proposal), 200),
             "skill_changed": skill_changed,
+            # Too small a test to tell: the new chats like it kept back since (0: Test now would run the same tasks).
+            "new_chats": max(0, int(meta["new_chats"])) if state == "waiting_to_test" and isinstance(
+                meta.get("new_chats"), int) and (meta.get("test") or {}).get("verdict") == "too_few" else None,
         })
     return found[:50]
 
@@ -570,7 +589,7 @@ def _method_view(store: Any, now: float | None = None) -> dict[str, Any]:
                                 "against": parent.version if parent else None, "can_undo": False})
     # Newest first; the first method is always the oldest line.
     history.sort(key=lambda row: (row["event"] != "first", row["at"], row["version"]), reverse=True)
-    plan = meta.plan(store, quick=True)
+    plan = meta.plan(store, local=_default_model_local()[0], quick=True)
     fresh = evaluation.fresh_count(store=store)
     state = {"resume": "running", "ready": "ready", "limit": "limit"}.get(plan.state, "waiting")
     if not learning.experimental_enabled():
@@ -1548,6 +1567,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
     try:
         from row_bot.learning import changes
 
+        store = _store() if learning.store_exists() else None
         for proposal in changes.learning_changes():
             if proposal.get("proposal_type") != "lesson":
                 continue
@@ -1569,6 +1589,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
                     "status": status, "kind": kind if kind in _KINDS else "other",
                     "used": changes.used_this_month(memory_id) if status == "in_use" else 0,
                     "change_id": _text(proposal.get("id"), 128),
+                    "turn_on": changes.can_turn_on(proposal, store) or None,
                     "updated_at": _text(proposal.get("updated_at"), 64),
                 })
         tested = {str(changes.block(item).get("memory_id") or ""): item for item in changes.learning_changes()
@@ -1589,7 +1610,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
         if not subject or (memory_id in linked and memory_id not in tested):
             continue
         status = "not_tested"
-        change_id = ""
+        change_id = turn_on = ""
         if memory_id in tested:
             from row_bot.learning import changes
 
@@ -1598,6 +1619,9 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
             status = {"testing": "testing", "waiting_to_test": "testing", "ready": "tested_better",
                       "in_use": "tested_better", "not_used": "tested_not_better"}.get(changes.view_state(proposal),
                                                                                        "not_tested")
+            turn_on = changes.can_turn_on(proposal)
+            if turn_on:
+                status = "tested_better"  # The person took it back; its test still found it helps.
         items.append({
             "id": memory_id,
             "title": subject,
@@ -1607,6 +1631,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
             "kind": None,
             "used": 0,
             "change_id": change_id,
+            "turn_on": turn_on or None,
             "updated_at": _text(row.get("updated_at"), 64),
         })
     validate()
@@ -2262,7 +2287,7 @@ def execute_learning(command: dict, *, owner_id: str, validate: Callable[[], Non
         raise ClientPlatformError("learning_revision_conflict", revision)
     state = _state(settings)
     setup_values = _setup_values(command.get("setup")) if action == "turn_on" else {}
-    if action in {"turn_off", "pause", "resume", "answer_download"} and state == "off":
+    if action in {"turn_off", "pause", "resume", "answer_download", "turn_on_change"} and state == "off":
         raise ClientPlatformError("learning_off")
     if action == "pause" and state == "paused" or action == "resume" and state != "paused":
         raise ClientPlatformError("learning_revision_conflict", revision)
@@ -2430,6 +2455,9 @@ def _change_action(action: str, wire: dict[str, Any]) -> str:
         if action == "use_change":
             changes.use(change_id)
             return "Now in use."
+        if action == "turn_on_change":
+            changes.turn_on(change_id)
+            return "In use again."
         if action == "undo_change":
             changes.undo(change_id)
             return "Undone. Row-Bot works as it did before."
@@ -2445,6 +2473,8 @@ def _change_action(action: str, wire: dict[str, Any]) -> str:
         if action == "test_change":
             if changes.testing().running():
                 raise changes.ChangeError("running")
+            if not changes.retest_worth_it(changes.Tester(), changes.get(change_id)):
+                raise changes.ChangeError("needs_more_work")  # too small to tell, and nothing new like it since
             changes.test_again(change_id)
             changes.testing().start(change_id)
             return "Testing it now. It stops while you use Row-Bot and carries on later."

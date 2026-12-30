@@ -6,6 +6,7 @@ import {
   test,
   writeEvidence,
 } from './evidence';
+import { onPhoneWidth } from './phone-helpers';
 import {
   assertWorkspaceIdentity,
   composer,
@@ -127,8 +128,12 @@ test('real tools and media keep one composer through every colour theme and syst
         fontSize: getComputedStyle(element).fontSize,
         lineHeight: getComputedStyle(element).lineHeight,
       }));
-    // Chat reads at the 15/24 reading size; dense chrome uses 14/21.
-    expect(responseReading).toEqual({ fontSize: '15px', lineHeight: '24px' });
+    // Chat reads at the 15/24 reading size, 15/22 on a phone; dense chrome
+    // uses 14/21.
+    expect(responseReading).toEqual({
+      fontSize: '15px',
+      lineHeight: onPhoneWidth(page) ? '22px' : '24px',
+    });
     await writeEvidence(
       testInfo,
       'actual-response-reading-type',
@@ -737,6 +742,15 @@ test('actual state messages and recovery controls remain readable in light and d
             lostResponseFinished = true;
           } else await route.continue();
         });
+        // The page asks by itself what became of it (U37): held here, so the
+        // question can be looked at first.
+        let answer = () => {};
+        const looked = new Promise<void>((resolve) => (answer = resolve));
+        const receipts = '**/api/v1/commands/*';
+        await page.route(receipts, async (route) => {
+          await looked;
+          await route.continue();
+        });
         const count = (await fixtureState(page)).calls.length;
         await composer(page).fill('stop fixture');
         await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -750,8 +764,9 @@ test('actual state messages and recovery controls remain readable in light and d
         await assertControlTextUnclipped(receipt);
         await screenshot(page, info, `${label}-unknown-response`);
         await page.unroute(commands);
-        await receipt.click();
-        await expect(receipt).toHaveCount(0);
+        answer();
+        await expect(receipt).toHaveCount(0, { timeout: 30_000 });
+        await page.unroute(receipts);
         await expect
           .poll(async () => (await fixtureState(page)).calls.length)
           .toBe(count + 1);

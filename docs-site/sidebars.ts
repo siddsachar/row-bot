@@ -30,6 +30,7 @@ const sidebars: SidebarsConfig = {
         'guides/proactive',
         'guides/morning-brief',
         'chat/index',
+        'projects/index',
         'chat/model-picker',
         'chat/reasoning-controls',
         'chat/tools-approvals-and-terminal',

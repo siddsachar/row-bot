@@ -7,6 +7,7 @@ import {
   type Scope,
   type SurfaceComponent,
 } from './a2ui';
+import type { Tapped } from '../composer-bridge';
 
 /** A press on a surface's button, before it is sent. */
 export type Press = {
@@ -31,7 +32,7 @@ export type Context = {
   /** The chat the surface belongs to ('' when none). */
   conversationId: string;
   /** Send words as the person's message in the chat (a product card's buttons); absent off the chat. */
-  say?: (words: string) => void;
+  say?: (words: string, tapped?: Tapped) => void;
 };
 
 /** A value of the surface, in words. */

@@ -114,6 +114,22 @@ def test_an_incognito_chat_never_goes_to_a_cloud_backup(settings, tmp_path, relo
     backup.save_setting(ref=LOCAL)
     assert backup.plan(_config(thread_id="incognito-chat")) == backup.Plan(MAIN, LOCAL)
 
+    backup.save_setting(ref=f"{LOCAL}:120b-cloud")
+    assert backup.plan(_config(thread_id="incognito-chat")) is None, "Ollama runs it in its own cloud"
+
+
+@pytest.mark.parametrize("address, takes_over", [
+    ("http://192.168.1.20:8000/v1", True), ("https://gateway.example.com/v1", False)])
+def test_an_incognito_chat_never_goes_to_a_public_address_marked_private(
+        settings, tmp_path, reload_for_data_dir, monkeypatch, address, takes_over):
+    (threads,) = reload_for_data_dir(tmp_path / "data", "row_bot.threads")
+    threads.create_thread("Private", thread_id="incognito-chat", seed_default_skills=False)
+    threads.set_thread_incognito("incognito-chat", True)
+    monkeypatch.setattr("row_bot.providers.custom.get_custom_endpoint", lambda _id: {
+        "id": "rack", "name": "Rack", "base_url": address, "execution_location": "local"})
+    backup.save_setting(enabled=True, ref="model:custom_openai_rack:qwen3.8")
+    assert (backup.plan(_config(thread_id="incognito-chat")) is not None) is takes_over
+
 
 def test_the_note_names_both_models_and_why():
     assert backup.note("qwen3:8b", "GPT-5 mini", "it couldn't be reached") == (

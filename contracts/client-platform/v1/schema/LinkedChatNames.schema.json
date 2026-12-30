@@ -1,0 +1,54 @@
+{
+  "$defs": {
+    "LinkedChatName": {
+      "additionalProperties": false,
+      "description": "A chat an answer links to, as the chat it is read in may know it.",
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "present",
+            "deleted",
+            "unknown"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "name"
+      ],
+      "title": "LinkedChatName",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/LinkedChatName"
+      },
+      "maxItems": 20,
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "title": "LinkedChatNames",
+  "type": "object"
+}

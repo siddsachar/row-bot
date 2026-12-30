@@ -38,11 +38,13 @@ class Heard:
 
 
 class VoiceProviderError(RuntimeError):
-    """A provider failure carrying only a public error code, never audio or text."""
+    """A provider failure carrying only a public error code, never audio or text. *reason* says more where one is
+    known, in a word of Row-Bot's own (``cloud_tts.REASONS``), never the provider's."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, reason: str = "") -> None:
         super().__init__(code)
         self.code = code
+        self.reason = reason
 
 
 class SpeechToTextProvider(Protocol):

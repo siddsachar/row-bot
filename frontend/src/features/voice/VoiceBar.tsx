@@ -92,7 +92,28 @@ export function detailsLine(
   return [timing, language].filter(Boolean).join(' · ');
 }
 
-/** "Replied in 0.8 s · usually 0.9 s", from the host's latency marks. */
+// Where a spoken reply's time went, as the host times its stages: hearing the person out, the model
+// thinking up its first sentence, and saying it (VF7). Played audio is timed only where the page reports it.
+const PARTS: [string, string[]][] = [
+  ['to hear you', ['endpointing', 'transcription', 'admission']],
+  ['to think', ['first_token', 'first_sentence']],
+  ['to speak', ['synthesis', 'playback_start']],
+];
+
+/** ": 0.4 s to hear you, 1.2 s to think, 0.9 s to speak", when the host timed every stage of the reply. */
+function partsWords(last: Record<string, number>): string {
+  const timed = PARTS.map(([words, stages]) => {
+    const kept = stages.filter(
+      (stage) => stage !== 'playback_start' || last.voice_to_ear !== undefined,
+    );
+    return kept.every((stage) => last[stage] !== undefined)
+      ? `${seconds(kept.reduce((sum, stage) => sum + last[stage], 0))} ${words}`
+      : '';
+  });
+  return timed.every(Boolean) ? `: ${timed.join(', ')}` : '';
+}
+
+/** "Replied in 2.5 s: 0.4 s to hear you, 1.2 s to think, 0.9 s to speak · usually 2.4 s", from the host's marks. */
 export function latencyLine(latency: VoiceSnapshot['latency']): string {
   if (!latency) return 'No timing yet';
   const last = latency.last.voice_to_ear ?? latency.last.voice_to_voice;
@@ -104,7 +125,7 @@ export function latencyLine(latency: VoiceSnapshot['latency']): string {
     stage && latency.summary.turns > 1
       ? ` · usually ${seconds(stage.p50)}`
       : '';
-  return `Replied in ${seconds(last)}${usual}`;
+  return `Replied in ${seconds(last)}${partsWords(latency.last)}${usual}`;
 }
 
 function LevelMeter({ level, active }: { level: number; active: boolean }) {
@@ -365,15 +386,20 @@ export default function VoiceBar(props: {
             />
             <p className="voice-bar-approval-text">
               <span className="voice-bar-approval-action">
-                {state.approval.title || 'An action needs your OK'}
+                {state.approval.workflow
+                  ? `${state.approval.workflow}: ${state.approval.title || 'an action needs your OK'}`
+                  : state.approval.title || 'An action needs your OK'}
               </span>
               <span className="voice-bar-approval-hint">
                 {state.approval.voice
                   ? 'Say yes or no, or tap the card'
-                  : 'Needs a tap on Approve'}
+                  : state.approval.workflow
+                    ? 'Needs a tap on Approve in its chat'
+                    : 'Needs a tap on Approve'}
               </span>
             </p>
-            {props.onShowApproval && (
+            {/* A phrase-started workflow's card is in its own chat: nothing here to scroll to. */}
+            {props.onShowApproval && !state.approval.workflow && (
               <IconButton
                 size="sm"
                 label="Show the approval"

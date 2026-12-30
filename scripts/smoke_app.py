@@ -167,6 +167,7 @@ def run_app_smoke(
         **os.environ,
         "ROW_BOT_PORT": str(port),
         "PYTHONIOENCODING": "utf-8",
+        "ROW_BOT_INSTALL_COUNT": "0",  # never counted as an installation
     }
     launcher_secret = secrets.token_urlsafe(32)
     env[LAUNCH_SECRET_ENV] = launcher_secret

@@ -103,7 +103,7 @@ def _compared(data, recommend="document_lookups") -> None:
         "rows": [{"kind": "document_lookups", "label": "Document lookups", "total": 24, "verdict": "better",
                   "passed": {"base": 15, "v1": 21, "main": 22}, "counted": {"base": 24, "v1": 24, "main": 24}}],
         "overall": {"verdict": "better", "recommend": recommend, "line": "Better at document lookups."},
-        "note": "Testing used 0 tokens (and 1.2M on this computer).", "stopped": "", "left_out": [
+        "note": "Testing used 0 tokens (and 1.2M on local models).", "stopped": "", "left_out": [
             model_compare.CODING_NOTE], "baseline_unavailable": None, "main_unavailable": None,
         "details": {"visible": {"v1": {"Document lookups": [5, 6]}}, "hidden": {"v1": {"Document lookups": [16, 18]}}},
         "runs": {}, "budget": {"task_tokens": 150000},
@@ -295,6 +295,9 @@ def test_retrain_without_plans_a_new_version_and_dismiss_hides_a_line(on):
     planned = []
 
     class Planner:
+        def wait_for_count(self, timeout):  # it counts nothing on a thread
+            return True
+
         def plan(self, *, force=False, retrain=False):
             planned.append(retrain)
             from types import SimpleNamespace
@@ -320,6 +323,9 @@ def test_retrain_without_names_what_it_waits_for_as_the_training_section_does(on
                                        starts={"read_file": 230, "search_notes": 120, "": 98})}
 
     class Planner:
+        def wait_for_count(self, timeout):  # it counts nothing on a thread
+            return True
+
         def plan(self, *, force=False, retrain=False):
             summary = count["summary"]
             return PlanOutcome(reason="narrow_data" if summary.enough else "no_data", summary=summary)

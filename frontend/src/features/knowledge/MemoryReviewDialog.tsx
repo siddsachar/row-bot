@@ -56,6 +56,7 @@ import {
   type MemoryReviewIO,
   type ReviewAction,
 } from './memory-review-io';
+import { usesModelWords } from './reading-place';
 import './memory-import.css';
 import './memory-review.css';
 
@@ -118,20 +119,64 @@ export default function MemoryReviewDialog({
   );
 }
 
+/**
+ * Knowledge › Review's clean-up suggestions: the same review, in the page
+ * instead of a dialog. Done starts it over, ready for the next review.
+ * Knowledge keeps it mounted across its views, so a review survives a look at
+ * a memory; leaving Knowledge unmounts it, which drops the review.
+ */
+export function MemoryReview({
+  io,
+  refreshKey,
+  onChanged,
+  onWaitingChange,
+}: {
+  io: MemoryReviewIO;
+  /** Changes when saved memories do: a review not yet started counts again. */
+  refreshKey?: string;
+  onChanged?: () => void;
+  /** Suggested changes wait to be approved, or no longer do. */
+  onWaitingChange?: (waiting: boolean) => void;
+}) {
+  const phone = useMedia(PHONE_LAYOUT);
+  const [round, setRound] = useState(0);
+  return (
+    <section className="memory-review-inline" aria-label="Clean-up suggestions">
+      <ReviewFlow
+        key={round}
+        io={io}
+        phone={phone}
+        refreshKey={refreshKey}
+        leaving="You can use the rest of Knowledge meanwhile. Leaving Knowledge drops this review."
+        onClose={() => setRound((value) => value + 1)}
+        onChanged={onChanged}
+        onWaitingChange={onWaitingChange}
+      />
+    </section>
+  );
+}
+
 type Choice = { text?: string; remove?: boolean };
 
 function ReviewFlow({
   io,
   importBatch,
   phone,
+  refreshKey,
+  leaving,
   onClose,
   onChanged,
+  onWaitingChange,
 }: {
   io: MemoryReviewIO;
   importBatch?: string;
   phone: boolean;
+  refreshKey?: string;
+  /** Said while a review is unfinished: what leaving the page does to it. */
+  leaving?: string;
   onClose: () => void;
   onChanged?: () => void;
+  onWaitingChange?: (waiting: boolean) => void;
 }) {
   const overlay = useOverlay();
   const [overview, setOverview] = useState<MemoryReviewOverview | null>(null);
@@ -146,7 +191,8 @@ function ReviewFlow({
   const [shown, setShown] = useState('');
   const [receipt, setReceipt] = useState<MemoryReviewReceipt | null>(null);
   const [error, setError] = useState('');
-  const [stale, setStale] = useState(false);
+  // Why this review can't be applied any more, if it can't.
+  const [ended, setEnded] = useState<'stale' | 'closed' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const runRef = useRef<string | null>(null);
@@ -168,17 +214,30 @@ function ReviewFlow({
     return () => controller.abort();
   }, [io, importBatch]);
 
+  // Counted when shown first, on return to the start, and when memories change.
+  const idle = step === 'intro';
+  useEffect(() => {
+    if (idle) return loadOverview();
+  }, [idle, loadOverview, refreshKey]);
+
   useEffect(() => {
     alive.current = true;
-    const stop = loadOverview();
     return () => {
       alive.current = false;
-      stop();
       // Closed before approving: the review and its suggestions go.
       const id = runRef.current;
       if (id && !applied.current) void io.discard(id).catch(() => undefined);
     };
-  }, [io, loadOverview]);
+  }, [io]);
+
+  const waiting =
+    (step === 'list' || step === 'confirm') &&
+    items.some((item) => item.action !== 'keep');
+  useEffect(() => {
+    if (!waiting) return;
+    onWaitingChange?.(true);
+    return () => onWaitingChange?.(false);
+  }, [waiting, onWaitingChange]);
 
   const follow = useCallback(
     async (id: string) => {
@@ -196,7 +255,7 @@ function ReviewFlow({
 
   const start = async () => {
     setError('');
-    setStale(false);
+    setEnded(null);
     setNotice('');
     setStep('working');
     try {
@@ -277,7 +336,9 @@ function ReviewFlow({
       onChanged?.();
     } catch (reason) {
       const code = clientError(reason).code;
-      if (code === 'review_stale') setStale(true);
+      if (code === 'review_stale') setEnded('stale');
+      // Another review in this window took its place, or it waited too long.
+      if (code === 'review_expired') setEnded('closed');
       setError(problem(reason));
     } finally {
       setBusy(null);
@@ -334,9 +395,15 @@ function ReviewFlow({
       <div className="memory-import-scroll">
         {error && (
           <ErrorState
-            title={stale ? 'Memory changed' : "That didn't work"}
+            title={
+              ended === 'stale'
+                ? 'Memory changed'
+                : ended === 'closed'
+                  ? 'Review closed'
+                  : "That didn't work"
+            }
             action={
-              stale ? (
+              ended ? (
                 <Button onClick={() => void start()}>Review again</Button>
               ) : undefined
             }
@@ -350,6 +417,10 @@ function ReviewFlow({
             {notice}
           </p>
         )}
+        {leaving &&
+          (step === 'working' || step === 'list' || step === 'confirm') && (
+            <p className="memory-import-muted">{leaving}</p>
+          )}
         {step === 'intro' &&
           (overviewError ? (
             <ErrorState
@@ -435,7 +506,7 @@ function ReviewFlow({
             </IconButton>
             <Button
               variant="primary"
-              disabled={busy !== null || stale}
+              disabled={busy !== null || ended !== null}
               onClick={() => void runApply()}
             >
               {busy === 'apply'
@@ -466,7 +537,7 @@ function ReviewFlow({
 
 function modelWords(model: MemoryReviewOverview['model']) {
   if (!model) return '';
-  return `Uses ${model.name} ${model.on_this_computer ? 'on this computer' : `through ${model.provider}`}.`;
+  return usesModelWords(model, 'Your memories are');
 }
 
 function IntroStep({
@@ -895,7 +966,10 @@ function ProposalRow({
   const proposed = choice?.text ?? item.proposed_text ?? '';
   const [draft, setDraft] = useState(proposed);
   const editable = ['rewrite', 'merge', 'split'].includes(item.action);
-  const limit = item.action === 'split' ? PROFILE_LIMIT : TEXT_LIMIT;
+  const limit =
+    item.action === 'split' || item.marks.includes('person_record')
+      ? PROFILE_LIMIT
+      : TEXT_LIMIT;
   const removing = Boolean(choice?.remove);
   const checkable = item.action !== 'keep';
   const longText =

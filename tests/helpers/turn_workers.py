@@ -5,6 +5,9 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from collections.abc import Callable
+
+import pytest
 
 # How their names start. A turn's worker (the execution registry's thread for a conversation's turn), and what its
 # end starts: a goal's check, and for linked conversations the end of a message's turn and the next delivery. A check
@@ -13,6 +16,7 @@ import time
 TURN_WORKERS = ("row-bot-conversation", "row-bot-goal-check", "linked-ended", "linked-delivery", "agent-run-",
                 "agent-resume-", "mcp-sign-in")
 _real_monotonic, _real_sleep = time.monotonic, time.sleep  # tests patch time's own
+CEILING = 120.0  # Seconds after which something hangs. No machine is this slow, so it never decides a sound test.
 
 
 def running_turn_workers() -> set[threading.Thread]:
@@ -34,6 +38,38 @@ def join_turn_workers(before: set[threading.Thread], timeout: float) -> list[thr
         except RuntimeError:  # Listed, but still being started.
             _real_sleep(0.001)
     return left
+
+
+def join_or_fail(thread: threading.Thread) -> None:
+    """Wait for ``thread`` to end, however long this machine takes; one that hangs fails the test by its name."""
+    deadline = _real_monotonic() + CEILING
+    while (remaining := deadline - _real_monotonic()) > 0:
+        try:
+            thread.join(remaining)
+            break
+        except RuntimeError:  # Listed, but still being started.
+            _real_sleep(0.001)
+    if thread.is_alive():
+        pytest.fail(f"The thread {thread.name!r} still runs after {CEILING:.0f} s", pytrace=False)
+
+
+def wait_until(condition: Callable[[], object]) -> bool:
+    """Whether ``condition`` came true, however long this machine takes: only at the ceiling is it no."""
+    deadline = _real_monotonic() + CEILING
+    while not condition():
+        if _real_monotonic() >= deadline:
+            return False
+        _real_sleep(0.02)
+    return True
+
+
+def parent_at_rest(orchestrator, orchestration_id: str) -> dict:
+    """The orchestration once its parent's passes in the background are over. Whatever wakes the parent starts its thread
+    before it returns, and a pass that leads to another starts that one before it ends."""
+    name = f"orchestration-parent-{orchestration_id}"
+    while passes := [thread for thread in threading.enumerate() if thread.name == name]:
+        join_or_fail(passes[0])
+    return orchestrator.get_orchestration(orchestration_id)
 
 
 def settle_activity_log(timeout: float = 5) -> bool:

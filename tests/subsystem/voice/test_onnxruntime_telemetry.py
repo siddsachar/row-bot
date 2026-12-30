@@ -53,16 +53,13 @@ def _opens_a_session(*args, **kwargs):
     sys.modules["onnxruntime"].InferenceSession("model.onnx")
 
 
-def test_kokoro_switches_telemetry_off_before_its_session(ort, monkeypatch, tmp_path):
-    from row_bot import tts
+def test_kokoro_switches_telemetry_off_before_its_session(ort, monkeypatch):
+    """In its own process (``tts_worker``), as Row-Bot's server would."""
+    from row_bot import tts_worker
 
-    monkeypatch.setattr(tts, "kokoro_dir", lambda: tmp_path)
-    tts.model_path().write_bytes(b"m")
-    tts.voices_path().write_bytes(b"v")
-    monkeypatch.setattr(tts, "_SHARED_KOKORO", [])
     _fake(monkeypatch, "kokoro_onnx", Kokoro=type("Kokoro", (), {"__init__": _opens_a_session}))
 
-    assert tts.TTSService()._get_kokoro() is not None
+    assert tts_worker.load_model("model.onnx", "voices.bin") is not None
     assert ort == ["telemetry off", "session"]
 
 

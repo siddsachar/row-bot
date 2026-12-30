@@ -126,6 +126,8 @@ class ModelInfo:
     source: str = "catalog"
     reasoning: Mapping[str, Any] | None = None
     generation_parameters: Mapping[str, Any] | None = None
+    # The server said whether the model reads images; without it, text only is a guess.
+    image_input_stated: bool = False
 
     def __post_init__(self) -> None:
         try:

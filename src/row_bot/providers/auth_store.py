@@ -39,7 +39,7 @@ PROVIDER_API_KEY_ENV: dict[str, str] = {
 # One OpenCode key serves the Console and Go (O6): Go uses the Console's while it has none of its own.
 SHARED_API_KEYS = {"opencode_go": "opencode_zen"}
 PROVIDER_SECRET_CHUNK_SIZE = 512
-OAUTH_PROVIDER_IDS = frozenset({"codex", "xai_oauth"})
+OAUTH_PROVIDER_IDS = frozenset({"codex", "chatgpt_siwc", "xai_oauth"})
 OAUTH_SECRET_NAMES = ("access_token", "refresh_token", "id_token", "user_id", "account")
 CHUNK_MARKER_SUFFIX = "__chunks"
 CHUNK_VALUE_PREFIX = "v1:"
@@ -58,6 +58,12 @@ def _serialized_provider_writer(function):
 def _active_api_key(provider_id: str) -> dict | None:
     entry = load_provider_config(strict=True).get("providers", {}).get(provider_id, {})
     return entry.get("credential_ref") if isinstance(entry, dict) else None
+
+
+def saved_in_settings(provider_id: str) -> bool:
+    """Whether this provider's key was saved (or cleared) in Settings, which reads it before the key store's
+    entry under the key's own name."""
+    return isinstance(_active_api_key(provider_id), dict)
 
 
 def _custom_credential_endpoint(provider_id: str, cfg: dict) -> dict | None:
@@ -285,6 +291,27 @@ def read_provider_oauth_bundle_snapshot(provider_id: str) -> tuple[dict[str, str
     else:
         values = {name: get_provider_secret(provider_id, name) for name in OAUTH_SECRET_NAMES}
     return values, dict(entry), provider_config_revision(cfg)
+
+
+def save_renewed_sign_in(provider_id: str, save: Callable[[str], dict], *, spent: str, revision: str) -> dict:
+    """Save a renewed sign-in with ``save(expected_revision)``, even when another setting was saved meanwhile.
+
+    The provider has used up ``spent``, so the renewed refresh token is the only one left: losing it to an
+    unrelated write (a model list, a probe) would sign the person out at the next renewal. A sign-in disconnected
+    or replaced meanwhile is never brought back: that conflict is raised.
+    """
+    from row_bot.providers.config import ProviderConfigError
+
+    for _attempt in range(3):
+        try:
+            return save(revision)
+        except ProviderConfigError as exc:
+            if str(exc) != "revision_conflict":
+                raise
+            values, entry, revision = read_provider_oauth_bundle_snapshot(provider_id)
+            if values.get("refresh_token") != spent or not entry.get("configured"):
+                raise
+    return save(revision)
 
 
 @_serialized_provider_writer

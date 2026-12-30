@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.helpers.turn_workers import parent_at_rest
+
 
 pytestmark = pytest.mark.subsystem
 
@@ -255,7 +257,7 @@ def test_activity_query_stop_all_becomes_terminal_only_after_durable_stop(
     assert still_active["blocking"] is True
 
     orchestrator.stop_orchestration(orchestration["id"])
-    orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    parent_at_rest(orchestrator, orchestration["id"])
     stopped = orchestrator.get_thread_orchestration_activity(["stop-thread"])[
         "stop-thread"
     ]
@@ -378,7 +380,7 @@ def test_helper_result_the_reply_never_read_still_wakes_the_parent(
         ["agents"],
         {"configurable": {"thread_id": "unread-thread", "generation_id": "generation-6"}},
     )
-    final = orchestrator.wait_for_parent(orchestration["id"], minimum_attempts=1)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert result.waiting is True
     assert final["status"] == "completed"

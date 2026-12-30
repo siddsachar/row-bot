@@ -16,6 +16,10 @@ export type RecordingIo = {
   ) => Promise<RecordingPage>;
   /** Stop it; its video is saved to the conversation. No approval. */
   stop: (recordingId: string) => Promise<RecordingView>;
+  /** Try again to save a video that couldn't be saved to its chat and was kept. */
+  save: (recordingId: string) => Promise<RecordingView>;
+  /** Show a kept video in its folder: on Row-Bot's own computer only. */
+  reveal: (recordingId: string) => Promise<{ status: string } | undefined>;
 };
 
 export const RecordingIoContext = createContext<RecordingIo | null>(null);
@@ -23,11 +27,20 @@ export const RecordingIoContext = createContext<RecordingIo | null>(null);
 const LIVE_POLL_MS = 1000;
 /** A card whose recording isn't listed yet asks a few more times (it may be starting). */
 const WANTED_TRIES = 5;
+/**
+ * A read that failed is tried again, waiting twice as long each time up to
+ * this, for as long as a recording may be running: one known to be live, one
+ * a card waits for, or before the first read answered (5.6). Giving up could
+ * hide a running recording.
+ */
+const RETRY_MAX_MS = 30_000;
 
 export type RecordingFeedState = {
   items: RecordingView[];
   loaded: boolean;
   error: boolean;
+  /** This device is Row-Bot's own computer: a kept video's folder can be opened. */
+  here: boolean;
   /** When the items were read (client clock), for the running time between reads. */
   readAt: number;
 };
@@ -36,11 +49,17 @@ const EMPTY: RecordingFeedState = {
   items: [],
   loaded: false,
   error: false,
+  here: false,
   readAt: 0,
 };
 
 export function recordingLive(view: RecordingView) {
   return view.status === 'recording' || view.status === 'saving';
+}
+
+/** Its video couldn't be saved to the chat and is kept on Row-Bot's computer (5.6). */
+export function recordingKept(view: RecordingView) {
+  return view.status === 'failed' && Boolean(view.kept_in);
 }
 
 function pageVisible() {
@@ -58,6 +77,9 @@ class RecordingFeed {
   private reading: AbortController | undefined;
   /** Asked to read while a read was in flight: read once more after it. */
   private again = false;
+  /** Reads failed in a row (the next waits longer), and whether one ever answered. */
+  private failures = 0;
+  private answered = false;
   private readonly onVisibility = () => {
     if (pageVisible()) this.schedule(0);
   };
@@ -139,17 +161,34 @@ class RecordingFeed {
       if (abort.signal.aborted) return;
       for (const item of page.items)
         if (!recordingLive(item)) this.wanted.delete(item.recording_id);
+      this.failures = 0;
+      this.answered = true;
       this.publish({
         items: page.items,
         loaded: true,
         error: false,
+        here: page.on_this_computer,
         readAt: Date.now(),
       });
     } catch {
       if (abort.signal.aborted) return;
+      this.failures += 1;
       this.publish({ ...this.state, loaded: true, error: true });
     } finally {
       if (this.reading === abort) this.reading = undefined;
+    }
+    if (this.failures) {
+      // Nothing was learnt: try again later, and never give up while a
+      // recording may be running (a card waiting on one counts no try).
+      if (
+        !this.answered ||
+        this.wanted.size ||
+        this.state.items.some(recordingLive)
+      )
+        this.schedule(
+          Math.min(RETRY_MAX_MS, LIVE_POLL_MS * 2 ** (this.failures - 1)),
+        );
+      return;
     }
     for (const [recordingId, tries] of this.wanted) {
       const listed = this.state.items.some(
@@ -257,6 +296,8 @@ const STOPPED_BY: Record<RecordingView['stopped_by'], string> = {
   quit: 'Stopped when Row-Bot closed',
   closed: 'Stopped when the browser closed',
   error: 'Stopped by a problem',
+  turn_ended: 'Stopped when the reply ended',
+  idle: 'Stopped after 10 minutes with no change on the page',
 };
 
 const PROBLEM: Record<RecordingView['problem'], string> = {
@@ -264,7 +305,19 @@ const PROBLEM: Record<RecordingView['problem'], string> = {
   nothing_recorded: 'Nothing was recorded.',
   too_large: 'The video was too large to keep in the chat.',
   not_saved: "The video couldn't be saved.",
+  deleted: 'Deleted',
 };
+
+/** Where a video that isn't in the chat is, and what to expect of it. */
+export function keptWords(view: RecordingView, here: boolean) {
+  return [
+    `It's kept on ${here ? 'this' : "Row-Bot's"} computer, in ${view.kept_in} (${sizeWords(view.kept_bytes)}).`,
+    // Row-Bot closed while it recorded: the end of the file was never written.
+    view.stopped_by === 'quit' ? 'It may be cut short and not play.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 /** Its state in words, with a tone: "Recording · 0:42", "Saving the video…", "0:42 · 3.1 MB". */
 export function recordingStatus(
@@ -294,7 +347,10 @@ export function recordingStatus(
       };
     default:
       return {
-        tone: view.problem === 'nothing_recorded' ? 'neutral' : 'danger',
+        tone:
+          view.problem === 'nothing_recorded' || view.problem === 'deleted'
+            ? 'neutral'
+            : 'danger',
         label: PROBLEM[view.problem] || "The video couldn't be saved.",
         pulse: false,
       };

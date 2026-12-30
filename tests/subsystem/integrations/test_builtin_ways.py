@@ -13,6 +13,7 @@ from row_bot.application import client_integrations as api
 from row_bot.integrations import builtin, facts, plans
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import auth, config
+from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -70,6 +71,33 @@ def test_github_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch,
         assert settings_snapshot._github_state() != "not_configured"
 
 
+def test_githubs_page_offers_sign_in_with_github_and_names_who_signed_in(owners, monkeypatch):
+    """GH1: with Row-Bot's own GitHub app the one step is GitHub's sign-in, so the page's button says so; once
+    signed in, the page names the account. No app registered: the plain "Set up" that opens the setup guide."""
+    from row_bot import github_sign_in
+
+    monkeypatch.setattr(github_sign_in, "ROW_BOT_CLIENT_ID", "Ov23liRowBotTest0000")
+    row = builtin.read("builtin:account:github")
+    assert (row["next_action"]["label"], row["account_label"]) == ("Sign in with GitHub", "")
+    monkeypatch.setattr(github_account, "shared_github_status",
+                        lambda: github_account.GitHubAccountStatus(connected=True, state="connected",
+                                                                   source="github_sign_in"))
+    monkeypatch.setattr(github_sign_in, "login", lambda: "octocat")
+    row = builtin.read("builtin:account:github")
+    assert (row["lifecycle"], row["account_label"]) == ("installed", "octocat")
+    # Found on the computer, not signed in here (a first start): it says whose sign-in that is.
+    for user, source, says in (("octocat", "github_cli", "octocat, through the GitHub CLI on this computer"),
+                               ("", "github_cli", "the account, through the GitHub CLI on this computer"),
+                               ("", "lent", "the account, lent by your own Row-Bot")):
+        monkeypatch.setattr(github_account, "shared_github_status",
+                            lambda user=user, source=source: github_account.GitHubAccountStatus(
+                                connected=True, state="connected", source=source, user=user))
+        assert builtin.read("builtin:account:github")["account_label"] == says
+    monkeypatch.setattr(github_sign_in, "ROW_BOT_CLIENT_ID", "")
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: SimpleNamespace(state="not_configured"))
+    assert builtin.read("builtin:account:github")["next_action"]["label"] != "Sign in with GitHub"
+
+
 def test_outlook_with_only_row_bots_app_is_an_app_to_connect_until_someone_signs_in(owners, monkeypatch):
     """O1: Row-Bot's own Microsoft app is built in, so everyone's Outlook reads "not signed in". Until the person
     signs in, or saves their own app, it is an app to connect: not one of theirs, and not one they turned off."""
@@ -83,6 +111,21 @@ def test_outlook_with_only_row_bots_app_is_an_app_to_connect_until_someone_signs
     assert builtin.read("builtin:account:microsoft")["lifecycle"] == "off"
     owners["enabled"] |= {"outlook_mail"}
     assert builtin.read("builtin:account:microsoft")["lifecycle"] == "installed"
+
+
+@pytest.mark.parametrize("state,unchecked", [("configured_unchecked", True), ("offline", True), ("connected", False),
+                                             ("rate_limited", False), ("invalid_token", False)])
+def test_a_saved_github_token_nobody_checked_says_so_as_its_settings_do(owners, monkeypatch, state, unchecked):
+    """U32: its app page said "Signed in" for a token GitHub never accepted; its account page, "Not checked yet"."""
+    from row_bot.application import settings_snapshot
+
+    status = github_account.GitHubAccountStatus(connected=state == "connected", state=state, source="keyring")
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: status)
+
+    row = api.entry(builtin.read("builtin:account:github"))
+
+    assert row["account_unchecked"] is unchecked
+    assert (settings_snapshot._github_state() == "configured_unchecked") is unchecked
 
 
 def test_accounts_channels_and_key_tools_appear_as_apps_with_their_owners_status(owners):
@@ -162,14 +205,14 @@ def test_the_github_account_token_and_githubs_hosted_connection_never_share_a_cr
     writes the GitHub account's token, and the account never picks up the connection's."""
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     api_keys.set_key("GITHUB_TOKEN", "account-token-1111")
-    monkeypatch.setattr(auth, "discover_sign_in", lambda url: {"required": False})
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url, **_: {"required": False})
     _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:github-hosted")  # The page shows the account.
     read = []
     original = api_keys.get_key
     monkeypatch.setattr(api_keys, "get_key", lambda name: read.append(name) or original(name))
     context = plans.Context(owner_id="owner", mcp_owner_id="owner", validate=lambda: None,
                             inputs={"token": "connection-token-2222", "read_only": "true"})
-    paused = api.start_plan(context, plan_id=str(uuid4()), item_id="mcp:curated:github-hosted", digest=plan["digest"])
+    paused = install_plans.start(context, plan_id=str(uuid4()), item_id="mcp:curated:github-hosted", digest=plan["digest"])
     assert paused["pause"] == "access", paused
     name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items()
                        if "githubcopilot" in str(cfg.get("url")))
@@ -315,7 +358,7 @@ def test_a_lookup_without_the_github_cli_never_makes_the_next_one_ask_it_again(m
 
 def test_an_apps_card_opens_its_recommended_way_built_in_first_when_recommended(owners, tmp_path, monkeypatch):
     """One card per app, opening the way the app recommends: Tavily's is Row-Bot's own web search
-    (a key tool), GitHub's is GitHub's hosted server; the others are on the app's page."""
+    (a key tool), GitHub's is Row-Bot's own sign-in (GH1); the others are on the app's page."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     builtin.rows()  # The snapshot exists, as after start-up.
     page = api.read_items(owner_id="owner", scope="catalog", kind="app", query="tavily", limit=50)
@@ -329,4 +372,16 @@ def test_an_apps_card_opens_its_recommended_way_built_in_first_when_recommended(
     assert detail["about"]["ways"][0]["id"] == "builtin:tool:web_search" and detail["about"]["ways"][0]["recommended"]
     page = api.read_items(owner_id="owner", scope="catalog", kind="app", query="github", limit=50)
     github = next(item for item in page["items"] if (item["app"] or {}).get("id") == "github")
-    assert github["id"] == "mcp:curated:github-hosted" and github["verified"]
+    assert (github["id"], github["method"]) == ("builtin:account:github", "built_in")
+
+
+@pytest.mark.parametrize(("google", "listed"), [("not_configured", False), ("connected", True)])
+def test_a_tool_waiting_for_an_account_is_an_app_to_connect_not_a_tool_that_is_off(owners, monkeypatch, google, listed):
+    """Found live: "send an email" with no account set up, and the answer was a card to turn Gmail on, which could
+    send nothing. With the account set up, Gmail that is switched off is a tool to turn on."""
+    from row_bot import agent
+    from row_bot.tools import chart_tool, registry  # noqa: F401 -- a test run leaves the chart tool out until it is imported
+    monkeypatch.setattr(registry, "is_enabled", lambda name: name not in {"gmail", "chart"})
+    owners.update(google=google, enabled={"calendar"})
+    off = next(field.text for field in agent._runtime_turn_fields(["row_bot_status"]) if field.key == "tools_off")
+    assert "(chart)" in off and ("(gmail)" in off) is listed

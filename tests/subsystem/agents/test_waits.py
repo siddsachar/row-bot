@@ -63,7 +63,7 @@ def test_a_check_runs_its_command_until_the_text_shows_then_carries_on(waits, pl
 
     said = _set(kind="check", label="CI on PR 590 is green", command="git status", text="all checks were successful",
                 every_minutes=2, hours=1)
-    assert "checks every 2 min" in said
+    assert "checks every 2 minutes" in said
     [record] = waits.waiting("conversation-a")
     first = record["next_at"]
 
@@ -122,6 +122,18 @@ def test_a_stopped_wait_starts_nothing_and_limits_are_said_in_words(waits, platf
     assert "already waits for 5 things" in _set(kind="time", label="one more", in_minutes=5)
 
 
+def test_a_wait_names_its_own_stop_so_it_is_one_call_away_though_offered_on_demand(waits, platform):  # noqa: F811
+    """waits and wait_stop are on demand (tools audit WP2): the result that sets a wait names the call that stops it."""
+    from row_bot.tools.waits_tool import _wait_stop
+
+    said = _set(kind="time", label="a reminder", in_minutes=5)
+    [record] = waits.waiting("conversation-a")
+
+    stop = f'wait_stop(wait_id="{record["id"]}")'
+    assert stop in said and "waits lists" in said and said.endswith("End this turn now.")
+    assert _wait_stop(record["id"]) == "Stopped: nothing starts for it." and waits.waiting("conversation-a") == []
+
+
 def test_a_check_command_asks_once_by_the_approval_level_and_never_reads_private_data(waits, platform,  # noqa: F811
                                                                                      monkeypatch):
     from row_bot.tools import approval_gate
@@ -132,7 +144,10 @@ def test_a_check_command_asks_once_by_the_approval_level_and_never_reads_private
 
     denied = _set(kind="check", label="the server answers", command=f'"{sys.executable}" -c "print(1)"')
     assert denied == "Nothing ran: the person said no." and waits.waiting("conversation-a") == []
-    assert asked[0]["description"].startswith("Run `") and "every 5 min" in asked[0]["description"]
+    assert asked[0]["description"].startswith("Run `") and "every 5 minutes" in asked[0]["description"]
+    from row_bot.application.approval_projection import project_approval_context
+
+    assert project_approval_context(asked[0])["question"] == "Run a command every 5 minutes while this chat waits?"
     assert _set(kind="check", label="x", command="git status").startswith("Waiting for"), "a safe command asks nothing"
     assert len(asked) == 1
     assert "can't read Row-Bot's private data" in _set(kind="check", label="x",

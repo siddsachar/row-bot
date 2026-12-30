@@ -188,19 +188,12 @@ def worker(monkeypatch):
     monkeypatch.setattr(jobs, "_QUEUE_RETRY_SECONDS", 0.05)
     monkeypatch.setattr(jobs, "_queue_opener", None)
     monkeypatch.setattr(jobs, "_finalize_shared_knowledge_indexes", lambda **_kwargs: None)
-    connect = jobs.DocumentJobService._connect
-
-    def impatient(self):
-        conn = connect(self)
-        conn.execute("PRAGMA busy_timeout=20")
-        return conn
 
     def process(self, job):
         processed.append(job.original_name)
         self.service.mark_failed(job.id, "synthetic", "synthetic", stage="parse")
         done.set()
 
-    monkeypatch.setattr(jobs.DocumentJobService, "_connect", impatient)
     monkeypatch.setattr(jobs.DocumentSupervisor, "_process_job", process)
     yield SimpleNamespace(processed=processed, done=done)
     supervisor, opener = jobs._supervisor, jobs._queue_opener
@@ -216,6 +209,16 @@ def test_row_bot_starts_while_the_queue_cannot_be_read_and_opens_it_once_it_can(
     from row_bot import app
     from row_bot.application import startup_state
 
+    # The queue held locked below: every connection gives up in 20 ms instead of Row-Bot's 10 s.
+    # Only here: with the queue free, a test's own write would give up as soon as the worker writes.
+    connect = jobs.DocumentJobService._connect
+
+    def impatient(self):
+        conn = connect(self)
+        conn.execute("PRAGMA busy_timeout=20")
+        return conn
+
+    monkeypatch.setattr(jobs.DocumentJobService, "_connect", impatient)
     warnings = []
     monkeypatch.setattr(startup_state, "warnings", warnings)
     owner = jobs.DocumentJobService(tmp_path / "data")

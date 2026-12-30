@@ -95,9 +95,12 @@ def test_the_voices_count_on_from_the_model(tmp_path, monkeypatch):
     assert seen[-1] == tts.VOICE_DOWNLOAD_BYTES and seen == sorted(seen)
 
 
-def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_there(tmp_path, monkeypatch):
-    import huggingface_hub
+def _hugging_face(monkeypatch, snapshot_download) -> None:
+    """Hugging Face's library as these downloads call it: one function, so a bare install runs them too."""
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=snapshot_download))
 
+
+def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_there(tmp_path, monkeypatch):
     import row_bot.voice as voice
 
     monkeypatch.setitem(sys.modules, "faster_whisper", None)  # A download must not load the recogniser and torch.
@@ -128,7 +131,7 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
         model.parent.mkdir(parents=True)
         model.write_bytes(b"model")
 
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    _hugging_face(monkeypatch, snapshot_download)
     with settings_downloads.running("whisper.install"):
         settings_commands._run_voice_action("whisper.install")
         assert _row("whisper.install")["total_bytes"] == 147_882_941
@@ -138,8 +141,6 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
 
 @pytest.mark.parametrize("field", ["local_model.download", "local_model.repair"])
 def test_the_search_model_says_its_size_and_how_far_it_is(tmp_path, monkeypatch, field):
-    import huggingface_hub
-
     from row_bot import embedding_config, embedding_providers
 
     config = {"provider": "local", "local_model": "mxbai-large-v1"}
@@ -159,7 +160,7 @@ def test_the_search_model_says_its_size_and_how_far_it_is(tmp_path, monkeypatch,
         received.update(371_401_370)
         return str(tmp_path)
 
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    _hugging_face(monkeypatch, snapshot_download)
     with settings_downloads.running(field):
         settings_commands._run_documents_action(field, tmp_path)
     assert seen == [300_000_000, 671_401_370]
@@ -188,7 +189,7 @@ def test_sensevoice_is_measured_in_its_folder(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("system", "machine", "size"), [
-    ("Windows", "AMD64", 27_036_874), ("Windows", "ARM64", 25_389_149), ("Darwin", "arm64", 65_050_031)])
+    ("Windows", "AMD64", 32_739_105), ("Windows", "ARM64", 30_478_891), ("Darwin", "arm64", 70_933_892)])
 def test_cua_drivers_size_is_known_before_it_is_installed_and_its_download_says_how_far(
         tmp_path, monkeypatch, system, machine, size):
     from row_bot.computer_use import readiness
@@ -196,7 +197,6 @@ def test_cua_drivers_size_is_known_before_it_is_installed_and_its_download_says_
     from row_bot.mcp_client import requirements
 
     monkeypatch.setattr(readiness, "platform", SimpleNamespace(system=lambda: system, machine=lambda: machine))
-    monkeypatch.setattr(readiness, "require_cua_disclosure", lambda: None)
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
     assert _row("computer_use.install") == {"field": "computer_use.install", "total_bytes": size, "done_bytes": 0,
                                             "running": False}
@@ -219,4 +219,22 @@ def test_a_computer_cua_has_no_driver_for_lists_no_driver(monkeypatch):
 
     monkeypatch.setattr(readiness, "platform", SimpleNamespace(system=lambda: "Linux", machine=lambda: "x86_64"))
     assert [row["field"] for row in settings_downloads.snapshot()["downloads"]] == [
-        "tts.install", "sensevoice.install", "whisper.install", "local_model.download", "local_model.repair"]
+        "tts.install", "sensevoice.install", "browser.install", "whisper.install", "local_model.download",
+        "local_model.repair"]
+
+
+def test_the_browsers_size_is_the_one_every_offer_reads(monkeypatch):
+    """U36: Settings, its confirmation and the chat's card say the same, "about" when it isn't known."""
+    from row_bot import self_settings
+    from row_bot.browser import runtime
+
+    setting = next(row for row in self_settings.SETTINGS if row.id == "browser_runtime")
+    monkeypatch.setattr(runtime, "check_managed_browser_runtime", lambda: SimpleNamespace(ready=False))
+    for download, words in ((runtime.BrowserDownload(287_778_506, about=False), "288 MB"),
+                            (runtime.BrowserDownload(300_000_000, about=True), "about 300 MB")):
+        monkeypatch.setattr(runtime, "browser_download", lambda download=download: download)
+        row = _row("browser.install")
+        assert (row["total_bytes"], row.get("about", False)) == (download.size_bytes, download.about)
+        assert download.words == words
+        change = self_settings._prepare_browser_runtime(setting, "now")
+        assert f"({words})" in change.question and f"{words} from cdn.playwright.dev" in change.description

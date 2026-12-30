@@ -131,8 +131,13 @@ def test_checkpoint_cleanup_keeps_latest_and_prunes_old(data_dir, monkeypatch, r
     assert write_ids == ["cp-123", "cp-124"]
 
 
-def test_a_long_run_keeps_only_its_newest_checkpoints_and_still_resumes(data_dir, reload_for_data_dir):
-    """I32: a workflow chat saves its whole history at every step; old copies go as new ones are saved."""
+@pytest.mark.parametrize("late", [False, True], ids=["in-order", "writes-come-late"])
+def test_a_long_run_keeps_only_its_newest_checkpoints_and_still_resumes(
+        data_dir, reload_for_data_dir, monkeypatch, late):
+    """I32: a workflow chat saves its whole history at every step; old copies go as new ones are saved.
+
+    LangGraph saves a step's writes on other threads: *late* saves each one again once the run has gone on,
+    when most of their checkpoints are gone and one waits for the approval."""
     from langgraph.graph import END, START, MessagesState, StateGraph
     from langgraph.types import Command, interrupt
 
@@ -151,6 +156,18 @@ def test_a_long_run_keeps_only_its_newest_checkpoints_and_still_resumes(data_dir
     graph.add_edge(START, "step")
     graph.add_conditional_edges("step", lambda state: END if len(state["messages"]) >= 20 else "step")
     app = graph.compile(checkpointer=threads.checkpointer)
+    save_writes, saved = threads.checkpointer.put_writes, []
+
+    def record(*args, **kwargs):
+        saved.append((args, kwargs))
+        save_writes(*args, **kwargs)
+
+    monkeypatch.setattr(threads.checkpointer, "put_writes", record)
+
+    def save_late():
+        for args, kwargs in saved if late else ():
+            save_writes(*args, **kwargs)
+        saved.clear()
 
     def counts(thread_id):
         with threads.checkpointer.cursor(transaction=False) as conn:
@@ -167,15 +184,45 @@ def test_a_long_run_keeps_only_its_newest_checkpoints_and_still_resumes(data_dir
 
     config = {"configurable": {"thread_id": "workflow-chat"}, "recursion_limit": 100}
     app.invoke({"messages": [HumanMessage(content="go", id="ask")]}, config)
+    save_late()
     assert app.get_state(config).next == ("step",)  # paused for the approval
     assert counts("workflow-chat") == (threads.CHECKPOINTS_KEPT, 0)
 
+    assert [pending.value for pending in app.get_state(config).interrupts] == ["approve?"]
+
     app.invoke(Command(resume="yes"), config)
+    save_late()
     final = app.get_state(config).values["messages"]
     assert [message.id for message in final] == ["ask", *[f"step-{index}" for index in range(1, 20)]]
     assert final[6].content == "approved yes"
     assert counts("workflow-chat") == (threads.CHECKPOINTS_KEPT, 0)
     assert counts("other-chat") == other_before
+
+
+def test_a_step_saved_after_its_checkpoint_is_gone_leaves_nothing(data_dir, reload_for_data_dir):
+    """LangGraph saves a step's writes on other threads: before or after the step's own checkpoint."""
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    (threads,) = reload_for_data_dir(data_dir, "row_bot.threads")
+
+    def config(checkpoint_id):
+        return {"configurable": {"thread_id": "chat", "checkpoint_ns": "", "checkpoint_id": checkpoint_id}}
+
+    def save(checkpoint_id):
+        threads.checkpointer.put(config(None), {**empty_checkpoint(), "id": checkpoint_id}, {}, {})
+
+    def written(checkpoint_id):
+        threads.checkpointer.put_writes(config(checkpoint_id), [("messages", "tool output")], "task")
+        with threads.checkpointer.cursor(transaction=False) as conn:
+            return [row[0] for row in conn.execute("SELECT checkpoint_id FROM writes ORDER BY checkpoint_id")]
+
+    assert written("cp-1") == ["cp-1"]  # before its checkpoint, in a new chat
+    for number in range(1, threads.CHECKPOINTS_KEPT + 2):
+        save(f"cp-{number}")
+
+    assert written("cp-1") == []  # its checkpoint went as a newer one was saved
+    assert written("cp-2") == ["cp-2"]
+    assert written("cp-9") == ["cp-2", "cp-9"]  # before its checkpoint
 
 
 def test_the_memory_log_never_asks_the_system_for_a_thread_count(monkeypatch, caplog):

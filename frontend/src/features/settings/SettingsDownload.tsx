@@ -6,6 +6,10 @@ const DOWNLOADING_MS = 1000;
 
 type Download = SettingsDownloadsView['downloads'][number];
 
+/** "323 MB", or "about 300 MB" when it isn't known exactly. */
+export const downloadSize = (download: Download) =>
+  `${download.about ? 'about ' : ''}${sizeWords(download.total_bytes)}`;
+
 /**
  * The download behind an Install button: its size, and how far it is while it runs, also when it was started
  * before this page opened. Undefined when Row-Bot doesn't know its size.
@@ -75,17 +79,21 @@ export function DownloadProgress({
     (download.done_bytes / download.total_bytes) * 100,
   );
   const finishing = percent >= 100;
+  // Nothing received, or Row-Bot isn't told how far it is (its own browser): a bar at 0% would look stuck.
+  const unknown = download.done_bytes === 0;
   return (
     <span className="settings-download-progress">
       <progress
         aria-label={label}
         max={100}
-        value={finishing ? undefined : percent}
+        value={finishing || unknown ? undefined : percent}
       />
       <small role="status">
         {finishing
           ? 'Finishing…'
-          : `${percent}% of ${sizeWords(download.total_bytes)}`}
+          : unknown
+            ? `Downloading ${downloadSize(download)}…`
+            : `${percent}% of ${downloadSize(download)}`}
       </small>
     </span>
   );

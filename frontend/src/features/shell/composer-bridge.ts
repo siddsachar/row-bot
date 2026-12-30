@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { stillGoes } from './unanswered';
 
 /**
  * Lets a side panel hand a short request to the open conversation's composer,
@@ -16,21 +17,28 @@ export type SurfacePress = {
   source_component_id: string;
   context: Record<string, unknown>;
 };
-/** What sent a prompt from the transcript: a reply button, or a surface's button. */
-export type Tapped = TappedChoice | { surface: SurfacePress };
+/**
+ * What sent a prompt from the transcript: a reply button, a surface's button,
+ * or a product card's Buy (Row-Bot fills the basket and stops before paying).
+ */
+export type Tapped = TappedChoice | { surface: SurfacePress } | { buy: true };
 type Sender = (text: string, tapped?: Tapped) => boolean;
 
 const senders = new Map<string, Sender>();
 const ready = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 // A press made where the chat isn't open (a surface on the Home Board): sent once that chat can take it.
-const waiting = new Map<string, { text: string; tapped?: Tapped }>();
+const waiting = new Map<
+  string,
+  { text: string; tapped?: Tapped; at: number }
+>();
 
 function sendWaiting(conversationId: string) {
   const prompt = waiting.get(conversationId);
   const sender = senders.get(conversationId);
   if (!prompt || !sender || !ready.get(conversationId)) return;
   waiting.delete(conversationId);
+  if (!stillGoes(prompt.at)) return;
   try {
     sender(prompt.text, prompt.tapped);
   } catch {
@@ -45,7 +53,7 @@ export function sendPromptWhenOpen(
   tapped?: Tapped,
 ) {
   if (!text.trim()) return;
-  waiting.set(conversationId, { text, tapped });
+  waiting.set(conversationId, { text, tapped, at: Date.now() });
   sendWaiting(conversationId);
 }
 

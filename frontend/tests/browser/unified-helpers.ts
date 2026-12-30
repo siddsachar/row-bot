@@ -532,9 +532,6 @@ export async function addReviewResourcePair(
     });
     if (kind === 'workspace') {
       await setup
-        .getByRole('button', { name: 'Create another', exact: true })
-        .click();
-      await setup
         .getByRole('radio', { name: 'Code folder', exact: true })
         .click();
       await setup
@@ -557,10 +554,7 @@ export async function addReviewResourcePair(
         .getByRole('button', { name: 'Create Deck', exact: true })
         .click();
     }
-    await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(setup).toBeHidden();
     if (page.viewportSize()!.width < 1024)
       await page
         .getByRole('button', { name: 'Back to conversation', exact: true })
@@ -586,8 +580,7 @@ export async function captureActualResourcePanels(
   });
   // Conversation details is pinned open on desktop, a header button on
   // tablets and an item in the header's menu on phones; reveal it if hidden.
-  if (!(await context.isVisible()))
-    await headerAction(page, 'Conversation details');
+  await showConversationDetails(page, context);
   await context.getByRole('button', { name: `${deck} Design` }).click();
   const preview = page.getByRole('region', {
     name: 'Design preview',
@@ -679,8 +672,7 @@ export async function captureActualResourcePanels(
       .getByRole('button', { name: 'Back to conversation', exact: true })
       .click();
   }
-  if (!(await context.isVisible()))
-    await headerAction(page, 'Conversation details');
+  await showConversationDetails(page, context);
   await page
     .getByRole('complementary', { name: 'Conversation details' })
     .getByRole('button', { name: 'Phase 1 workspace Developer' })
@@ -817,15 +809,7 @@ export async function revealContextControl(
   // Wait for the card or the header before choosing; an open card whose row
   // has not arrived yet must not be toggled closed.
   await expect(control.or(card).or(context).or(menu).first()).toBeVisible();
-  if (!(await control.isVisible()) && !(await card.isVisible())) {
-    if (await context.isVisible()) await context.click();
-    else {
-      await menu.click();
-      await page
-        .getByRole('menuitem', { name: 'Conversation details', exact: true })
-        .click();
-    }
-  }
+  if (!(await control.isVisible())) await showConversationDetails(page, card);
   await expect(control).toBeVisible();
 }
 
@@ -847,16 +831,7 @@ export async function revealContext(page: Page): Promise<Locator> {
     exact: true,
   });
   await expect(card.or(context).or(menu).first()).toBeVisible();
-  if (!(await card.isVisible())) {
-    if (await context.isVisible()) await context.click();
-    else {
-      await menu.click();
-      await page
-        .getByRole('menuitem', { name: 'Conversation details', exact: true })
-        .click();
-    }
-  }
-  await expect(card).toBeVisible();
+  await showConversationDetails(page, card);
   return card;
 }
 
@@ -933,6 +908,26 @@ export async function openCommands(
  * the same item in the header's ⋯ menu on phones. Returns the control that
  * keeps focus afterwards (the icon, or the ⋯ trigger).
  */
+/**
+ * Open Conversation details if they are hidden. In a wide chat the header's
+ * toggle says whether they are shown once the chat's agents and outputs are
+ * known (5.6 K1); wait for that, as a person would see it, then press once.
+ */
+export async function showConversationDetails(
+  page: Page,
+  details: Locator,
+): Promise<void> {
+  const toggle = page.getByRole('button', {
+    name: 'Conversation details',
+    exact: true,
+  });
+  if (await toggle.isVisible())
+    await expect(toggle).toHaveAttribute('aria-pressed', /^(true|false)$/);
+  if (!(await details.isVisible()))
+    await headerAction(page, 'Conversation details');
+  await expect(details).toBeVisible();
+}
+
 export async function headerAction(page: Page, name: string): Promise<Locator> {
   const button = page.getByRole('button', { name, exact: true });
   const menu = page.getByRole('button', {
@@ -961,4 +956,39 @@ export function drawsBuddy(page: Page): Promise<boolean> {
   return page.evaluate(
     () => document.createElement('canvas').getContext('webgl2') !== null,
   );
+}
+
+/** The middle of *target* on the screen. The canvas draws its page smaller, which boundingBox() leaves out. */
+export async function pointOnCanvas(frame: Locator, target: Locator) {
+  const canvas = (await frame.boundingBox())!;
+  const inside = await target.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      x: (box.x + box.width / 2) / window.innerWidth,
+      y: (box.y + box.height / 2) / window.innerHeight,
+    };
+  });
+  return [
+    canvas.x + inside.x * canvas.width,
+    canvas.y + inside.y * canvas.height,
+  ] as const;
+}
+
+/** The canvas has shown the saved design and stopped reloading. */
+export async function settledCanvas(region: Locator, frame: Locator) {
+  let seen: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const now = await frame.getAttribute('srcdoc');
+        const updating = await region
+          .getByText('Updating preview…', { exact: true })
+          .count();
+        const settled = now !== null && now === seen && updating === 0;
+        seen = now;
+        return settled;
+      },
+      { intervals: [300] },
+    )
+    .toBe(true);
 }

@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefCallback,
+} from 'react';
 import { Check, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 import type { ApprovalAnswer, ApprovalQuestion } from '../../api/types';
 import { Button, Input } from '../../ui/primitives';
@@ -59,6 +67,7 @@ function answerOf(draft: Draft): ApprovalAnswer {
  * An answer is the person's input, never an approval of anything.
  */
 export default function QuestionCard({
+  ref,
   questions,
   changed = false,
   ready,
@@ -67,6 +76,7 @@ export default function QuestionCard({
   notice = false,
   onSubmit,
 }: {
+  ref?: RefCallback<HTMLElement>;
   questions: ApprovalQuestion[];
   /** Asked again because it changed after the person answered. */
   changed?: boolean;
@@ -84,6 +94,17 @@ export default function QuestionCard({
     questions.map(() => EMPTY),
   );
   const card = useRef<HTMLElement>(null);
+  const shown = useCallback(
+    (element: HTMLElement) => {
+      card.current = element;
+      const gone = ref?.(element);
+      return () => {
+        card.current = null;
+        gone?.();
+      };
+    },
+    [ref],
+  );
   const otherField = useRef<HTMLInputElement>(null);
   const focusOther = useRef(false);
   const id = useId();
@@ -176,7 +197,7 @@ export default function QuestionCard({
   const name = `${id}-q${step}`;
   return (
     <aside
-      ref={card}
+      ref={shown}
       className="approval-card question-card"
       data-kind="question"
       aria-label="Row-Bot has a question"

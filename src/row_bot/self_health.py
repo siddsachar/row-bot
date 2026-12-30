@@ -47,15 +47,16 @@ def fix_words(fix: dict | None) -> str:
     if not fix:
         return ""
     name = str(fix.get("name") or "it")
+    href = str(fix.get("href") or "")
     verb = {
         "restart_channel": f"Restart {name}",
-        "reconnect_account": f"Reconnect {name}",
+        # An account signs in again, as its row says; a model provider reconnects, as Models says.
+        "reconnect_account": f"Reconnect {name}" if href.startswith("/settings/models") else f"Sign in again to {name}",
         "check_key": f"Check the {name} key",
         "choose_model": "Choose a model",
         "choose_folder": "Choose a folder",
         "check_again": f"Check {name} again",
     }.get(str(fix.get("kind")), f"Open {name}")
-    href = str(fix.get("href") or "")
     return f"[{verb}]({href})" if href else verb
 
 
@@ -99,6 +100,11 @@ def fix(problem_id: str) -> str:
         return ("The main model needs choosing. Change it with row_bot_update_setting, setting 'default_model' "
                 "(row_bot_status 'model' lists the pinned choices), or the person opens "
                 "[Main model](/settings/models#default-model).")
+    if kind == "restart_channel" and (problem.fix or {}).get("target"):
+        target = str(problem.fix["target"])
+        return (f"{problem.title}. Restart it with row_bot_update_setting, setting 'restart_channel' and value "
+                f"'{target}' (the chat's approval level decides who approves), or the person does: "
+                f"{fix_words(problem.fix)}.")
     fix_text = fix_words(problem.fix) or "Open Monitor"
     return (f"{problem.title}. This one is the person's to do: {fix_text}. Tell them in a sentence, with that link; "
-            "Row-Bot doesn't restart channels, sign in or choose folders for them.")
+            "Row-Bot doesn't sign in or choose folders for them.")

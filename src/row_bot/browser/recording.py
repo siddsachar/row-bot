@@ -7,9 +7,13 @@ voice support; recording says plainly when it isn't there). Pages with a passwor
 code or card field, and anything shown while the person has taken over the browser, are
 recorded as a blank "hidden" frame, as the live preview hides them.
 
-A recording has no time limit: it runs until it's stopped. Before a part's file outgrows what a chat
-can hold it carries on in a new part (``rec-….mp4``, ``rec-…-2.mp4``, …), on the same clock, and
+A recording runs until it's stopped, or for ``max_seconds`` at most. Before a part's file outgrows what a
+chat can hold it carries on in a new part (``rec-….mp4``, ``rec-…-2.mp4``, …), on the same clock, and
 the video tool joins the parts again (V8). It stops instead when the disk hasn't room for another part.
+With ``idle_seconds`` it also stops once its page hasn't changed for that long: no new picture (each one
+the screencast sends is told apart by a checksum of its bytes, and a few recent ones are kept so a
+blinking caret or a spinner going round isn't a change) and nothing done on it (a click, typing, a
+scroll, a page opened, the pointer moved, a beat).
 
 While it records, Row-Bot's steps report where they point (``pointer``): kept with the recording, so a
 video's camera can follow them, and drawn into it only when asked (``show_pointer``), as a pointer that
@@ -25,6 +29,8 @@ import logging
 import shutil
 import threading
 import time
+import zlib
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -48,6 +54,8 @@ PROTECTED_FIELDS = (
     'input[autocomplete="cc-number"], input[autocomplete="cc-csc"]'
 )
 _HIDDEN_COLOUR = (38, 40, 46)
+# Pictures told apart for the idle stop: one of the last few seen again (a caret blinking) isn't a change.
+RECENT_PICTURES = 8
 
 
 def encoder_problem() -> str:
@@ -89,8 +97,17 @@ class PageRecorder(Log):
         pointer_size: float = 0.0,
         touch: bool = False,
         show_pointer: bool = False,
+        max_seconds: float = 0.0,
+        idle_seconds: float = 0.0,
     ) -> None:
         self.path = Path(path)
+        # It stops by itself after this long ("limit"), and once its page hasn't changed for this long ("idle");
+        # 0: never.
+        self.max_seconds = float(max_seconds)
+        self.idle_seconds = float(idle_seconds)
+        # When the page last changed or something was done on it (its clock), and the latest pictures' checksums.
+        self.changed_at = 0.0
+        self._recent: deque[int] = deque(maxlen=RECENT_PICTURES)
         # The video's size, fixed for the whole recording: the page's size while it records. A picture of
         # another size (a tab still at the pane's size for a moment) is fitted into it. None: the first
         # picture's size.
@@ -132,7 +149,7 @@ class PageRecorder(Log):
     # ---- Control ----------------------------------------------------------------------
 
     def start(self) -> None:
-        self.started_at = self._clock()
+        self.started_at = self.changed_at = self._clock()
         self._thread.start()
 
     def request_stop(self, reason: str) -> None:
@@ -151,6 +168,19 @@ class PageRecorder(Log):
     def _now(self) -> float:
         return max(0.0, self._clock() - self.started_at) if self.started_at else 0.0
 
+    def _activity(self) -> None:
+        self.changed_at = self._clock()
+
+    def due_stop(self) -> str:
+        """Why it stops by itself now: "limit" at its longest, "idle" once its page hasn't changed for its idle
+        time; "" while it goes on."""
+        now = self._clock()
+        if self.max_seconds and now - self.started_at >= self.max_seconds:
+            return "limit"
+        if self.idle_seconds and now - self.changed_at >= self.idle_seconds:
+            return "idle"
+        return ""
+
     def pointer(self, x: float, y: float, *, click: bool = False) -> None:
         """The pointer goes to (x, y), each 0–1 across the page, easing from where it was; ``click`` rings."""
         x, y = min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))
@@ -162,12 +192,20 @@ class PageRecorder(Log):
             del self._pointer[:-16]
             self.trail.append((round(now, 2), round(x, 4), round(y, 4)))
             del self.trail[:-TRAIL_POINTS]
+        self._activity()
 
     def offer_frame(self, data: bytes) -> None:
         """The page's latest picture (a JPEG)."""
 
+        picture = bytes(data)
+        checksum = zlib.crc32(picture)
         with self._lock:
-            self._frame = bytes(data)
+            self._frame = picture
+            changed = checksum not in self._recent
+            if changed:
+                self._recent.append(checksum)
+        if changed:
+            self._activity()
 
     # ---- Encoder thread ---------------------------------------------------------------
 
@@ -208,6 +246,9 @@ class PageRecorder(Log):
             while True:
                 if self._stop.is_set():
                     reason = self._reason or "agent"
+                    break
+                reason = self.due_stop()
+                if reason:
                     break
                 elapsed = self._clock() - self.started_at
                 if container is not None and stream is not None and self.bytes_written >= self.size_limit:

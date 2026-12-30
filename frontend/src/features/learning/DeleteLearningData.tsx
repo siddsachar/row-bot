@@ -11,14 +11,16 @@ export function DeleteLearningDataDetails({ bytes }: { bytes: number }) {
       <p>This deletes, from this computer:</p>
       <ul>
         <li>
-          everything Learning recorded from your chats, workflows and goals;
+          everything Learning recorded from your chats, workflows and Keep
+          going;
         </li>
         <li>what you taught Row-Bot;</li>
+        <li>lessons and other changes that aren’t in use;</li>
         <li>its test results and the tasks it tests with.</li>
       </ul>
       <p>
-        {sizeWords(bytes)} in all. Learning’s settings are kept, and chats you
-        switched off stay switched off.
+        {sizeWords(bytes)} in all. Changes in use and Learning’s settings are
+        kept, and chats you switched off stay switched off.
       </p>
     </div>
   );

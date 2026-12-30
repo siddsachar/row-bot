@@ -16,8 +16,10 @@ import {
 const mock = vi.hoisted(() => ({
   download: vi.fn(),
   mediaAddress: vi.fn(),
+  attachmentDisplay: vi.fn(),
   attachmentFrame: vi.fn(),
   notify: vi.fn(),
+  open: vi.fn(),
 }));
 const platform = vi.hoisted(() => ({ save: vi.fn(), discover: vi.fn() }));
 vi.mock('../../runtime', () => ({
@@ -27,10 +29,10 @@ vi.mock('../../runtime', () => ({
 vi.mock('../../ui/overlays', () => ({
   useNotify: () => mock.notify,
   useOverlay: () => ({
-    open: vi.fn(),
+    open: mock.open,
     close: vi.fn(),
     dismiss: vi.fn(),
-    notify: vi.fn(),
+    notify: mock.notify,
   }),
 }));
 function pending<T>() {
@@ -51,6 +53,9 @@ beforeEach(() => {
       `/media/${reference}${webm ? '-webm' : ''}`,
   );
   mock.attachmentFrame.mockReset();
+  // No screen copy, as for a file that isn't a chat's picture.
+  mock.attachmentDisplay.mockReset();
+  mock.attachmentDisplay.mockRejectedValue(new Error('media_unavailable'));
   let sequence = 0;
   vi.spyOn(URL, 'createObjectURL').mockImplementation(
     () => `blob:fixture-${++sequence}`,
@@ -335,7 +340,7 @@ it('a browser downloads a played file from a fresh address, never through the pa
 
 it('aborts an old reference and ignores its later success without allocating a URL', async () => {
   const old = pending<Blob>();
-  mock.download
+  mock.attachmentDisplay
     .mockReturnValueOnce(old.promise)
     .mockResolvedValueOnce(new Blob(['new'], { type: 'image/png' }));
   const { rerender } = render(
@@ -343,7 +348,7 @@ it('aborts an old reference and ignores its later success without allocating a U
   );
   rerender(<MediaPreview reference="new" mime="image/png" />);
   await screen.findByAltText('Generated result');
-  expect(mock.download.mock.calls[0][1].aborted).toBe(true);
+  expect(mock.attachmentDisplay.mock.calls[0][1].aborted).toBe(true);
   await act(async () => old.resolve(new Blob(['old'])));
   expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   expect(screen.getByAltText('Generated result')).toHaveAttribute(
@@ -370,7 +375,7 @@ it.each(['resolve', 'reject'])(
   'ignores pending %s after unmount',
   async (outcome) => {
     const request = pending<Blob>();
-    mock.download.mockReturnValue(request.promise);
+    mock.attachmentDisplay.mockReturnValue(request.promise);
     const { unmount } = render(
       <MediaPreview reference="pending" mime="image/png" />,
     );
@@ -385,7 +390,7 @@ it.each(['resolve', 'reject'])(
     );
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-    expect(mock.download.mock.calls[0][1].aborted).toBe(true);
+    expect(mock.attachmentDisplay.mock.calls[0][1].aborted).toBe(true);
   },
 );
 
@@ -471,6 +476,102 @@ it('shows bounded plain-text attachments as code, never as markup', async () => 
   expect(await screen.findByText(/const answer = 42;/)).toBeVisible();
   expect(container.querySelector('b')).toBeNull();
   expect(container.querySelector('iframe,object,embed')).toBeNull();
+});
+
+it('a text file has one download, its code block’s, which saves the file itself (desktop)', async () => {
+  platform.discover.mockResolvedValue({
+    status: 'ok',
+    value: { kind: 'pywebview', platform: 'windows', capabilities: ['save'] },
+  });
+  platform.save.mockResolvedValue({ status: 'ok', value: { kind: 'file' } });
+  mock.download.mockResolvedValue(
+    new Blob(['{"order": 1042}'], { type: 'application/json' }),
+  );
+  render(
+    <MediaPreview
+      reference="json-reference"
+      mime="application/json"
+      label="order.json"
+      downloadName="order.json"
+      fill
+    />,
+  );
+
+  const save = await screen.findByRole('button', {
+    name: 'Download order.json',
+  });
+  expect(screen.queryAllByRole('link', { name: /Download/ })).toEqual([]);
+  expect(screen.queryAllByRole('button', { name: /Download/ })).toEqual([save]);
+  expect(screen.queryByRole('button', { name: 'Show as text' })).toBeNull();
+  fireEvent.click(save);
+  await vi.waitFor(() =>
+    expect(platform.save).toHaveBeenCalledExactlyOnceWith(
+      'json-reference',
+      'order.json',
+    ),
+  );
+});
+
+it('in a browser, a text file’s download is the file’s own bytes under its name', async () => {
+  platform.discover.mockResolvedValue({ status: 'unavailable' });
+  const clicked: HTMLAnchorElement[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    clicked.push(this);
+  });
+  mock.download.mockResolvedValue(new Blob(['a,b\n1,2'], { type: 'text/csv' }));
+  render(
+    <MediaPreview
+      reference="csv-reference"
+      mime="text/csv"
+      label="sales.csv"
+      downloadName="sales.csv"
+    />,
+  );
+
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Download sales.csv' }),
+  );
+  await vi.waitFor(() => expect(clicked).toHaveLength(1));
+  expect(clicked[0].getAttribute('href')).toBe('blob:fixture-1');
+  expect(clicked[0].download).toBe('sales.csv');
+  expect(clicked[0].isConnected).toBe(false);
+  expect(platform.save).not.toHaveBeenCalled();
+});
+
+it('a Markdown file reads as a chat reply, its source one toggle away, never as markup', async () => {
+  mock.download.mockResolvedValue(
+    new Blob(['# Order replies\n\n- **1042** ships Friday\n\n<b>raw</b>'], {
+      type: 'text/markdown',
+    }),
+  );
+  const { container } = render(
+    <MediaPreview
+      reference="md-reference"
+      mime="text/markdown"
+      label="Slack outbox.md"
+      downloadName="Slack outbox.md"
+    />,
+  );
+
+  expect(
+    await screen.findByRole('heading', { name: 'Order replies' }),
+  ).toBeVisible();
+  expect(screen.getByText('1042').tagName).toBe('STRONG');
+  expect(container.querySelector('b')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Wrap lines' })).toBeNull();
+
+  const toggle = screen.getByRole('button', { name: 'Show as text' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('heading', { name: 'Order replies' })).toBeNull();
+  expect(screen.getByText(/# Order replies/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Wrap lines' })).toBeVisible();
+  expect(
+    screen.getAllByRole('button', { name: 'Download Slack outbox.md' }),
+  ).toHaveLength(1);
 });
 
 it('downloads a result once when it mounts again, and again only on retry', async () => {
@@ -584,6 +685,35 @@ it('in the media viewer shows the picture itself with its download, never anothe
   ).toHaveAttribute('download', 'chart.png');
 });
 
+it('brings a picture in the viewer to its own size and back, from the button or the picture', async () => {
+  mock.download.mockResolvedValue(
+    new Blob(['fake pixels'], { type: 'image/png' }),
+  );
+  render(
+    <MediaPreview
+      reference="opaque-reference"
+      mime="image/png"
+      label="chart.png"
+      downloadName="chart.png"
+      fill
+    />,
+  );
+  const picture = await screen.findByAltText('chart.png');
+  Object.defineProperty(picture, 'naturalWidth', { value: 2400 });
+  const view = picture.closest('.picture-zoom')!;
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+  expect(view).toHaveAttribute('data-zoomed', 'true');
+  expect(
+    (picture.parentElement as HTMLElement).style.getPropertyValue(
+      '--picture-width',
+    ),
+  ).toBe('2400px');
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+  expect(view).not.toHaveAttribute('data-zoomed');
+  fireEvent.click(picture);
+  expect(view).toHaveAttribute('data-zoomed', 'true');
+});
+
 it('plays a video its browser cannot decode from the WebM copy, once (G1)', async () => {
   const copy = pending<string>();
   mock.mediaAddress
@@ -618,4 +748,186 @@ it('says a video cannot be previewed when its WebM copy is not to be had', async
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'could not be previewed',
   );
+});
+
+it('shows a picture by its screen copy, keeping its place, and reads the file itself only to open or save it', async () => {
+  const copy = new Blob(['small'], { type: 'image/jpeg' });
+  const file = new Blob(['every pixel'], { type: 'image/png' });
+  const shown = pending<Blob>();
+  mock.attachmentDisplay.mockReturnValue(shown.promise);
+  mock.download.mockResolvedValue(file);
+  mock.open.mockReset();
+  render(
+    <MediaPreview
+      reference="photo"
+      mime="image/png"
+      label="Garden"
+      downloadName="garden.png"
+      width={4000}
+      height={3000}
+    />,
+  );
+  expect(screen.getByRole('status')).toHaveStyle({
+    aspectRatio: '4000 / 3000',
+  });
+  await act(async () => shown.resolve(copy));
+  const picture = screen.getByAltText('Garden');
+  expect(picture).toHaveAttribute('src', 'blob:fixture-1');
+  expect(picture).toHaveAttribute('width', '4000');
+  expect(picture).toHaveAttribute('height', '3000');
+  expect(mock.download).not.toHaveBeenCalled();
+
+  // Saved: the file's own bytes, under its name.
+  platform.discover.mockResolvedValue({
+    status: 'ok',
+    value: { kind: 'browser', platform: 'windows', capabilities: [] },
+  });
+  const saved: string[] = [];
+  const link = screen.getByRole<HTMLAnchorElement>('link', {
+    name: 'Download Garden',
+  });
+  link.addEventListener('click', (event) => {
+    if (link.dataset.browser) {
+      saved.push(link.getAttribute('href')!);
+      event.preventDefault();
+    }
+  });
+  await act(async () => fireEvent.click(link));
+  await vi.waitFor(() => expect(saved).toEqual(['blob:fixture-2']));
+  expect(vi.mocked(URL.createObjectURL).mock.calls[1][0]).toBe(file);
+
+  // Opened: the copy at once, then the file in its place.
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View Garden full size' }),
+  );
+  const viewer = render(mock.open.mock.calls[0][0].content);
+  const large = () => viewer.container.querySelector('img:not([hidden])')!;
+  expect(large()).toHaveAttribute('src', 'blob:fixture-1');
+  await vi.waitFor(() =>
+    expect(viewer.container.querySelector('img[hidden]')).not.toBeNull(),
+  );
+  fireEvent.load(viewer.container.querySelector('img[hidden]')!);
+  expect(large()).toHaveAttribute('src', 'blob:fixture-3');
+  expect(vi.mocked(URL.createObjectURL).mock.calls[2][0]).toBe(file);
+  expect(mock.download).toHaveBeenCalledTimes(1);
+});
+
+it('says so when a picture’s file can’t be read to save it, and saves no copy instead', async () => {
+  mock.attachmentDisplay.mockResolvedValue(
+    new Blob(['small'], { type: 'image/jpeg' }),
+  );
+  mock.download.mockRejectedValue(new Error('offline'));
+  platform.discover.mockResolvedValue({
+    status: 'ok',
+    value: { kind: 'browser', platform: 'windows', capabilities: [] },
+  });
+  render(<MediaPreview reference="photo" mime="image/png" label="Garden" />);
+  const link = await screen.findByRole<HTMLAnchorElement>('link', {
+    name: 'Download Garden',
+  });
+  await act(async () => fireEvent.click(link));
+  await vi.waitFor(() =>
+    expect(mock.notify).toHaveBeenCalledWith(
+      'Row-Bot couldn’t save that picture. Try again.',
+      expect.anything(),
+    ),
+  );
+  expect(link.dataset.browser).toBeUndefined();
+});
+
+/** What a pressed card put in the viewer. */
+function opened() {
+  expect(mock.open).toHaveBeenCalledTimes(1);
+  const shown = mock.open.mock.calls[0][0] as {
+    title: string;
+    className: string;
+    content: React.ReactElement;
+  };
+  expect(shown.className).toBe('media-lightbox');
+  cleanup();
+  render(shown.content);
+  return shown;
+}
+
+it.each([true, false])(
+  'a person’s own Markdown file opens formatted from its card (size known: %s)',
+  async (known) => {
+    mock.open.mockReset();
+    const bytes = '# Trip plan\n\n- **Friday** fly';
+    // Row-Bot never says what a person's file is: only that it is one.
+    mock.download.mockResolvedValue(
+      new Blob([bytes], { type: 'application/octet-stream' }),
+    );
+    render(
+      <MediaPreview
+        reference="own-md"
+        mime="application/octet-stream"
+        label="plan.md"
+        downloadName="plan.md"
+        size={known ? bytes.length : undefined}
+      />,
+    );
+    const card = await screen.findByRole('button', { name: 'Open plan.md' });
+    if (known) expect(mock.download).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByRole(known ? 'button' : 'link', {
+        name: 'Download plan.md',
+      }),
+    ).toHaveLength(1);
+    fireEvent.click(card);
+    expect(opened().title).toBe('plan.md');
+    expect(
+      await screen.findByRole('heading', { name: 'Trip plan' }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Show as text' }));
+    expect(screen.getByText(/# Trip plan/)).toBeVisible();
+    expect(
+      screen.getAllByRole('button', { name: 'Download plan.md' }),
+    ).toHaveLength(1);
+  },
+);
+
+it('a file that isn’t text, whatever its name, shows its download in the viewer', async () => {
+  mock.download.mockResolvedValue(
+    new Blob([new Uint8Array([0x4d, 0x5a, 0, 3])], {
+      type: 'application/octet-stream',
+    }),
+  );
+  render(
+    <MediaPreview
+      reference="not-text"
+      mime="application/octet-stream"
+      label="notes.txt"
+      downloadName="notes.txt"
+      size={4}
+      fill
+    />,
+  );
+  expect(
+    await screen.findByRole('link', { name: 'Download notes.txt' }),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Open/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Copy code' })).toBeNull();
+});
+
+it.each([
+  ['page.html', 900, 'HTML file'],
+  ['data.csv', 256 * 1024 + 1, 'Too big to open here'],
+  ['report.docx', 900, 'DOCX file'],
+])('%s of %i bytes keeps a card that only downloads', (name, size, says) => {
+  render(
+    <MediaPreview
+      reference={name}
+      mime="application/octet-stream"
+      label={name}
+      downloadName={name}
+      size={size}
+    />,
+  );
+  expect(screen.getByText(new RegExp(says))).toBeVisible();
+  expect(screen.queryByRole('button', { name: `Open ${name}` })).toBeNull();
+  expect(
+    screen.getByRole('button', { name: `Download ${name}` }),
+  ).toBeVisible();
+  expect(mock.download).not.toHaveBeenCalled();
 });

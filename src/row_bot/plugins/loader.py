@@ -23,7 +23,7 @@ from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.runtime_paths import app_path
 from row_bot.plugins.manifest import PluginManifest, ManifestError, parse_manifest
 from row_bot.plugins.api import PluginAPI
-from row_bot.plugins.worker import WorkerAPI, WorkerError
+from row_bot.plugins.worker import WorkerAPI, WorkerError, WorkerPathTooLong
 from row_bot.plugins import registry as plugin_registry
 from row_bot.plugins import state as plugin_state
 
@@ -542,7 +542,8 @@ def _load_single_plugin_impl(plugin_dir: pathlib.Path) -> LoadResult:
         _cleanup_plugin_runtime(plugin_id, expected_api=api)
         return LoadResult(
             plugin_id=plugin_id, success=False, manifest=manifest,
-            error=f"Plugin register() crashed: {exc}"
+            # A path Windows won't start from is no crash: its reason already says what to do.
+            error=str(exc) if isinstance(exc, WorkerPathTooLong) else f"Plugin register() crashed: {exc}"
         )
 
     # Step 6: Discover skills from skills/ directory

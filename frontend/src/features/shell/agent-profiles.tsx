@@ -59,11 +59,10 @@ export function openAgentProfiles({
     returnFocusTo,
     content: (
       <GoalProfileSettings
-        profilesOnly
         sandboxesHere={sandboxesOpenHere(controller.getSnapshot().handshake)}
         session={session}
-        loadProfiles={({ query, scope, cursor }, signal) =>
-          controller.profiles(query, scope, cursor, signal)
+        loadProfiles={({ query, cursor }, signal) =>
+          controller.profiles(query, undefined, cursor, signal)
         }
         loadProfile={controller.profile}
         loadProfileInstructions={controller.profileInstructions}

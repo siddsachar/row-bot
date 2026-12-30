@@ -36,7 +36,7 @@ The page menu (**More for Learning**) has **Open Learning** and **Pause Learning
 ## Learn From
 
 - **My chats**: your chats in Row-Bot, and your own direct chats on Telegram, Slack and other apps.
-- **Workflows and goals**.
+- **Workflows and Keep going**.
 - **Also learn from the last 30 days of chats** (off unless you turn it on): Row-Bot reads them in the background, and the row shows "Reading 214 past chats · 61 done" while it does.
 
 Chats with other people are never used. Switch any chat off from its menu with **Don't learn from this chat**. A messaging app set up without your own user ID shows a line such as "Telegram chats are used once your user ID is set in Settings › Apps › Telegram."
@@ -59,15 +59,15 @@ Learning uses your default model to find and test improvements. **Monthly limit*
 | **500K tokens** to **50M tokens** | A fixed limit: 500K, 1M, 2M (the default), 5M, 10M, 20M or 50M tokens a month. |
 | **Custom amount…** | Type any amount from 0.1 to 1,000 million tokens, such as 75 or 2.5. It's saved when you press Enter or leave the field. |
 | **No limit** | Nothing caps what Learning spends each month, comparing methods included. It asks first ("Change it" or "Cancel"). What it spends still shows each month. |
-| **No model calls** | Learning makes no model calls. Local models still work. |
+| **No model calls** | Learning calls no cloud models, Ollama's included. Models on your own computers still work. |
 
-- Tokens from local models, such as Ollama or a custom endpoint on this computer, don't count.
+- Tokens from local models don't count: Ollama or a custom endpoint, on this computer or your own network. Everything else counts, so **No model calls** stops it: a provider's models, a model that Ollama runs in its cloud, a server at a public address and an endpoint you marked **Remote**.
 - When the limit is reached, testing waits for the next month and local training continues. Overview shows the date, with **Raise limit**, which opens this setting.
 - With experimental learning on, comparing learning methods uses at most a fifth of the limit, kept for it, and the hint says so. With **No limit**, each method in a comparison still gets the same budget.
 
 ### Quiet Hours
 
-When Learning does its work: the same hours as Dream Cycle. **Change** opens them in Settings › Memory › Overnight tidy-up.
+When Learning does its work: the same hours as Dream Cycle. **Change** opens them in Settings › Memory & documents › Overnight tidy-up.
 
 ## Experimental
 

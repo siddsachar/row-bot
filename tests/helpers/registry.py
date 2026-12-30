@@ -1,7 +1,10 @@
 """Fixture Registry snapshots (a test's mirror holds exactly the records it lists) and typed catalog searches."""
 from __future__ import annotations
 
+import functools
+import json
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -25,6 +28,28 @@ def use_registry(monkeypatch: pytest.MonkeyPatch, folder: Path, entries: list, *
         monkeypatch.setattr(registry_signals, "SHIPPED", signals)
     index.ensure()
     return path
+
+
+def remembered(module: ModuleType) -> tuple:
+    """Every function of a module that remembers its answer, so a new one is never left holding another test's."""
+    return tuple(found for found in vars(module).values() if hasattr(found, "cache_clear") and found.__module__ == module.__name__)
+
+
+def use_directory(monkeypatch: pytest.MonkeyPatch, folder: Path, *extra: dict) -> None:
+    """The shipped app directory plus ``extra`` apps (as ``apps.json`` writes them), each replacing a shipped app of its id."""
+    from row_bot.integrations import apps
+    raw = json.loads(apps._PATH.read_text(encoding="utf-8"))
+    ids = {app["id"] for app in extra}
+    raw["apps"] = [app for app in raw["apps"] if app["id"] not in ids] + list(extra)
+    path = folder / "apps.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    caches = remembered(apps)
+    monkeypatch.setattr(apps, "_PATH", path)
+    for cached in caches:
+        cached.cache_clear()
+        # An answer for each address (``lru_cache``) or one read of the directory. Undone with the patch.
+        again = functools.cache if hasattr(cached, "cache_info") else apps._read_once
+        monkeypatch.setattr(apps, cached.__name__, again(cached.__wrapped__))
 
 
 def search_catalog(owner_id: str = "owner", **fields: Any) -> dict:

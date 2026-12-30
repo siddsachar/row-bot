@@ -18,9 +18,11 @@ made for them), and accepts those its tests call better (at most :data:`MAX_ACCE
 
 **Judging** (§6.1): every accepted change against the same assistant without it on the trial's fresh problems,
 :data:`REPEATS` runs each; a change is better by the keeping rule (above 0 on its kind of work, not below -10
-points on the rest). An arm's **improvement yield** is its better changes per 1M tokens its loop spent. The
-winner is inherited and **switches automatically** (D16), with Undo and a line in the morning summary; a tie
-keeps the incumbent. Every method, kept or not, stays in the archive with its results.
+points on the rest), and only when its kind of work's fresh problems came from enough chats to tell a gain from
+chance (``evaluation.can_tell``): nothing switches on a test too small to show anything. An arm's **improvement
+yield** is its better changes per 1M tokens its loop spent. The winner is inherited and **switches
+automatically** (D16), with Undo and a line in the morning summary; a tie keeps the incumbent. Every method,
+kept or not, stays in the archive with its results.
 
 **The final set** (§7): at the freeze, every generation and the frozen control at equal budget on the fresh
 problems no trial used (:func:`run_final`), judged the same way, with no switch.
@@ -484,7 +486,11 @@ def judge(store: Any, trial_id: str, runs: Sequence[ArmRun], *, tester: Any, met
     for key, part in judged["changes"].items():
         kind = kinds.from_label(str(by_key[key]["kind_of_work"] or "")) if by_key[key].get("kind_of_work") else kinds.OTHER
         by_kind = part.get("by_kind") or {}
-        verdicts[key] = changes.verdict(dict(by_kind.get(kind) or {}), changes.rest_of(by_kind, kind))
+        own = dict(by_kind.get(kind) or {})
+        found = changes.verdict(own, changes.rest_of(by_kind, kind))
+        # A gain on fewer chats of its kind than can tell it from chance isn't better: no switch ever rests on it,
+        # and a trial with nothing else ends as a tie does (the method in use stays).
+        verdicts[key] = "too_few" if found == "better" and not evaluation.can_tell(own) else found
     return {"problems": judged["problems"], "verdicts": verdicts, "tokens": judged["tokens"],
             "local_tokens": judged["local_tokens"], "stopped": judged["stopped"]}
 

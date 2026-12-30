@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect, useState } from 'react';
 import {
@@ -123,7 +130,7 @@ function show(route = '/settings/providers') {
 }
 
 it('lists every group with its leaves and marks the open page', () => {
-  show('/settings/documents');
+  show('/settings/knowledge');
   const navigation = screen.getByRole('navigation', {
     name: 'Settings sections',
   });
@@ -151,11 +158,12 @@ it('lists every group with its leaves and marks the open page', () => {
       { name: 'Learning' },
     ),
   ).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
-  expect(screen.getByRole('heading', { name: 'Documents' })).toHaveFocus();
+  expect(
+    screen.getByRole('link', { name: 'Memory & documents' }),
+  ).toHaveAttribute('aria-current', 'page');
+  expect(
+    screen.getByRole('heading', { name: 'Memory & documents' }),
+  ).toHaveFocus();
   expect(
     screen.getByRole('heading', { name: 'Settings', level: 1 }),
   ).toBeVisible();
@@ -325,14 +333,14 @@ it('still lands on a row that renders long after the page opens', async () => {
 
 it('has a skip link past the settings list to the open page', async () => {
   const user = userEvent.setup();
-  show('/settings/documents');
+  show('/settings/knowledge');
   screen.getByRole('searchbox', { name: 'Find a setting' }).focus();
   await user.click(screen.getByRole('link', { name: 'Skip to settings' }));
   expect(
-    screen.getByRole('heading', { name: 'Documents', level: 2 }),
+    screen.getByRole('heading', { name: 'Memory & documents', level: 2 }),
   ).toHaveFocus();
   expect(screen.getByLabelText('Location')).toHaveTextContent(
-    /^\/settings\/documents$/,
+    /^\/settings\/knowledge$/,
   );
 });
 
@@ -363,13 +371,14 @@ it('uses the compact grouped picker to navigate while preserving the shell', () 
       .getAllByRole('group')
       .map((group) => group.getAttribute('label')),
   ).toEqual(settingsGroups.map((group) => group.label));
-  fireEvent.change(picker, { target: { value: 'documents' } });
-  expect(screen.getByRole('heading', { name: 'Documents' })).toHaveFocus();
-  expect(screen.getByText('Documents owner')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+  fireEvent.change(picker, { target: { value: 'knowledge' } });
+  expect(
+    screen.getByRole('heading', { name: 'Memory & documents' }),
+  ).toHaveFocus();
+  expect(screen.getByText('Memory & documents owner')).toBeVisible();
+  expect(
+    screen.getByRole('link', { name: 'Memory & documents' }),
+  ).toHaveAttribute('aria-current', 'page');
 });
 
 it('keeps the anchor search from scrolling when motion is reduced', () => {
@@ -477,7 +486,7 @@ it('on a phone opens on This phone, Row-Bot and More settings, and a page is one
     ).toEqual([
       'Models',
       'Voice',
-      'Memory',
+      'Memory & documents',
       'Apps',
       'Activity',
       'Buddy & Proactive',
@@ -504,6 +513,21 @@ it('on a phone opens on This phone, Row-Bot and More settings, and a page is one
     expect(screen.getByRole('list', { name: 'Row-Bot' })).toBeVisible();
   } finally {
     status.mockRestore();
+    offPhone();
+  }
+});
+
+it('on a phone a link to a setting takes focus there from the page’s title', async () => {
+  onPhone();
+  try {
+    showPhone('/settings/appearance#layout');
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute(
+        'data-setting-anchor',
+        'layout',
+      ),
+    );
+  } finally {
     offPhone();
   }
 });

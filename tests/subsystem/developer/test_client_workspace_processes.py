@@ -76,6 +76,20 @@ def test_passive_list_and_unapproved_start_have_no_process_or_run_effect(domain)
     assert d.snapshot().processes == () and not Path(d.tasks._DB_PATH).exists()
 
 
+@pytest.mark.parametrize("command", ["rm -rf .", "rm -rf ..", "cmd /c rd /s /q ."])
+def test_a_command_that_would_delete_the_code_folder_never_starts_and_its_review_says_so(domain, command):
+    from row_bot.application.workspace_process_commands import get_workspace_process_review
+
+    d = domain
+    review = get_workspace_process_review(d.workspace.id, "chat", str(uuid.uuid4()), command, validate=lambda: None)
+    assert review["policy_decision"] == "block" and not review["approval_required"]
+
+    result = d.start(command=command)
+
+    assert result.code == "process_policy_denied" and result.quiesced
+    assert d.snapshot().processes == () and d.root.is_dir()
+
+
 def test_actual_process_captures_channels_and_releases_registered_writer_on_exit(domain):
     d = domain
     started = d.start("import sys; print('stdout'); sys.stderr.write('stderr')")
@@ -162,6 +176,42 @@ def test_live_capability_revocation_stops_owned_process(domain):
     revoked.set()
     assert state.done.wait(30) and state.quiesced and state.code == "process_revoked"
     assert d.runs.list_agent_write_locks() == []
+
+
+class _NotAnException(BaseException):
+    """What an ``except Exception`` misses (pytest.fail is one): it once killed the process watcher."""
+
+
+def test_a_guard_failing_with_any_error_revokes_the_process_and_ends_its_record(domain):
+    d = domain
+    revoked = threading.Event()
+    def validate():
+        if revoked.is_set():
+            raise _NotAnException("capability check interrupted")
+    started = d.start("import threading; threading.Event().wait()", validate=validate)
+    state = d.state(started.process_id)
+    revoked.set()
+    assert state.done.wait(30) and state.quiesced and state.code == "process_revoked"
+    assert d.runs.list_agent_write_locks() == []
+
+
+def test_a_watcher_that_fails_still_stops_the_process_and_ends_its_record(domain, monkeypatch):
+    """A watcher that died left the process "running" for the person for good, and a Stop waiting for ever."""
+    d = domain
+    real_close = d.runtime._close_process_containment
+    failed = []
+    def close(state):
+        if threading.current_thread().name == "row-bot-developer-lifetime" and not failed:
+            failed.append(True)
+            raise _NotAnException("the watcher failed")
+        return real_close(state)
+    monkeypatch.setattr(d.runtime, "_close_process_containment", close)
+    started = d.start("import threading; threading.Event().wait()")
+    state = d.state(started.process_id)
+    d.service.stop_workspace_process(d.workspace.id, "chat", started.process_id)
+    assert state.done.wait(30) and failed
+    assert state.state == "cleanup_incomplete" and state.code == "process_cleanup_incomplete"
+    assert state.process.poll() is not None  # stopped, not left running
 
 
 def test_detach_readd_cannot_revive_stale_start_and_does_not_release_other_writer(domain):
@@ -391,6 +441,27 @@ def test_remote_invalid_completion_never_releases_writer(docker, mode):
     assert state.done.wait(30) and not state.quiesced
     assert state.state == "cleanup_incomplete"
     assert d.runs.get_agent_write_lock("developer:" + d.workspace.id)["run_id"] == result.run_id
+
+
+def test_a_process_refused_before_its_launcher_goes_on_still_ends(docker, monkeypatch):
+    """Its record never ended: "stopping" for good, Stop did nothing and the folder stayed locked till a restart."""
+    d = docker.d
+    docker.options["mode"] = "bad-signature"
+    start, helpers, stopping = threading.Thread.start, [], threading.Event()
+
+    def held(thread):
+        start(thread)
+        if thread.name == "row-bot-developer-remote-stop":
+            stopping.set()
+        elif thread.name == "row-bot-developer-process":
+            helpers.append(thread)
+            if len(helpers) == 3:  # The command has been asked for: the launcher goes on once it is refused.
+                assert stopping.wait(30)
+    monkeypatch.setattr(threading.Thread, "start", held)
+    result = d.start(command="python3 -V")
+    state = d.state(result.process_id)
+    assert state.done.wait(30) and not state.quiesced
+    assert state.state == "cleanup_incomplete"
 
 
 def test_remote_transport_eof_is_not_completion_and_exact_owner_recovery_works(docker):

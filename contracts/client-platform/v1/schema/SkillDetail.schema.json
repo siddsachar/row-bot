@@ -67,6 +67,14 @@
           "title": "Revision",
           "type": "string"
         },
+        "say_to_run": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3,
+          "title": "Say To Run",
+          "type": "array"
+        },
         "source": {
           "enum": [
             "user",

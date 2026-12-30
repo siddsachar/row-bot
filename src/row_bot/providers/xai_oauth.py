@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
-import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -144,7 +144,8 @@ class XAIOAuthTokenHealth:
 
     @property
     def runnable(self) -> bool:
-        return self.status in {"valid", "refreshed"} and bool(self.credentials.access_token)
+        # "refresh_due": the access token ran out, and its refresh token renews it when it's next used.
+        return self.status in {"valid", "refreshed", "refresh_due"} and bool(self.credentials.access_token)
 
 
 def normalize_xai_oauth_provider_id(value: str) -> str:
@@ -388,135 +389,13 @@ def wait_for_xai_oauth_loopback_authorization(
     receive_timeout: float | None = None,
 ) -> XAIOAuthAuthorization:
     """Wait for one xAI OAuth loopback callback and return a validated authorization."""
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-    from socketserver import TCPServer
-    import html
-    import io
-    import webbrowser
+    from row_bot.providers.loopback import wait_for_loopback_callback
 
-    parsed_redirect = urlparse(flow.redirect_uri)
-    host = parsed_redirect.hostname or ""
-    port = int(parsed_redirect.port or 0)
-    path = parsed_redirect.path or ""
-    if host != XAI_OAUTH_REDIRECT_HOST or path != XAI_OAUTH_REDIRECT_PATH or not port:
-        raise XAIOAuthError("xAI OAuth loopback redirect URI must use 127.0.0.1 and /callback.", kind="loopback_invalid_redirect")
-
-    result: dict[str, Any] = {}
-    redirect_base = f"http://{XAI_OAUTH_REDIRECT_HOST}:{port}{XAI_OAUTH_REDIRECT_PATH}"
-
-    def _write_page(handler: BaseHTTPRequestHandler, status_code: int, title: str, detail: str) -> None:
-        body = (
-            "<!doctype html><html><head><meta charset=\"utf-8\"><title>"
-            f"{html.escape(title)}</title></head><body>"
-            f"<h1>{html.escape(title)}</h1><p>{html.escape(detail)}</p>"
-            "</body></html>"
-        ).encode("utf-8")
-        handler.send_response(status_code)
-        handler.send_header("Content-Type", "text/html; charset=utf-8")
-        handler.send_header("Content-Length", str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-
-    class _BoundedCallbackReader(io.RawIOBase):
-        """Strict clients cannot hold the listener with a trickled header."""
-        def __init__(self, connection: Any):
-            self.connection = connection
-            self.deadline = time.monotonic() + max(0.05, min(1.0, float(receive_timeout)))
-
-        def readable(self) -> bool:
-            return True
-
-        def readinto(self, buffer: Any) -> int:
-            remaining = self.deadline - time.monotonic()
-            if remaining <= 0 or (cancel_event is not None and cancel_event.is_set()):
-                raise TimeoutError("Sign-in callback receive ended.")
-            self.connection.settimeout(remaining)
-            size = self.connection.recv_into(buffer)
-            if time.monotonic() >= self.deadline or (cancel_event is not None and cancel_event.is_set()):
-                raise TimeoutError("Sign-in callback receive ended.")
-            return size
-
-    class _CallbackHandler(BaseHTTPRequestHandler):
-        def setup(self) -> None:
-            super().setup()
-            if receive_timeout is not None:
-                self.rfile.close()
-                self.rfile = io.BufferedReader(_BoundedCallbackReader(self.connection))
-
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - stdlib signature
-            return
-
-        def do_GET(self) -> None:  # noqa: N802 - stdlib callback
-            if receive_timeout is not None and (len(self.path.encode("utf-8")) > 16384 or (cancel_event is not None and cancel_event.is_set())):
-                _write_page(self, 400, "Sign-in unavailable", "Return to Row-Bot to continue.")
-                return
-            request = urlparse(self.path)
-            if request.path != XAI_OAUTH_REDIRECT_PATH:
-                result["error"] = XAIOAuthError(
-                    "xAI OAuth callback arrived on an unexpected path.",
-                    kind="loopback_bad_path",
-                )
-                _write_page(self, 404, "xAI Grok sign-in failed", "This callback path is not accepted by Row-Bot.")
-                return
-            callback_value = f"{redirect_base}?{request.query}" if request.query else redirect_base
-            try:
-                result["authorization"] = authorization_from_xai_oauth_callback(flow, callback_value)
-            except XAIOAuthError as exc:
-                result["error"] = exc
-                _write_page(self, 400, "xAI Grok sign-in failed", str(exc))
-                return
-            _write_page(self, 200, "xAI Grok connected", "You can close this browser tab and return to Row-Bot.")
-
-    class _LoopbackHTTPServer(HTTPServer):
-        allow_reuse_address = True
-
-        def get_request(self):
-            connection, address = super().get_request()
-            if receive_timeout is not None:
-                connection.settimeout(max(0.05, min(1.0, receive_timeout)))
-            return connection, address
-
-        def server_bind(self) -> None:
-            TCPServer.server_bind(self)
-            host, port = self.socket.getsockname()[:2]
-            self.server_name = str(host)
-            self.server_port = int(port)
-
-    try:
-        server = _LoopbackHTTPServer((XAI_OAUTH_REDIRECT_HOST, port), _CallbackHandler)
-    except OSError as exc:
-        raise XAIOAuthError(
-            f"xAI OAuth callback port {port} is unavailable. Close the process using it and try again.",
-            kind="loopback_port_unavailable",
-        ) from exc
-
-    timeout = float(timeout_seconds or XAI_OAUTH_TIMEOUT_SECONDS)
-    deadline = time.monotonic() + timeout
-    try:
-        if callable(ready_callback):
-            ready_callback()
-        if open_browser:
-            opener = browser_open or webbrowser.open
-            try:
-                opener(flow.authorization_url)
-            except Exception as exc:
-                raise XAIOAuthError(f"Could not open xAI Grok sign-in page: {exc}", kind="browser_open_failed") from exc
-        while time.monotonic() < deadline:
-            if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
-                raise XAIOAuthError("xAI OAuth loopback sign-in was cancelled.", kind="loopback_cancelled")
-            remaining = max(0.0, deadline - time.monotonic())
-            server.timeout = min(remaining, 0.25) if cancel_event is not None else remaining
-            server.handle_request()
-            if result.get("authorization") is not None or result.get("error") is not None:
-                break
-    finally:
-        server.server_close()
-
-    if isinstance(result.get("authorization"), XAIOAuthAuthorization):
-        return result["authorization"]
-    if isinstance(result.get("error"), XAIOAuthError):
-        raise result["error"]
-    raise XAIOAuthError("Timed out waiting for xAI Grok browser sign-in callback.", kind="loopback_timeout")
+    return wait_for_loopback_callback(
+        flow, authorization_from_xai_oauth_callback, path=XAI_OAUTH_REDIRECT_PATH, label="xAI Grok",
+        error=lambda message, kind: XAIOAuthError(message, kind=kind), default_timeout=XAI_OAUTH_TIMEOUT_SECONDS,
+        open_browser=open_browser, browser_open=browser_open, ready_callback=ready_callback,
+        cancel_event=cancel_event, timeout_seconds=timeout_seconds, receive_timeout=receive_timeout)
 
 
 def exchange_xai_oauth_authorization(
@@ -593,12 +472,10 @@ def refresh_xai_oauth_token(
     status_code = int(getattr(response, "status_code", 0) or 0)
     safe_body = _safe_error_body(response)
     lowered = safe_body.lower()
-    if status_code in {400, 401} or "invalid_grant" in lowered:
-        _mark_xai_oauth_requires_reconnect(
-            "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models."
-        )
+    if status_code == 401 or "invalid_grant" in lowered:
+        _mark_xai_oauth_requires_reconnect(XAI_OAUTH_SIGN_IN_AGAIN, rejected=token)
         raise XAIOAuthError(
-            "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models.",
+            XAI_OAUTH_SIGN_IN_AGAIN,
             status_code=status_code,
             kind="reconnect_required",
         )
@@ -621,6 +498,53 @@ def refresh_xai_oauth_token(
     if not payload.get("refresh_token"):
         payload["refresh_token"] = token
     return _token_set_from_payload(payload, fallback_refresh_token=token)
+
+
+def refresh_saved_xai_oauth(stale_refresh_token: str, *, http_client: Any | None = None) -> XAIOAuthTokenSet:
+    """Renew the saved Grok sign-in and save it; what every caller uses instead of renewing on its own.
+
+    One renewal at a time, across threads and Row-Bot processes: xAI's refresh tokens work once, and two callers
+    renewing the same one together (the Settings check, the model list, a chat) made the second fail with
+    invalid_grant, which signed a working Grok out. ``stale_refresh_token`` is the refresh token the caller read;
+    when the saved one is already another, someone renewed it meanwhile, and that sign-in is returned without asking
+    xAI again. Raises :class:`XAIOAuthError`, or ``ProviderConfigError("revision_conflict")`` when the sign-in was
+    disconnected or replaced meanwhile.
+    """
+    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot, save_renewed_sign_in
+    from row_bot.providers.config import ProviderConfigError, sign_in_renewal
+
+    try:
+        with sign_in_renewal(XAI_OAUTH_PROVIDER_ID):
+            captured = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
+            current = xai_oauth_runtime_credentials(refresh_if_needed=False, _snapshot=captured)
+            if current.access_token and current.refresh_token and current.refresh_token != stale_refresh_token:
+                return current
+            if not current.refresh_token:
+                raise XAIOAuthError("xAI OAuth refresh token is missing.", kind="missing_refresh_token")
+            if _refused(captured[1], current.refresh_token):  # Never asked again: it would only be refused again.
+                raise XAIOAuthError(XAI_OAUTH_SIGN_IN_AGAIN, kind="reconnect_required")
+            refreshed = refresh_xai_oauth_token(current.refresh_token, http_client=http_client)
+            refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or current.refresh_token,
+                                id_token=refreshed.id_token or current.id_token,
+                                account_id=refreshed.account_id or current.account_id,
+                                user_id=refreshed.user_id or current.user_id)
+            saved = save_renewed_sign_in(
+                XAI_OAUTH_PROVIDER_ID, lambda revision: save_xai_oauth_tokens(refreshed, expected_revision=revision),
+                spent=current.refresh_token, revision=captured[2])
+    except ProviderConfigError as exc:
+        if str(exc) != "sign_in_renewal_busy":
+            raise
+        raise XAIOAuthError("Grok's sign-in is being renewed; try again in a moment.",
+                            kind="transient_refresh_failure") from None
+    return replace(refreshed, expires_at=refreshed.expires_at or str(saved.get("expires_at") or ""),
+                   email_hash=refreshed.email_hash or current.email_hash,
+                   scopes=refreshed.scopes or current.scopes)
+
+
+def _refused(entry: dict[str, Any], refresh_token: str) -> bool:
+    """xAI refused this refresh token: the sign-in is kept, and says to sign in again, until the person does."""
+    marked = str(entry.get("refused_refresh") or "")
+    return bool(marked and refresh_token and hmac.compare_digest(marked, secret_store.fingerprint(refresh_token)))
 
 
 def save_xai_oauth_tokens(token_set: XAIOAuthTokenSet, *, expected_revision: str | None = None,
@@ -659,6 +583,7 @@ def save_xai_oauth_tokens(token_set: XAIOAuthTokenSet, *, expected_revision: str
             "updated_at": now,
             "last_error": "",
         })
+        entry.pop("refused_refresh", None)
         if client_override:
             entry["oauth_client_id"] = client_override
             entry["oauth_client_id_source"] = "override"
@@ -722,10 +647,9 @@ def xai_oauth_runtime_credentials(
     http_client: Any | None = None,
     _snapshot: tuple | None = None,
 ) -> XAIOAuthTokenSet:
-    from dataclasses import replace
     from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
 
-    captured, provider_cfg, revision = _snapshot if _snapshot is not None else read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
+    captured, provider_cfg, _revision = _snapshot if _snapshot is not None else read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
 
     if provider_cfg.get("auth_method") != AuthMethod.OAUTH_PKCE.value:
         return XAIOAuthTokenSet(access_token="")
@@ -747,16 +671,16 @@ def xai_oauth_runtime_credentials(
     if not scopes:
         scopes = tuple(metadata.get("scopes") or ())
 
+    if _refused(provider_cfg, refresh_token):
+        return XAIOAuthTokenSet(access_token="")
     if refresh_if_needed and refresh_token and (not access_token or _expires_soon(expires_at, skew_seconds=300)):
-        refreshed = refresh_xai_oauth_token(refresh_token, http_client=http_client)
-        refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or refresh_token, id_token=refreshed.id_token or id_token, account_id=refreshed.account_id or account_id, user_id=refreshed.user_id or user_id)
-        saved = save_xai_oauth_tokens(refreshed, expected_revision=revision)
+        refreshed = refresh_saved_xai_oauth(refresh_token, http_client=http_client)
         access_token = refreshed.access_token
         refresh_token = refreshed.refresh_token or refresh_token
         id_token = refreshed.id_token or id_token
         user_id = refreshed.user_id or user_id
         account_id = refreshed.account_id or account_id
-        expires_at = refreshed.expires_at or str(saved.get("expires_at") or expires_at)
+        expires_at = refreshed.expires_at or expires_at
         scopes = refreshed.scopes or scopes
 
     return XAIOAuthTokenSet(
@@ -784,7 +708,6 @@ def check_xai_oauth_token_health(
     refresh_if_needed: bool = True,
     http_client: Any | None = None,
 ) -> XAIOAuthTokenHealth:
-    from dataclasses import replace
     from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
     try:
         captured = read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)
@@ -792,6 +715,8 @@ def check_xai_oauth_token_health(
     except Exception as exc:
         return XAIOAuthTokenHealth("error", f"Could not read xAI OAuth credentials: {_redact_text(str(exc))}")
 
+    if _refused(captured[1], captured[0].get("refresh_token", "")):
+        return XAIOAuthTokenHealth("expired", XAI_OAUTH_SIGN_IN_AGAIN, XAIOAuthTokenSet(access_token=""))
     if not credentials.access_token and not credentials.refresh_token:
         return XAIOAuthTokenHealth(
             "missing",
@@ -806,14 +731,12 @@ def check_xai_oauth_token_health(
     )
     if should_refresh:
         try:
-            refreshed = refresh_xai_oauth_token(credentials.refresh_token, http_client=http_client)
-            refreshed = replace(refreshed, refresh_token=refreshed.refresh_token or credentials.refresh_token, id_token=refreshed.id_token or credentials.id_token, account_id=refreshed.account_id or credentials.account_id, user_id=refreshed.user_id or credentials.user_id)
-            saved = save_xai_oauth_tokens(refreshed, expected_revision=captured[2])
+            refreshed = refresh_saved_xai_oauth(credentials.refresh_token, http_client=http_client)
             credentials = XAIOAuthTokenSet(
                 access_token=refreshed.access_token,
                 refresh_token=refreshed.refresh_token or credentials.refresh_token,
                 id_token=refreshed.id_token or credentials.id_token,
-                expires_at=refreshed.expires_at or str(saved.get("expires_at") or credentials.expires_at),
+                expires_at=refreshed.expires_at or credentials.expires_at,
                 user_id=refreshed.user_id or credentials.user_id,
                 account_id=refreshed.account_id or credentials.account_id,
                 email_hash=refreshed.email_hash or credentials.email_hash,
@@ -836,6 +759,8 @@ def check_xai_oauth_token_health(
             credentials,
         )
     if _expires_soon(credentials.expires_at, skew_seconds=0):
+        if credentials.refresh_token:  # Not renewed now: the next request renews it, as ChatGPT's does (B351).
+            return XAIOAuthTokenHealth("refresh_due", "xAI OAuth token renews when it's next used.", credentials)
         return XAIOAuthTokenHealth(
             "expired",
             "xAI OAuth token is expired and no refresh token is available. Reconnect xAI Grok in Settings › Models.",
@@ -853,10 +778,13 @@ def xai_oauth_reconnect_message(detail: str = "") -> str:
     )
 
 
+#: What xAI refusing the saved sign-in says: it stays saved until the person signs in again or disconnects.
+XAI_OAUTH_SIGN_IN_AGAIN = "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models."
+
 #: What a refused request says when the sign-in is fine and there is nothing left to use.
 XAI_OAUTH_USED_UP = (
-    "xAI says this Grok account has used up its allowance, or has no Grok plan. "
-    "Row-Bot's connection is fine. At https://grok.com/?_s=usage you can see when it resets, or add credits."
+    "Grok's usage limit is reached; it resets on its own. Row-Bot's sign-in is fine, so there is nothing to "
+    "reconnect. See when it resets, or add credits, at https://grok.com/?_s=usage."
 )
 
 
@@ -1751,22 +1679,20 @@ def _configured_token_endpoint() -> str:
     return f"{XAI_OAUTH_ISSUER}/oauth/token"
 
 
-def _mark_xai_oauth_requires_reconnect(message: str) -> None:
-    from row_bot.providers.auth_store import delete_provider_secret
+def _mark_xai_oauth_requires_reconnect(message: str, *, rejected: str) -> None:
+    """xAI refused ``rejected``: Grok says to sign in again, keeping the saved sign-in until the person reconnects or
+    disconnects (deleting it gains nothing). Nothing changes when the saved sign-in has moved on to another token."""
+    from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
     from row_bot.providers.config import update_provider_config
 
-    for credential_name in ("access_token", "refresh_token", "id_token", "user_id", "account"):
-        delete_provider_secret(XAI_OAUTH_PROVIDER_ID, credential_name)
+    if read_provider_oauth_bundle_snapshot(XAI_OAUTH_PROVIDER_ID)[0].get("refresh_token") != rejected:
+        return
 
     def _update(cfg: dict[str, Any]) -> None:
         entry = cfg.setdefault("providers", {}).setdefault(XAI_OAUTH_PROVIDER_ID, {})
         entry.update({
-            "provider_id": XAI_OAUTH_PROVIDER_ID,
-            "configured": False,
             "health": ProviderHealth.MISSING_AUTH.value,
-            "source": AuthMethod.OAUTH_PKCE.value,
-            "auth_method": AuthMethod.OAUTH_PKCE.value,
-            "fingerprint": "",
+            "refused_refresh": secret_store.fingerprint(rejected),
             "last_error": _redact_text(message),
         })
 

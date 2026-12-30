@@ -519,6 +519,8 @@ def test_outside_the_apps_chats_a_new_code_folder_goes_on_with_the_file_tools(cr
     assert again["next"].endswith(made["next"])
     tools = filesystem_tool.FileSystemTool()
     monkeypatch.setattr(tools, "_get_workspace_root", lambda: str(root))
+    # Auto, a new chat's level: a new file in the workspace is saved without asking (#1822).
+    monkeypatch.setattr("row_bot.tools.approval_gate.current_approval_mode", lambda: "auto")
     write = next(item for item in tools.as_langchain_tools() if item.name == "workspace_write_file")
     write.invoke({"file_path": "Drafts/Tiny date app/app.py", "text": "print(1)\n"})
     assert (Path(get_workspace(made["resource_id"]).path) / "app.py").read_text(encoding="utf-8") == "print(1)\n"

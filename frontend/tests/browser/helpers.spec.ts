@@ -133,7 +133,7 @@ test('each helper says quietly which model and reasoning it runs on', async ({
   const done = list.getByRole('button', { name: /done/ });
   if (await done.isVisible()) await done.click();
   await expect(
-    list.getByText(/ · Provider default: XHigh isn’t offered$/),
+    list.getByText(/ · Provider default: Extra high isn’t offered$/),
   ).toBeVisible();
   await everywhere(page, info, 'helpers-agents', async () => {
     await agentsList(page);

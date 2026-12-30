@@ -21,6 +21,14 @@ export const SHAPES = [
   { shape: 'gif', label: 'GIF', fits: 'Anywhere, without sound', limit: 0 },
 ] as const;
 
+/** Its video's width over its height; before it's made, those of the shape it was asked in; null when neither says. */
+export function shapeOf(view: VideoProjectView): number | null {
+  if (view.edit?.width && view.edit.height)
+    return view.edit.width / view.edit.height;
+  const [width, height] = (view.aspect ?? '').split(':').map(Number);
+  return width && height ? width / height : null;
+}
+
 /** Where a shape fits, and when the video is too long for it: "Shorts, Reels · longer than Shorts allow (1:00)". */
 export function shapeHint(
   item: (typeof SHAPES)[number],
@@ -112,6 +120,7 @@ export const FIT = 'fit';
 
 /** What plays under the video: "Made to fit · calm", a file's name, or "" for none. */
 export function musicWords(view: VideoProjectView): string {
+  if (view.silent) return '';
   if (view.music !== FIT) return view.music;
   return view.music_mood ? `Made to fit · ${view.music_mood}` : 'Made to fit';
 }
@@ -194,6 +203,8 @@ export type VideoDraft = {
   captions: boolean;
   brand: boolean;
   voice: string;
+  /** Made with no sound at all; its lines, music and effects stay with it. */
+  silent?: boolean;
   /** Its music: a sound file by name, `FIT`, or '' none. */
   music: string;
   /** The person's track from another chat, by reference: copied into this one when saved. */
@@ -234,6 +245,7 @@ export function draftOf(view: VideoProjectView): VideoDraft {
     brand: view.brand,
     look: lookOf(view),
     voice: view.voice ?? '',
+    silent: view.silent ?? false,
     music: view.music,
     cast: Object.fromEntries(
       (view.cast ?? []).map((member) => [member.name, member.voice]),
@@ -256,6 +268,40 @@ export function draftOf(view: VideoProjectView): VideoDraft {
 
 export function isDirty(view: VideoProjectView, draft: VideoDraft): boolean {
   return JSON.stringify(draftOf(view)) !== JSON.stringify(draft);
+}
+
+/** What a person changed in a version, one line each: "Scene 2", "Scene 4 removed", "The music". */
+export function changeWords(was: VideoDraft, now: VideoDraft): string[] {
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const before = new Map(was.scenes.map((scene) => [scene.scene_id, scene]));
+  const left = new Set(now.scenes.map((scene) => scene.scene_id));
+  const words: string[] = [];
+  now.scenes.forEach((scene, index) => {
+    const old = scene.scene_id ? before.get(scene.scene_id) : undefined;
+    if (!old) words.push(`Scene ${index + 1}, new`);
+    else if (!same(old, scene)) words.push(`Scene ${index + 1}`);
+  });
+  was.scenes.forEach((scene, index) => {
+    if (!left.has(scene.scene_id)) words.push(`Scene ${index + 1}, removed`);
+  });
+  const order = (from: VideoDraft, by: VideoDraft) => {
+    const shared = new Set(by.scenes.map((scene) => scene.scene_id));
+    return from.scenes
+      .map((scene) => scene.scene_id)
+      .filter((id) => id && shared.has(id));
+  };
+  if (!same(order(was, now), order(now, was)))
+    words.push('The order of the scenes');
+  if (was.silent !== now.silent)
+    words.push(now.silent ? 'No sound' : 'Sound again');
+  if (was.music !== now.music || now.musicFrom) words.push('The music');
+  if (was.voice !== now.voice || !same(was.cast, now.cast))
+    words.push('The voices');
+  if (was.captions !== now.captions) words.push('Captions');
+  if (was.brand !== now.brand) words.push('The brand kit');
+  if (!same(was.look, now.look)) words.push('The look');
+  return words;
 }
 
 /** The characters who speak in a draft: its cast's, then any new name a scene gives, each once. */
@@ -318,7 +364,11 @@ export function statusWords(view: VideoProjectView): {
     case 'stopped':
       return {
         label: 'Stopped',
-        detail: 'Making this version was stopped.',
+        // Before its edit: a line already said is paid for or made, and isn't said again.
+        detail:
+          !view.edit && view.scenes.some((scene) => scene.voiced)
+            ? 'Stopped. The lines already said are kept.'
+            : 'Making this version was stopped.',
         tone: 'neutral',
       };
     default:

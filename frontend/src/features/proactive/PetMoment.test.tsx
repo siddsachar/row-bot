@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
@@ -52,12 +52,8 @@ it("the pet's bubble opens the draft itself in the main window", async () => {
     await screen.findByRole('button', { name: /Review draft/ }),
   );
   expect(showMainWindow).toHaveBeenCalledWith(null, 'draft:fedcba9876543210');
-  await waitFor(() =>
-    expect(io.feedback).toHaveBeenCalledWith('0123456789abcdef', {
-      action: 'act',
-      action_id: 'open_draft',
-    }),
-  );
+  // That window settles the moment, once the draft shows there.
+  expect(io.feedback).not.toHaveBeenCalled();
 });
 
 it("the pet's Why this? opens that moment's Why this in the main window", async () => {

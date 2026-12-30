@@ -304,10 +304,14 @@ html[data-platform='macos'] .buddy-overlay {
   cursor: default;
 }
 
-/* Approval: one line with the question and the three decisions. */
+/* Approval: the question and what it says, whole up to four lines (what the
+   small window holds), over the
+   three decisions; when some is cut, Review stands where Approve would. */
 .buddy-overlay-approval {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
   gap: 6px;
   flex: 0 0 auto;
   padding: 4px 4px 4px 8px;
@@ -324,11 +328,18 @@ html[data-platform='macos'] .buddy-overlay {
   color: var(--status-warning-text);
 }
 .buddy-overlay-approval-text {
-  flex: 1 1 auto;
+  display: -webkit-box;
+  flex: 1 1 calc(100% - 21px);
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+/* The request needs the room: a long draft scrolls in one line meanwhile. */
+.buddy-overlay:has(.buddy-overlay-approval) .buddy-overlay-composer textarea {
+  max-height: 26px;
 }
 .buddy-overlay-approval-text span {
   color: var(--text-secondary);

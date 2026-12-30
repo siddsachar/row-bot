@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { OverlayProvider } from '../../ui/overlays';
-import LearningHome, { type LearningView } from './LearningHome';
+import LearningHome from './LearningHome';
+import type { LearningView } from './learning-views';
 import type { LearningIO } from './learning-state';
 import {
   downloadState,
@@ -106,6 +107,36 @@ it('Overview at the monthly limit says when testing resumes and offers Raise lim
   fireEvent.click(screen.getByRole('button', { name: 'Raise limit' }));
   expect(onOpenSettings).toHaveBeenCalledWith('monthly_token_limit');
 });
+
+it.each([
+  ['Ollama’s cloud', false],
+  ['this computer', true],
+])(
+  'at a limit of 0, Overview says no cloud model is called only when that stops the default model (%s)',
+  (_where, model_local) => {
+    show(
+      fakeIO(
+        on({
+          spending: {
+            used_tokens: 0,
+            limit_tokens: 0,
+            resets_on: '2026-11-01',
+            model_name: 'gpt-oss:120b-cloud',
+            model_local,
+            limit_reached: true,
+          },
+        }),
+      ),
+    );
+
+    const said = screen.queryByText(/^Your monthly limit is 0/);
+    if (model_local) expect(said).toBeNull();
+    else
+      expect(said).toHaveTextContent(
+        'Your monthly limit is 0, so Learning calls no cloud models. Local training continues.',
+      );
+  },
+);
 
 it('Overview says what is kept for comparing methods when the rest of the limit is used', () => {
   show(
@@ -228,7 +259,7 @@ it('the … menu pauses, opens settings and deletes learning data after a confir
     name: 'Delete learning data?',
   });
   expect(dialog).toHaveTextContent(
-    'everything Learning recorded from your chats, workflows and goals',
+    'everything Learning recorded from your chats, workflows and Keep going',
   );
   expect(dialog).toHaveTextContent('chats you switched off stay switched off.');
   // No personal-model versions exist yet, so none are listed (never "0").

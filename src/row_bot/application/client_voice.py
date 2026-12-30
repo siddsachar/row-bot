@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID, uuid5
 
 from row_bot.application.client_platform import _COMMAND_LOCK
+from row_bot.log_redaction import what_failed
 from row_bot.runtime import admissions
 from row_bot.voice.client_transport import DictationError, DictationOwner, TalkSpeechSource
 
@@ -47,7 +48,9 @@ class ClientVoiceAdmission:
         """Capture private policy once; wire input cannot supply frozen controls."""
         with _COMMAND_LOCK:
             result = {key: deepcopy(context[key]) for key in ("conversation_revision", "model_selection", "write_targets")}
-            self.validate_context(owner, result, validate)
+            # A hand edit just saved can be newer than what the page read: Talk starts with the design as it is.
+            # A code folder's version moves with where and how it runs, so that one has to be as it was shown.
+            self.validate_context(owner, result, validate, refresh_designs=True)
             policy = self._policy(owner, result)
             result["_policy"] = policy
             result["_policy_digest"] = admissions.keyed_digest(policy)
@@ -55,7 +58,7 @@ class ClientVoiceAdmission:
             return result
 
     def validate_context(self, owner: DictationOwner, context: dict, validate: Callable[[], None], *,
-                         refresh_resources: bool = False) -> None:
+                         refresh_resources: bool = False, refresh_designs: bool = False) -> None:
         validate()
         if owner.server_epoch != self.service.server_epoch:
             raise DictationError("voice_session_expired")
@@ -73,9 +76,12 @@ class ClientVoiceAdmission:
                     binding.resource_id != target["resource_id"] or binding.revision != target["binding_revision"]):
                 raise DictationError("resource_binding_revoked")
             descriptor = describe(binding)
-            if not descriptor.available or (not refresh_resources and descriptor.resource_revision != target["resource_revision"]):
+            if not descriptor.available:
+                raise DictationError("resource_unavailable")
+            refresh = refresh_resources or (refresh_designs and binding.kind == "artifact")
+            if not refresh and descriptor.resource_revision != target["resource_revision"]:
                 raise DictationError("resource_revision_conflict")
-            if refresh_resources:
+            if refresh:
                 target["resource_revision"] = descriptor.resource_revision
             seen.add(binding.kind)
         if context.get("_policy_digest") is not None:
@@ -193,24 +199,27 @@ class ClientVoiceAdmission:
             return {"status": "queued", "control": "follow_up", "speakable": "Got it, I'll do that next."}
 
     def answer_approval(self, owner: DictationOwner, approval_id: str, approved: bool, event_id: str,
-                        validate: Callable[[], None]) -> str:
+                        validate: Callable[[], None], *, conversation_id: str = "") -> str:
         """A spoken yes or no to the conversation's one waiting approval (VD4).
 
         It goes through the very command a tap on the card sends (``approval.resolve``, answered once, with
         the same records), and only for an action voice may answer (``voice.approvals``). "answered", "tap"
-        when only the card may answer it, "gone" when it no longer waits.
+        when only the card may answer it, "gone" when it no longer waits. *conversation_id*: the chat of a
+        workflow run a Say to run phrase started in this voice session, whose card Talk asked about.
         """
         from row_bot.tasks import _get_conn
         from row_bot.voice.approvals import voice_may_answer
+        source = conversation_id or owner.conversation_id
         with _COMMAND_LOCK:
             validate()
             self._context(owner)
-            if owner.server_epoch != self.service.server_epoch or admissions.deletion_state(owner.conversation_id) != "active":
+            if owner.server_epoch != self.service.server_epoch or admissions.deletion_state(owner.conversation_id) != "active" \
+                    or admissions.deletion_state(source) != "active":
                 raise DictationError("voice_session_expired")
             with closing(_get_conn()) as conn:
                 waiting = conn.execute("SELECT id, resume_kind, approval_payload_json FROM approval_requests "
                                        "WHERE source_thread_id=? AND status='pending'",
-                                       (owner.conversation_id,)).fetchall()
+                                       (source,)).fetchall()
             if not any(str(row["id"]) == approval_id for row in waiting):
                 return "gone"
             # Two waiting at once: which one a "yes" means is not certain, so the cards answer them.
@@ -229,6 +238,43 @@ class ClientVoiceAdmission:
                          "payload": {"decision": "approve" if approved else "reject", "scope": "once"}},
                 target=approval_id, validate=validate)
             return "answered"
+
+    def start_workflow(self, owner: DictationOwner, task_id: str, validate: Callable[[], None],
+                       starting: Callable[[str], None] = lambda _conversation: None) -> dict:
+        """A Say to run phrase starts its workflow exactly as Run now does: in the workflow's own chat, at the
+        workflow's own approval level. Not when a run of it is still going (it is not stacked). *starting*
+        hears the run's chat just before its turn starts."""
+        from row_bot import tasks
+        from row_bot.tools import registry as tool_registry
+        validate()
+        self._context(owner)
+        task = tasks.get_task(task_id)
+        if task is None:
+            raise DictationError("voice_phrase_gone")
+        running = tasks.active_run_for_conversation(str(task.get("persistent_thread_id") or ""))
+        if running is not None and running["status"] != "waiting":
+            return {"started": False, "conversation_id": running["thread_id"], "run_id": running["id"]}
+        thread_id = tasks._prepare_task_thread(task)
+        validate()
+        starting(thread_id)
+        tasks.run_task_background(task_id, thread_id, [tool.name for tool in tool_registry.get_enabled_tools()],
+                                  trigger="Said in Talk")
+        run = tasks.active_run_for_conversation(thread_id)
+        logger.info("Row-Bot Voice started workflow %s from its Say to run phrase", task_id)
+        return {"started": True, "conversation_id": thread_id, "run_id": run["id"] if run else ""}
+
+    def submit_skill(self, owner: DictationOwner, skill_name: str, text: str, event_id: str,
+                     validate: Callable[[], None], *, still: Any = None) -> bool:
+        """A Say to run phrase of a skill: the said words as this chat's turn with that skill on for the turn,
+        exactly as typing ``/skill words``. False when the skill has no command now (switched off)."""
+        from row_bot import slash_commands
+        spec = next((spec for spec in slash_commands.get_command_specs()
+                     if spec.handler_key == "activate_skill" and spec.skill_name == skill_name), None)
+        if spec is None:
+            return False
+        self.submit(owner, f"{spec.slash} {text}", event_id, validate, still=still)
+        logger.info("Row-Bot Voice used skill %s from its Say to run phrase", skill_name)
+        return True
 
     def output(self, owner: DictationOwner, run_id: str, output_id: str, validate: Callable[[], None]) -> TalkSpeechSource:
         validate()
@@ -373,8 +419,8 @@ def _recalled(person_texts: list[str], conversation_id: str) -> list[str]:
     try:
         decision = build_auto_recall(person_texts[0], person_texts[1:], thread_id=conversation_id,
                                      runtime_surface="live_voice")
-    except Exception:
-        logger.warning("Live voice started without memories: recall failed", exc_info=True)
+    except Exception as error:
+        logger.warning("Live voice started without memories: recall failed (%s)", what_failed(error))
         return []
     if not decision.allowed:
         return []

@@ -72,12 +72,12 @@ it('retains immutable reviewed settings and original identity in a fresh adapter
   expect(owner.pending).toBeNull();
 });
 
-it('rechecks authority after receipt await and cannot adopt an old holder in a new session', async () => {
+it('rechecks authority after receipt await and cannot adopt an old holder on another Row-Bot', async () => {
   const { controller, settings, owner, typed, state } = fixture();
   controller.command.mockRejectedValueOnce(new TypeError('lost'));
   await expect(settings.rotate('task', 'old')).rejects.toThrow();
   controller.receipt.mockImplementation(async () => {
-    state.handshake.client_session_id = 'different';
+    state.handshake.instance_id = 'different';
     return { status: 'partial' };
   });
   await expect(settings.rotate('task', 'old')).rejects.toMatchObject({

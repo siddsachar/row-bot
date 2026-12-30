@@ -12,6 +12,7 @@ import {
 } from 'vitest';
 import KnowledgeGraphCanvas, {
   nodeSize,
+  placeLabel,
   webglAvailable,
   type KnowledgeGraphHandle,
 } from './KnowledgeGraphCanvas';
@@ -1091,6 +1092,40 @@ describe('KnowledgeGraphCanvas with a renderer', () => {
     }
   });
 
+  it('starts a memory that joins a settled graph beside the one it links to', async () => {
+    const settled = crowd('joins', 40);
+    const { container, rerender, props } = await renderCanvas(settled);
+    settleAll(container);
+    const peer = settled.nodes[5].id;
+    const joining = [...settled.nodes, node('joined')];
+    rerender(
+      <KnowledgeGraphCanvas
+        {...props}
+        nodes={joining}
+        edges={[
+          ...settled.edges,
+          {
+            ...settled.edges[0],
+            id: 'joined-edge',
+            source_id: peer,
+            target_id: 'joined',
+          },
+        ]}
+        visible={new Set(joining.map((item) => item.id))}
+      />,
+    );
+    await waitFor(() => expect(renderer.instances).toHaveLength(2), {
+      timeout: 5000,
+    });
+    const { graph } = renderer.instances[1];
+    const at = (key: string) => graph.getNodeAttributes(key);
+    const far = Math.hypot(
+      at('joined').x - at(peer).x,
+      at('joined').y - at(peer).y,
+    );
+    expect(far).toBeLessThan(width(extentOf(graph)) / 20);
+  });
+
   it('rebuilds only when the memories themselves change', async () => {
     const { sigma, rerender, props } = await renderCanvas();
     rerender(<KnowledgeGraphCanvas {...props} selectedId="quiet" />);
@@ -1128,5 +1163,39 @@ describe('KnowledgeGraphCanvas with a renderer', () => {
       'data-renderer-status',
       'failed',
     );
+  });
+});
+
+describe('placeLabel', () => {
+  const text = { width: 60, height: 12 };
+  const covers = (
+    one: { x: number; y: number; width: number; height: number },
+    other: typeof one,
+  ) =>
+    one.x < other.x + other.width &&
+    other.x < one.x + one.width &&
+    one.y < other.y + other.height &&
+    other.y < one.y + one.height;
+
+  it('never draws a name over another, and leaves out one with no room (U83)', () => {
+    const drawn: ReturnType<typeof placeLabel>[] = [];
+    for (let index = 0; index < 9; index += 1) {
+      const place = placeLabel(
+        { x: 180 + index, y: 200 + index * 2, size: 6 },
+        text,
+        drawn.filter((box) => box !== null),
+        390,
+      );
+      for (const box of drawn)
+        if (box && place) expect(covers(box, place)).toBe(false);
+      drawn.push(place);
+    }
+    expect(drawn.slice(0, 2)).not.toContain(null);
+    expect(drawn).toContain(null);
+  });
+
+  it('puts a name at the right, or at the left of a node by the right edge', () => {
+    expect(placeLabel({ x: 100, y: 50, size: 6 }, text, [], 390)?.x).toBe(110);
+    expect(placeLabel({ x: 360, y: 50, size: 6 }, text, [], 390)?.x).toBe(290);
   });
 });

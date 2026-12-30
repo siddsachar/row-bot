@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.stopped_clock import stop_clock
+
 
 @pytest.fixture()
 def evolution_env(tmp_path, reload_for_data_dir):
@@ -481,6 +483,40 @@ def test_patch_skill_proposal_uses_bounded_diff_backup_and_rollback_ref(evolutio
     assert "Step 2" in skills.get_skill("patchable_controlled_skill").instructions
 
 
+@pytest.mark.parametrize("saved_by_older_version", [False, True])
+@pytest.mark.parametrize("edited", ["before the card", "while the card waits"])
+def test_a_skill_patch_written_before_a_hand_edit_changes_nothing(evolution_env, monkeypatch, edited,
+                                                                 saved_by_older_version):
+    ev, skills = evolution_env.evolution, evolution_env.skills
+    skills.create_skill(name="edited_skill", display_name="Edited skill", icon="wrench", description="Target.",
+                        instructions="Step 1: Do it.", enabled=True)
+    proposal = ev.build_patch_skill_proposal(target_skill="edited_skill", reason="Add a check.",
+                                             updated_instructions="Step 1: Do it.\nStep 2: Check it.")
+    if saved_by_older_version:
+        store = ev._load_store()
+        for item in store["proposals"]:
+            item["payload"].pop("written_for")
+        ev._save_store(store)
+    cards = []
+
+    def edit():
+        skills.update_skill("edited_skill", instructions="Step 1: Do it by hand.")
+
+    def approve(card, **_):
+        cards.append(card)
+        edit()
+
+    monkeypatch.setattr(ev, "gate_action", approve)
+    if edited == "before the card":
+        edit()
+
+    result = ev.apply_proposal(proposal["id"])
+
+    assert len(cards) == (edited == "while the card waits")
+    assert result["ok"] is False and "was edited after this change was written" in result["message"]
+    assert skills.get_skill("edited_skill").instructions.strip() == "Step 1: Do it by hand."
+
+
 def test_send_feedback_redacts_and_saves_local_markdown(evolution_env):
     ev = evolution_env.evolution
     from row_bot.brand import APP_SUPPORT_URL
@@ -521,6 +557,17 @@ def test_send_feedback_redacts_and_saves_local_markdown(evolution_env):
     assert report_path.endswith(".md")
     assert "feedback_reports" in report_path
     assert "sk-" not in open(report_path, encoding="utf-8").read()
+
+
+def test_two_feedback_reports_with_one_title_in_the_same_second_are_both_kept(evolution_env, monkeypatch):
+    ev = evolution_env.evolution
+    stop_clock(monkeypatch, ev)
+
+    reports = [Path(ev.write_local_feedback_report({"title": "Export fails", "body": body}))
+               for body in ("It stops at page 2.", "It stops at page 9.")]
+
+    assert [report.suffix for report in reports] == [".md", ".md"]
+    assert "page 2" in reports[0].read_text(encoding="utf-8") and "page 9" in reports[1].read_text(encoding="utf-8")
 
 
 def test_send_feedback_ignores_stale_github_payload_and_returns_contact_url(evolution_env):
@@ -708,13 +755,7 @@ def test_row_bot_status_exposes_evolution_and_proposal_tools(evolution_env):
     assert "**Controlled Self-Evolution**" in status._query_evolution()
 
     tool_names = {tool.name for tool in status.RowBotStatusTool().as_langchain_tools()}
-    assert {
-        "row_bot_apply_proposal",
-        "row_bot_reject_proposal",
-        "row_bot_send_feedback",
-        "row_bot_review_skill_library",
-        "row_bot_verify_proposal",
-    } <= tool_names
+    assert {"row_bot_proposal", "row_bot_send_feedback", "row_bot_review_skill_library"} <= tool_names
 
 
 def test_applying_a_skill_in_chat_asks_with_the_approval_card(evolution_env, monkeypatch):
@@ -739,10 +780,10 @@ def test_applying_a_skill_in_chat_asks_with_the_approval_card(evolution_env, mon
 
     monkeypatch.setattr(evolution_env.evolution, "gate_action", ask)
     apply_tool = next(tool for tool in status.RowBotStatusTool().as_langchain_tools()
-                      if tool.name == "row_bot_apply_proposal")
+                      if tool.name == "row_bot_proposal")
 
     with pytest.raises(GraphInterrupt):
-        apply_tool.func(proposal_id=proposal_id)
+        apply_tool.func(action="apply", proposal_id=proposal_id)
 
     assert asked and asked[0]["tool"] == "row_bot_apply_proposal"
     # The card reads as words, never as the proposal's data (F10).
@@ -775,9 +816,9 @@ def test_applying_a_long_skill_that_overlaps_says_so_and_that_its_instructions_a
 
     monkeypatch.setattr(evolution_env.evolution, "gate_action", ask)
     apply_tool = next(tool for tool in status.RowBotStatusTool().as_langchain_tools()
-                      if tool.name == "row_bot_apply_proposal")
+                      if tool.name == "row_bot_proposal")
     with pytest.raises(GraphInterrupt):
-        apply_tool.func(proposal_id=proposal_id)
+        apply_tool.func(action="apply", proposal_id=proposal_id)
 
     lines = asked[0]["description"].split("\n")
     assert lines[1:3] == ["It overlaps: Bakery orders.", "It's turned on as soon as it's added."]

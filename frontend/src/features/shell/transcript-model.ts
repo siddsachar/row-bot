@@ -59,6 +59,14 @@ export function tracedAgents(groups: TranscriptTraceGroup[]): TracedAgent[] {
 }
 
 /**
+ * What the person sent themself: a plain message, one sent from a page, or the
+ * one that started Keep going. Any other note is Row-Bot's own line.
+ */
+export function isPersonsMessage(row: { note?: string | null }): boolean {
+  return !row.note || row.note === 'page' || row.note === 'keep_going';
+}
+
+/**
  * Where a speaker's turn begins (B271): a person's message after anything
  * else, the first reply after it. Follow-up rows of the same turn (more
  * activity, the next block of the reply) do not begin one.
@@ -167,6 +175,13 @@ function addMedia(list: GeneratedMedia[], value: GeneratedMedia) {
     list[at] = { ...list[at], final: true };
 }
 
+/** A picture's or video's size, when the server knows it: its place is kept. */
+function mediaSize(media: { width?: number | null; height?: number | null }) {
+  return media.width && media.height
+    ? { width: media.width, height: media.height }
+    : {};
+}
+
 export function tracedMedia(groups: TranscriptTraceGroup[]): GeneratedMedia[] {
   const media: GeneratedMedia[] = [];
   for (const group of groups)
@@ -192,6 +207,7 @@ export function tracedMedia(groups: TranscriptTraceGroup[]): GeneratedMedia[] {
               : item.canonical_name === 'analyze_image'
                 ? { label: 'Contact sheet' }
                 : {}),
+          ...mediaSize(value),
         });
   return media;
 }
@@ -200,7 +216,8 @@ export function tracedMedia(groups: TranscriptTraceGroup[]): GeneratedMedia[] {
 export type FinishedStep = Pick<
   TranscriptTraceItem,
   'status' | 'safe_summary' | 'summary_truncated' | 'content_ref'
-> & { specialization?: TranscriptTraceItem['specialization'] };
+> &
+  Partial<Pick<TranscriptTraceItem, 'specialization' | 'refused'>>;
 
 /** Steps the live turn finished: Row-Bot's question answered after its turn paused (N4), an approved action. */
 export function finishedLiveSteps(
@@ -223,6 +240,7 @@ export function finishedLiveSteps(
       summary_truncated: value.summary_truncated ?? false,
       content_ref: value.content_ref ?? '',
       ...(value.specialization ? { specialization: value.specialization } : {}),
+      ...(value.refused ? { refused: value.refused } : {}),
     });
   }
   return finished;
@@ -375,6 +393,7 @@ function liveGroup(
         summary_truncated: value.summary_truncated ?? false,
         content_ref: value.content_ref ?? '',
         ...(value.app ? { app: value.app } : {}),
+        ...(value.refused ? { refused: value.refused } : {}),
         ...(status !== 'pending' && specialization ? { specialization } : {}),
       },
     ],
@@ -465,6 +484,7 @@ export function liveTurn(
             ...(event.payload.prompt ? { prompt: event.payload.prompt } : {}),
             ...(event.payload.role ? { role: event.payload.role } : {}),
             ...(event.payload.name ? { name: event.payload.name } : {}),
+            ...mediaSize(event.payload),
           },
         ]);
     }
@@ -901,6 +921,7 @@ export function liveMedia(
       ...(role ? { role } : {}),
       // A presented final carries its name in the chat's files.
       ...(name ? { presented: true, label: name } : {}),
+      ...mediaSize(record.event.payload),
     });
   }
   return media;
@@ -929,4 +950,42 @@ export function answerStreaming(
     !latest ||
     BigInt(last.render_revision) > BigInt(latest.event.projection_revision)
   );
+}
+
+/**
+ * Each message's key. A saved answer takes the key of the live row it
+ * replaced, as the server says (`live_row_id`), so it is not drawn anew as it
+ * settles: what it shows (a playing video, a selection) stays. Its own ID
+ * when that key is taken.
+ *
+ * A message keeps the key it had (`previous`, by row ID) while no other
+ * message holds it: a key that changed would draw it anew. A saved answer
+ * shown beside its live row for a moment keeps its own ID once the live row
+ * goes, or its visual would load a second time.
+ */
+export function messageKeys(
+  items: readonly TranscriptItem[],
+  previous: ReadonlyMap<string, string> = new Map(),
+): string[] {
+  const ids = new Set(items.map((item) => item.row.id));
+  const used = new Set<string>();
+  const kept = items.map(({ row }) => {
+    const key = previous.get(row.id);
+    if (!key || used.has(key) || (key !== row.id && ids.has(key)))
+      return undefined;
+    used.add(key);
+    return key;
+  });
+  return items.map(({ row }, index) => {
+    const had = kept[index];
+    if (had) return had;
+    const key =
+      row.live_row_id && !ids.has(row.live_row_id) && !used.has(row.live_row_id)
+        ? row.live_row_id
+        : !used.has(row.id)
+          ? row.id
+          : `${row.id}:${index}`;
+    used.add(key);
+    return key;
+  });
 }

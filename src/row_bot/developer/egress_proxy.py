@@ -123,7 +123,7 @@ async def _handle(reader, writer, resolve, allow) -> None:
         except ValueError:
             parsed = None
         if parsed is None:
-            _reply(writer, "400 Bad Request", "Row-Bot's sandbox network gate takes CONNECT or an http:// URL.")
+            _reply(writer, "400 Bad Request", "Row-Bot's container network gate takes CONNECT or an http:// URL.")
             return
         method, version = request[0].upper(), request[2]
         host, port, path = parsed
@@ -134,8 +134,8 @@ async def _handle(reader, writer, resolve, allow) -> None:
         reason = refusal(host, port, addresses, allow)
         if reason:
             logger.warning("refused %s:%s: %s", host, port, reason)
-            _reply(writer, "403 Forbidden", f"Row-Bot's sandbox network refused {host}: {reason}. "
-                                            "The sandbox opens public internet sites only.")
+            _reply(writer, "403 Forbidden", f"Row-Bot's container network refused {host}: {reason}. "
+                                            "The container opens public internet sites only.")
             return
         for address in addresses:
             try:
@@ -144,7 +144,7 @@ async def _handle(reader, writer, resolve, allow) -> None:
             except (OSError, asyncio.TimeoutError):
                 continue
         if upstream is None:
-            _reply(writer, "502 Bad Gateway", f"Row-Bot's sandbox network couldn't connect to {host}.")
+            _reply(writer, "502 Bad Gateway", f"Row-Bot's container network couldn't connect to {host}.")
             return
         up_reader, up_writer = upstream
         if method == "CONNECT":
@@ -180,7 +180,7 @@ async def _serve(host: str, port: int) -> None:
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="Row-Bot's sandbox network gate")
+    parser = argparse.ArgumentParser(description="Row-Bot's container network gate")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=3128)
     args = parser.parse_args(argv)

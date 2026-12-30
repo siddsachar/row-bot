@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -13,11 +16,14 @@ from row_bot.access.launcher_control import (
     LauncherControlServer,
     LauncherControlStatus,
     _is_loopback,
+    request_allow_foreground,
     request_launcher_relaunch,
     request_launcher_restart,
     request_open_browser,
+    request_open_link,
     request_open_window,
     request_quit,
+    request_layers,
     request_stage,
 )
 
@@ -286,6 +292,109 @@ def test_open_window_is_unavailable_without_a_window_and_fails_with_nobody_liste
     assert request_open_window(port, "t" * 43, timeout=0.5) is LauncherControlStatus.ERROR
 
 
+_ADD_APP = "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2Fmcp"
+
+
+def test_an_install_link_goes_with_the_open_token_and_only_opens_the_link() -> None:
+    """EC-M1: a second start opened with a row-bot:// link hands the link to the running launcher."""
+    links: list[str] = []
+    windowed = threading.Event()
+    server = LauncherControlServer(
+        lambda: None,
+        open_window=lambda: windowed.set() or True,
+        open_link=lambda link: links.append(link) or True,
+        secret="s" * 43,
+    )
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, _ADD_APP) is LauncherControlStatus.ACCEPTED
+        assert links == [_ADD_APP] and not windowed.is_set()
+        assert request_open_link(port, server.secret, _ADD_APP) is LauncherControlStatus.REJECTED
+        assert links == [_ADD_APP]
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "row-bot://add-app?url=http%3A%2F%2Fmcp.example.com",
+        "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com&command=calc",
+        "row-bot://run?command=calc",
+        "https://mcp.example.com",
+    ],
+)
+def test_the_running_launcher_refuses_a_link_it_wouldnt_open(link: str) -> None:
+    links: list[str] = []
+    server = LauncherControlServer(lambda: None, open_link=lambda value: links.append(value) or True)
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, link) is LauncherControlStatus.REJECTED
+        assert links == []
+    finally:
+        server.stop()
+
+
+def test_an_install_link_needs_its_body_and_nothing_else_in_it() -> None:
+    links: list[str] = []
+    server = LauncherControlServer(lambda: None, open_link=lambda value: links.append(value) or True)
+    port = server.start()
+    try:
+        for index, body in enumerate((b"", b"{}", b'{"link": "%s", "run": true}' % _ADD_APP.encode(), b"x" * 9000)):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/open-link",
+                data=body,
+                method="POST",
+                headers={"Authorization": f"Bearer {server.open_token}", LAUNCHER_CONTROL_NONCE_HEADER: f"{index}" * 24},
+            )
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(request, timeout=2)
+            assert refused.value.code == 400
+        assert links == []
+    finally:
+        server.stop()
+
+
+def test_an_install_link_is_unavailable_without_a_window_and_refused_while_quitting() -> None:
+    server = LauncherControlServer(lambda: None)
+    port = server.start()
+    try:
+        assert request_open_link(port, server.open_token, _ADD_APP) is LauncherControlStatus.UNAVAILABLE
+    finally:
+        server.stop()
+    quitting = LauncherControlServer(lambda: None, open_link=lambda _link: False)
+    port = quitting.start()
+    try:
+        assert request_open_link(port, quitting.open_token, _ADD_APP) is LauncherControlStatus.REJECTED
+    finally:
+        quitting.stop()
+
+
+def test_a_refusal_arrives_whole_when_the_request_is_still_on_its_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Long enough that a slow test computer can't run it out.
+    monkeypatch.setattr("row_bot.access.launcher_control._LAST_READ_S", 20.0, raising=False)
+    server = LauncherControlServer(lambda: None, open_link=lambda _link: True)
+    port = server.start()
+    body = json.dumps({"link": _ADD_APP}).encode()
+    try:
+        for path, token, status in (
+            ("/v1/open-window", server.open_token, b"404"),
+            ("/v1/open-link", "wrong", b"403"),
+        ):
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as line:
+                line.sendall(
+                    f"POST {path} HTTP/1.1\r\nHost: launcher\r\nAuthorization: Bearer {token}\r\n"
+                    f"Content-Length: {len(body)}\r\n\r\n".encode()
+                )
+                time.sleep(0.05)  # Refused by now; the body only comes after that.
+                line.sendall(body)
+                time.sleep(0.05)  # A reset, if there is one, is here before the answer is read.
+                answer = b"".join(iter(lambda: line.recv(4096), b""))
+            assert answer.split(b" ")[1] == status and answer.endswith(b"}")
+    finally:
+        server.stop()
+
+
 def test_launcher_control_loopback_check_is_exact() -> None:
     assert _is_loopback("127.0.0.1")
     assert _is_loopback("::1")
@@ -354,3 +463,68 @@ def test_buddys_stage_opens_and_closes_only_with_the_launch_secret() -> None:
     finally:
         no_window.stop()
     assert request_stage(True, environ={}).accepted is False
+
+
+def test_the_app_windows_layers_leave_copies_of_the_screen_only_with_the_launch_secret() -> None:
+    asked: list[bool] = []
+    server = LauncherControlServer(lambda: None, layers=lambda leave: asked.append(leave) or leave,
+                                   open_window=lambda: True, secret="v" * 43)
+    port = server.start()
+    environ = {LAUNCH_SECRET_ENV: server.secret, LAUNCHER_CONTROL_PORT_ENV: str(port)}
+    try:
+        assert request_layers(True, environ=environ).accepted
+        assert request_layers(False, environ=environ).status is LauncherControlStatus.REJECTED
+        with pytest.raises(urllib.error.HTTPError) as with_open_token:
+            _post(port, server.open_token, "f" * 24, "/v1/layers-leave")
+        assert with_open_token.value.code == 403
+        assert asked == [True, False]
+    finally:
+        server.stop()
+    assert request_layers(True, environ={}).accepted is False
+
+
+def _post_body(port: int, token: str, nonce: str, path: str, body: bytes) -> int:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}", data=body, method="POST",
+        headers={"Authorization": f"Bearer {token}", LAUNCHER_CONTROL_NONCE_HEADER: nonce,
+                 "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        return int(response.status)
+
+
+def test_allow_foreground_takes_only_a_process_id_and_only_with_the_launch_secret() -> None:
+    """Computer use (Windows): the server asks the launcher to have its window let Cua Driver's process bring an
+    app forward. Only with the secret, only a plain process id, and the window's answer is passed back."""
+    asked: list[int] = []
+    server = LauncherControlServer(lambda: None, allow_foreground=lambda pid: asked.append(pid) or pid == 5100,
+                                   open_window=lambda: True, quit_launcher=lambda: None, secret="f" * 43)
+    port = server.start()
+    environ = {LAUNCH_SECRET_ENV: server.secret, LAUNCHER_CONTROL_PORT_ENV: str(port)}
+    try:
+        for index, token in enumerate((server.open_token, server.quit_token, "wrong" * 9)):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                _post_body(port, token, f"t{index}" * 12, "/v1/allow-foreground", b'{"pid":5100}')
+            assert refused.value.code == 403
+        for index, body in enumerate((b"", b'{"pid":true}', b'{"pid":-1}', b'{"pid":0}', b'{"pid":"5100"}',
+                                      b'{"pid":5100.0}', b'{"pid":4294967296}', b'{"pid":5100,"x":1}', b"[5100]",
+                                      b"not json", b'{"pid":' + b"1" * 70 + b"}")):
+            with pytest.raises(urllib.error.HTTPError) as bad:
+                _post_body(port, server.secret, f"b{index:02d}" * 8, "/v1/allow-foreground", body)
+            assert bad.value.code == 400, body
+        assert asked == []
+        assert request_allow_foreground(5100, environ=environ).accepted
+        # The window wasn't in front, or the process isn't one the server started: refused.
+        assert request_allow_foreground(4242, environ=environ).status is LauncherControlStatus.REJECTED
+        assert asked == [5100, 4242]
+    finally:
+        server.stop()
+    no_window = LauncherControlServer(lambda: None, secret="g" * 43)
+    port = no_window.start()
+    try:
+        result = request_allow_foreground(5100, environ={LAUNCH_SECRET_ENV: no_window.secret,
+                                                         LAUNCHER_CONTROL_PORT_ENV: str(port)})
+        assert result.accepted is False
+    finally:
+        no_window.stop()
+    assert request_allow_foreground(5100, environ={}).status is LauncherControlStatus.UNAVAILABLE

@@ -123,7 +123,7 @@ def test_retirement_publication_failure_raises_and_retry_recovers(wiki_stack, mo
     sparse = kg.update_entity(entity["id"], "Short")
     original = wiki._retire
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise OSError("synthetic retirement failure")
 
     monkeypatch.setattr(wiki, "_retire", fail)

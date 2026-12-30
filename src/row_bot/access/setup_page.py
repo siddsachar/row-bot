@@ -24,7 +24,7 @@ WELCOME = "Welcome to your Row-Bot"
 OWNED = "This Row-Bot already has an owner"
 OWNED_BODY = (
     "If it's yours, open it in a browser that's already signed in, "
-    "or add this browser from Settings\u00a0›\u00a0Devices there."
+    "or add this browser from Settings\u00a0›\u00a0Devices & remote access there."
 )
 CODE_LABEL = "Setup code"
 CONTINUE = "Continue"
@@ -182,6 +182,12 @@ input:read-only, input:disabled { background: var(--sunken); color: var(--muted)
 .note { padding: 2px 0; color: var(--text-2); }
 .note svg { color: var(--warn); }
 .message svg, .note svg { flex: none; width: 16px; height: 16px; margin-top: 2.5px; }
+/* What signing this device out did, above the page's own words. */
+.went { font-size: 14px; line-height: 21px; color: var(--text-2); }
+.went:has(p:not([hidden])) { margin: 0 0 20px; padding: 10px 12px; border-radius: 10px; background: var(--sunken); }
+.went p { margin: 0; }
+.went p:not([hidden]) + p { margin-top: 4px; }
+#signed-out { color: var(--text); font-weight: 600; }
 .error { background: var(--danger-bg); color: var(--danger); }
 .warn { background: var(--warn-bg); color: var(--warn); }
 button.primary {
@@ -455,6 +461,37 @@ def _where_actions(host: Host | None, *, link_logged: bool) -> str:
     return f'<div class="where-actions">{button}{logs}</div>' if button or logs else ""
 
 
+SIGNED_OUT = "This device is signed out."
+UNSENT_CLEARED = "Unsent text that was only on this device was cleared. Text Row-Bot had saved in a chat is still there."
+# A device that isn't signed in keeps nothing its person wrote there (`frontend/src/api/device-drafts.ts`). When
+# there was something, the page says that it went, never what it was. A device that signed itself out has cleared
+# it already and leaves a note, so this page can say both.
+FORGET_UNSENT = f"""<div class="went" role="status">
+<p id="signed-out" hidden>{escape(SIGNED_OUT)}</p>
+<p id="unsent-cleared" hidden>{escape(UNSENT_CLEARED)}</p>
+</div>
+<script>
+{{
+  let cleared = false;
+  for (const place of ['localStorage', 'sessionStorage']) {{
+    try {{
+      const kept = window[place];
+      const unsent = Object.keys(kept).filter((key) => key.startsWith('row-bot:unsent:'));
+      unsent.forEach((key) => kept.removeItem(key));
+      cleared = cleared || unsent.length > 0;
+    }} catch {{}}
+  }}
+  try {{
+    const note = sessionStorage.getItem('row-bot:signed-out:v1');
+    sessionStorage.removeItem('row-bot:signed-out:v1');
+    document.getElementById('signed-out').hidden = !note;
+    cleared = cleared || note === 'cleared';
+  }} catch {{}}
+  document.getElementById('unsent-cleared').hidden = !cleared;
+}}
+</script>"""
+
+
 def render_setup_page(
     *,
     owned: bool,
@@ -519,6 +556,7 @@ def render_setup_page(
 <body>
 <main>
   <img class="glyph" src="/static/row_bot_glyph_256.png" alt="" width="56" height="56">
+  {FORGET_UNSENT}
   {claim}
   {owner}
   <noscript><p class="lead">{escape(NO_SCRIPT)}</p></noscript>

@@ -17,7 +17,9 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
+from typing import IO
 from urllib.request import ProxyHandler, build_opener
 import uuid
 
@@ -31,6 +33,12 @@ EVIDENCE = ROOT / ".local/evidence/unified-client-platform/phase-2/qa"
 # then the closing summary ("  1 failed", "  1 flaky", ...).
 _DETAIL = re.compile(r"^\s+\d+\) \[")
 _SUMMARY = re.compile(r"^\s+\d+ (failed|flaky|interrupted|did not run)\b")
+# The run's size, a test's start (frontend/tests/browser/started-reporter.ts), and its line once it has ended:
+# "  ✓  12 [project] › file:5:1 › title (3.0s)", "ok" and "x" on Windows, "-" for a skipped one.
+_TOTAL = re.compile(r"^Running (\d+) tests? using")
+_STARTED = re.compile(r"^  start (\[.+)$")
+_ENDED = re.compile(r"^\s+(?:✓|✘|ok|x|-)\s+\d+ \[")
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def failure_summary(log: str, limit: int = 150) -> list[str]:
@@ -46,6 +54,42 @@ def failure_summary(log: str, limit: int = 150) -> list[str]:
     summary = next((i for i, line in enumerate(tail) if _SUMMARY.match(line)), len(tail))
     closing = tail[summary:][: limit // 3]
     return [*tail[: limit - len(closing) - 1], "  …", *closing]
+
+
+def out_of_time(log: str, limit: int) -> str:
+    """What a run stopped at its own time limit says: that nothing but the time ended it, how far it got, and
+    the test that was running."""
+    total, ended, running = "", 0, ""
+    for line in _COLOUR.sub("", log).splitlines():
+        if found := _TOTAL.match(line):
+            total = found[1]
+        elif found := _STARTED.match(line):
+            running = found[1]
+        elif _ENDED.match(line):
+            running = ""
+            ended += "(retry #" not in line
+    count = f"{ended} of {total} tests had ended" if total else "no test had started"
+    return (f"OUT OF TIME: the run was stopped at its limit of {limit} s; {count}. "
+            + (f"Running then: {running}" if running else "No test was running then."))
+
+
+def redact(text: str, hidden: dict[str, str]) -> str:
+    """The run's secrets (each named by its stand-in in `hidden`), checkout and profile paths, as no log or
+    console line may show them."""
+    for secret, stand_in in hidden.items():
+        text = text.replace(secret, stand_in)
+    text = text.replace(str(ROOT), "<checkout>")
+    return re.sub(r"[A-Za-z]:[\\/](?:Users|users)[\\/][^\s\"<>]+", "<profile-path>", text)
+
+
+def relay(output: IO[str], log: IO[str], console: IO[str], hidden: dict[str, str]) -> None:
+    """Playwright's output as it comes: whole to the run's log, redacted to the console, so a run stopped
+    mid-test (a job's time limit) still shows which tests started and which finished."""
+    for line in output:
+        log.write(line)
+        log.flush()
+        console.write(redact(line, hidden))
+        console.flush()
 
 
 def fingerprint() -> dict[str, object]:
@@ -87,6 +131,7 @@ def private_environment(short: Path, port: int, token: str) -> dict[str, str]:
         "ROW_BOT_TEST_MODE": "1", "ROW_BOT_DOCS_CAPTURE": "1", "ROW_BOT_DOCS_REAL_DATA": "0",
         "ROW_BOT_DOCS_DISABLE_NETWORK": "1", "ROW_BOT_DOCS_DISABLE_AUTOSTART": "1",
         "ROW_BOT_DOCS_FAKE_PROVIDERS": "1", "ROW_BOT_DOCS_REDUCE_MOTION": "1",
+        "ROW_BOT_INSTALL_COUNT": "0",  # never counted as an installation
         "P1_BROWSER_CONTROL_TOKEN": token, "P2_ALLOWED_PORT": str(port),
         "ROW_BOT_LAUNCH_SECRET": secrets.token_urlsafe(32),
         "HF_HOME": str(short / "hf-cache"), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
@@ -137,6 +182,7 @@ def main() -> int:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     env = private_environment(short, port, token)
+    hidden = {token: "<fixture-control>", env["ROW_BOT_LAUNCH_SECRET"]: "<launch-secret>"}
     base = f"http://127.0.0.1:{port}"
     env.update({"ROW_BOT_BROWSER_BASE_URL": base, "ROW_BOT_BROWSER_EVIDENCE": str(run),
                 "ROW_BOT_BROWSER_CONTROL_TOKEN": token})
@@ -156,6 +202,7 @@ def main() -> int:
     browser = None
     opener = build_opener(ProxyHandler({}))
     code = 1
+    stopped = ""
     profile: dict[str, object] = {"samples": 0, "processes": {}, "peak_group_rss_bytes": {}}
 
     def sample_processes() -> None:
@@ -220,21 +267,36 @@ def main() -> int:
                 args = args[1:]
             argv = [options.node, str(ROOT / "frontend/node_modules/@playwright/test/cli.js"), "test", *args]
             result["playwright_argv"] = argv
+            # A line the console's encoding cannot show is shown with a stand-in, never stopping the relay
+            # (a stopped relay would leave Playwright blocked on a full pipe).
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(errors="replace")
             with (run / "playwright.log").open("w", encoding="utf-8") as test_output:
-                browser = subprocess.Popen(argv, cwd=ROOT / "frontend", env=env,
-                    stdout=test_output, stderr=subprocess.STDOUT, creationflags=flags)
+                browser = subprocess.Popen(argv, cwd=ROOT / "frontend", env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                    creationflags=flags)
+                relaying = threading.Thread(target=relay, args=(browser.stdout, test_output, sys.stdout, hidden),
+                                            daemon=True)
+                relaying.start()
                 test_deadline = time.monotonic() + options.timeout
                 while browser.poll() is None:
                     sample_processes()
                     if time.monotonic() >= test_deadline:
+                        # Read first: a test the stop itself ends would count as one that failed.
+                        stopped = redact(out_of_time((run / "playwright.log").read_text(encoding="utf-8"),
+                                                     options.timeout), hidden)
+                        # Its last lines (the tests still running) reach the log before it closes.
+                        stop_owned(browser)
+                        relaying.join(timeout=10)
                         raise RuntimeError("Private browser run timed out")
                     try:
                         code = browser.wait(timeout=1)
                     except subprocess.TimeoutExpired:
                         continue
                 code = browser.returncode
+                relaying.join(timeout=10)
     except Exception as error:
-        result["error"] = str(error)
+        result["error"] = stopped or str(error)
     finally:
         if browser is not None:
             stop_owned(browser)
@@ -247,15 +309,17 @@ def main() -> int:
         result["validation_status"] = ("passed" if code == 0 and result["source_stable"]
                                        else "source_changed" if code == 0 else "failed")
         for log in run.glob("*.log"):
-            raw = log.read_text(encoding="utf-8", errors="replace").replace(token, "<fixture-control>")
-            raw = raw.replace(str(ROOT), "<checkout>")
-            raw = re.sub(r"[A-Za-z]:[\\/](?:Users|users)[\\/][^\s\"<>]+", "<profile-path>", raw)
-            log.write_text(raw, encoding="utf-8")
+            log.write_text(redact(log.read_text(encoding="utf-8", errors="replace"), hidden), encoding="utf-8")
         (run / "results.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         destination = run.relative_to(ROOT) if run.is_relative_to(ROOT) else run
         print(f"Browser result: {code}; evidence: {destination.as_posix()}")
         if code != 0 and (run / "playwright.log").exists():
             print("\n".join(failure_summary((run / "playwright.log").read_text(encoding="utf-8"))))
+        if stopped:
+            # Last, where a reader looks first; on GitHub also as the job's error.
+            print(stopped)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print(f"::error title=Browser run out of time::{stopped}", flush=True)
     return code
 
 

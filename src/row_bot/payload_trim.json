@@ -29,11 +29,6 @@
     "remove_directory_suffixes": {
       "suffixes": [".dSYM"],
       "why": "Debug-symbol bundles (PyObjC's test suite ships them); never loaded."
-    },
-    "discovery_documents": {
-      "path": "googleapiclient/discovery_cache/documents",
-      "keep": ["gmail.v1.json", "calendar.v3.json"],
-      "why": "The Google API client describes each Google API with a bundled JSON document (about 580 of them). Row-Bot builds only Gmail v1 (tools/gmail_tool.py) and Calendar v3 (tools/calendar_tool.py)."
     }
   },
   "scripts": {

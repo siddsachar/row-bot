@@ -17,13 +17,14 @@ import * as Toast from '@radix-ui/react-toast';
 import { PanelLeftClose, X } from 'lucide-react';
 import { Button, Hint, IconButton } from './primitives';
 import { DialogFooterContext, type FooterSlot } from './dialog-footer';
+import { noticesHeld } from './notice-clearance';
 import {
   installSheetBack,
   installSheetSwipe,
   phoneSheets,
 } from './sheet-swipe';
 import { useBackLayer, useBackLevels } from './back-stack';
-import { PHONE_LAYOUT } from './use-media';
+import { PHONE_LAYOUT, useMedia } from './use-media';
 import './styles/phone-overlays.css';
 
 type Overlay = {
@@ -40,6 +41,8 @@ type Overlay = {
   cancelLabel?: string;
   onConfirm?: () => void;
   returnFocusTo?: HTMLElement | null;
+  /** A chooser that closes on its choice has no footer: its × is the way out. */
+  footer?: false;
   /**
    * A step aside from the shown task (an approval's "Always allow…"): on a
    * phone it opens over that task, and Back, × or Cancel return there.
@@ -67,6 +70,68 @@ export type NoticeAction = {
    */
   onEnd?: () => void;
 };
+/** Whether what is in an element (*inside* it, where that grows by itself) is taller than the element. */
+function useOverflowing(
+  element: HTMLElement | null,
+  inside?: HTMLElement | null,
+): boolean {
+  const [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const read = () =>
+      setOverflowing(element.scrollHeight > element.clientHeight + 1);
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    if (inside) observer.observe(inside);
+    read();
+    return () => observer.disconnect();
+  }, [element, inside]);
+  return Boolean(element) && overflowing;
+}
+
+/** A notice's words. Where they scroll, a keyboard reaches them. */
+function NoticeMessage({ children }: { children: string }) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const scrolls = useOverflowing(element);
+  return (
+    <Toast.Description
+      ref={setElement}
+      className="toast-message"
+      {...(scrolls && { tabIndex: 0, role: 'group', 'aria-label': 'Notice' })}
+    >
+      {children}
+    </Toast.Description>
+  );
+}
+
+/**
+ * A dialog's title and description. Large text on a phone holds them to part of
+ * the screen; where that makes them scroll, a keyboard reaches them.
+ */
+export function DialogHeading({
+  title,
+  description,
+  descriptionId,
+}: {
+  title: ReactNode;
+  description: ReactNode;
+  descriptionId?: string;
+}) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const scrolls = useOverflowing(element);
+  return (
+    <div ref={setElement} tabIndex={scrolls ? 0 : undefined}>
+      <Dialog.Title className="dialog-title">{title}</Dialog.Title>
+      <Dialog.Description
+        className="dialog-description"
+        {...(descriptionId && { id: descriptionId })}
+      >
+        {description}
+      </Dialog.Description>
+    </div>
+  );
+}
+
 type Notice = {
   id: number;
   message: string;
@@ -113,6 +178,15 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     phoneSheets.open,
     phoneSheets.open,
   );
+  // So does a question or approval waiting on a phone's screen: a notice would
+  // cover the words the person approves by.
+  const phone = useMedia(PHONE_LAYOUT);
+  const cardWaits =
+    useSyncExternalStore(
+      noticesHeld.subscribe,
+      noticesHeld.now,
+      noticesHeld.now,
+    ) && phone;
   // Content that put its own actions in the footer (useDialogFooter): they
   // render into footerHost, and the footer's Close steps aside meanwhile.
   const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
@@ -132,6 +206,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   const resumeFocus = useRef<HTMLElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const current = confirmation ?? task;
+  const noticesWait = Boolean(current) || sheetOpen || cardWaits;
   // Phone sheets close with a swipe down too (menus, popovers, sheet tasks).
   useEffect(() => installSheetSwipe(), []);
   // Back closes a phone's menus, popovers and other dialogs too.
@@ -255,6 +330,12 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   // waiting to delete would never end. So before a notice's own button closes
   // it, focus goes back where it was before it entered the notices.
   const layer = useRef<HTMLDivElement>(null);
+  // Not all fit: their list scrolls.
+  const [list, setList] = useState<HTMLElement | null>(null);
+  const crowded = useOverflowing(
+    notices.length > 0 && list ? list.parentElement : null,
+    list,
+  );
   const focusBefore = useRef<HTMLElement | null>(null);
   const releaseFocus = () => {
     const active = document.activeElement;
@@ -329,14 +410,10 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
                 <header
                   className={`dialog-header ${palette ? 'visually-hidden' : ''}`}
                 >
-                  <div>
-                    <Dialog.Title className="dialog-title">
-                      {current?.title}
-                    </Dialog.Title>
-                    <Dialog.Description className="dialog-description">
-                      {current?.description}
-                    </Dialog.Description>
-                  </div>
+                  <DialogHeading
+                    title={current?.title}
+                    description={current?.description}
+                  />
                   {!confirmation && !palette && (
                     <Button
                       iconOnly
@@ -370,7 +447,8 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
                 )}
                 {(confirmation ||
                   (!palette &&
-                    (footerClaims > 0 || task?.kind !== 'sheet'))) && (
+                    (footerClaims > 0 ||
+                      (task?.kind !== 'sheet' && task?.footer !== false)))) && (
                   <footer className="dialog-footer">
                     {confirmation ? (
                       <>
@@ -409,17 +487,21 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
           <div
             ref={layer}
             className="notification-layer"
-            hidden={Boolean(current) || sheetOpen || notices.length === 0}
+            hidden={noticesWait || notices.length === 0}
+            data-crowded={crowded || undefined}
             onFocus={(event) => {
               const from = event.relatedTarget;
               if (from instanceof HTMLElement && !layer.current?.contains(from))
                 focusBefore.current = from;
             }}
           >
-            <Toast.Viewport className="toast-viewport" label="Notifications" />
+            <Toast.Viewport
+              ref={setList}
+              className="toast-viewport"
+              label="Notifications"
+            />
           </div>
-          {!current &&
-            !sheetOpen &&
+          {!noticesWait &&
             notices.map((notice) => (
               <Toast.Root
                 className="toast"
@@ -439,9 +521,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
                   if (!value) finish(notice.id, false);
                 }}
               >
-                <Toast.Description className="toast-message">
-                  {notice.message}
-                </Toast.Description>
+                <NoticeMessage>{notice.message}</NoticeMessage>
                 {notice.action &&
                   (() => {
                     const { label, title } = notice.action;
@@ -577,16 +657,12 @@ export function ModalTask({
           }}
         >
           <header className="dialog-header">
-            <div>
-              <Dialog.Title className="dialog-title">{title}</Dialog.Title>
-              <Dialog.Description className="dialog-description">
-                {description}
-              </Dialog.Description>
-            </div>
+            <DialogHeading title={title} description={description} />
             <Button
               iconOnly
               variant="ghost"
               aria-label="Close dialog"
+              data-sheet-close=""
               disabled={!dismissible}
               onClick={close}
             >

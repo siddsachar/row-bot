@@ -11,12 +11,11 @@ import os
 import pathlib
 import pickletools
 import re
-import shutil
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import numpy as np
@@ -38,6 +37,9 @@ from row_bot.embedding_config import (
     get_embedding_config,
     index_metadata_matches,
 )
+
+if TYPE_CHECKING:
+    from row_bot.document_keywords import Keywords
 
 logger = logging.getLogger(__name__)
 
@@ -380,7 +382,7 @@ def _safe_remove_tree(path: pathlib.Path, owner: pathlib.Path) -> None:
     if resolved == resolved_owner or resolved_owner not in resolved.parents:
         raise ValueError(f"Refusing cleanup outside {resolved_owner}")
     if resolved.exists():
-        shutil.rmtree(resolved)
+        file_replace.remove_tree(resolved)
 
 
 def _segment_parts(
@@ -538,6 +540,93 @@ def publish_document(
         )
 
 
+def published_chunks(entry: dict[str, Any], *, index_root: pathlib.Path) -> Iterator[Document]:
+    """A published document's chunks in order, to index it again when no copy of its file is left.
+
+    Raises unless its manifest says it is complete and every segment it counts is there and whole.
+    """
+    directory = _document_directory(index_root, entry)
+    manifest = _read_json(directory / "manifest.json", None)
+    segments = manifest.get("segments") if isinstance(manifest, dict) else None
+    if (not isinstance(segments, list) or not segments or any(not isinstance(item, dict) for item in segments)
+            or manifest.get("complete") is not True or manifest.get("document_id") != entry.get("document_id")
+            or manifest.get("segment_count") != len(segments)
+            or any(type(item.get("chunk_count")) is not int for item in segments)
+            or manifest.get("chunk_count") != sum(item["chunk_count"] for item in segments)):
+        raise ValueError("The document's published index is incomplete")
+    for item in segments:
+        name = str(item.get("name") or "")
+        if not name or name in {".", ".."} or any(character in name for character in '/\\:'):
+            raise ValueError("Invalid document segment name")
+        yield from _load_safe_segment(directory / name, expected_count=item["chunk_count"]).chunks
+
+
+def legacy_chunks(names: Collection[str], *, legacy_root: pathlib.Path) -> dict[str, list[Document]]:
+    """The chunks the index from before 4.6.0 has of each document in *names*, in order.
+
+    Those versions saved all of a document's chunks in one write and only then listed its name, and removed them
+    together, so a listed name that has any chunks here has all of them.
+    """
+    found: dict[str, list[Document]] = {}
+    for chunk in _load_safe_segment(legacy_root).chunks:
+        source = (chunk.metadata or {}).get("source")
+        if type(source) is str and source in names:
+            found.setdefault(source, []).append(chunk)
+    return found
+
+
+def replace_corpus(
+    built_root: pathlib.Path,
+    *,
+    index_root: pathlib.Path,
+    backup_root: pathlib.Path,
+    keep: Collection[str] = (),
+    required: Collection[str] = (),
+    refused: Callable[[list[str]], Exception] = lambda ids: ValueError("Documents would leave search"),
+) -> int:
+    """Publish a complete corpus built aside, with one manifest commit; how many documents it has.
+
+    The new generations move in beside the published ones first, which nothing reads until the manifest names them:
+    an interruption before the commit leaves the old corpus in use, and one after it the new. Published documents
+    in *keep* that the new corpus lacks stay. One in *required* that would be in neither stops this with *refused*.
+    The replaced generations go to *backup_root* with their manifest.
+    """
+    with _manifest_lock:
+        initialize_index(index_root)
+        old = [entry for entry in read_corpus_manifest(index_root)["documents"] if isinstance(entry, dict)]
+        new = read_corpus_manifest(built_root)["documents"]
+        built = {str(entry["document_id"]) for entry in new}
+        kept = [entry for entry in old
+                if str(entry.get("document_id")) in keep and str(entry.get("document_id")) not in built]
+        have = built | {str(entry["document_id"]) for entry in kept}
+        if lost := [item for item in required if item not in have]:
+            raise refused(lost)
+        moved: list[pathlib.Path] = []
+        try:
+            for entry in new:
+                destination = _document_directory(index_root, entry)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                file_replace.replace(_document_directory(built_root, entry), destination)
+                moved.append(destination)
+            entries = sorted([*kept, *new], key=lambda item: (str(item.get("created_at", "")), str(item["document_id"])))
+            _atomic_write_json(backup_root / CORPUS_MANIFEST_NAME, {"version": MANIFEST_VERSION, "documents": old})
+            _atomic_write_json(index_root / CORPUS_MANIFEST_NAME, {"version": MANIFEST_VERSION, "documents": entries})
+        except Exception:
+            for path in moved:
+                with contextlib.suppress(OSError, ValueError):
+                    _safe_remove_tree(path, index_root / DOCUMENTS_DIR_NAME)
+            raise
+        for entry in old:
+            if entry in kept or entry.get("generation") is None:
+                continue
+            with contextlib.suppress(OSError, ValueError):  # Still open for a search: it stays, and nothing names it.
+                source, destination = _document_directory(index_root, entry), _document_directory(backup_root, entry)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                file_replace.rename(source, destination)
+                source.parent.rmdir()
+        return len(entries)
+
+
 def _embedding_matches(stored: Any, active: dict[str, Any]) -> bool:
     if not isinstance(stored, dict):
         return False
@@ -569,6 +658,33 @@ def _candidate_key(
     )
 
 
+def _join_neighbours(documents: list[Document]) -> list[Document]:
+    """Chunks that follow each other on one page of a document as one passage, at the best one's place."""
+    from row_bot.documents import CHUNK_OVERLAP
+
+    places: dict[tuple[str, Any, int], int] = {}
+    for at, document in enumerate(documents):
+        metadata = document.metadata or {}
+        if metadata.get("document_id") and type(metadata.get("chunk_index")) is int:
+            places[(metadata["document_id"], metadata.get("page"), metadata["chunk_index"])] = at
+    joined: dict[int, Document] = {}
+    used: set[int] = set()
+    for (document_id, page, index), at in places.items():
+        if (document_id, page, index - 1) in places:
+            continue  # Not the first of its run.
+        run = [at]
+        while (document_id, page, index + len(run)) in places:
+            run.append(places[(document_id, page, index + len(run))])
+        used.update(run)
+        text = documents[at].page_content
+        for following in run[1:]:
+            more = documents[following].page_content
+            repeated = more[:CHUNK_OVERLAP]
+            text += more[CHUNK_OVERLAP:] if repeated and text.endswith(repeated) else "\n\n" + more
+        joined[min(run)] = Document(page_content=text, metadata=dict(documents[at].metadata))
+    return [joined.get(at, document) for at, document in enumerate(documents) if at in joined or at not in used]
+
+
 class DocumentSearchUnavailable(RuntimeError):
     """Why none of the saved documents could be searched, in plain words."""
 
@@ -578,12 +694,14 @@ class DocumentSearchUnavailable(RuntimeError):
 
 
 class DocumentIndexRetriever:
-    def __init__(self, facade: "DocumentVectorStoreFacade", k: int) -> None:
+    def __init__(self, facade: "DocumentVectorStoreFacade", k: int,
+                 document_ids: frozenset[str] | None = None) -> None:
         self.facade = facade
         self.k = max(1, int(k))
+        self.document_ids = document_ids
 
     def invoke(self, query: str, *_args: Any, **_kwargs: Any) -> list[Document]:
-        return self.facade.similarity_search(query, k=self.k)
+        return self.facade.search(query, k=self.k, document_ids=self.document_ids)
 
     def get_relevant_documents(self, query: str) -> list[Document]:
         return self.invoke(query)
@@ -605,25 +723,56 @@ class DocumentVectorStoreFacade:
 
     def as_retriever(self, *, search_kwargs: dict[str, Any] | None = None, **_kwargs: Any) -> DocumentIndexRetriever:
         kwargs = search_kwargs or {}
-        return DocumentIndexRetriever(self, int(kwargs.get("k", 4)))
+        ids = kwargs.get("document_ids")
+        return DocumentIndexRetriever(self, int(kwargs.get("k", 4)), None if ids is None else frozenset(ids))
 
-    def similarity_search(self, query: str, k: int = 4) -> list[Document]:
-        return [document for _score, _key, document in self._search(query, k)]
+    def search(self, query: str, k: int = 4, *, document_ids: frozenset[str] | None = None) -> list[Document]:
+        """The best chunks by meaning and by exact words together, neighbours in a document joined (5.6 H5)."""
+        from row_bot.document_keywords import Keywords, fuse
+
+        k = max(1, int(k))
+        words = Keywords(query)
+        near = self._search(query, max(4 * k, 20), document_ids, words)
+        chunks: dict[tuple[Any, ...], Document] = {}
+
+        def ranked(documents: Iterable[Document]) -> list[tuple[Any, ...]]:
+            keys = []
+            for document in documents:
+                metadata = document.metadata or {}
+                key = (str(metadata.get("document_id") or ""), str(metadata.get("source") or ""),
+                       str(metadata.get("chunk_index")), document.page_content)
+                chunks.setdefault(key, document)
+                keys.append(key)
+            return keys
+
+        order = fuse(ranked(document for _score, _key, document in near), ranked(words.best(max(4 * k, 20))))
+        return _join_neighbours([chunks[key] for key in order[:k]])
+
+    def similarity_search(self, query: str, k: int = 4, *,
+                          document_ids: frozenset[str] | None = None) -> list[Document]:
+        return [document for _score, _key, document in self._search(query, k, document_ids)]
 
     def similarity_search_with_score(
         self,
         query: str,
         k: int = 4,
+        *,
+        document_ids: frozenset[str] | None = None,
     ) -> list[tuple[Document, float]]:
-        return [(document, score) for score, _key, document in self._search(query, k)]
+        return [(document, score) for score, _key, document in self._search(query, k, document_ids)]
 
     def _search(
         self,
         query: str,
         k: int,
+        document_ids: frozenset[str] | None = None,
+        words: Keywords | None = None,
     ) -> list[tuple[float, tuple[float, str, str, int, int], Document]]:
         """The nearest chunks. Raises why when the search model fails, or when no saved document could be searched:
-        an empty answer always means that a search found nothing."""
+        an empty answer always means that a search found nothing.
+
+        *document_ids* limits the search to those documents (a project's or a chat's, 5.6): the old single index, which
+        doesn't know its documents' ids, is then left out. *words* counts the query's words in every chunk read."""
         from row_bot.documents import get_embedding_model_for_recall
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError, query_failure
 
@@ -631,9 +780,15 @@ class DocumentVectorStoreFacade:
         corpus = read_corpus_manifest(self.index_root)
         visible_entries: list[dict[str, Any]] = []
         for entry in corpus["documents"]:
-            if isinstance(entry, dict) and entry.get("document_id"):
+            if isinstance(entry, dict) and entry.get("document_id") and (
+                    document_ids is None or str(entry["document_id"]) in document_ids):
                 visible_entries.append(entry)
-        if not visible_entries and not self.legacy_root.exists():
+        legacy_searched = document_ids is None and self.legacy_root.exists()
+        if document_ids is not None and not visible_entries:
+            # Chosen documents with no index to read: say so; never search the others instead.
+            raise DocumentSearchUnavailable(
+                "document_index_unreadable", "Row-Bot couldn't read the index of the documents this chat searches.")
+        if not visible_entries and not legacy_searched:
             # An empty library has nothing to search: no embedding model is loaded, or needed (where it isn't
             # downloaded, its error made small models call the tool again and again, L2v).
             return []
@@ -738,26 +893,22 @@ class DocumentVectorStoreFacade:
                     )
                     unreadable = True
                     continue
+                named = {"source": source, "original_name": original_name, "document_id": document_id,
+                         "segment": segment_number}
+                if words is not None:
+                    for row, chunk in enumerate(store.chunks):
+                        chunk.metadata = {"chunk_index": row, **(chunk.metadata or {}), **named}
+                    words.add((chunk, str(chunk.page_content or "")) for chunk in store.chunks)
                 for chunk_number, (document, raw_score) in enumerate(hits):
-                    metadata = dict(document.metadata or {})
-                    metadata.update(
-                        {
-                            "source": source,
-                            "original_name": original_name,
-                            "document_id": document_id,
-                            "segment": segment_number,
-                            "chunk_index": metadata.get("chunk_index", chunk_number),
-                        }
-                    )
-                    document.metadata = metadata
+                    document.metadata = {"chunk_index": chunk_number, **(document.metadata or {}), **named}
                     key = _candidate_key(float(raw_score), document, ordinal=ordinal)
                     retain_candidate((float(raw_score), key, document))
                     ordinal += 1
                 del store
 
-        if self.legacy_root.exists() and not index_metadata_matches(self.legacy_root, active):
+        if legacy_searched and not index_metadata_matches(self.legacy_root, active):
             stale = True
-        elif self.legacy_root.exists():
+        elif legacy_searched:
             try:
                 tombstone_path = self.index_root / "legacy_tombstones.json"
                 tombstones_value = _read_json(tombstone_path, [])
@@ -770,7 +921,13 @@ class DocumentVectorStoreFacade:
                     self.legacy_root,
                     expected_dimension=active.get("dimension"),
                 )
-                for document, raw_score in search_store(legacy):
+                hits = search_store(legacy)
+                if words is not None:
+                    for chunk in legacy.chunks:
+                        chunk.metadata = {"legacy": True, "document_id": "", **(chunk.metadata or {})}
+                    words.add((chunk, str(chunk.page_content or "")) for chunk in legacy.chunks
+                              if str(chunk.metadata.get("source") or "") not in tombstones)
+                for document, raw_score in hits:
                     metadata = dict(document.metadata or {})
                     if str(metadata.get("source") or "") in tombstones:
                         continue
@@ -795,6 +952,87 @@ class DocumentVectorStoreFacade:
 
     def clear_cache(self) -> None:
         """The facade intentionally retains no loaded segments."""
+
+
+def document_passages(
+    document_id: str,
+    *,
+    index_root: pathlib.Path | None = None,
+) -> Iterator[tuple[Any, str]] | None:
+    """A saved document's text in order as (page, text), without the chunks' overlap; None when it has no complete
+    index. A segment that can't be read raises ``DocumentSearchUnavailable`` when it is reached."""
+    from row_bot.documents import CHUNK_OVERLAP, CHUNK_SIZE
+    index_root = pathlib.Path(index_root) if index_root is not None else DOCUMENT_INDEX_DIR
+
+    entry = next((item for item in read_corpus_manifest(index_root)["documents"]
+                  if isinstance(item, dict) and str(item.get("document_id") or "") == str(document_id or "")), None)
+    if entry is None:
+        return None
+    try:
+        document_dir = _document_directory(index_root, entry)
+    except ValueError:
+        return None
+    manifest = _read_json(document_dir / "manifest.json", {})
+    segments = manifest.get("segments") if isinstance(manifest, dict) and manifest.get("complete") else None
+    if not isinstance(segments, list):
+        return None
+
+    def passages() -> Iterator[tuple[Any, str]]:
+        previous: tuple[Any, int] | None = None  # (page, length) of the chunk before
+        for segment in segments:
+            segment_name = str(segment.get("name") or "") if isinstance(segment, dict) else ""
+            try:
+                if not segment_name or segment_name in {".", ".."} or any(c in segment_name for c in '/\\:'):
+                    raise ValueError("Invalid segment name")
+                segment_dir = document_dir / segment_name
+                if segment_dir.resolve().parent != document_dir.resolve():
+                    raise ValueError("Segment outside its document")
+                chunks = _load_safe_segment(segment_dir, expected_count=segment.get("chunk_count")).chunks
+            except Exception:
+                logger.warning("Couldn't read a segment of document %s", document_id, exc_info=True)
+                raise DocumentSearchUnavailable(
+                    "document_index_unreadable", "Row-Bot couldn't read this document's index.") from None
+            for _ordinal, chunk in sorted(enumerate(chunks),
+                                          key=lambda item: _candidate_key(0.0, item[1], ordinal=item[0])[3:]):
+                text = str(chunk.page_content or "")
+                page = (chunk.metadata or {}).get("page")
+                size = len(text)
+                if previous is not None and previous[0] == page and previous[1] >= CHUNK_SIZE:
+                    text = text[CHUNK_OVERLAP:]  # The chunker repeats the last characters of a full chunk.
+                elif previous is not None:
+                    text = "\n\n" + text
+                previous = (page, size)
+                yield page, text
+
+    return passages()
+
+
+def document_text(
+    document_id: str,
+    *,
+    limit: int,
+    index_root: pathlib.Path | None = None,
+) -> str | None:
+    """A saved document's text in order, put back together from its indexed chunks (5.6 P4, Always include).
+
+    Returns None when the document has no complete index yet (still being read, removed or unreadable). Reading
+    stops once more than *limit* characters are gathered, so a caller can tell the text is longer than it has room
+    for without loading a whole book. No search model is needed.
+    """
+    passages = document_passages(document_id, index_root=index_root)
+    if passages is None:
+        return None
+    parts: list[str] = []
+    size = 0
+    try:
+        for _page, text in passages:
+            parts.append(text)
+            size += len(text)
+            if size > limit:
+                break
+    except DocumentSearchUnavailable:
+        return None
+    return "".join(parts)
 
 
 def remove_document_shard(
@@ -838,7 +1076,7 @@ def remove_document_shard(
             retired.parent.mkdir(parents=True, exist_ok=True)
             if validate is not None:
                 validate()
-            os.rename(live, retired)
+            file_replace.rename(live, retired)
         return removed or retired.exists()
 
 

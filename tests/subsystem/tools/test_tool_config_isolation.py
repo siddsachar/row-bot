@@ -197,7 +197,7 @@ def test_pytest_default_data_dir_is_workspace_local():
     data_dir = Path(__import__("os").environ["ROW_BOT_DATA_DIR"]).resolve()
     assert ".tmp" in data_dir.parts
     assert Path.cwd().resolve() in data_dir.parents
-    assert "pytest_row_bot" in Path("tests/conftest.py").read_text(encoding="utf-8")
+    assert data_dir.parent.name == "pytest_row_bot"  # A folder of this run's own, inside it.
 
 
 def test_an_interrupted_tool_settings_save_holds_later_saves(tmp_path, reload_for_data_dir):

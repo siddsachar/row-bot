@@ -103,16 +103,13 @@ def test_reset_persists_defaults(tmp_path, monkeypatch) -> None:
     ] == 3
 
 
-def test_goal_turn_limit_defaults_to_none_and_older_files_keep_their_values(tmp_path, monkeypatch) -> None:
+def test_a_saved_goal_turn_limit_from_before_keep_going_is_ignored_and_dropped(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    assert load_agent_runtime_settings().goal_max_turns == 0
-    older = {**AgentRuntimeSettings(max_spawn_depth=2).to_dict()}
-    older.pop("goal_max_turns")
+    older = {**AgentRuntimeSettings(max_spawn_depth=2).to_dict(), "goal_max_turns": 30}
     agent_runtime_settings_path().write_text(json.dumps(older), encoding="utf-8")
 
     loaded = load_agent_runtime_settings()
+    saved = save_agent_runtime_settings(loaded.to_dict())
 
-    assert (loaded.max_spawn_depth, loaded.goal_max_turns) == (2, 0)
-    saved = save_agent_runtime_settings(loaded.to_dict() | {"goal_max_turns": 30})
-    assert load_agent_runtime_settings() == saved
-    assert saved.goal_max_turns == 30
+    assert loaded.max_spawn_depth == 2 and saved == loaded
+    assert "goal_max_turns" not in json.loads(agent_runtime_settings_path().read_text(encoding="utf-8"))
