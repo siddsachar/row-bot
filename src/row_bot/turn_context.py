@@ -37,7 +37,7 @@ OPEN_TAG = f"<{TAG}>"
 CLOSE_TAG = f"</{TAG}>"
 METADATA_KEY = TAG
 MESSAGE_ID_PREFIX = "row-bot-turn-context-"
-# On a reply Row-Bot's closing cut short, kept with the words it had: Resume asks the model to go on from them.
+# On a reply cut short (an error, Row-Bot closing), kept with the words it had: Resume asks the model to go on from them.
 CUT_REPLY_KEY = "row_bot_cut_reply"
 SCHEMA_VERSION = 1
 
