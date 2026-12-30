@@ -485,6 +485,31 @@ test('busy profile: Needs you under the Ask box, then Recent and Today', async (
   await shoot(page, info, 'busy');
 });
 
+test('chats at work: Home counts them, and names each once', async ({
+  context,
+  page,
+}, info) => {
+  const working = busy.conversations!.map((row, index) =>
+    index < 2 ? { ...row, activity_state: 'active' } : row,
+  );
+  await stage(context, page, { conversations: working });
+  const { home, summary } = await openHome(page);
+  await expect(summary).toHaveText('Working in 2 chats.');
+  const recent = home.getByRole('list', { name: 'Recent' }).getByRole('button');
+  if (phone(info)) {
+    await expect(
+      home.getByRole('list', { name: 'Now' }).getByRole('button'),
+    ).toHaveCount(2);
+    await expect(recent).toHaveText([/^Supplier price check/, /^Shop rota/]);
+  } else {
+    await expect(
+      home.getByRole('list', { name: 'Today' }).getByText(/are working$/),
+    ).toHaveText('2 agents are working');
+    await expect(recent).toHaveCount(3);
+  }
+  await shoot(page, info, 'working');
+});
+
 test('a failed workflow seen to is dismissed from Needs you with its ×', async ({
   context,
   page,
