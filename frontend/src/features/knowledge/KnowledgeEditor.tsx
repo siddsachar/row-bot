@@ -370,11 +370,14 @@ export default function KnowledgeEditor({
   const perform = (call: () => Promise<unknown>) => {
     void call().catch(() => {});
   };
-  // Why nothing was saved is said beside Save, and scrolled to if the window is too low for both.
+  // Why nothing was saved is said beside Save: both are scrolled to, the words first if the window is too low.
   const said = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
   const refused = state.error || state.receipt?.status === 'rejected';
   useEffect(() => {
-    if (refused) said.current?.scrollIntoView?.({ block: 'nearest' });
+    if (!refused) return;
+    actions.current?.scrollIntoView?.({ block: 'nearest' });
+    said.current?.scrollIntoView?.({ block: 'nearest' });
   }, [refused]);
   if (state.revoked) return <p>Sign in again to open knowledge.</p>;
   const locked = state.busy || state.pending;
@@ -483,7 +486,7 @@ export default function KnowledgeEditor({
             </>
           )}
           {outcome}
-          <div className="button-row">
+          <div className="button-row" ref={actions}>
             <Button
               variant="primary"
               disabled={locked || !state.draft.subject.trim()}

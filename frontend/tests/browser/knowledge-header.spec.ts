@@ -227,7 +227,8 @@ test('a memory is added, corrected at once and corrected again', async ({
     if (!(await edit.isVisible())) await row.click();
     await edit.click();
     await correct(page, words);
-    await expect(row).toContainText(words);
+    // The memory's own page beside the list says it.
+    await expect(page.getByText(words, { exact: true })).toBeVisible();
   }
   await rows(page).filter({ hasText: 'Spring planting' }).click();
   await page.getByRole('button', { name: 'Edit memory' }).click();

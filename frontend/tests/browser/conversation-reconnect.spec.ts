@@ -90,6 +90,17 @@ test('a page whose first request to Row-Bot is never answered asks again and ope
   page,
 }, testInfo) => {
   test.setTimeout(120_000);
+  testInfo.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 404 (Not Found)',
+      count: 1,
+      upTo: true,
+      owner: 'conversation-reconnect',
+      fixture: 'Connected again, the page reads the appearance; none is saved',
+    }),
+  });
   // U138: a restart or a change of network can swallow the handshake. The
   // page then waited for it until the person reloaded.
   let hold = true;

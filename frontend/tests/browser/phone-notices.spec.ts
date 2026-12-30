@@ -88,7 +88,7 @@ async function staysClear(
   await screenshot(page, info, name);
   await notice(page)
     .getByRole('button', { name: 'Dismiss notification' })
-    .tap();
+    .click();
   await expect(notice(page)).toHaveCount(0);
 }
 
