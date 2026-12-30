@@ -348,9 +348,9 @@ def test_a_sudden_change_is_measured_and_said_with_its_time(watching):
         said = watch_video_tool.watch_video("clip.mp4", question="Does it play fine?")
         closer = watch_video_tool.watch_video("clip.mp4", start=1, end=1.4, fps=10)
 
-    line = ("Measured frame by frame, the whole video: the picture changes suddenly from one frame to the next at "
-            "0:01.2. That's a cut, a new page, a flash, or something jumping as if frames were missing: say which, from "
-            "frames just before and after it.")
+    line = ("Measured on every frame of the file, not only those shown here: at 0:01.2 the picture changes suddenly "
+            "between two frames that follow each other. That's a cut, a new page, a flash, or something jumping as if "
+            "frames were missing: watch from 0:00.9 to 0:01.5 at 10 fps, then say which.")
     assert line in said.splitlines() and line in closer.splitlines()
     assert watching["measured"] == [None], "a closer look doesn't read the video again"
 
@@ -361,7 +361,9 @@ def test_a_video_without_a_sudden_change_says_so_too(watching):
     with model_view.collect_frames():
         said = watch_video_tool.watch_video("clip.mp4")
 
-    assert said.splitlines()[-1] == "Measured frame by frame, the whole video: no sudden change measured between frames."
+    assert said.splitlines()[-1] == (
+        "Measured on every frame of the file, not only those shown here: no sudden change measured between frames that "
+        "follow each other. A small one, or one in a shaking shot, can be missed.")
 
 
 def test_black_still_and_quiet_stretches_are_said_and_many_cuts_are_counted(watching):
@@ -372,8 +374,9 @@ def test_black_still_and_quiet_stretches_are_said_and_many_cuts_are_counted(watc
     with model_view.collect_frames():
         said = watch_video_tool.watch_video("clip.mp4")
 
-    assert ("changes suddenly from one frame to the next 4 times, the largest at 0:09, 0:15, 0:21; black 0:12–0:13.5; "
-            "nothing moves 0:22 for 12 s; sound: too quiet (-40.0 LUFS") in said
+    assert ("changes suddenly between two frames that follow each other 4 times, the largest at 0:09, 0:15, 0:21; "
+            "black 0:12–0:13.5; nothing moves 0:22 for 12 s; sound: too quiet (-40.0 LUFS") in said
+    assert "watch the 0.3 seconds on each side of it at 10 fps, then say which." in said
 
 
 def test_of_a_long_video_only_the_stretch_watched_is_measured_in_the_videos_time(watching):
@@ -384,7 +387,8 @@ def test_of_a_long_video_only_the_stretch_watched_is_measured_in_the_videos_time
         said = watch_video_tool.watch_video("clip.mp4", start=600, end=604)
 
     assert watching["measured"] == [(599.5, 5.0)]
-    assert "Measured frame by frame, 9:59.5 to 10:04.5: " in said and " to the next at 10:01.5." in said
+    assert "Measured on every frame from 9:59.5 to 10:04.5, not only those shown here: at 10:01.5 the picture" in said
+    assert "watch from 10:01.2 to 10:01.8 at 10 fps" in said
 
 
 def test_a_video_that_cant_be_measured_is_still_watched(watching):

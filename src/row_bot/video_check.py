@@ -1044,7 +1044,8 @@ def watched(ffmpeg: Any, path: Path | str, folder: Path, key: str, info: VideoIn
     asked = (key, *(seek or (0.0, 0.0)))
     if asked not in _MEASURED:
         try:
-            _info, measures = video_edits.measure_file(ffmpeg, path, folder, info=info, seek=seek, timeout=WATCHED_TIMEOUT)
+            _info, measures = video_edits.measure_file(ffmpeg, path, folder, info=info, seek=seek,
+                                                       timeout=WATCHED_TIMEOUT)
             said = _measured(info, measures, seek) if measures.steps else ""
         except (EditError, OSError, ValueError, subprocess.SubprocessError):
             logger.info("A watched video couldn't be measured", exc_info=True)
@@ -1059,12 +1060,14 @@ def _measured(info: VideoInfo, measures: Measures, seek: tuple[float, float] | N
     """The measured facts as one line. *seek*: the stretch they're of (its times start at 0 there), None: all of it."""
     begin = seek[0] if seek else 0.0
     changes = [after for _before, after in skips(None, measures, None)]  # The largest first.
-    changes += [at for at, score in measures.jumps if score >= JUMP_SCORE and all(abs(at - other) > 0.05 for other in changes)]
+    changes += [at for at, score in measures.jumps
+                if score >= JUMP_SCORE and all(abs(at - other) > 0.05 for other in changes)]
     facts = []
     if changes:
         at = ", ".join(clock(begin + moment) for moment in sorted(changes[:MAX_SKIPS]))
-        facts.append(f"the picture changes suddenly from one frame to the next at {at}" if len(changes) <= MAX_SKIPS else
-                     f"the picture changes suddenly from one frame to the next {len(changes)} times, the largest at {at}")
+        facts.append(f"at {at} the picture changes suddenly between two frames that follow each other"
+                     if len(changes) <= MAX_SKIPS else "the picture changes suddenly between two frames that follow "
+                     f"each other {len(changes)} times, the largest at {at}")
     black = _black_inside(measures, info.duration) if seek is None else measures.black
     if black:
         facts.append("black " + ", ".join(f"{clock(begin + a)}–{clock(begin + b)}" for a, b in black[:5]))
@@ -1074,12 +1077,16 @@ def _measured(info: VideoInfo, measures: Measures, seek: tuple[float, float] | N
     sound = _sound(info, measures) if seek is None and measures.loudness is not None else None
     if sound is not None:
         facts.append(sound.line[0].lower() + sound.line[1:].rstrip("."))
-    where = f"{clock(begin)} to {clock(begin + seek[1])}" if seek else "the whole video"
     if not changes:
-        facts.append("no sudden change measured between frames")
-    line = f"Measured frame by frame, {where}: " + "; ".join(facts) + "."
-    return line + (" That's a cut, a new page, a flash, or something jumping as if frames were missing: say which, from frames just "
-                   "before and after it." if changes else "")
+        facts.append("no sudden change measured between frames that follow each other")
+    where = f" from {clock(begin)} to {clock(begin + seek[1])}" if seek else " of the file"
+    line = f"Measured on every frame{where}, not only those shown here: " + "; ".join(facts) + "."
+    if not changes:
+        return line + " A small one, or one in a shaking shot, can be missed."
+    closer = (f"from {clock(begin + changes[0] - 0.3)} to {clock(begin + changes[0] + 0.3)}" if len(changes) == 1 else
+              "the 0.3 seconds on each side of it")
+    return (f"{line} That's a cut, a new page, a flash, or something jumping as if frames were missing: watch {closer} "
+            "at 10 fps, then say which.")
 
 
 def checks(info: VideoInfo, measures: Measures, found: list[Finding], *, narrated: bool = False,

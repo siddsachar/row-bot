@@ -1275,6 +1275,20 @@ def _make_pdf_aware_read_tool(root_dir: str):
             except Exception as exc:
                 return f"Error reading image '{file_path}': {exc}"
 
+        # ── Videos, by their content — what they are, never their bytes as text ────
+        from row_bot.media_sources import is_video
+        try:
+            with resolved.open("rb") as handle:
+                video = is_video(handle.read(64))
+        except OSError:
+            video = False  # Said below, as for any file that can't be read.
+        if video:
+            from row_bot.agent import tool_offered
+
+            watch = (f"watch_video shows it: video='{file_path}'" if tool_offered("watch_video", parent="vision") else
+                     "It can't be watched here, so nothing is known of what it shows or whether it plays well")
+            return f"Video: {file_path} ({max(1, round(resolved.stat().st_size / 1024)):,} KB), not text. {watch}."
+
         # ── Structured data files (CSV, Excel, JSON) ────────────────────
         from row_bot.data_reader import NotATable, can_read_data_files, is_data_file, read_table
         if is_data_file(resolved.name) and can_read_data_files():
