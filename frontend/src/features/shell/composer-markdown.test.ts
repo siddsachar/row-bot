@@ -165,6 +165,17 @@ describe('Pasting formatted text', () => {
     );
   });
 
+  it('gives plain spaces where a browser wrote no-break ones', () => {
+    expect(
+      htmlToMarkdown(
+        '<p>&nbsp;Two&nbsp; spaces,<span class="Apple-converted-space">&nbsp;</span><strong>&nbsp;bold</strong>&nbsp;</p>' +
+          '<p>Run <code>npm&nbsp;test</code><br>&nbsp;then</p><pre>if a:\n&nbsp;&nbsp;b</pre>',
+      ),
+    ).toBe(
+      'Two  spaces,  **bold**\n\nRun `npm test`\n then\n\n```\nif a:\n  b\n```',
+    );
+  });
+
   it('reads Google Docs bold and italic spans, not its normal-weight wrapper', () => {
     expect(
       htmlToMarkdown(

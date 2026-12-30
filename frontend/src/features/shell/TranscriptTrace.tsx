@@ -532,8 +532,8 @@ export type LiveActivity = {
   answering?: boolean;
   /** The chat's model runs on this computer (or the user's own server). */
   local?: boolean;
-  /** What that model's silent first wait is, when its server says (P1-6c). */
-  modelWait?: 'checking' | 'loading' | 'reading';
+  /** What the silent first wait is: the memories, or a local model's own (P1-6c). */
+  modelWait?: 'memories' | 'checking' | 'loading' | 'reading';
   /** Its tool waits for the code folder, where another chat works. */
   folderWait?: boolean;
 };
@@ -552,6 +552,11 @@ const LOCAL_WAIT = {
   said: 'Waiting for the model',
 };
 const MODEL_WAIT = {
+  // Row-Bot's own look-up, before the model is asked.
+  memories: {
+    text: 'Looking through your memories…',
+    said: 'Looking through your memories',
+  },
   checking: {
     text: 'Checking the model before its first answer…',
     said: 'Checking the model before its first answer',

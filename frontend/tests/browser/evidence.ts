@@ -337,6 +337,18 @@ export const test = base.extend<{
                 )
               : null;
           if (unopened && unopened[1] === origin.replace(/^http/, 'ws')) return;
+          // Firefox looks for an icon on a page that names none, and logs that
+          // the page's own policy (an exported design's) refuses it. The page asked for nothing.
+          if (
+            browserName === 'firefox' &&
+            event
+              .text()
+              .includes(
+                `blocked the loading of a resource (img-src) at ${origin}/favicon.ico because`,
+              ) &&
+            event.text().includes('resource:///modules/FaviconLoader.sys.mjs')
+          )
+            return;
           // WebKit logs a picture still loading when its page is left, without a
           // reason; a failed request says why after a colon.
           if (

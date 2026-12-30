@@ -209,18 +209,21 @@ for (const phone of PHONES)
 
     test('a file that failed to attach says why in full, and Send asks before going without it', async ({
       page,
+      browserName,
     }, info) => {
       await asPairedPhone(page);
       await newConversation(page);
-      info.annotations.push({
-        type: 'expected-console-error',
-        description: JSON.stringify({
-          signature: 'Failed to load resource: net::ERR_FAILED',
-          count: 1,
-          owner: 'U59',
-          fixture: 'the upload never reaches Row-Bot',
-        }),
-      });
+      // WebKit's line gives no reason, and the evidence leaves it out.
+      if (browserName !== 'webkit')
+        info.annotations.push({
+          type: 'expected-console-error',
+          description: JSON.stringify({
+            signature: 'Failed to load resource: net::ERR_FAILED',
+            count: 1,
+            owner: 'U59',
+            fixture: 'the upload never reaches Row-Bot',
+          }),
+        });
       await page.route('**/api/v1/uploads**', (route) => route.abort());
       const chooser = page.waitForEvent('filechooser');
       await tapPath(page, ['Add files and more', tile(page, 'Files')]);

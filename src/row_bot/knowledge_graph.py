@@ -40,7 +40,7 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
@@ -2213,7 +2213,10 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     if active_embedding_metadata(config) != metadata["embedding"]:
         raise MemorySemanticUnavailable("memory_index_stale", "The search model changed while Row-Bot was searching. Try again.")
     embedding = _get_embedding_model(for_auto_recall=for_auto_recall, config=config)
-    raw = embedding.embed_query(query)
+    from row_bot.embedding_providers import ANSWER_LOOKUP_SECONDS, lookups_within
+    # An answer goes on by the words alone, and says so, rather than wait long for a busy model.
+    with lookups_within(ANSWER_LOOKUP_SECONDS) if for_auto_recall else nullcontext():
+        raw = embedding.embed_query(query)
     if active_embedding_metadata() != metadata["embedding"]:
         raise MemorySemanticUnavailable("memory_index_stale", "The search model changed while Row-Bot was searching. Try again.")
     query_vector = np.asarray(raw, dtype=np.float32)
