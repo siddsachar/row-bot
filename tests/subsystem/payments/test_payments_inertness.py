@@ -1,8 +1,11 @@
 """Payments off are inert: starting the app's sweeps, a Settings read and a real chat turn with an approval load no
-payments module and create no payments file, with the preview unset, the person's switch off, or paused."""
+payments module and create no payments file, with the preview unset, the person's switch off, or paused. Only with the
+preview on, a turn reads the switch itself (``row_bot.payments``, which loads nothing else): Row-Bot offers to pause
+Payments while they are on."""
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime
 
@@ -63,9 +66,11 @@ def test_start_up_and_a_settings_read_touch_nothing_of_payments(off, reload_for_
 def test_a_chat_turn_with_an_approval_touches_nothing_of_payments(off, monkeypatch):
     from langchain_core.tools import tool
 
+    from row_bot import agent
     from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
     folder, expected = off
+    agent.clear_agent_cache()  # As the first turn after a start: tools kept from an earlier one read nothing again.
 
     @tool
     def delete_file(path: str) -> str:
@@ -82,4 +87,5 @@ def test_a_chat_turn_with_an_approval_touches_nothing_of_payments(off, monkeypat
     assert ("done", "Done.") in turns.answer(True, first)
 
     assert _payments_files(folder) == expected
-    assert _payments_modules() == []
+    switch = {"row_bot.payments"} if os.environ.get("ROW_BOT_PAYMENTS_PREVIEW") == "1" else set()
+    assert set(_payments_modules()) <= switch
