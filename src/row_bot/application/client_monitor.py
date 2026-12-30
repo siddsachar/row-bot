@@ -562,6 +562,25 @@ def _workflow_problems() -> list[dict[str, Any]]:
     return problems
 
 
+def _document_problems() -> list[dict[str, Any]]:
+    """Documents that wait for the person's yes, since going on sends their text to another computer."""
+    if _MODULE.get("row_bot.document_jobs") is None:
+        return []
+    from row_bot import memory_switch
+    from row_bot.application.document_job_commands import WAITS_FOR_PERSON, read_document_queue
+
+    waiting = [item for item in read_document_queue(validate=lambda: None).items
+               if item.reason in WAITS_FOR_PERSON and item.sends_to and not item.cancel_requested]
+    count = sum(item.document_count or 1 for item in waiting)
+    if not count:
+        return []
+    doing = "Reading" if memory_switch.memory_on() else "Making"
+    title = f"{waiting[0].name or 'A document'} waits for you" if count == 1 else f"{count} documents wait for you"
+    them = ("it" if count == 1 else "them") + ("" if doing == "Reading" else " searchable")
+    return [_problem("documents", title, f"{doing} {them} sends {'its' if count == 1 else 'their'} text to {waiting[0].sends_to}.",
+                     "data", _open("/?tab=knowledge&view=documents", "Documents"))]
+
+
 def _available_update() -> Any:
     updater = _MODULE.get("row_bot.updater")
     if updater is None:
@@ -631,7 +650,7 @@ def read_attention(*, include_update: bool) -> dict[str, Any]:
     """What needs the person now, for the sidebar's one indicator."""
     problems: list[dict[str, Any]] = []
     for reader in (_memory_problems, _channel_problems, _tunnel_problems, _plugin_problems,
-                   _app_problems, _mcp_problems, _workflow_problems, _sandbox_problems, _health_problems):
+                   _app_problems, _mcp_problems, _workflow_problems, _sandbox_problems, _document_problems, _health_problems):
         try:
             found = reader()
         except Exception:

@@ -369,6 +369,8 @@ def index_document_job(job: DocumentJob, service: DocumentJobService, *,
     )
     work_document_dir = service.work_root / job.id / "index" / "document"
     embedding_config = deepcopy(embedding_config) if embedding_config is not None else get_embedding_config()
+    if embedding is None and embedding_config.get("provider") == "cloud":
+        raise PermissionError("document_reading_asks")  # Nobody was asked whether its text may go there.
     manifest = build_unpublished_document(
         document_id=job.id,
         original_name=job.original_name,

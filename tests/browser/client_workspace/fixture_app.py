@@ -6891,6 +6891,55 @@ def p4_document_processing_run(batch_id: str, x_fixture_token: str = Header(defa
         **p4_document_processing_state(x_fixture_token)}
 
 
+_asks_fixture: dict = {}
+
+
+@app.post("/__p4_fixture/document-asks/{state}")
+def p4_document_asks(state: str, name: str = "Shed notes.md", x_fixture_token: str = Header(default="")) -> dict:
+    """``on``: a document an earlier Row-Bot couldn't read, and a model on another computer, "Far box", that reads
+    documents now; search stays on this computer. ``off`` puts the models back and leaves nothing waiting."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import document_jobs, embedding_config, embedding_providers
+    from row_bot.providers import config, custom
+    chosen = predecessor.DATA / 'document_processing.json'
+    if state == 'off':
+        if _asks_fixture:
+            jobs = document_jobs.DocumentJobService(predecessor.DATA)
+            batch = jobs.get_job(_asks_fixture['job']).batch_id
+            if jobs.get_batch(batch).status not in {'completed', 'completed_with_errors', 'cancelled'}:
+                jobs.cancel_batch(batch)
+            for path, data in _asks_fixture['files'].items():
+                path.unlink(missing_ok=True) if data is None else path.write_bytes(data)
+            embedding_config.get_embedding_config, embedding_providers.get_embedding_config, \
+                embedding_providers._cached_snapshot = _asks_fixture['search']
+            _asks_fixture.clear()
+        return {}
+    files = {path: path.read_bytes() if path.is_file() else None for path in (Path(config.CONFIG_PATH), chosen)}
+    p4_document_processing(x_fixture_token)
+    batch = p4_document_queue(x_fixture_token)['batch_id']
+    jobs = document_jobs.DocumentJobService(predecessor.DATA)
+    (job,) = jobs.list_jobs(batch)
+    source = Path(job.staged_path).with_name(document_jobs.collision_safe_stored_name(name, job.id))
+    data = f'The spare key is under the third pot. {name}'.encode()
+    source.write_bytes(data)
+    with jobs._connect() as conn:
+        conn.execute("UPDATE document_jobs SET original_name=?,stored_name=?,staged_path=?,extension='.md',content_sha256=?,"
+                     "size_bytes=?,status='failed',stage='parse',error_code='document_failed' WHERE id=?",
+                     (name, source.name, str(source), hashlib.sha256(data).hexdigest(), len(data), job.id))
+        conn.execute("UPDATE document_batches SET status='completed_with_errors' WHERE id=?", (batch,))
+        conn.commit()
+    _asks_fixture.update(job=job.id, files=files, search=(
+        embedding_config.get_embedding_config, embedding_providers.get_embedding_config, embedding_providers._cached_snapshot))
+    here = {**embedding_config.DEFAULT_CONFIG, 'provider': 'local'}
+    embedding_config.get_embedding_config = embedding_providers.get_embedding_config = lambda: dict(here)
+    embedding_providers._cached_snapshot = lambda _model: predecessor.DATA
+    custom.save_custom_endpoint({'id': 'far', 'name': 'Far box', 'base_url': 'http://192.0.2.10:8000/v1',
+                                 'execution_location': 'remote', 'auth_required': False, 'manual_models': ['reader']})
+    chosen.write_text(json.dumps({'model': f"model:{custom.custom_provider_id('far')}:reader"}), encoding='utf-8')
+    jobs.adopt_earlier_batches()  # As a start of this version does.
+    return {'batch_id': jobs.get_job(job.id).batch_id}
+
+
 _queue_fixture: dict = {}
 
 

@@ -30,8 +30,19 @@ export type DocumentQueueItem = {
   failed_count?: number | null;
   /** Why Row-Bot stopped a batch, or what a queued one waits for. */
   reason?:
-    'restarted' | 'changed' | 'approval' | 'saving' | 'other_process' | null;
+    | 'restarted'
+    | 'changed'
+    | 'approval'
+    | 'saving'
+    | 'asks'
+    | 'other_process'
+    | null;
+  /** Who a waiting batch would be sent to, when that isn't this computer. */
+  sends_to?: string | null;
 };
+/** Whether a batch waits for the person's go-ahead, although they already started or retried it. */
+export const waitsForYou = (item: DocumentQueueItem) =>
+  item.status === 'paused' && !!item.reason && !item.cancel_requested;
 /** How often the queue reads itself again while documents are being added. */
 export const QUEUE_POLL_MS = 3000;
 const BATCH_STATUS: Record<string, string> = {
@@ -64,6 +75,13 @@ function batchStatus(
     : memoryOff
       ? 'Make searchable'
       : 'Start reading';
+  const them = (item.document_count ?? 1) > 1 ? 'them' : 'it';
+  if (item.status === 'paused' && item.reason === 'asks') {
+    if (!item.sends_to) return `Waits for you. ${next} continues it.`;
+    return memoryOff
+      ? `Waits for you: making ${them} searchable sends ${them} to ${item.sends_to}`
+      : `Waits for you: reading sends ${them} to ${item.sends_to}`;
+  }
   if (item.status === 'paused' && item.failed_count) {
     const failed = `${status} · ${item.failed_count} failed`;
     if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
@@ -74,7 +92,7 @@ function batchStatus(
       : `${failed} · ${next} takes the rest`;
   }
   if (item.status === 'paused' && item.reason && STOPPED[item.reason])
-    return `${STOPPED[item.reason]}. ${next} continues it.`;
+    return `${STOPPED[item.reason]}. ${next} ${item.sends_to ? `sends ${them} to ${item.sends_to}` : 'continues it'}.`;
   if (item.status === 'queued' && item.reason === 'other_process')
     return `${status} · waits for another Row-Bot that is still closing`;
   if (item.status === 'queued' && behind)
@@ -550,9 +568,23 @@ export function DocumentJobs({
       !terminal.has(item.status) &&
       !item.cancel_requested,
   );
+  // What still waits for the person after they asked for it gets its question at once.
+  const askIfWaiting = (ids: string[]) => {
+    const waiting = session
+      .getSnapshot()
+      .batches?.items.find(
+        (item) => ids.includes(item.id) && waitsForYou(item),
+      );
+    if (waiting) onProcess?.(waiting);
+  };
   const resumeAll = async () => {
     for (const item of paused)
       await session.start('document.batch.resume', item.id);
+    askIfWaiting(paused.map((item) => item.id));
+  };
+  const retry = async (item: DocumentQueueItem) => {
+    await session.start('document.job.retry', item.id);
+    askIfWaiting([item.batch_id ?? '']);
   };
   // Documents waiting or being read: check on them until they finish.
   const active =
@@ -572,6 +604,13 @@ export function DocumentJobs({
     return () => clearInterval(timer);
   }, [active, session]);
   const ask = state.review && CONFIRM[state.review.action];
+  // Tried again or resumed, but it waits for the person: its row says so, not "Trying again."
+  const receiptWaits =
+    ['retried', 'resumed'].includes(state.receipt?.outcome ?? '') &&
+    items.some(
+      (item) =>
+        state.receipt?.batch_ids?.includes(item.id) && waitsForYou(item),
+    );
   // An empty queue says nothing: the documents list below already does (U39).
   // Neither does one that hasn't loaded yet, so nothing moves the list down.
   if (!items.length && !state.error) return null;
@@ -777,9 +816,7 @@ export function DocumentJobs({
                 <Button
                   variant="ghost"
                   disabled={disabled}
-                  onClick={() =>
-                    invoke(() => session.start('document.job.retry', item.id))
-                  }
+                  onClick={() => invoke(() => retry(item))}
                 >
                   Retry {item.name}
                 </Button>
@@ -851,7 +888,7 @@ export function DocumentJobs({
           </Button>
         </div>
       )}
-      {state.receipt && (
+      {state.receipt && !receiptWaits && (
         <p role="status" className="settings-divided document-queue-note">
           {state.receipt.status === 'completed'
             ? outcomeWords(state.receipt)

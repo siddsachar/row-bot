@@ -218,6 +218,10 @@ export default function SearchModelSetting({
   // one's files are under Search index.
   if (local && (modelMissing || modelFailed) && !needsModel)
     setNeedsModel(true);
+  // A rebuild sends everything there again.
+  const rebuildSends = local
+    ? ''
+    : ` Their text is sent to ${cloudCompany(embedding.cloud_model)}.`;
   const ask = (cloud?: string) =>
     searchModelChangeQuestion({
       memories,
@@ -346,7 +350,7 @@ export default function SearchModelSetting({
                   field="memory_index.rebuild"
                   label="Rebuild memory index"
                   text="Rebuild"
-                  description="Recreate the local memory vector index with the saved embedding configuration."
+                  description={`Indexes your memories again, with the current search model.${rebuildSends}`}
                   presentation="button"
                 />
               )
@@ -368,7 +372,7 @@ export default function SearchModelSetting({
                 field="vectors.rebuild"
                 label="Rebuild document index"
                 text="Rebuild"
-                description="Indexes the documents already added again, with the current search model."
+                description={`Indexes the documents already added again, with the current search model.${rebuildSends}`}
                 presentation="button"
               />
             }

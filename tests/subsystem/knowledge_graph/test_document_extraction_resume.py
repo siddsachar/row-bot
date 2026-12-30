@@ -343,7 +343,10 @@ def test_a_job_started_before_windows_scaled_finishes_with_6k_windows(tmp_path, 
     assert service.last_map_window(job.id) == len(legacy) - 1
 
 
-def test_a_batch_without_a_reviewed_policy_calls_the_background_model(tmp_path, monkeypatch, reload_for_data_dir):
+@pytest.mark.parametrize("host, status", [("127.0.0.1", "completed"), ("192.168.1.30", "error")])
+def test_a_batch_without_a_reviewed_policy_calls_only_a_background_model_on_this_computer(
+    tmp_path, monkeypatch, reload_for_data_dir, host, status,
+):
     import row_bot.document_extraction as extraction
     import row_bot.documents as documents
     from row_bot import models
@@ -356,6 +359,8 @@ def test_a_batch_without_a_reviewed_policy_calls_the_background_model(tmp_path, 
         lambda purpose, messages, **_kwargs: calls.append((purpose, messages[0].content)) or "Mapped.",
     )
     monkeypatch.setattr(models, "get_llm_for", lambda *_args, **_kwargs: pytest.fail("legacy model path"))
+    monkeypatch.setattr(background, "background_model_ref", lambda _purpose: "model:ollama:qwen3.8:27b")
+    monkeypatch.setenv("OLLAMA_HOST", host)
     monkeypatch.setattr(extraction, "_usable_input_tokens", lambda: None)
     monkeypatch.setattr(extraction, "_copy_to_vault_raw", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(extraction, "_commit_knowledge", lambda *_args, **_kwargs: 0)
@@ -366,7 +371,10 @@ def test_a_batch_without_a_reviewed_policy_calls_the_background_model(tmp_path, 
 
     result = extraction.extract_from_document(str(source), "notes.txt")
 
-    assert result["status"] == "completed"
+    assert result["status"] == status
+    if status == "error":
+        assert not calls
+        return
     assert [purpose for purpose, _prompt in calls] == ["document", "document"]  # map, then reduce
     assert "Notes." in calls[0][1]
 
