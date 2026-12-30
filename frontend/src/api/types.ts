@@ -1115,6 +1115,15 @@ export interface ClientTransport {
     body: Wire.KnowledgeEarlierRequest,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeEarlierResult>;
+  unaskedMemoryChanges?(
+    entity: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeUnaskedChanges>;
+  putBackMemoryChange?(
+    entity: string,
+    body: Wire.KnowledgeUnaskedRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeUnaskedResult>;
   knowledgeRecalls?(signal?: AbortSignal): Promise<Wire.KnowledgeRecallPage>;
   knowledgeChangeLog?(
     signal?: AbortSignal,

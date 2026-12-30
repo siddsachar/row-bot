@@ -3724,6 +3724,17 @@ export class ClientController {
         throw clientError({ code: 'unsupported_command' });
       return this.transport.changeKnowledgeEarlierText(entity, body, signal);
     });
+  unaskedMemoryChanges = (entity: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.unaskedMemoryChanges?.(entity, signal));
+  putBackMemoryChange = (
+    entity: string,
+    body: import('./types').KnowledgeUnaskedRequest,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.putBackMemoryChange)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.putBackMemoryChange(entity, body, signal);
+    });
   knowledgeRecalls = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>

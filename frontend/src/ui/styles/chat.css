@@ -2163,6 +2163,10 @@ button.conversation-waiting-chip:hover {
   gap: 8px;
   margin-top: 12px;
 }
+/* An updated memory with nothing to say of it draws no card. */
+.transcript-cards:empty {
+  display: none;
+}
 /* What a reply made on the way (finals first): one quiet row under its steps,
    "12 working files", opened on demand. */
 .transcript-working-files {

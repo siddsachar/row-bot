@@ -12182,6 +12182,44 @@ def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> di
     return {"ok": True}
 
 
+# U92 what a chat's update changed unasked: the person spoke of a new job, and the rewrite moved the home with it and
+# lost the allergy. "seeded" makes the memory, the chat and its update step; "removed" takes them away.
+_UNASKED_CHAT = "unasked-changes-chat"
+
+
+@app.post("/__unasked_fixture/{state}")
+def unasked_changes_fixture(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from row_bot import knowledge_graph as kg, threads, unasked_changes
+    from row_bot.thread_cleanup import delete_thread
+
+    kg._skip_reindex = True
+    if threads._thread_exists(_UNASKED_CHAT):
+        delete_thread(_UNASKED_CHAT)
+    for entity in kg.search_entities("Nell Harker"):
+        kg.delete_entity(entity["id"])
+    if state != "seeded":
+        return {"ready": True}
+    before = kg.save_entity("person", "Nell Harker", "Lives in Leeds with a partner and two cats. Works for Anvil as a "
+                            "sound engineer. Is allergic to penicillin.")
+    after = kg.update_entity(before["id"], "Lives in London (moved from Leeds) with a partner and two cats. Works for "
+                             "Beacon in London as a sound engineer.")
+    asked = "Nell works for Beacon in London now, no longer for Anvil."
+    unasked_changes.note(before, after, asked, conversation_id=_UNASKED_CHAT, call_id="unasked-call")
+    threads.create_thread("Nell's new job", thread_id=_UNASKED_CHAT, seed_default_skills=False)
+    threads.append_checkpoint_messages(_UNASKED_CHAT, [
+        HumanMessage(id=fixture_id("unasked:asked"), content=asked),
+        AIMessage(id=fixture_id("unasked:call"), content="", tool_calls=[
+            {"id": "unasked-call", "name": "update_memory", "args": {"memory_id": after["id"]}}]),
+        ToolMessage(id=fixture_id("unasked:result"), tool_call_id="unasked-call", name="update_memory",
+                    content=f"Memory updated successfully.\nID: {after['id']}\nSubject: Nell Harker\nType: person\n"
+                            f"New content: {after['description']}"),
+        AIMessage(id=fixture_id("unasked:reply"), content="Done. Nell now works for Beacon in London."),
+    ])
+    return {"ready": True}
+
+
 # D1 the activity log: a spec seeds a day of actions of every kind in one chat (/__d1_fixture/activity/seed)
 # and clears them, with that chat, afterwards (/__d1_fixture/activity/clear). Rows go through the log's own
 # writer, as the tool-call middleware writes them.

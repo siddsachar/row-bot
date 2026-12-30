@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 # Where one statement ends and the next begins: punctuation, or a word that adds another thing (in the languages
 # people write to Row-Bot most). A split too many only means less is dropped.
@@ -58,7 +59,10 @@ class _Text:
 
 
 class _Statement:
-    def __init__(self, text: str, opens: bool) -> None:
+    def __init__(self, text: str, opens: bool, start: int = 0) -> None:
+        self.text = text.strip()
+        self.start = start + len(text) - len(text.lstrip())
+        self.end = self.start + len(self.text)
         self.words = _words(text)
         self.negated = _NOT.search(text) is not None
         # A name or a number is never a matter of wording.
@@ -95,7 +99,7 @@ def _statements(text: str) -> list[_Statement]:
     found, start = [], 0
     for end, after in [*((match.start(), match.end()) for match in _BREAK.finditer(text)), (len(text), len(text))]:
         before = text[max(0, start - 20):start].rstrip(" \t\r)]")
-        statement = _Statement(text[start:end], not before or before[-1] in ".!?\n•。！？")
+        statement = _Statement(text[start:end], not before or before[-1] in ".!?\n•。！？", start)
         if statement.words:
             found.append(statement)
         start = after
@@ -124,6 +128,77 @@ def replaces(old: str, new: str) -> bool:
     """Whether *old* may go now that *new* is said: it says one thing, or nothing but that one is lost."""
     statements = _statements(old)
     return (len(statements) == 1 and statements[0].changed_by(_Text(new))) or corrects(old, new)
+
+
+@dataclass(frozen=True)
+class Change:
+    """One thing a memory said (*said*), and what it says in its place; no *now*: nothing."""
+    said: str
+    now: str = ""
+
+
+def unasked(old: str, new: str, asked: str = "", names: str = "") -> list[Change]:
+    """What *old* says that *new* leaves out or answers with another name, though the person's words (*asked*) have
+    nothing of it: the home that moved with a new job (U92). *names* are those of whom it is about."""
+    known = frozenset(word.lower() for word in _WORD.findall(names)) | {"name", "named"}
+    before, whole, words, now = _Text(old), _Text(new), _Text(asked), _statements(new)
+
+    def answers(was: _Statement, other: _Statement) -> bool:
+        about, *how = was.asks(known)
+        instead, *there = other.asks(known)
+        return bool(other.exact - was.exact) and how == there and not other.kept(before) and (
+            bool(about) and about <= instead or bool(how[0]) and about == instead)
+
+    def with_reason(was: _Statement, other: _Statement) -> str:
+        """The new answer and what explains it right after: "Lives in London (moved from Leeds)"."""
+        end = other.end
+        bracket = re.match(r"\s*\([^()]*\)", new[end:])
+        if bracket and not any(part.kept(before) for part in _statements(bracket[0])):
+            end += bracket.end()
+        else:
+            after = next((part for part in now if part.start >= end), None)
+            if after and after.exact and after.exact <= was.exact and re.fullmatch(r"\s*[,;–—-]\s*", new[end:after.start]):
+                end = after.end
+        return new[other.start:end]
+
+    found: list[Change] = []
+    last = None  # The last statement left out: one right after it in the same sentence is shown with it.
+    for was in _statements(old):
+        if all(word.lower() in known for word in was.words) or was.touched(words):
+            last = None
+            continue
+        anew = next((other for other in now if answers(was, other)), None) if was.exact else None
+        if was.kept(whole) and (anew is None or any(was.kept(_Text(other.text)) for other in now)):
+            last = None
+        elif anew is not None:
+            found.append(Change(was.text, with_reason(was, anew)))
+            last = None
+        elif last is not None and not _SENTENCE.search(old[last[0]:was.start]):
+            last = (last[0], was.end)
+            found[-1] = Change(old[last[0]:was.end])
+        else:
+            last = (was.start, was.end)
+            found.append(Change(was.text))
+    return found
+
+
+def put_back(text: str, change: Change) -> str | None:
+    """*text* with what *change* took: in the place of what it says now, or after everything it says. None when it
+    doesn't say that any more, or says it twice."""
+    said = change.said
+    if not change.now:
+        text = text.rstrip()
+        between = "" if not text else " " if text[-1] in ".!?。！？" else ". "
+        return f"{text}{between}{said[:1].upper()}{said[1:]}{'' if said[-1:] in '.!?。！？' else '.'}"
+    there = [*re.finditer(rf"(?<!\w){re.escape(change.now)}(?!\w)", text)]
+    if len(there) != 1:
+        return None
+    start, end = there[0].span()
+    first = _WORD.match(said)
+    if first and first[0] not in _Statement(said, True).exact:
+        opens = not text[:start].strip() or text[:start].rstrip()[-1] in ".!?\n•。！？"
+        said = (said[:1].upper() if opens else said[:1].lower()) + said[1:]
+    return f"{text[:start]}{said}{text[end:]}"
 
 
 def without(text: str, sentence: str) -> str:

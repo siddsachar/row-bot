@@ -70,6 +70,44 @@ def test_a_change_takes_the_place_of_the_last_answer_and_nothing_is_said_twice(t
     assert statements.added(text, fact, "Mara", changes=True) == says
 
 
+HOME = "Lives in Leeds with a partner and two cats. Works for Anvil as a sound engineer. Is allergic to penicillin."
+JOB = "I'm Alex and I work for Beacon in London now, no longer for Anvil."
+REST = " with a partner and two cats. Works for Beacon as a sound engineer. Is allergic to penicillin."
+
+
+@pytest.mark.parametrize("new, asked, changes, back", [
+    (f"Lives in London{REST}", JOB, [("Lives in Leeds", "Lives in London")], f"Lives in Leeds{REST}"),
+    # The old name is still there, but not as the answer; what explains the change goes with it.
+    (f"Alex. Lives in London (moved there from Leeds, Dec 2026){REST}", JOB,
+     [("Lives in Leeds", "Lives in London (moved there from Leeds, Dec 2026)")], f"Alex. Lives in Leeds{REST}"),
+    (f"Lives in London, previously Leeds,{REST}", JOB,
+     [("Lives in Leeds", "Lives in London, previously Leeds")], f"Lives in Leeds,{REST}"),
+    (f"Alex — lives in London{REST}", JOB, [("Lives in Leeds", "lives in London")], f"Alex — lives in Leeds{REST}"),
+    ("Lives in Leeds with a partner and two cats. Works for Beacon in London as a sound engineer.", JOB,
+     [("Is allergic to penicillin", "")],
+     "Lives in Leeds with a partner and two cats. Works for Beacon in London as a sound engineer. Is allergic to "
+     "penicillin."),
+    ("Lives in Leeds. Works for Beacon as a sound engineer. Is allergic to penicillin.", JOB,
+     [("a partner and two cats", "")],
+     "Lives in Leeds. Works for Beacon as a sound engineer. Is allergic to penicillin. A partner and two cats."),
+    # Nothing to say: all of it is there in other words, or the person spoke of it.
+    ("Name: Alex. Allergic to penicillin. Lives in Leeds with two cats and a partner; works for Beacon in London as a "
+     "sound engineer.", JOB, [], ""),
+    (HOME.replace("Leeds", "Bristol"), "I live in Bristol now.", [], ""),
+    (f"{HOME} His brother lives in London.", "My brother lives in London.", [], ""),
+])
+def test_what_a_rewrite_changed_unasked_is_named_and_can_be_put_back(new, asked, changes, back) -> None:
+    found = statements.unasked(f"Named Alex. {HOME}", new, asked, "User Alex")
+    assert [(change.said, change.now) for change in found] == changes
+    assert [statements.put_back(new, change) for change in found] == ([back] if back else [])
+
+
+def test_nothing_is_put_back_where_the_memory_says_something_else_by_now() -> None:
+    change = statements.Change("Lives in Leeds", "Lives in York")
+    assert statements.put_back("Lives in Yorkshire.", change) is None
+    assert statements.put_back("Lives in York. Ida: Lives in York.", change) is None
+
+
 def test_a_fact_that_changes_nothing_only_adds() -> None:
     assert statements.added("Speaks French.", "Speaks Spanish.") == "Speaks French. Speaks Spanish."
 

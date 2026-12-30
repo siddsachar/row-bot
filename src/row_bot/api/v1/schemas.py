@@ -853,6 +853,34 @@ class KnowledgeEarlierResult(WireModel):
     message: str = Field(max_length=512)
 
 
+class KnowledgeUnaskedChange(WireModel):
+    change_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    said: str = Field(max_length=2000)
+    now: str = Field(max_length=2000)  # Empty: left out, with nothing in its place.
+
+
+class KnowledgeUnaskedChanges(WireModel):
+    """What a chat's last update of a memory changed though the person said nothing of it; no changes: nothing."""
+
+    schema_version: Literal[1]
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9:_-]{0,128}$")
+    # The chat and the step that did it.
+    conversation_id: str = Field(max_length=256)
+    call_id: str = Field(max_length=256)
+    changes: list[KnowledgeUnaskedChange] = Field(max_length=20)
+
+
+class KnowledgeUnaskedRequest(WireModel):
+    action: Literal["put_back", "undo"]
+    change_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class KnowledgeUnaskedResult(WireModel):
+    # changed: the memory says something else by now, or the time for Undo is over; nothing was written.
+    status: Literal["put_back", "undone", "gone", "changed"]
+    message: str = Field(max_length=512)
+
+
 class KnowledgeRecallPage(WireModel):
     schema_version: Literal[1]
     availability: Literal["available", "missing", "unavailable", "corrupt"]
@@ -12005,6 +12033,8 @@ class TraceSpecialization(WireModel):
         "computer_use_setup",
         # A memory a save_memory step saved (G1): the Remembered chip, with Edit and (for a new one) Undo.
         "memory_saved",
+        # A memory an update_memory step rewrote (U92): a line only for what the person said nothing of.
+        "memory_updated",
         # Something a media_delete step deleted from a chat's Files: its card offers Undo while it still works.
         "file_deleted",
     ]

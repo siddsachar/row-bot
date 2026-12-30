@@ -28,13 +28,13 @@ TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
     "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
-    "row_bot_sandbox", "sandbox_reply", "memory_saved", "file_deleted",
+    "row_bot_sandbox", "sandbox_reply", "memory_saved", "memory_updated", "file_deleted",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
     "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply", "memory_saved",
-    "file_deleted",
+    "memory_updated", "file_deleted",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -212,6 +212,7 @@ class TraceSpecialization:
     # sandbox_reply: what the sandbox said, quoted on its card under its name (display_name).
     reply: str = ""
     # memory_saved (G1): the memory a save_memory step saved (re-read by id) and what the save did.
+    # memory_updated (U92): the memory an update_memory step rewrote.
     memory_id: str = ""
     memory_action: str = ""
     # file_deleted (5.6): what was deleted (its title in display_name), which Undo brings back by this id.
@@ -926,6 +927,19 @@ def _memory_saved_specialization(name: str, content: Any) -> TraceSpecialization
                                memory_id=saved.memory_id, memory_action=saved.action)
 
 
+def _memory_updated_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    """The memory an update_memory step rewrote (U92): its card shows only what the person said nothing of, if anything."""
+    if name != "update_memory" or not isinstance(content, str):
+        return None
+    from row_bot.application.saved_memory_undo import read_updated_memory
+
+    updated = read_updated_memory(content)
+    if updated is None:
+        return None
+    return TraceSpecialization(kind="memory_updated", display_name=_clean_text(updated.subject, 180),
+                               memory_id=updated.memory_id)
+
+
 def _file_deleted_specialization(name: str, content: Any) -> TraceSpecialization | None:
     if name != "media_delete" or not isinstance(content, str):
         return None
@@ -1006,6 +1020,7 @@ def specialize_tool_result(result: Any, media_prompt: str = "") -> TraceSpeciali
         or _setting_change_specialization(name, _content(result))
         or _sandbox_specialization(name, _content(result))
         or _memory_saved_specialization(name, _content(result))
+        or _memory_updated_specialization(name, _content(result))
         or _file_deleted_specialization(name, _content(result))
         or _skill_specialization(name, payload)
         or _agent_specialization(name, payload)
@@ -1174,8 +1189,8 @@ def _public_specialization(
             **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
             **({"hold_id": specialization.hold_id} if specialization.hold_id else {}),
             **({"reply": specialization.reply} if specialization.reply else {}),
-            **({"memory_id": specialization.memory_id, "memory_action": specialization.memory_action}
-               if specialization.memory_id else {}),
+            **({"memory_id": specialization.memory_id} if specialization.memory_id else {}),
+            **({"memory_action": specialization.memory_action} if specialization.memory_action else {}),
             **({"setting_change": dict(specialization.setting_change)} if specialization.setting_change else {}),
             **({"outcome": specialization.outcome,
                 "answers": [dict(answer) for answer in specialization.answers]}

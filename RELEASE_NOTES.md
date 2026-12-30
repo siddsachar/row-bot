@@ -40,6 +40,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   one being recalled until you check it. Until then the model only hears that something is held when it searches your
   memories, never the memory's name or words. You still see it in Knowledge, and can ask for it to be changed or deleted
   by its name.
+- **See what an update changed by itself** - when Row-Bot updates a memory and changes or leaves out something you
+  said nothing about, the chat and the memory show it: "Changed: Lives in Leeds, now Lives in London" with **Put it
+  back**, or "Left out: …" with **Keep it too**, each with **Undo**.
 - **Dates that say when they are** - a birthday or renewal in For you says "in 3 days", counted to the day itself, also
   after **Not now**. **Open memory** opens that memory, not the whole list. A morning brief written in plain sentences
   shows its words.
