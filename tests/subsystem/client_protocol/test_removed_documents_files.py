@@ -293,3 +293,20 @@ def test_only_the_same_file_under_row_bots_own_name_goes(shelf, tmp_path, other)
     before = stays.read_bytes()
     _sweep()
     assert stays.read_bytes() == before and _kept(owner, job).is_file()
+
+
+def test_storage_offers_the_working_folder_of_a_document_added_in_the_app(shelf):
+    """What 5.5.2 left of a finished one in ``work/upload_…`` (U97)."""
+    client, owner, _clock = shelf
+    (job,) = owner.list_jobs(add(client, owner, ["lease.txt"]))
+    work = owner.root / "work" / job.id
+    work.mkdir(parents=True)
+    (work / "content.json").write_bytes(b"synthetic contents of lease.txt")
+
+    assert [(copy.kind, copy.path) for copy in document_copies.found()] == [(document_copies.FINISHED, work)]
+    assert [copy.path for copy in document_copies.set_aside()] == [work]
+    (held,) = document_copies.held()
+    assert not work.exists() and document_copies.put_back(held.hold_id) and work.is_dir()
+    document_copies.set_aside()
+    assert len(document_copies.delete_held()) == 1
+    assert _with_the_words(owner, "lease.txt") == [_kept(owner, job)]
