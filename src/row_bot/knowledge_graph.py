@@ -4305,6 +4305,15 @@ def delete_relation(relation_id: str, *, expected_relation: dict | None = None,
     return True
 
 
+def is_relation(relation_id: str) -> bool:
+    """Whether *relation_id* is a link between two memories."""
+    conn = _get_conn()
+    try:
+        return conn.execute("SELECT 1 FROM relations WHERE id=?", (relation_id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def count_relations() -> int:
     """Return total number of stored relations."""
     conn = _get_conn()

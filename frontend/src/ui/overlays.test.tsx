@@ -318,6 +318,11 @@ it('on a phone, a notice waits while a card to answer is on the screen, and come
     act(() => seen(true));
     fireEvent.click(screen.getByRole('button', { name: 'Notify' }));
     expect(screen.getByText('Example notification')).toBeVisible();
+    // At the top, off the card's buttons, and back at the foot once it is answered (U142).
+    const layer = document.querySelector('.notification-layer');
+    expect(layer).toHaveAttribute('data-top');
+    act(() => seen(false));
+    expect(layer).not.toHaveAttribute('data-top');
   } finally {
     vi.unstubAllGlobals();
   }

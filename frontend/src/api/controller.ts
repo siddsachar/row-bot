@@ -117,6 +117,13 @@ export function reconnectDelay(failures: number, random: number): number {
  */
 const RECOVERY_DELAYS = [500, 1500, 3000, 5000];
 const SESSION_RECOVERY_ATTEMPTS = 3;
+/**
+ * How long each handshake waits for its answer before it is given up and
+ * asked again (U138): one a restart or a change of network swallowed never
+ * answers. The last goes on. They grow, so a slow start gets its answer in, and
+ * a Mac waiting for its Keychain question isn't asked over and over.
+ */
+export const HANDSHAKE_LIMITS_MS = [12000, 20000, 30000, 60000];
 /** The server's largest conversation page (`GET /conversations?limit=`). */
 const LIBRARY_PAGE = 200;
 /** With no conversation stream open, background notices are read this often. */
@@ -1146,6 +1153,36 @@ export class ClientController {
       this.firstScreenWaiters.splice(0).forEach((resolve) => resolve());
     }, ms);
   }
+  /** Give up the handshake under way when it has waited over its time (a device that slept). */
+  private askAgainIfLate: (() => void) | null = null;
+  /** The handshake's answer, asked for again when none comes: one request at a time. */
+  private async connected(
+    signal: AbortSignal,
+  ): Promise<import('./types').HandshakeView> {
+    for (let attempt = 0; ; attempt += 1) {
+      const limit =
+        HANDSHAKE_LIMITS_MS[Math.min(attempt, HANDSHAKE_LIMITS_MS.length - 1)];
+      const asked = Date.now();
+      const request = new AbortController();
+      const stop = () => request.abort();
+      const late = () => {
+        if (Date.now() - asked >= limit) stop();
+      };
+      const timer = setTimeout(stop, limit);
+      this.askAgainIfLate = late;
+      signal.addEventListener('abort', stop);
+      try {
+        signal.throwIfAborted();
+        return await this.transport.connect(request.signal);
+      } catch (error) {
+        if (signal.aborted || !request.signal.aborted) throw error;
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+        if (this.askAgainIfLate === late) this.askAgainIfLate = null;
+      }
+    }
+  }
   private async bootstrap(): Promise<void> {
     const authentication = ++this.authenticationNumber;
     const signal = this.lifetime.signal;
@@ -1158,7 +1195,7 @@ export class ClientController {
       });
       const result = validateWire<import('./types').HandshakeView>(
         'HandshakeView',
-        await this.transport.connect(signal),
+        await this.connected(signal),
       );
       if (this.disposed || authentication !== this.authenticationNumber) return;
       const handshake: NonNullable<ClientState['handshake']> = {
@@ -7871,6 +7908,7 @@ export class ClientController {
     if (visible === this.visible || this.disposed) return;
     this.visible = visible;
     if (visible) this.scheduleRecovery();
+    if (visible) this.askAgainIfLate?.();
     // A window shown again reads every topic it missed meanwhile.
     if (!visible) this.live.stop();
     else this.startLive();

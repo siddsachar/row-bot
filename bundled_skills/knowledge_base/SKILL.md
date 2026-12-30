@@ -81,5 +81,6 @@ When the user shares information:
 - Add aliases when entities have multiple names: "Mom, Sarah, Mother"
 - Use tags for cross-cutting themes: "family,birthday,march"
 - Rich descriptions export as better wiki articles
-- When the user mentions Obsidian, explain that the vault syncs automatically
-  and they can open it in Obsidian to see backlinks, graph view, and search
+- When the user mentions Obsidian, explain that Row-Bot keeps the vault up to date
+  and they can open it in Obsidian to see backlinks, graph view, and search. Edits they
+  make there come back only when they bring them in, in Settings › Memory & documents
