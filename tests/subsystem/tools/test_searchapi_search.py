@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from row_bot import refused_keys
 from row_bot.tools import searchapi_search_tool as sa
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -68,6 +69,7 @@ def http(monkeypatch):
     state["address"] = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setattr(sa, "SEARCHAPI_URL", state["address"] + "/api/v1/search")
+    monkeypatch.setattr(refused_keys, "_refused", {})
     monkeypatch.setattr("row_bot.api_keys.get_key", lambda name: state["key"] if name == sa.SEARCHAPI_KEY_ENV else "")
     monkeypatch.setattr("row_bot.api_keys.key_status", lambda name: {"configured": bool(state["key"] or state["saved"])})
     tool = sa.SearchApiSearchTool().as_langchain_tool()
@@ -173,7 +175,9 @@ def test_a_service_that_cant_be_reached_or_is_too_slow_says_so(http, monkeypatch
     assert "it timed out" in http["search"]()
 
     monkeypatch.setattr(sa, "SEARCHAPI_URL", "http://127.0.0.1:1/api/v1/search")
-    assert "it couldn't be reached" in http["search"]()
+    # Windows tries a refused connection again for longer than the timeout here.
+    gone = http["search"]()
+    assert "it couldn't be reached" in gone or "it timed out" in gone
 
 
 def test_a_too_long_answer_is_cut_off(http, monkeypatch):
@@ -189,6 +193,29 @@ def test_a_refused_key_is_the_persons_to_fix(http, caplog):
         result = http["search"]()
     assert result == sa.KEY_FAILED.format(reason="it refused the saved key")
     assert KEY not in result + caplog.text
+
+
+def test_settings_say_the_key_was_refused_until_searchapi_takes_it(http, monkeypatch):
+    from row_bot.application import settings_snapshot
+    from row_bot.secret_store import fingerprint
+
+    def refused(saved: str = KEY) -> set[str]:
+        monkeypatch.setattr(settings_snapshot, "_credential_status", lambda _name: {
+            "configured": True, "source": "keyring", "fingerprint": fingerprint(saved)})
+        return {row["tool_id"] for row in settings_snapshot._tools({}, {}, {}, {})["items"]
+                for key in row["credentials"] if key["refused"]}
+
+    assert refused() == set()
+    http["reply"] = reply({"error": "Invalid API key."}, status=401)
+    http["search"]()
+    assert refused() == {"searchapi_search"}
+    assert refused("another-key-9876") == set()
+    http["reply"] = reply({}, status=500)  # Not an answer about the key.
+    http["search"]()
+    assert refused() == {"searchapi_search"}
+    http["reply"] = reply(answer([ROW]))
+    http["search"]()
+    assert refused() == set()
 
 
 @pytest.mark.parametrize(("key", "saved", "reason"), [
@@ -237,4 +264,4 @@ def test_row_bot_asks_before_turning_it_on_and_says_where_searches_go():
     change = self_settings.tool_change(name, label, True)
 
     assert name == "searchapi_search" and change.tier == "capability"
-    assert "Web searches then go to SearchApi, with your SearchApi key." in change.description
+    assert "Web searches then go to SearchApi, with your SearchApi key. Without a saved key they fail." in change.description

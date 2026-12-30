@@ -32,17 +32,11 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
     stream=sys.stderr,
 )
-from row_bot.log_redaction import protect as _protect_log  # noqa: E402
+from row_bot.log_redaction import protect as _protect_log, quiet_libraries as _quiet_libraries  # noqa: E402
 
 for _handler in logging.getLogger().handlers:
     _protect_log(_handler)  # No card number reaches the console (PAY2).
-for _noisy in ("httpx", "httpcore", "urllib3", "asyncio", "multipart",
-               "watchfiles", "uvicorn.error", "uvicorn.access",
-               "sentence_transformers", "transformers", "huggingface_hub",
-               "primp", "ddgs", "ddgs.ddgs", "faster_whisper",
-               "streamlit", "kaleido", "choreographer", "pyngrok",
-               "pyngrok.process", "pyngrok.process.ngrok"):
-    logging.getLogger(_noisy).setLevel(logging.WARNING)
+_quiet_libraries()
 for _discord_noisy in _DISCORD_BENIGN_VOICE_LOGGERS:
     logging.getLogger(_discord_noisy).setLevel(logging.ERROR)
 

@@ -1,4 +1,4 @@
-"""SearchApi web search tool (opt-in): Google results from https://www.searchapi.io.
+"""SearchApi web search tool (opt-in): its Google search, at https://www.searchapi.io.
 
 Off until the person switches it on in Settings › Tools, and it needs their key (``SEARCHAPI_API_KEY``). A failure
 ends the search and says why: the words never go to another provider instead. Stop ends a request at once, a redirect
@@ -13,6 +13,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+from row_bot import refused_keys
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools.youcom_search_tool import _line, _web_link
@@ -68,7 +69,7 @@ class SearchApiSearchTool(BaseTool):
     @property
     def description(self) -> str:
         return (
-            "Search Google with SearchApi. "
+            "Search the live web with SearchApi. "
             "Use this for current events, news, real-time data, prices, weather, "
             "product info, recent developments, or anything that may have changed "
             "since other knowledge sources were last updated."
@@ -120,7 +121,13 @@ def search(query: str, *, api_key: str) -> list[dict[str, str]]:
     """Search Google through SearchApi: up to eight ``{"title", "snippet", "url"}``. Raises ``SearchApiError``."""
     query = str(query).encode("utf-8", "replace").decode("utf-8")
     try:
-        data = json.loads(_ask({"engine": "google", "q": query}, api_key))
+        body = _ask({"engine": "google", "q": query}, api_key)
+    except SearchApiKeyError:
+        refused_keys.note(SEARCHAPI_KEY_ENV, api_key, refused=True)
+        raise
+    refused_keys.note(SEARCHAPI_KEY_ENV, api_key, refused=False)
+    try:
+        data = json.loads(body)
     except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):

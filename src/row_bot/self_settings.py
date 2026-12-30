@@ -1561,7 +1561,7 @@ _OFF_MEANS = {
 # What turning a tool on sends elsewhere, on its card: said before the person agrees.
 _ON_MEANS = {
     "youcom_search": " Web searches then go to You.com: with your You.com key if you saved one, else to its free service.",
-    "searchapi_search": " Web searches then go to SearchApi, with your SearchApi key.",
+    "searchapi_search": " Web searches then go to SearchApi, with your SearchApi key. Without a saved key they fail.",
 }
 # What the model tells the person comes from here, not from its own guess.
 MEMORY_TURNED_OFF = (

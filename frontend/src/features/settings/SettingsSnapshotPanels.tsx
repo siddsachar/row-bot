@@ -6923,6 +6923,8 @@ export function ToolConfigurationSnapshot({
       setupUrl?: string;
       /** Said before it is turned on: where it goes while its optional key isn't saved. */
       withoutKey?: string;
+      /** Without its key web searches fail: no other service is asked instead. */
+      searchesStop?: boolean;
     }
   > = {
     arxiv: {
@@ -6968,8 +6970,9 @@ export function ToolConfigurationSnapshot({
     searchapi_search: {
       label: 'SearchApi search',
       order: 7,
-      description: 'Search Google with your own SearchApi key.',
+      description: 'Search the live web with your own SearchApi key.',
       setupUrl: 'https://www.searchapi.io/',
+      searchesStop: true,
     },
   };
   const [keysOpen, setKeysOpen] = useState<ReadonlySet<string>>(
@@ -6984,6 +6987,7 @@ export function ToolConfigurationSnapshot({
         'Saved research capability.',
       setupUrl: toolPresentation[tool.tool_id]?.setupUrl,
       withoutKey: toolPresentation[tool.tool_id]?.withoutKey,
+      searchesStop: toolPresentation[tool.tool_id]?.searchesStop,
     }))
     .filter((tool) => !only || tool.tool_id === only)
     .sort(
@@ -7017,15 +7021,16 @@ export function ToolConfigurationSnapshot({
         const refusedKey = tool.credentials.some(
           (credential) => credential.refused,
         );
-        const askedFirst =
-          !tool.enabled ||
-          !['youcom_search', 'searchapi_search'].includes(tool.tool_id)
-            ? undefined
-            : tavilyFirst
-              ? 'Tavily web search'
-              : tool.tool_id === 'searchapi_search' && youcomOn
-                ? 'You.com search'
-                : undefined;
+        const askedFirst = !['youcom_search', 'searchapi_search'].includes(
+          tool.tool_id,
+        )
+          ? undefined
+          : tavilyFirst
+            ? 'Tavily web search'
+            : tool.tool_id === 'searchapi_search' && youcomOn
+              ? 'You.com search'
+              : undefined;
+        const searchesFail = tool.searchesStop && !askedFirst;
         const keysShown = expanded || keysOpen.has(tool.tool_id);
         const showKeys = (open: boolean) =>
           setKeysOpen((current) => {
@@ -7048,14 +7053,17 @@ export function ToolConfigurationSnapshot({
             icon={<ToolIcon size={16} aria-hidden />}
             tone="neutral"
             label={tool.displayLabel}
-            help={`${tool.description}${askedFirst ? ` ${askedFirst} is on too, and Row-Bot asks it first.` : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            help={`${tool.description}${tool.enabled && askedFirst ? ` ${askedFirst} is on too, and Row-Bot asks it first.` : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
             status={
               !tool.available ? (
                 <StatusLine tone="warning">Unavailable</StatusLine>
               ) : refusedKey && !missingKey ? (
                 <StatusLine tone="warning">
-                  This key was refused: searches fail until you replace or
-                  remove it
+                  {!tool.enabled || askedFirst
+                    ? 'This key was refused when it was last used: replace it'
+                    : tool.searchesStop
+                      ? 'This key was refused: web searches fail until you replace it or turn this off'
+                      : 'This key was refused: searches fail until you replace or remove it'}
                 </StatusLine>
               ) : missingKey ? (
                 <span
@@ -7066,8 +7074,12 @@ export function ToolConfigurationSnapshot({
                     {!needsKey
                       ? (tool.withoutKey ?? 'Works without a key')
                       : tool.enabled
-                        ? 'On, but it has no key yet: it fails until you add one'
-                        : 'Needs a key'}
+                        ? searchesFail
+                          ? 'On, but it has no key yet: web searches fail until you add one'
+                          : 'On, but it has no key yet: it fails until you add one'
+                        : searchesFail
+                          ? 'Needs a key: web searches fail if you turn it on without one'
+                          : 'Needs a key'}
                   </StatusLine>
                   {!keysShown && (
                     <Button

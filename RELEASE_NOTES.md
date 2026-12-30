@@ -398,6 +398,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **You.com search** - search the web with You.com, off until you turn it on in **Settings › Tools**. A key is optional:
   without one, your searches go to You.com's free service, and the row says so before you turn it on. Thanks to
   @brainsparker. (#1619)
+- **SearchApi search** - search the web with SearchApi, which describes its results as Google's. It needs your own key
+  and is off until you turn it on in **Settings › Tools**. Thanks to @gabsferreira. (#2262)
 - **More apps to connect** - the Apps directory lists 265 apps, up from 107, and apps that moved are listed at their
   current addresses. Apps also searches a newer MCP Registry: about 98,800 servers, up from about 40,100.
 - **Install links from an app's website** - an **Add to Row-Bot** link on a web page opens Settings › Apps with **Add

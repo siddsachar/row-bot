@@ -3472,7 +3472,12 @@ it('uses NiceGUI friendly research-tool labels and owner order', () => {
 });
 
 describe('SearchApi search, which needs a key', () => {
-  const tool = (tool_id: string, enabled: boolean, name?: string) => ({
+  const tool = (
+    tool_id: string,
+    enabled: boolean,
+    name?: string,
+    key = { configured: tool_id === 'web_search', refused: false },
+  ) => ({
     tool_id,
     label: tool_id,
     available: true,
@@ -3483,21 +3488,26 @@ describe('SearchApi search, which needs a key', () => {
           {
             label: `${tool_id} key`,
             name,
-            configured: tool_id === 'web_search',
+            ...key,
             source: 'none',
             fingerprint: '',
           },
         ]
       : [],
   });
-  const row = (enabled: boolean, youcom: boolean, tavily: boolean) => {
+  const row = (
+    enabled: boolean,
+    youcom: boolean,
+    tavily: boolean,
+    key = { configured: false, refused: false },
+  ) => {
     mutation.page = 'tools';
     render(
       <ToolConfigurationSnapshot
         snapshot={{
           ...snapshot.tools,
           items: [
-            tool('searchapi_search', enabled, 'SEARCHAPI_API_KEY'),
+            tool('searchapi_search', enabled, 'SEARCHAPI_API_KEY', key),
             tool('youcom_search', youcom),
             tool('web_search', tavily, 'TAVILY_API_KEY'),
           ],
@@ -3524,7 +3534,37 @@ describe('SearchApi search, which needs a key', () => {
     [true, true, 'Tavily web search is on too'],
     [true, false, 'You.com search is on too'],
   ])('names the service asked before it', (youcom, tavily, said) => {
-    expect(row(true, youcom, tavily)).toHaveTextContent(said);
+    const item = row(true, youcom, tavily);
+    expect(item).toHaveTextContent(said);
+    // Its own missing key stops no search while another service is asked.
+    expect(item).not.toHaveTextContent('web searches fail');
+  });
+
+  it('says that web searches fail without the key, before and after it is turned on', () => {
+    expect(row(false, false, false)).toHaveTextContent(
+      'Needs a key: web searches fail if you turn it on without one',
+    );
+    cleanup();
+    expect(row(true, false, false)).toHaveTextContent(
+      'On, but it has no key yet: web searches fail until you add one',
+    );
+    cleanup();
+    expect(
+      row(true, false, false, { configured: true, refused: false }),
+    ).not.toHaveTextContent('fail');
+  });
+
+  it('says a refused key was refused, and what to do about it', () => {
+    const refused = { configured: true, refused: true };
+    const item = row(true, false, false, refused);
+    expect(item).toHaveTextContent(
+      'This key was refused: web searches fail until you replace it or turn this off',
+    );
+    expect(item).toHaveTextContent('Key and setup');
+    cleanup();
+    expect(row(false, false, false, refused)).toHaveTextContent(
+      'This key was refused when it was last used: replace it',
+    );
   });
 });
 

@@ -16,6 +16,7 @@ import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from row_bot import refused_keys
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 
@@ -55,15 +56,6 @@ class YouComKeyError(YouComSearchError):
 
 class _Stopped(Exception):
     """The person stopped the turn while You.com was asked."""
-
-
-# The fingerprint of the key You.com refused last, for Settings. This process only; a search it answers clears it.
-_refused = ""
-
-
-def key_refused(fingerprint: str) -> bool:
-    """Whether You.com refused the key with this fingerprint the last time it was used."""
-    return bool(fingerprint) and fingerprint == _refused
 
 
 class YouComSearchTool(BaseTool):
@@ -249,16 +241,13 @@ def _loads(raw: str | bytes) -> Any:
 
 
 def _search_keyed(query: str, api_key: str) -> list[dict[str, str]]:
-    global _refused
-    from row_bot.secret_store import fingerprint
-
     try:
         body = _ask("GET", YOUCOM_SEARCH_URL, headers={"X-API-Key": api_key, "Accept": "application/json"},
                     params={"query": query, "count": _MAX_RESULTS})
     except YouComKeyError:
-        _refused = fingerprint(api_key)
+        refused_keys.note(YOUCOM_KEY_ENV, api_key, refused=True)
         raise
-    _refused = ""
+    refused_keys.note(YOUCOM_KEY_ENV, api_key, refused=False)
     data = _loads(body)
     if not isinstance(data, dict):
         raise YouComSearchError("it sent an unreadable answer")

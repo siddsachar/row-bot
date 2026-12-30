@@ -21,7 +21,7 @@ import sys
 import time
 from typing import Any
 
-from row_bot import account_tokens, google_mcp, server_memory, x_accounts
+from row_bot import account_tokens, google_mcp, refused_keys, server_memory, x_accounts
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.hosting import hosted_by, trial
 
@@ -233,12 +233,6 @@ def _credential_status(name: str) -> dict[str, Any]:
         "source": _text(status.get("source") or "none", 64),
         "fingerprint": _text(status.get("fingerprint"), 128),
     }
-
-
-def _youcom_refused(fingerprint: str) -> bool:
-    """Whether You.com refused this key when it was last used, as the loaded tool knows (a read never loads it)."""
-    tool = sys.modules.get("row_bot.tools.youcom_search_tool")
-    return tool is not None and tool.key_refused(fingerprint)
 
 
 def _tool_documents(
@@ -1670,7 +1664,7 @@ def _tools(
         record = registered.get(tool_id, {})
         credentials = [
             {"label": label, "name": name, "optional": name in _OPTIONAL_KEYS, **status,
-             "refused": name == "YDC_API_KEY" and _youcom_refused(status["fingerprint"])}
+             "refused": refused_keys.is_refused(name, status["fingerprint"])}
             for label, name in _TOOL_CREDENTIALS.get(tool_id, ())
             for status in (_credential_status(name),)
         ]

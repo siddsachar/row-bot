@@ -620,6 +620,53 @@ def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path
     assert signal.getsignal(signal.SIGTERM) == before, "the process's own handler is back"
 
 
+@pytest.mark.parametrize("service", ["youcom", "searchapi"])
+def test_a_runs_log_never_holds_the_words_searched(monkeypatch, tmp_path, caplog, service):
+    """Privacy: a search's words sit in its request's address, which the HTTP library logs unless it is told not to."""
+    import logging
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from row_bot.headless import run as run_module
+    from row_bot.tools import searchapi_search_tool, youcom_search_tool
+
+    asked: list[str] = []
+
+    class Service(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_args):
+            pass
+
+    caplog.set_level(logging.INFO)  # As the launcher leaves it.
+    caplog.set_level(logging.NOTSET, logger="httpx")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setattr("row_bot.api_keys.get_key", lambda _name: "synthetic-key")
+    out = tmp_path / "out"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Service) as server:
+        threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+        address = f"http://127.0.0.1:{server.server_port}/search"
+        monkeypatch.setattr(youcom_search_tool, "YOUCOM_SEARCH_URL", address)
+        monkeypatch.setattr(searchapi_search_tool, "SEARCHAPI_URL", address)
+        engine = {"youcom": youcom_search_tool.YouComSearchTool,
+                  "searchapi": searchapi_search_tool.SearchApiSearchTool}[service]().as_langchain_tool()
+        model = ScriptedModel(responses=[asks(call(engine.name, "s1", query="wortsuche")), says("Done.")], seen=[])
+        turns = AgentTurns(monkeypatch, model, [engine], approval_mode=APPROVALS["ask"])
+        monkeypatch.setattr(run_module, "_setup", lambda options, data_dir: turns.model_ref)
+        monkeypatch.setattr(run_module, "_new_conversation", lambda model_ref, options: turns.thread_id)
+        run_module.run(RunOptions(task="Look it up", workspace=tmp_path, model="test-model", approval="ask",
+                                  output_dir=out), data_dir=tmp_path / "data", throwaway=False)
+        server.shutdown()
+
+    assert len(asked) == 1 and "wortsuche" in asked[0]
+    log = (out / "row-bot.log").read_text(encoding="utf-8")
+    assert log and "wortsuche" not in log
+
+
 @pytest.mark.parametrize("card", [call("delete_file", "d1", path="old.txt"),
                                   call("ask_person", "q1", questions=[QUESTION])], ids=["an approval", "a question"])
 def test_the_time_limit_ends_a_turn_that_went_on_after_a_card_and_the_run_still_writes_what_it_did(monkeypatch,
