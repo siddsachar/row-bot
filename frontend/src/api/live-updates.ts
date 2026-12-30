@@ -98,6 +98,7 @@ const aborted = (error: unknown) =>
 export class LiveUpdates {
   private listeners = new Map<LiveTopic, Set<() => void>>();
   private seen: LiveFrame | null = null;
+  private baseline: Pick<LiveFrame, 'epoch' | 'topics'> | null = null;
   // The next frame starts a later connection: every topic reads again.
   private resync = false;
   private receiving = false;
@@ -147,6 +148,13 @@ export class LiveUpdates {
   at(topic: LiveTopic): string {
     return this.seen
       ? `${this.seen.epoch}:${this.seen.topics[topic] ?? 0}`
+      : '';
+  }
+
+  /** Where `topic` stood when the window last signed in, in the words of `at`; '' when the stream didn't say. */
+  signedInAt(topic: LiveTopic): string {
+    return this.baseline
+      ? `${this.baseline.epoch}:${this.baseline.topics[topic] ?? 0}`
       : '';
   }
 
@@ -233,6 +241,8 @@ export class LiveUpdates {
   private receive(frame: LiveFrame): void {
     const previous = this.seen;
     this.seen = frame;
+    if (frame.baseline)
+      this.baseline = { epoch: frame.epoch, topics: frame.baseline.topics };
     this.failures = 0;
     this.receiving = true;
     // The window's first frame is where things stand: its screens read as

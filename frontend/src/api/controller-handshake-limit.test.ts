@@ -139,3 +139,39 @@ describe('a handshake without an answer', () => {
     expect(controller.getSnapshot().conversation?.id).toBe('conversation-a');
   });
 });
+
+describe('a page that connects again', () => {
+  it.each([
+    ['once: signing in brought the models', 0, 2],
+    ['and reads the models again when they changed since', 1, 3],
+  ])('asks %s', async (_, moved, asked) => {
+    vi.useFakeTimers();
+    class Live extends Swallows {
+      models = 4;
+      async *observeLive(signal: AbortSignal) {
+        const baseline = {
+          epoch: 'server',
+          revision: 9,
+          topics: { models: this.models },
+        };
+        if (this.asked.length > 1) this.models += moved;
+        yield { ...baseline, topics: { models: this.models }, baseline };
+        await new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () =>
+            reject(new DOMException('Cancelled', 'AbortError')),
+          ),
+        );
+      }
+    }
+    const transport = new Live(0);
+    const controller = opened(transport);
+    await controller.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(transport.asked).toHaveLength(1);
+    await controller.setOnline(false); // As a page put away and shown again.
+    await controller.setOnline(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(controller.getSnapshot().status).toBe('ready');
+    expect(transport.asked).toHaveLength(asked);
+  });
+});

@@ -1329,9 +1329,16 @@ export class ClientController {
   private modelsSignal: ReturnType<typeof setTimeout> | null = null;
   private modelsAt = '';
   private modelsChanged(): void {
-    // A reconnect tells every topic: read again only when the models moved on.
+    // A reconnect tells every topic: read again only when the models moved on
+    // since they were read, which signing in did too.
     const at = this.live.at('models');
-    if (at === this.modelsAt || this.modelsSignal || this.disposed) return;
+    if (
+      at === this.modelsAt ||
+      at === this.live.signedInAt('models') ||
+      this.modelsSignal ||
+      this.disposed
+    )
+      return;
     this.modelsSignal = setTimeout(() => {
       this.modelsSignal = null;
       this.modelsAt = this.live.at('models');

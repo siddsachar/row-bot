@@ -134,5 +134,7 @@ test('a page whose first request to Row-Bot is never answered asks again and ope
   await expect(page.getByText('Connecting to your workspace…')).toHaveCount(0, {
     timeout: 25_000,
   });
+  // Long enough for everything that follows a connection: it never asks twice.
+  await page.waitForTimeout(1_500);
   expect(asked).toBe(4);
 });
