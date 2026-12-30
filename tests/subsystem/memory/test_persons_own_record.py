@@ -148,7 +148,7 @@ def test_forgetting_the_chat_or_document_the_record_began_with_keeps_what_others
         chosen = source_selection(conn, kind, "a" * 12 if kind == "chat" else "abc123")
 
     assert user not in {row["id"] for row in chosen.entities}
-    assert chosen.kept_elsewhere == 1  # The dialog says so before anything is forgotten.
+    assert len(chosen.kept) == 1  # The dialog says so before anything is forgotten.
     if kind == "document":
         assert stack.kg.delete_entities_by_source("document:abc123") == 0
         assert FACT in stack.kg.get_entity(user)["description"]

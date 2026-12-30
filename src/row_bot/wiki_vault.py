@@ -785,8 +785,8 @@ def _render_frontmatter(entity: dict, own_details: str = "") -> str:
     theirs = {name for name, _block in wiki_notes.detail_blocks(own_details)}
     if props:
         for k, v in props.items():
-            if k in theirs:
-                continue  # Two properties of one name would break the article in other apps.
+            if k in theirs or k == "learned_from":
+                continue  # Two properties of one name would break the article; the list of chats is Row-Bot's own.
             lines.append(f"{k}: {json.dumps(v)}")
     # The recall stamp is read at export time; a recall itself never re-exports.
     import row_bot.knowledge_graph as kg

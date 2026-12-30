@@ -34,6 +34,7 @@ _KINDS = {'knowledge.create', 'knowledge.edit', 'knowledge.archive', 'knowledge.
           'knowledge.make_general'}
 _MAINTENANCE_KINDS = {'knowledge.delete', 'knowledge.delete.bulk', 'knowledge.delete_all', 'knowledge.forget_source'}
 _FORGET_KINDS = {'chat', 'document'}
+_NAMED = 20  # Memories a forget leaves that its review names; all are counted.
 
 
 def _error(code='knowledge_unavailable'):
@@ -425,6 +426,11 @@ def _vault_leaves(entities, *, forgotten: bool = False) -> dict | None:
             **{f'{name}_count': len(items) for name, items in leaves.items()}}
 
 
+def _kept(row: dict, put_back) -> dict:
+    return {'entity_id': str(row['id']), 'subject': str(row.get('subject') or '')[:256],
+            'put_back': row['id'] in put_back}
+
+
 def _forget_review(intent: dict) -> dict:
     """The count first: what forgetting this chat or document takes, from a passive snapshot. Its catalog revision
     is the selection's own, so the run forgets exactly this or refuses (``knowledge_changed``)."""
@@ -435,7 +441,7 @@ def _forget_review(intent: dict) -> dict:
         raise _error('knowledge_forget_too_many' if error.code == 'knowledge_forget_too_many'
                      else 'invalid_knowledge_command') from None
     if availability == 'missing':
-        selection = knowledge_views.SourceSelection(source['kind'], source['id'], (), (), 0, 0,
+        selection = knowledge_views.SourceSelection(source['kind'], source['id'], (), (), (), (), frozenset(), (), 0,
                                                     hashlib.sha256(b'missing').hexdigest())
     elif availability != 'available' or selection is None:
         raise _error()
@@ -447,7 +453,13 @@ def _forget_review(intent: dict) -> dict:
         'source': source,
         'entity_count': len(selection.entities),
         'link_count': len(selection.links),
-        'kept_elsewhere_count': selection.kept_elsewhere,
+        'kept_elsewhere_count': len(selection.kept),
+        # By name, so each can be opened: those whose Put it back goes with this forget first.
+        'kept': [_kept(row, selection.put_back)
+                 for row in sorted(selection.kept, key=lambda row: row['id'] not in selection.put_back)[:_NAMED]],
+        'put_back_elsewhere': [_kept(row, selection.put_back) for row in selection.put_back_elsewhere[:_NAMED]],
+        'returning_count': len(selection.returning),
+        'returning': [str(row.get('subject') or '')[:256] for row in selection.returning[:5]],
         'unrecorded_count': selection.unrecorded,
         'subjects': [str(row.get('subject') or '')[:256] for row in selection.entities[:5]],
         'vault': _vault_leaves(dict(row) for row in selection.entities),

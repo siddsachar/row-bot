@@ -12229,7 +12229,8 @@ def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> di
 
 
 # U92 what a chat's update changed unasked: the person spoke of a new job, and the rewrite moved the home with it and
-# lost the allergy. "seeded" makes the memory, the chat and its update step; "removed" takes them away.
+# lost the allergy. "seeded" makes the memory, the chat and its update step; "taught" has the chat teach a memory of its
+# own too, which replaced one written by hand (U122); "removed" takes them away.
 _UNASKED_CHAT = "unasked-changes-chat"
 
 
@@ -12243,14 +12244,22 @@ def unasked_changes_fixture(state: str, x_fixture_token: str = Header(default=""
     kg._skip_reindex = True
     if threads._thread_exists(_UNASKED_CHAT):
         delete_thread(_UNASKED_CHAT)
-    for entity in kg.search_entities("Nell Harker"):
-        kg.delete_entity(entity["id"])
-    if state != "seeded":
+    for name in ("Nell Harker", "Nell's studio", "Nell's new studio"):
+        for entity in kg.search_entities(name):
+            kg.delete_entity(entity["id"])
+    if state not in {"seeded", "taught"}:
         return {"ready": True}
+    if state == "taught":
+        from row_bot import memory_evolution
+
+        studio = kg.save_entity("place", "Nell's studio", "Nell's studio is on Mill Street in Leeds.")
+        moved = kg.save_entity("place", "Nell's new studio", "Nell's studio is in Hackney.", source="extraction",
+                               properties={"source_thread_id": _UNASKED_CHAT})
+        memory_evolution.mark_superseded(studio["id"], moved["id"], reason="A newer statement replaces it")
     before = kg.save_entity("person", "Nell Harker", "Lives in Leeds with a partner and two cats. Works for Anvil as a "
                             "sound engineer. Is allergic to penicillin.")
     after = kg.update_entity(before["id"], "Lives in London (moved from Leeds) with a partner and two cats. Works for "
-                             "Beacon in London as a sound engineer.")
+                             "Beacon in London as a sound engineer.", origin=f"chat:{_UNASKED_CHAT}")
     asked = "Nell works for Beacon in London now, no longer for Anvil."
     unasked_changes.note(before, after, asked, conversation_id=_UNASKED_CHAT, call_id="unasked-call")
     threads.create_thread("Nell's new job", thread_id=_UNASKED_CHAT, seed_default_skills=False)

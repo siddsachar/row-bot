@@ -36,6 +36,7 @@ function review(
     entity_count: 7,
     link_count: 2,
     kept_elsewhere_count: 1,
+    kept: [{ entity_id: 'mira', subject: 'Mira', put_back: false }],
     unrecorded_count: 3,
     subjects: ['Budget', 'Rent', 'Savings goal', 'Bank', 'Tax'],
     side_effects: ['entities', 'relations'],
@@ -183,9 +184,14 @@ it('counts what Row-Bot learned from the chat first, forgets it reviewed, and Un
       .getAllByRole('listitem')
       .map((li) => li.textContent),
   ).toEqual(['Budget', 'Rent', 'Savings goal', 'Bank', 'Tax', 'and 2 more']);
+  // What stays is named, and that it may still hold what the chat added (U122).
   expect(confirm).toHaveTextContent(
-    '1 memory updated in this chat also holds what was learned elsewhere, so it stays.',
+    '1 memory stays, because it wasn’t learned only in this chat. What this chat added may still be in it.',
   );
+  expect(
+    within(confirm).getByRole('link', { name: 'Mira' }).getAttribute('href'),
+  ).toContain('/?tab=knowledge&memory=mira');
+  expect(confirm).not.toHaveTextContent('put back');
   expect(confirm).toHaveTextContent(
     '3 memories saved by Row-Bot before 5.6 don’t record their chat.',
   );
@@ -230,6 +236,8 @@ it('a chat Row-Bot learned nothing from says so and asks nothing', async () => {
       entity_count: 0,
       link_count: 0,
       subjects: [],
+      kept_elsewhere_count: 0,
+      kept: [],
       unrecorded_count: 0,
     }),
   );
@@ -246,6 +254,82 @@ it('a chat Row-Bot learned nothing from says so and asks nothing', async () => {
   ).toBeVisible();
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(io.executeKnowledgeMaintenance).not.toHaveBeenCalled();
+});
+
+async function chooseForget(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Chat menu' }));
+  await user.click(
+    await screen.findByRole('menuitem', {
+      name: 'Forget what Row-Bot learned from this chat…',
+    }),
+  );
+}
+
+it('names the memories a chat only added to, instead of saying there is nothing', async () => {
+  const io = controllerFor(
+    review({
+      entity_count: 0,
+      link_count: 0,
+      subjects: [],
+      unrecorded_count: 0,
+      kept_elsewhere_count: 3,
+      kept: [
+        { entity_id: 'mira', subject: 'Mira', put_back: true },
+        { entity_id: 'leeds', subject: 'Leeds', put_back: false },
+      ],
+    }),
+  );
+  show(io.controller);
+  await chooseForget(userEvent.setup());
+  const said = await screen.findByRole('dialog', {
+    name: 'Nothing was learned only in this chat',
+  });
+  expect(said).toHaveTextContent('3 memories stay, because they weren’t');
+  expect(
+    within(said)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent),
+  ).toEqual(['Mira (earlier words can be put back)', 'Leeds', 'and 1 more']);
+  // Nothing is forgotten here, so no offer goes.
+  expect(said).not.toHaveTextContent('also lets go');
+  expect(io.executeKnowledgeMaintenance).not.toHaveBeenCalled();
+  const link = within(said).getByRole('link', { name: 'Leeds' });
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link);
+  expect(
+    screen.queryByRole('dialog', {
+      name: 'Nothing was learned only in this chat',
+    }),
+  ).toBeNull();
+});
+
+it('says before it that the forget takes the earlier words along, and what comes back into use', async () => {
+  const io = controllerFor(
+    review({
+      kept: [{ entity_id: 'mira', subject: 'Mira', put_back: true }],
+      put_back_elsewhere: [
+        { entity_id: 'user', subject: 'User', put_back: true },
+      ],
+      returning_count: 1,
+      returning: ['Home in Oslo'],
+    }),
+  );
+  show(io.controller);
+  await chooseForget(userEvent.setup());
+  const confirm = await screen.findByRole('alertdialog');
+  expect(confirm).toHaveTextContent(
+    'If you want them, open the memory and put them back first',
+  );
+  expect(
+    within(
+      within(confirm).getByRole('list', {
+        name: 'Memories with earlier words',
+      }),
+    ).getByRole('link', { name: 'User' }),
+  ).toBeVisible();
+  expect(confirm).toHaveTextContent(
+    'Row-Bot uses this memory again, because what replaced it goes: Home in Oslo.',
+  );
 });
 
 it('an incognito chat offers no forget: Row-Bot never learns from it', () => {

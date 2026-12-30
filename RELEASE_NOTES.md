@@ -47,7 +47,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   after **Not now**. **Open memory** opens that memory, not the whole list. A morning brief written in plain sentences
   shows its words.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
-  the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
+  the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. A memory that also
+  holds something from elsewhere, such as one you wrote yourself, stays, and the review names it. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
   wrote in your wiki vault stay.
 - **Less is left of a deleted memory** - its words now go from Dream Cycle's history, the memory database, the

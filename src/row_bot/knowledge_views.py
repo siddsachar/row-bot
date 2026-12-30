@@ -1590,10 +1590,13 @@ def _prop(path: str) -> str:
 class SourceSelection:
     """What forgetting one chat or one document takes, as one store holds it now (5.6 F2).
 
-    ``entities`` and ``links`` are full rows. A chat's memories are those first learned in it; its ``links`` are
-    links learned only in it between memories that stay. A document's are the facts read from it, never its own
-    memory in the graph (the hub that stands for it while it is in the library), with the links read from it
-    that don't touch the hub. ``kept_elsewhere``: memories that also hold what was learned elsewhere, which stay.
+    ``entities`` and ``links`` are full rows. A chat's memories are those learned in it and nowhere else
+    (``memory_origins``); its ``links`` are links learned only in it between memories that stay. A document's are the
+    facts read from it, never its own memory in the graph (the hub that stands for it while it is in the library),
+    with the links read from it that don't touch the hub. ``kept``: the memories it is in that also hold what was
+    learned elsewhere, or may, which stay. ``returning``: those in use again, because only a forgotten one replaced
+    them. ``put_back``: the ids of memories whose Put it back goes with it; ``put_back_elsewhere`` are those of them
+    this chat isn't known to be in (nothing tells whose words those are).
     ``unrecorded``: for a chat, memories Row-Bot saved before 5.6, which record no chat at all.
     """
 
@@ -1601,7 +1604,10 @@ class SourceSelection:
     source_id: str
     entities: tuple[dict[str, Any], ...]
     links: tuple[dict[str, Any], ...]
-    kept_elsewhere: int
+    kept: tuple[dict[str, Any], ...]
+    returning: tuple[dict[str, Any], ...]
+    put_back: frozenset[str]
+    put_back_elsewhere: tuple[dict[str, Any], ...]
     unrecorded: int
     revision: str
 
@@ -1612,17 +1618,28 @@ def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> Sou
     if kind not in {"chat", "document"} or not isinstance(source_id, str) or not _FORGET_SOURCE_ID.fullmatch(
             source_id):
         raise KnowledgeViewError("invalid_knowledge_query")
+    from row_bot import memory_evolution, unasked_changes
     from row_bot.knowledge_graph import SHARED_RECORD
+    from row_bot.memory_origins import KEY
 
     conn.row_factory = sqlite3.Row
+    origin = f"{kind}:{source_id}"
+    listed = (f"(CASE WHEN json_valid(properties) THEN CASE WHEN json_type(properties,'$.{KEY}')='array'"
+              f" THEN json_extract(properties,'$.{KEY}') END END)")
+    # Learned here alone: its list says so, or, saved before there were lists, its label does and nothing changed it.
+    alone = (f"({_prop(f'$.{KEY}[0]')}=? AND json_array_length({listed})=1"
+             f" OR {listed} IS NULL AND created_at=updated_at)")
+    among = f"EXISTS (SELECT 1 FROM json_each(COALESCE({listed},'[]')) WHERE value=?)"
+
+    def rows(where: str, *values: Any, limit: int = -1) -> list[dict[str, Any]]:
+        return [dict(row) for row in conn.execute(f"SELECT * FROM entities WHERE {where} ORDER BY id LIMIT ?",
+                                                  (*values, limit))]
+
     if kind == "chat":
-        entities = conn.execute(
-            f"SELECT * FROM entities WHERE {_prop('$.source_thread_id')}=? AND NOT {SHARED_RECORD}"
-            f" ORDER BY id LIMIT ?", (source_id, FORGET_LIMIT + 1)).fetchall()
-        kept = conn.execute(
-            f"SELECT COUNT(*) FROM entities WHERE ({_prop('$.source_context.thread_id')}=?"
-            f" AND COALESCE({_prop('$.source_thread_id')},'')<>?) OR ({_prop('$.source_thread_id')}=? AND {SHARED_RECORD})",
-            (source_id, source_id, source_id)).fetchone()[0]
+        entities = rows(f"{_prop('$.source_thread_id')}=? AND {alone} AND NOT {SHARED_RECORD}",
+                        source_id, origin, limit=FORGET_LIMIT + 1)
+        in_it = rows(f"{_prop('$.source_thread_id')}=? OR {_prop('$.source_context.thread_id')}=? OR {among}",
+                     source_id, source_id, origin)
         unrecorded = conn.execute(
             f"SELECT COUNT(*) FROM entities WHERE source IN ('live','manual','chat') AND"
             f" {_prop('$.source_thread_id')} IS NULL AND {_prop('$.source_context.actor')}='manual'"
@@ -1634,30 +1651,43 @@ def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> Sou
     else:
         hub = "(entity_type='media' AND " + _prop("$.source_context.kind") + "='document')"
         learned = f"(source='document:'||? OR {_prop('$.source_context.document_id')}=?)"
-        entities = conn.execute(
-            f"SELECT * FROM entities WHERE {learned} AND NOT {hub} AND NOT {SHARED_RECORD} ORDER BY id LIMIT ?",
-            (source_id, source_id, FORGET_LIMIT + 1)).fetchall()
+        entities = rows(f"source='document:'||? AND {alone} AND NOT {hub} AND NOT {SHARED_RECORD}",
+                        source_id, origin, limit=FORGET_LIMIT + 1)
+        in_it = rows(f"({learned} OR {among}) AND NOT {hub}", source_id, source_id, origin)
         hubs = {row[0] for row in conn.execute(f"SELECT id FROM entities WHERE {learned} AND {hub}",
                                                (source_id, source_id))}
         links = [row for row in conn.execute(
             "SELECT * FROM relations WHERE source='document:'||? ORDER BY id LIMIT ?",
             (source_id, FORGET_LIMIT * 4 + 1)) if row["source_id"] not in hubs and row["target_id"] not in hubs]
-        kept = conn.execute(f"SELECT COUNT(*) FROM entities WHERE {learned} AND NOT {hub} AND {SHARED_RECORD}",
-                            (source_id, source_id)).fetchone()[0]
         unrecorded = 0
     if len(entities) > FORGET_LIMIT or len(links) > FORGET_LIMIT * 4:
         raise KnowledgeViewError("knowledge_forget_too_many")
-    rows = tuple(dict(row) for row in entities)
-    forgotten = {row["id"] for row in rows}
+    forgotten = {row["id"] for row in entities}
+    try:
+        put_back = unasked_changes.on_offer(lambda key: next(iter(rows("id=?", key)), None), source_id)
+    except (OSError, ValueError, KeyError, TypeError) as error:  # The forget itself doesn't need them.
+        logger.warning("What updates changed couldn't be read for a forget (%s)", type(error).__name__)
+        put_back = {}
+    kept = {row["id"]: row for row in in_it if row["id"] not in forgotten}
+    beside = []
+    for key, here in put_back.items():
+        if key not in forgotten and key not in kept:
+            [row] = rows("id=?", key)
+            if here:  # Changed by this chat before memories said so themselves.
+                kept[key] = row
+            else:
+                beside.append(row)
+    returning = tuple(row for row, successor in memory_evolution.left_replaced(conn, forgotten) if not successor)
     # A link to a forgotten memory goes with it (and comes back with it): only the others are listed here.
     link_rows = tuple(dict(row) for row in links
                       if row["source_id"] not in forgotten and row["target_id"] not in forgotten)
     digest = hashlib.sha256(json.dumps([kind, source_id], ensure_ascii=True).encode())
-    for row in (*rows, *link_rows):
+    for row in (*entities, *link_rows, sorted(kept), sorted(row["id"] for row in returning), sorted(frozenset(put_back) - forgotten)):
         digest.update(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":"),
                                  default=str).encode())
         digest.update(b"\n")
-    return SourceSelection(kind, source_id, rows, link_rows, int(kept), int(unrecorded), digest.hexdigest())
+    return SourceSelection(kind, source_id, tuple(entities), link_rows, tuple(kept.values()), returning,
+                           frozenset(put_back) - forgotten, tuple(beside), int(unrecorded), digest.hexdigest())
 
 
 def read_source_selection(kind: str, source_id: str) -> tuple[str, SourceSelection | None]:

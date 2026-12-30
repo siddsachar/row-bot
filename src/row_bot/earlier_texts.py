@@ -26,7 +26,7 @@ import threading
 import time
 from typing import Any
 
-from row_bot import kept_copies, memory_backups
+from row_bot import kept_copies, memory_backups, memory_origins
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
@@ -304,7 +304,7 @@ def undo(entity_id: str, *, validate: Callable[[], None] | None = None) -> str:
             return "changed"
         same = entity["description"] == held.after
         if kg.update_entity(entity_id, text, properties=evolution.get_properties(held.before) if same else None,
-                            expected_entity=entity, validate=validate) is None:
+                            expected_entity=entity, validate=validate, origin=memory_origins.AS_SAID) is None:
             return "changed"
         del _ADDED[entity_id]
         # They can be picked again: taking them out was the Undo, not a wish to be rid of them.
