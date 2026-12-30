@@ -715,3 +715,17 @@ it('says what a lone community server does, and doesn’t push it as the answer'
     /primary/,
   );
 });
+
+it('says an app removed since is not in Row-Bot any more, with nothing to try again', async () => {
+  show({
+    integrationDetail: vi.fn(() => Promise.reject({ code: 'not_found' })),
+  });
+  expect(
+    await screen.findByText('This app isn’t in Row-Bot any more.'),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Open Apps' })).toHaveAttribute(
+    'href',
+    '/settings/apps',
+  );
+});

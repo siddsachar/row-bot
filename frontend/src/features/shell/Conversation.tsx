@@ -236,6 +236,7 @@ import {
 import {
   modelRefName,
   providerSheetPath,
+  reconnectWords,
   splitModelLabel,
 } from './model-choices';
 import { voiceReasons } from './voice-reasons';
@@ -4555,7 +4556,7 @@ export default function Conversation({
       ? `Unavailable — ${modelStatus.reason || "it isn't ready right now"}`
       : '';
   const setupWords = reconnect
-    ? 'Reconnect'
+    ? reconnectWords(chatProvider)
     : modelStatus?.state === 'unavailable'
       ? 'Choose another model'
       : anyModel
@@ -5130,14 +5131,14 @@ export default function Conversation({
                     <span>
                       {claudeSignedOut
                         ? 'Sign in again to keep using your plan.'
-                        : `Your ${signInNeeded} sign-in can't be used any more. Reconnect it, then ${signInRun ? 'run the workflow' : 'send your message'} again.`}
+                        : `Your ${signInNeeded} sign-in can't be used any more. Sign in, then ${signInRun ? 'run the workflow' : 'send your message'} again.`}
                     </span>
                   </div>
                   <div className="turn-notice-actions">
                     <Button
                       onClick={() => navigate(providerSheetPath(chatProvider))}
                     >
-                      {claudeSignedOut ? 'Sign in again' : 'Reconnect'}
+                      Sign in again
                     </Button>
                   </div>
                 </div>

@@ -392,7 +392,7 @@ class ChatCodexResponses(BaseChatModel):
         if not credentials.access_token:
             raise RuntimeError("Codex access token is missing. Connect ChatGPT in Settings › Models.")
         if not credentials.account_id:
-            raise RuntimeError("Codex account id is missing. Reconnect ChatGPT in Settings › Models.")
+            raise RuntimeError("Codex account id is missing. Sign in again in Settings › Models.")
         return {
             "Authorization": f"Bearer {credentials.access_token}",
             "ChatGPT-Account-ID": credentials.account_id,

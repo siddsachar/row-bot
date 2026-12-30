@@ -544,7 +544,7 @@ def check_codex_token_health(*, refresh_if_needed: bool = True, http_client: Any
             if any(marker in lowered for marker in ("invalid_grant", "revoked", "expired")):
                 return CodexTokenHealth(
                     "expired",
-                    "ChatGPT sign-in expired or was revoked. Reconnect ChatGPT in Settings › Models.",
+                    "ChatGPT sign-in expired or was revoked. Sign in again in Settings › Models.",
                     credentials,
                 )
             return CodexTokenHealth("error", f"ChatGPT token refresh failed: {text}", credentials)
@@ -552,13 +552,13 @@ def check_codex_token_health(*, refresh_if_needed: bool = True, http_client: Any
     if not credentials.access_token:
         return CodexTokenHealth(
             "missing",
-            "ChatGPT access token is missing and no refresh was possible. Reconnect ChatGPT in Settings › Models.",
+            "ChatGPT access token is missing and no refresh was possible. Sign in again in Settings › Models.",
             credentials,
         )
     if not credentials.account_id:
         return CodexTokenHealth(
             "expired",
-            "ChatGPT account id is missing. Reconnect ChatGPT in Settings › Models.",
+            "ChatGPT account id is missing. Sign in again in Settings › Models.",
             credentials,
         )
     if _expires_soon(credentials.expires_at):
@@ -566,7 +566,7 @@ def check_codex_token_health(*, refresh_if_needed: bool = True, http_client: Any
             return CodexTokenHealth("refresh_due", "ChatGPT token renews when it's next used.", credentials)
         return CodexTokenHealth(
             "expired",
-            "ChatGPT token is expired and no refresh token is available. Reconnect ChatGPT in Settings › Models.",
+            "ChatGPT token is expired and no refresh token is available. Sign in again in Settings › Models.",
             credentials,
         )
     return CodexTokenHealth("valid", "ChatGPT token is valid.", credentials)

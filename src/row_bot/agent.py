@@ -6721,6 +6721,16 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         tool._arun = gated_async
 
 
+def _error_words(exc: BaseException) -> str:
+    """What a tool's failure says to the model, never nothing: a call that ran out of time often has no message."""
+    said = str(exc).strip()
+    if said:
+        return said
+    if isinstance(exc, TimeoutError):
+        return "it didn't answer in time. It may still have done what was asked, so check before trying again."
+    return f"it failed without saying why ({type(exc).__name__})."
+
+
 def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: str,
                   app_asks: set[str] | frozenset[str] = frozenset(),
                   money: set[str] | frozenset[str] = frozenset(),
@@ -7932,7 +7942,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                             raise  # Must propagate for interrupt/resume flow
                         except Exception as exc:
                             logger.error("Tool %s raised an error: %s", _fn.__name__ if hasattr(_fn, '__name__') else '?', exc, exc_info=True)
-                            return f"Tool error: {exc}"
+                            return f"Tool error: {_error_words(exc)}"
                     t.func = _safe_func
                 else:
                     # Toolkit tools that override _run directly
@@ -7949,7 +7959,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                             raise
                         except Exception as exc:
                             logger.error("Tool _run raised an error: %s", exc, exc_info=True)
-                            return f"Tool error: {exc}"
+                            return f"Tool error: {_error_words(exc)}"
                     t._run = _safe_run
 
                 _orig_async = getattr(t, "coroutine", None) or t._arun
@@ -7964,7 +7974,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                         raise
                     except Exception as exc:
                         logger.error("Async tool %s raised an error: %s", _name, exc, exc_info=True)
-                        return f"Tool error: {exc}"
+                        return f"Tool error: {_error_words(exc)}"
                 if getattr(t, "coroutine", None) is not None:
                     t.coroutine = _safe_async
                 else:

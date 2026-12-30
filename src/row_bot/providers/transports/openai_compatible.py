@@ -159,7 +159,7 @@ class ChatOpenAICompatible(BaseChatModel):
     ) -> ChatResult:
         body = self._request_body(messages, stream=False, stop=stop, **kwargs)
         response = self._post(body)
-        payload = response.json()
+        payload = _answer(response, self.endpoint)
         choice = _first_choice(payload)
         message_payload = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         metadata = _response_metadata(payload)
@@ -1777,6 +1777,18 @@ def _raise_for_status(response: Any, endpoint: dict[str, Any], api_key: str = ""
     if 200 <= status_code < 300 or status_code == 0:
         return
     raise _refusal(status_code, _safe_response_text(response), endpoint, api_key)
+
+
+def _answer(response: Any, endpoint: dict[str, Any]) -> dict[str, Any]:
+    """The answer to a chat request. One that isn't a model's (a web page, a proxy's note) says so in words."""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        return payload
+    raise RuntimeError(f"{_endpoint_name(endpoint)} answered with something Row-Bot can't read, not a model's reply. "
+                       "Check its address in Settings › Models, then try again.")
 
 
 def _raise_for_error_body(response: Any, endpoint: dict[str, Any], api_key: str) -> None:

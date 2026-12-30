@@ -2664,7 +2664,7 @@ it('a sign-in that can no longer be used asks to reconnect instead of offering R
   expect(within(log).queryByRole('button', { name: 'Resume' })).toBeNull();
   await userEvent
     .setup()
-    .click(within(log).getByRole('button', { name: 'Reconnect' }));
+    .click(within(log).getByRole('button', { name: 'Sign in again' }));
   expect(mock.navigate).toHaveBeenLastCalledWith(
     '/settings/models?provider=fixture',
   );
@@ -2773,7 +2773,9 @@ it('after a reload a signed-out model asks for the sign-in again, never Resume',
   const log = screen.getByRole('log', { name: 'Conversation' });
   expect(log).toHaveTextContent('Sign in to ChatGPT again');
   expect(log).toHaveTextContent('then send your message again.');
-  expect(within(log).getByRole('button', { name: 'Reconnect' })).toBeVisible();
+  expect(
+    within(log).getByRole('button', { name: 'Sign in again' }),
+  ).toBeVisible();
   expect(within(log).queryByRole('button', { name: 'Resume' })).toBeNull();
 });
 
@@ -5622,6 +5624,20 @@ it('keeps the first message to press again when it could not go', async () => {
   await act(async () => fireEvent.click(first()));
   expect(screen.getByRole('alert')).toHaveTextContent("Ollama isn't running");
   expect(first()).toBeVisible();
+});
+
+it('offers to sign in again when the account behind the model stopped working', async () => {
+  idleConversation();
+  mock.state.workspace!.controls!.model_selection!.provider_id = 'codex';
+  mock.state.workspace!.actions = [{ action: 'send', ready: false }];
+  mock.state.workspace!.model_status = {
+    state: 'unavailable',
+    reason: "ChatGPT isn't connected",
+    fix: 'reconnect',
+  };
+  await act(async () => conversation());
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
+  expect(mock.navigate).toHaveBeenCalledWith('/settings/models?provider=codex');
 });
 
 it('sends while the model is unavailable when the backup model answers (#140)', async () => {

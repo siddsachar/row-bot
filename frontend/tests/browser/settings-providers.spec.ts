@@ -266,7 +266,7 @@ test.describe('ChatGPT sign-in page', () => {
     await expect(dialog.getByRole('button', { name: 'Check now' })).toHaveCount(
       0,
     );
-    await expect(dialog.getByText('Not connected')).toHaveCount(0);
+    await expect(dialog.getByText('Not signed in')).toHaveCount(0);
     // Connected, the dialog closes by itself and the sheet no longer offers Connect (#1707).
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     await expect(
@@ -275,7 +275,7 @@ test.describe('ChatGPT sign-in page', () => {
   });
 });
 
-test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, as Home does (R1)', async ({
+test('A ChatGPT sign-in that can’t be read here says Not signed in in its dialog too (R1)', async ({
   page,
 }, info) => {
   // 5.4.1 real-user test: a copied profile folder showed “Connected · Expires …” in Manage.
@@ -296,13 +296,13 @@ test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, 
     const sheet = await openProvider(page, 'ChatGPT');
     await sheet
       .getByRole('region', { name: 'ChatGPT (Codex)', exact: true })
-      .getByRole('button', { name: /^(Re)?[Cc]onnect$/ })
+      .getByRole('button', { name: /^(Connect|Sign in again)$/ })
       .click();
     const dialog = page.getByRole('dialog', {
       name: 'ChatGPT / Codex',
     });
-    await expect(dialog.getByText('Not connected')).toBeVisible();
-    await expect(dialog.getByText(/^Connected/)).toHaveCount(0);
+    await expect(dialog.getByText('Not signed in')).toBeVisible();
+    await expect(dialog.getByText(/^Signed in/)).toHaveCount(0);
     await expect(dialog.getByText(/Expires/)).toHaveCount(0);
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });
@@ -451,7 +451,7 @@ test('Signed in to Codex only, the official way in offers Continue with ChatGPT 
   const sheet = page.getByRole('dialog', { name: 'ChatGPT' });
   const official = sheet.getByRole('region', { name: 'ChatGPT (official)' });
   const codex = sheet.getByRole('region', { name: 'ChatGPT (Codex)' });
-  await expect(codex).toContainText('Connected');
+  await expect(codex).toContainText('Signed in');
   await expect(
     codex.getByRole('button', { name: 'Continue with ChatGPT' }),
   ).toHaveCount(0);
