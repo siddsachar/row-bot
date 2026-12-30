@@ -374,7 +374,9 @@ for (const phone of [undefined, PHONES[1]])
       const onCard = page
         .getByRole('complementary', { name: /^Approval required/ })
         .getByText('Disconnected. What you last saw is kept.', { exact: true });
-      // A read of the chat's own is on its way as the line drops, and is lost with it.
+      // What the page reads by itself is lost with the line: the chat list after a
+      // message, and a read of the chat's own, on its way as the line drops.
+      const list = (url: URL) => url.pathname === '/api/v1/conversations';
       let dropped = () => {};
       const drop = new Promise<void>((resolve) => (dropped = resolve));
       await newConversation(page);
@@ -382,8 +384,14 @@ for (const phone of [undefined, PHONES[1]])
         await drop;
         await route.abort('internetdisconnected').catch(() => undefined);
       });
+      let lists = 0;
+      await page.route(list, (route) => {
+        lists += 1;
+        return route.abort('internetdisconnected');
+      });
       await composer(page).fill('c1 commit fixture');
       await press('Send').click();
+      await expect.poll(() => lists).toBeGreaterThan(0);
       await expect(press('Approve')).toBeVisible();
       const approve = await dropLine(
         page,
@@ -395,14 +403,20 @@ for (const phone of [undefined, PHONES[1]])
       await expect(onCard).toBeVisible();
       dropped();
       await page.waitForTimeout(500);
-      await expect(lost).toHaveCount(1); // The card says it, and nothing else.
+      // The card says it, and nothing else: counted at once, as a second one may go again.
+      expect(await lost.count()).toBe(1);
       await screenshot(
         page,
         info,
         `lost-line-approve-${phone ? 'phone' : 'desktop'}`,
       );
       await page.unroute('**/composer/query');
+      await page.unroute(list);
+      const readAgain = page.waitForResponse(
+        (answer) => list(new URL(answer.url())) && answer.ok(),
+      );
       await approve.back();
+      await readAgain; // The sidebar gets what it missed by itself.
 
       await expect(lost).toHaveCount(0, { timeout: 30_000 });
       once(approve.asked);
