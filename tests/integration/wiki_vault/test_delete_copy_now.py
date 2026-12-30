@@ -10,7 +10,7 @@ import pytest
 
 from row_bot import kept_copies
 from tests.integration.wiki_vault.test_forgotten_notes import (  # noqa: F401
-    LATER, TEXT, _forget, _holding, _learn_more, _learned, _notes, _review, _undo, _with_note, ada)
+    CHAT, LATER, TEXT, _forget, _holding, _learn_more, _learned, _notes, _review, _undo, _with_note, ada)
 from tests.integration.wiki_vault.test_own_text import NOTE
 
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem, pytest.mark.platform]
@@ -79,7 +79,7 @@ def test_a_note_in_an_article_without_links_is_named_and_kept_too(ada):
 
 
 def test_text_an_older_sync_took_into_a_memory_is_named_before_it_goes(ada):
-    ada["kg"].update_entity(ada["id"], f"{TEXT}\n\n## My notes\n\n{NOTE}")
+    ada["kg"].update_entity(ada["id"], f"{TEXT}\n\n## My notes\n\n{NOTE}", origin=CHAT)
     ada["wiki_vault"].export_entity(ada["kg"].get_entity(ada["id"]))
     command_id = _forget(ada)
 

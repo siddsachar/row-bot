@@ -2073,9 +2073,11 @@ export type DocumentReader = {
   "provider_id": string;
 };
 export type DocumentRemovalOutcome = {
+  "derived_entities_kept"?: number;
   "derived_entities_removed": number;
   "document_id": string | null;
   "failure_codes": Array<string>;
+  "kept_memory_ids"?: Array<string>;
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
@@ -2755,6 +2757,12 @@ export type KnowledgeForgetCopy = {
   "forgotten_count": number;
   "keep_until": string | null;
   "link_count": number;
+};
+export type KnowledgeForgetKept = {
+  "called_before"?: string;
+  "entity_id": string;
+  "put_back": boolean;
+  "subject": string;
 };
 export type KnowledgeForgetSource = {
   "id": string;
@@ -9231,8 +9239,12 @@ export type KnowledgeMaintenanceReview = {
   "action_digest": string;
   "catalog_revision": string;
   "entity_count": number;
+  "kept"?: Array<KnowledgeForgetKept>;
   "kept_elsewhere_count"?: number;
   "link_count"?: number;
+  "put_back_elsewhere"?: Array<KnowledgeForgetKept>;
+  "returning"?: Array<string>;
+  "returning_count"?: number;
   "review_id": string;
   "schema_version": 1;
   "side_effects": Array<"entities" | "relations" | "lexical_index" | "vector_index" | "managed_wiki_files">;
@@ -15147,9 +15159,11 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalOutcome": {
 "additionalProperties": false,
 "properties": {
+"derived_entities_kept": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Kept","type":"integer"},
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
 "document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
+"kept_memory_ids": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":20,"title":"Kept Memory Ids","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
@@ -16356,6 +16370,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["command_id","forgotten_at","forgotten_count","keep_until","link_count"],
 "title": "KnowledgeForgetCopy",
+"type": "object",
+},
+"KnowledgeForgetKept": {
+"additionalProperties": false,
+"description": "A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,\nuntil this forget. ``called_before``: its name until a chat gave it another.",
+"properties": {
+"called_before": {"default":"","maxLength":256,"title":"Called Before","type":"string"},
+"entity_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Entity Id","type":"string"},
+"put_back": {"title":"Put Back","type":"boolean"},
+"subject": {"maxLength":256,"title":"Subject","type":"string"},
+},
+"required": ["entity_id","put_back","subject"],
+"title": "KnowledgeForgetKept",
 "type": "object",
 },
 "KnowledgeForgetSource": {
@@ -28191,8 +28218,12 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
 "entity_count": {"maximum":9007199254740991,"minimum":0,"title":"Entity Count","type":"integer"},
+"kept": {"items":{"$ref":"#/$defs/KnowledgeForgetKept"},"maxItems":20,"title":"Kept","type":"array"},
 "kept_elsewhere_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Kept Elsewhere Count","type":"integer"},
 "link_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
+"put_back_elsewhere": {"items":{"$ref":"#/$defs/KnowledgeForgetKept"},"maxItems":20,"title":"Put Back Elsewhere","type":"array"},
+"returning": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Returning","type":"array"},
+"returning_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Returning Count","type":"integer"},
 "review_id": {"maxLength":256,"minLength":1,"title":"Review Id","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "side_effects": {"items":{"enum":["entities","lexical_index","managed_wiki_files","relations","vector_index"],"type":"string"},"maxItems":5,"title":"Side Effects","type":"array"},

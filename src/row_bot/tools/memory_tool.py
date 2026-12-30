@@ -23,7 +23,7 @@ from row_bot.tools import registry
 import row_bot.memory as memory_db
 import row_bot.knowledge_graph as kg
 import row_bot.memory_evolution as memory_evo
-from row_bot import memory_switch, project_memory
+from row_bot import memory_origins, memory_switch, project_memory
 from row_bot.prompts import from_an_example
 
 
@@ -640,7 +640,8 @@ def _update_memory(
             subject = None
         props = memory_evo.changed_in_chat_properties(existing, entity_type=entity_type, unread=unread)
         result = memory_db.update_memory(memory_id, content, subject=subject, category=entity_type, aliases=aliases,
-                                         tags=tags, properties=props, expected_updated_at=existing["updated_at"])
+                                         tags=tags, properties=props, expected_updated_at=existing["updated_at"],
+                                         origin=memory_origins.chat(_saved_in_chat()))
         if result is not None:
             break
     else:

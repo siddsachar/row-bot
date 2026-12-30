@@ -526,7 +526,7 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
     import row_bot.knowledge_graph as kg
     import row_bot.memory as memory_db
     import row_bot.memory_evolution as memory_evo
-    from row_bot import project_memory
+    from row_bot import memory_origins, project_memory
 
     strict = {"validate": validate} if validate is not None else {}
     outcomes: list[Outcome] = []
@@ -548,11 +548,12 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
         done: Outcome | None = None
         for _attempt in range(3):
             aliases = merged_aliases(target.get("aliases") or "", memory.aliases)
+            # Where the memory was first learned stays as it is: this fact's own source is only added to its list.
+            told_by = memory_evo.json_props(kg_props(target).get("source_context") or {}).get("actor")
             properties = memory_evo.merge_properties(
-                target.get("properties", {}), memory.properties, source=target.get("source", ""),
-                entity_type=target.get("entity_type", ""), actor=actor,
-                source_context=memory.properties.get("source_context") if memory.properties else None,
-                high_authority=actor == "manual",
+                target.get("properties", {}), memory_origins.without_labels(memory.properties),
+                source=target.get("source", ""), entity_type=target.get("entity_type", ""),
+                actor=None if told_by else actor, high_authority=actor == "manual",
             )
             project_memory.keep_scope(properties, target)
             if _on_hold(target):  # Saying it again, or more of it, is not the review it waits for.
@@ -569,6 +570,7 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
                      if is_google_source(held) else {})
             if memory_db.update_memory(target["id"], text, properties=properties,
                                        expected_updated_at=str(target.get("updated_at") or ""),
+                                       origin=memory_origins.of_new(memory.source, memory.properties),
                                        **({"aliases": aliases} if aliases != (target.get("aliases") or "") else {}),
                                        **owned, **strict) is not None:
                 done = Outcome(action, memory, target["id"], target, text)

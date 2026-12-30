@@ -755,15 +755,15 @@ def _entry_properties(entry: dict, source: str, source_context: dict | None) -> 
 
 
 def _merge_properties(existing: dict, incoming: dict) -> dict:
+    """The properties of a document's memory another reading adds to; where it was first learned stays."""
     import row_bot.memory_evolution as memory_evo
+    from row_bot.memory_origins import without_labels
 
     return memory_evo.merge_properties(
         existing.get("properties", {}),
-        incoming,
+        without_labels(incoming),
         source=existing.get("source", ""),
         entity_type=existing.get("entity_type", existing.get("category", "")),
-        actor="extraction",
-        source_context=incoming.get("source_context") if isinstance(incoming, dict) else None,
         high_authority=False,
     )
 
@@ -1000,6 +1000,7 @@ def _dedup_and_save(
                             existing["id"],
                             merged_content,
                             expected_updated_at=existing["updated_at"],
+                            origin=source,
                             **update_kwargs,
                             **strict,
                         ) is None:
