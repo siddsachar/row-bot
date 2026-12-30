@@ -1641,7 +1641,9 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
                 f"{_tool_display_label(tool)} ({tool.name})"
                 for tool in tool_registry.get_all_tools()
                 if not tool_registry.is_enabled(tool.name)
-                and tool.name not in {*waiting, "memory"}  # The prompt says when memory is off.
+                # The prompt says when memory is off. You.com is one more web search beside the default one: the
+                # person's to choose, so Row-Bot doesn't bring it up by itself.
+                and tool.name not in {*waiting, "memory", "youcom_search"}
             )[:16]
         except Exception:
             off = []
@@ -1765,7 +1767,7 @@ def _interactive_progress_contract(runtime_surface: str) -> str:
 # blocks. Larger windows keep today's prompt.
 SMALL_PROFILE_TOKENS = 32_768
 SMALL_PROFILE_CORE_GROUPS = frozenset({
-    "filesystem", "shell", "web_search", "duckduckgo", "url_reader", "memory", "task", "developer",
+    "filesystem", "shell", "web_search", "youcom_search", "duckduckgo", "url_reader", "memory", "task", "developer",
 })
 # Opt-in compact tool schemas: local actions and recall stay bound; other
 # authorized tools use the existing discovery bridge and approval wrappers.

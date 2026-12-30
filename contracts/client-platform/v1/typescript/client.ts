@@ -5740,6 +5740,8 @@ export type SettingsCredentialField = {
   "fingerprint": string;
   "label": string;
   "name": string;
+  "optional"?: boolean;
+  "refused"?: boolean;
   "source": string;
 };
 export type SettingsCredentialState = {
@@ -21665,6 +21667,8 @@ const wireDefs: Record<string, any> = {
 "fingerprint": {"maxLength":128,"title":"Fingerprint","type":"string"},
 "label": {"maxLength":128,"title":"Label","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
+"optional": {"default":false,"title":"Optional","type":"boolean"},
+"refused": {"default":false,"title":"Refused","type":"boolean"},
 "source": {"maxLength":64,"title":"Source","type":"string"},
 },
 "required": ["configured","fingerprint","label","name","source"],
