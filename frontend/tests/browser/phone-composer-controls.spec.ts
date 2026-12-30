@@ -716,9 +716,9 @@ for (const phone of [false, true])
         if (!route.request().postData()?.includes('"conversation.steer"'))
           return route.fallback();
         elsewhere = true;
-        const stale = JSON.parse(route.request().postData()!);
+        const other = JSON.parse(route.request().postData()!);
         await route.fallback({
-          postData: JSON.stringify({ ...stale, expected_revision: '0' }),
+          postData: JSON.stringify({ ...other, expected_revision: '999' }),
         });
       });
       await page.route('**/api/v1/conversations/*/workspace', async (route) => {
