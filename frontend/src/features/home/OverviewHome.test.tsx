@@ -291,7 +291,7 @@ function Where() {
 function show(props: Partial<OverviewHomeProps> = {}) {
   const loadTasks =
     props.loadTasks ?? vi.fn().mockResolvedValue(page([] as TaskSummary[]));
-  const view = render(
+  const home = (changed: Partial<OverviewHomeProps> = {}) => (
     <MemoryRouter>
       <OverlayProvider>
         <OverviewHome
@@ -302,12 +302,16 @@ function show(props: Partial<OverviewHomeProps> = {}) {
           now={now}
           {...handlers}
           {...props}
+          {...changed}
         />
         <Where />
       </OverlayProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
-  return { ...view, loadTasks };
+  const view = render(home());
+  const change = (changed: Partial<OverviewHomeProps>) =>
+    view.rerender(home(changed));
+  return { ...view, loadTasks, change };
 }
 
 function list(name: string) {
@@ -504,12 +508,9 @@ it('busy profile: Needs you right under the Ask box, then Recent and Today', asy
   await screen.findByText('Send an email to Riverside Flour');
   expect(summary()).toBe('1 thing needs you.');
   expect(sections()).toEqual(['Needs you1', 'Recent', 'Today']);
-  expect(buttonNames('Recent')).toEqual([
-    'Open Research sprint',
-    'Open Menu ideas',
-  ]);
+  expect(buttonNames('Recent')).toEqual(['Open Menu ideas']);
   expect(buttonNames('Today')).toEqual([
-    'Open Monitor: agents at work',
+    'Open Research sprint',
     'Open Workflows: Morning digest',
     'Open Knowledge',
   ]);
@@ -2161,10 +2162,7 @@ it('a phone shows Needs you with Approve and Deny, then Now and Recent, over the
   expect(sections()).toEqual(['Needs you1', 'Now', 'Recent']);
   expect(buttonNames('Now')).toEqual(['Open Research sprint']);
   expect(within(list('Now')).getByText('Writing a reply')).toBeVisible();
-  expect(buttonNames('Recent')).toEqual([
-    'Open Research sprint',
-    'Open Menu ideas',
-  ]);
+  expect(buttonNames('Recent')).toEqual(['Open Menu ideas']);
   // In context (D13): the offer comes under Needs you, given what waits.
   expect(screen.getByLabelText('Notifications offer')).toHaveTextContent(
     '1 waiting',
@@ -2313,10 +2311,126 @@ it('a desktop keeps its Home: the Ask box in the greeting, quick starts, Today, 
     name: 'Review: Send an email to Riverside Flour',
   });
   expect(screen.getByRole('group', { name: 'Quick starts' })).toBeVisible();
-  expect(sections()).toEqual(['Needs you1', 'Recent', 'Today']);
+  expect(sections()).toEqual(['Needs you1', 'Today']);
   expect(document.querySelector('.phone-home-dock')).toBeNull();
   expect(offer).toHaveBeenCalledWith(1);
 });
+
+/** Two chats at work, then four quiet ones, newest first. */
+const busyChats = () => [
+  conversation('work-1', 'Oat suppliers', {
+    generation_state: [generation('running')],
+    updated_at: at(26, 9, 25),
+  }),
+  conversation('work-2', 'Price check', {
+    activity_state: 'active',
+    updated_at: at(26, 9, 20),
+  }),
+  ...['Menu ideas', 'Shop rota', 'Flour order', 'Old plan'].map((title, day) =>
+    conversation(`quiet-${day}`, title, { updated_at: at(25 - day, 12) }),
+  ),
+];
+
+it('a phone counts the chats at work instead of saying all is quiet, and lists each once (U124)', async () => {
+  onPhone();
+  const { change } = show({ conversations: busyChats() });
+  await vi.waitFor(() => expect(summary()).toBe('Working in 2 chats.'));
+  expect(buttonNames('Now')).toEqual([
+    'Open Oat suppliers',
+    'Open Price check',
+  ]);
+  // The next ones take their place.
+  expect(buttonNames('Recent')).toEqual([
+    'Open Menu ideas',
+    'Open Shop rota',
+    'Open Flour order',
+  ]);
+  // Done, both are recent chats again.
+  change({
+    conversations: busyChats().map((row) => ({
+      ...row,
+      generation_state: [],
+      activity_state: undefined,
+    })),
+  });
+  await vi.waitFor(() => expect(summary()).toBe('All quiet.'));
+  expect(screen.queryByRole('list', { name: 'Now' })).toBeNull();
+  expect(buttonNames('Recent')).toEqual([
+    'Open Oat suppliers',
+    'Open Price check',
+    'Open Menu ideas',
+  ]);
+});
+
+it('a workflow at work is counted too, and what comes next is still said first (U124)', async () => {
+  onPhone();
+  const run = task('stock', 'Stock count', {
+    active_run: {
+      id: 'run-1',
+      status: 'running',
+      steps_done: 0,
+      steps_total: 1,
+      started_at: at(26, 9, 20),
+    } as TaskSummary['active_run'],
+  });
+  const { change } = show({
+    conversations: busyChats(),
+    loadTasks: vi.fn().mockResolvedValue(page([run])),
+  });
+  await vi.waitFor(() => expect(summary()).toBe('3 things running.'));
+  change({
+    loadTasks: vi
+      .fn()
+      .mockResolvedValue(
+        page([run, task('digest', 'Morning digest', { next_run: at(26, 10) })]),
+      ),
+  });
+  await vi.waitFor(() =>
+    expect(summary()).toBe('Next: Morning digest in 30 minutes.'),
+  );
+});
+
+it('a desktop names one chat at work under Today, which opens it; several stay in Recent (U124)', async () => {
+  const [one, , ...quiet] = busyChats();
+  const { change } = show({ conversations: [one, ...quiet] });
+  await vi.waitFor(() => expect(summary()).toBe('Working in 1 chat.'));
+  expect(buttonNames('Today')).toEqual(['Open Oat suppliers']);
+  expect(buttonNames('Recent')).not.toContain('Open Oat suppliers');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Oat suppliers' }));
+  expect(handlers.onOpenConversation).toHaveBeenCalledWith('work-1');
+  // Counted, not named: Recent is where each one opens.
+  change({ conversations: busyChats() });
+  await vi.waitFor(() => expect(summary()).toBe('Working in 2 chats.'));
+  expect(buttonNames('Today')).toEqual(['Open Monitor: agents at work']);
+  expect(buttonNames('Recent')).toEqual([
+    'Open Oat suppliers',
+    'Open Price check',
+    'Open Menu ideas',
+  ]);
+});
+
+it.each(['phone', 'desktop'])(
+  'a chat that waits for the person is under Needs you only, on a %s (U124)',
+  async (screenSize) => {
+    if (screenSize === 'phone') onPhone();
+    show({
+      conversations: [
+        conversation('ask', 'Trip plan', {
+          activity_state: 'attention',
+          updated_at: at(26, 9, 25),
+        }),
+        ...busyChats().slice(2),
+      ],
+    });
+    await vi.waitFor(() => expect(summary()).toBe('1 thing needs you.'));
+    expect(screen.getAllByText('Trip plan')).toHaveLength(1);
+    expect(buttonNames('Recent')).toEqual([
+      'Open Menu ideas',
+      'Open Shop rota',
+      'Open Flour order',
+    ]);
+  },
+);
 
 it('the desktop Ask box talks or dictates in a new chat, as the phone’s does, and typing offers Start chat', async () => {
   show({ voice });
