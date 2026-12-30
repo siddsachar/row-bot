@@ -723,13 +723,17 @@ def test_edit_videos_check_reads_any_video_and_looks_at_a_sheet_of_its_frames_on
     assert said.startswith("Checks for beach.mp4 NOT passed: fix these, then check it again:\n- Length 0:03, 320×180.")
     assert "- Sound: too quiet (silent;" in said
     assert "- Look: the vision model saw nothing wrong on the review sheet." in said and len(vision.asked) == 1
-    # The picture jumps at 0:01 (its right half turns red): that stretch is watched moving, from the frame cache.
+    # The picture changes at 0:01 (its right half turns red): the two frames there are compared once, for a jump or a
+    # cut, and that stretch is watched moving once, for what only shows in motion. Nothing else is asked.
     assert "- Motion: watched 0:00–0:02 at 4 frames a second; nothing moved badly." in said
-    [(sheets, _question)] = vision.watched
+    [(frames, compared), (sheets, moving)] = vision.watched
+    assert [label for _frame, label in frames] == ["the frame before", "the next frame"] and "JUMP" in compared
+    assert "Jumps and cuts are measured from every frame already: leave them out." in moving
     assert [label for _sheet, label in sheets] == ["0:00–0:02, around a sudden change"]
     assert "\nReview sheet: beach review.jpg in this chat's files (the checks include one look at it).\n" in said
-    assert said.endswith("\nFor a closer look at motion and sound if asked: watch_video beach.mp4."), \
+    assert "\nFor a closer look at motion and sound if asked: watch_video beach.mp4." in said, \
         "how to check it closer, if the person asks"
+    assert "These checks are about beach.mp4 itself." in said, "the person's own file: what's wrong is in it"
     assert "beach review.jpg" in [item["name"] for item in list_conversation_files(chat)], "the person can open it"
 
     from row_bot import video_watch
