@@ -10956,9 +10956,11 @@ export type ToolCatalogPage = {
   "truncated": boolean;
 };
 export type TraceEngineSignIn = {
+  "execution_location"?: "local" | "remote" | null;
   "flow_id": string;
   "message": string;
-  "phase": "starting" | "waiting" | "saving" | "done" | "missing" | "denied" | "failed" | "cancelled";
+  "model_count"?: number | null;
+  "phase": "starting" | "waiting" | "saving" | "done" | "missing" | "denied" | "expired" | "failed" | "cancelled";
   "schema_version": 1;
   "user_code"?: string | null;
 };
@@ -31884,9 +31886,11 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "Connecting Trace Engine on this computer and where it stands (trace_engine_sign_in).",
 "properties": {
+"execution_location": {"anyOf":[{"enum":["local","remote"],"type":"string"},{"type":"null"}],"default":null,"title":"Execution Location"},
 "flow_id": {"maxLength":36,"minLength":36,"title":"Flow Id","type":"string"},
 "message": {"maxLength":512,"title":"Message","type":"string"},
-"phase": {"enum":["cancelled","denied","done","failed","missing","saving","starting","waiting"],"title":"Phase","type":"string"},
+"model_count": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Model Count"},
+"phase": {"enum":["cancelled","denied","done","expired","failed","missing","saving","starting","waiting"],"title":"Phase","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "user_code": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"default":null,"title":"User Code"},
 },

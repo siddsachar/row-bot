@@ -129,11 +129,31 @@ def test_collision_identity_stale_revision_and_nonce_binding(store):
     with pytest.raises(config.ProviderConfigError, match="revision_conflict"):
         execute({**first, "command_id": str(uuid4())})
     with pytest.raises(config.ProviderConfigError, match="provider_endpoint_identity_conflict"):
-        execute(command(value={**fields(), "execution_location": "remote"}))
+        execute(command(value={**fields(), "profile": "vllm"}))
     calls = []
     execute(command(value={**fields(), "enabled": False}), validate_review=lambda review: calls.append(review))
     assert len(calls) >= 3 and all(item == calls[0] for item in calls)
     assert custom.get_custom_endpoint("synthetic")["enabled"] is False
+
+
+def test_where_a_saved_server_runs_is_the_persons_to_change(store):
+    execute(command())
+    assert custom.get_custom_endpoint("synthetic")["risk_label"] == "local_private"
+
+    execute(command(value={**fields(), "execution_location": "remote"}))
+    saved = custom.get_custom_endpoint("synthetic")
+    assert (saved["execution_location"], saved["risk_label"]) == ("remote", "custom_endpoint")
+    execute(command(value={**fields(), "execution_location": "local"}))
+    assert custom.get_custom_endpoint("synthetic")["risk_label"] == "local_private"
+
+
+def test_a_server_row_bot_runs_itself_stays_where_it_is(store):
+    execute(command())
+    cfg = config.load_provider_config(strict=True)
+    cfg["custom_endpoints"][0]["managed"] = "local"
+    config.save_provider_config(cfg)
+    with pytest.raises(config.ProviderConfigError, match="provider_endpoint_identity_conflict"):
+        execute(command(value={**fields(), "execution_location": "remote"}))
 
 
 def test_receipt_failure_proves_publication_without_second_save(store, monkeypatch):

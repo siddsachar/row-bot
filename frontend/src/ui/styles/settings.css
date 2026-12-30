@@ -3248,6 +3248,35 @@
   letter-spacing: 0.08em;
   user-select: all;
 }
+/* Connect Trace Engine: each step under the last, and the code to compare. */
+.trace-engine,
+.trace-engine-step {
+  display: grid;
+  gap: 10px;
+}
+.trace-engine p {
+  margin: 0;
+}
+.trace-engine-step:empty {
+  display: none;
+}
+.trace-engine-step p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.trace-engine-step .trace-engine-code {
+  justify-self: start;
+  max-width: 100%;
+  padding: 10px 16px;
+  font-size: var(--text-26);
+  overflow-wrap: anywhere;
+}
+.trace-engine .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .subscription-device-code small {
   color: var(--text-muted);
 }

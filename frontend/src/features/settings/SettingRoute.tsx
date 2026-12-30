@@ -266,7 +266,6 @@ export default function SettingRoute() {
     providerConfigurationOwner?.get()?.update({ page: null });
     setServersReload((value) => value + 1);
     setProviderReload((value) => value + 1);
-    setTraceEngine(false);
   }, [providerConfigurationOwner]);
   // The link that opened "Add custom endpoint" is used up: else a reload opens
   // an empty form again. `from` stays: it leads back to a first run.
@@ -683,6 +682,7 @@ export default function SettingRoute() {
                       compact
                       addFromGallery
                       hostName={settingsSnapshot?.system.hosted_by?.name}
+                      onReconnectTraceEngine={() => setTraceEngine(true)}
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
                       }
@@ -749,18 +749,10 @@ export default function SettingRoute() {
               )}
             />
             {traceEngine && (
-              <ModalTask
-                open
-                title="Trace Engine"
-                description="Trace Engine runs models on whichever of your computers is free. Connect it to use the models you added there."
-                onOpenChange={(open) => {
-                  if (!open) setTraceEngine(false);
-                }}
-              >
-                <div className="settings-provider-dialog-content">
-                  <TraceEngineSignIn onConnected={traceEngineConnected} />
-                </div>
-              </ModalTask>
+              <TraceEngineSignIn
+                onConnected={traceEngineConnected}
+                onClose={() => setTraceEngine(false)}
+              />
             )}
             {selectedSubscription && subscriptionAccountsOwner?.get() && (
               <ModalTask

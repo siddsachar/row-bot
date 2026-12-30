@@ -10865,8 +10865,13 @@ def create_router(
     @router.post("/settings/providers/trace-engine/sign-in")
     async def trace_engine_sign_in_start(request: Request) -> JSONResponse:
         """Connect Trace Engine (trace_engine_sign_in): approved in its app, so only on this computer."""
+        from row_bot import hosting
+        from row_bot.runtime_paths import is_containerized_runtime
+
         current = await session(request, lane="control")
         require_this_computer(await _context(request))
+        if is_containerized_runtime() or hosting.hosted_by() is not None:  # 127.0.0.1 there isn't the person's.
+            raise ProtocolError("desktop_only", 409)
         await _body(request, dto.EmptyPayload, 1024)
         from row_bot.application import trace_engine_sign_in
 

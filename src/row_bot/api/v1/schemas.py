@@ -2236,9 +2236,12 @@ class TraceEngineSignIn(WireModel):
     """Connecting Trace Engine on this computer and where it stands (trace_engine_sign_in)."""
     schema_version: Literal[1]
     flow_id: str = Field(min_length=36, max_length=36)
-    phase: Literal["starting", "waiting", "saving", "done", "missing", "denied", "failed", "cancelled"]
+    phase: Literal["starting", "waiting", "saving", "done", "missing", "denied", "expired", "failed", "cancelled"]
     user_code: str | None = Field(default=None, max_length=32)
     message: str = Field(max_length=512)
+    # Once it is done: how many models it listed, and where the person has it run (Edit › Where it runs).
+    model_count: int | None = Field(default=None, ge=0)
+    execution_location: Literal["local", "remote"] | None = None
 
 
 class SubscriptionQuiescence(WireModel):

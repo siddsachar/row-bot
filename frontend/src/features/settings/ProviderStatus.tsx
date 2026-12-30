@@ -541,6 +541,7 @@ export default function ProviderStatus({
   const TRACE = 'Trace Engine';
   const offerTrace = (id: string) =>
     id === 'local' &&
+    !hideLocal &&
     !!onTraceEngine &&
     place.kind === 'this_computer' &&
     matches(TRACE);
@@ -1115,7 +1116,7 @@ export default function ProviderStatus({
                           <span className="settings-provider-copy">
                             <strong>{TRACE}</strong>
                             <small>
-                              Runs models on whichever of your computers is free
+                              Its app runs models on your computers, or online
                             </small>
                           </span>
                           <ChevronRight size={16} aria-hidden />
