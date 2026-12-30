@@ -407,7 +407,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **More apps to connect** - the Apps directory lists 265 apps, up from 107, and apps that moved are listed at their
   current addresses. Apps also searches a newer MCP Registry: about 98,800 servers, up from about 40,100.
 - **Install links from an app's website** - an **Add to Row-Bot** link on a web page opens Settings › Apps with **Add
-  from link or file** filled in. Nothing is looked up or added until you continue and review the app.
+  from link or file** filled in. Nothing is looked up or added until you continue and review the app. A link that
+  isn't safe to open is refused and Row-Bot says so, whether it is open or not.
 - **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
