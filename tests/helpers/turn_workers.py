@@ -29,8 +29,13 @@ def join_turn_workers(before: set[threading.Thread], timeout: float) -> list[thr
     A turn's worker keeps going after its handle reports done (queue dispatch, follow-ups that
     read the goals), so waiting on the handle alone isn't enough.
     """
+    return _join_all(lambda: [thread for thread in running_turn_workers() if thread not in before], timeout)
+
+
+def _join_all(running: Callable[[], list[threading.Thread]], timeout: float) -> list[threading.Thread]:
+    """Join what ``running`` lists until it lists nothing; returns what it still lists at the timeout."""
     deadline = _real_monotonic() + timeout
-    while left := [thread for thread in running_turn_workers() if thread not in before]:
+    while left := running():
         if (remaining := deadline - _real_monotonic()) <= 0:
             break
         try:
@@ -62,17 +67,16 @@ def end_background_work(timeout: float) -> list[threading.Thread]:
 
     It asks for the data folder when it runs, so it made the next test's, or removed that test's deleted chats.
     """
-    platform = sys.modules.get("row_bot.application.client_platform")
-    settle = getattr(platform, "settle_background", None)  # Some tests stand a stub in for the module.
-    if callable(settle) and not settle(timeout):
-        return sorted(platform._BACKGROUND, key=lambda thread: thread.name)
+    # Not by the app's settle_background: it reads time.monotonic, and the test's may stand still or have run out.
+    refreshes = getattr(sys.modules.get("row_bot.application.client_platform"), "_BACKGROUND", ())
+    left = _join_all(lambda: [thread for thread in threading.enumerate() if thread in refreshes], timeout)
     for thread in threading.enumerate():
         if isinstance(thread, threading.Timer) and thread.name in UNDO_TIMERS:
             thread.cancel()
             join_or_fail(thread)
         elif thread.name == "builtin-ways-refresh":
             join_or_fail(thread)
-    return []
+    return left
 
 
 def wait_until(condition: Callable[[], object]) -> bool:
