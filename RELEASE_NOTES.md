@@ -215,6 +215,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   then. A no to one request inside the sandbox is asked again on the next run.
 - **Each answer has its own line in Activity** - when one step asked you two things, Settings › System › Activity kept
   one line for both, and could say **Not answered** after you had said no. Now each question keeps its own answer.
+- **A refused change says so in the chat** - when Block kept Row-Bot from changing a file in a code folder, the chat still
+  showed a green tick and "Wrote a file". What was refused now says so without opening it, and why, such as "Didn't
+  write a file · this chat is on Block" or "Didn't delete a file · you said no". That goes for files, commands, Git and
+  apps alike.
 
 ### Chats, Tools And Answers
 
@@ -316,6 +320,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   sign-in also shows at once, and no longer holds up the rest of the window.
 - **No false alarm as you leave a page in Safari** - when you left a page that was still opening, "This page couldn't
   load" could show until the next page came. It now shows only when the page really can't load, about 2 seconds later.
+- **The Library says what a filter hides** - chats you ticked stay ticked when you choose another project or type, and
+  Pin, Move, Export and Delete still act on them. The bar now says how many you can't see, such as "2 selected · 2
+  hidden by the filter". On a phone, **Delete** no longer hangs over the edge of that bar when one chat is ticked.
 - **Pin a chat and keep writing** - after you pinned, unpinned or moved the chat you had open, its next message was
   refused with "This changed somewhere else" until a reload. It now sends. If another window really changed the chat
   first, your message stays in the box to send again.
@@ -342,6 +349,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Unsaved changes to a video are kept** - closing the Video panel or reloading the page dropped them without a word.
   They now stay in the window until you save or discard them, and **Save** stays in sight however far you scroll. If
   Row-Bot makes a newer version meanwhile, you choose which to keep.
+- **A video's card in the chat keeps up** - made or changed in the Video panel, a video's card in the chat still said
+  **Storyboard** until you reloaded the page. It now follows the panel and plays the video once it's made. Pressing
+  **Save** or **Discard** in the panel from the keyboard leaves you at the scene you were changing.
+- **The Video panel says why where you pressed** - when **Make video** couldn't start, such as without ffmpeg, the reason
+  stood at the very foot of the panel, out of sight. It now shows beside the button you pressed, for every button in
+  the panel, until the next press.
 - **The preview shows your pictures** - before a video was made, a scene from a picture or a workspace clip played as a
   black screen for 3 seconds. It now shows that picture, or the clip's first, for as long as the scene lasts.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with

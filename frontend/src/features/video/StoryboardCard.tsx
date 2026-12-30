@@ -313,6 +313,7 @@ export function StoryboardCard({
   onApprove,
   onAsk,
   onSeek,
+  problem,
 }: {
   conversationId: string;
   projectId: string;
@@ -345,6 +346,8 @@ export function StoryboardCard({
     action: VideoPanelRequest['action'],
   ) => Promise<boolean>;
   onSeek: (at: number) => void;
+  /** Why the last press on this card did nothing. */
+  problem?: ReactNode;
 }) {
   const touchFirst = useTouchFirst();
   // Unsent, it outlives the panel.
@@ -392,6 +395,7 @@ export function StoryboardCard({
   return (
     <li
       className="video-scene"
+      data-place={`scene ${scene.scene_id}`}
       data-changed={changed ? 'true' : undefined}
       data-approved={approvable && approved ? 'true' : undefined}
       data-commenting={commenting ? 'true' : undefined}
@@ -726,6 +730,7 @@ export function StoryboardCard({
             </IconButton>
           </form>
         )}
+        {problem}
       </div>
     </li>
   );

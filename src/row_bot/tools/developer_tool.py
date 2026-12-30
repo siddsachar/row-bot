@@ -180,6 +180,15 @@ def _ask_for(make) -> bool:
                           "description": f"What it changes couldn't be worked out first: {error}"}))
 
 
+def _refused(decision, tool: str, label: str) -> str:
+    """The reason a Developer action didn't run; one refused without asking is noted as that."""
+    from row_bot.tools.approval_gate import refused_by_check
+
+    if decision.decision != "block":
+        return decision.reason  # The person's no, or what they approved changed: the approval noted it.
+    return refused_by_check({"tool": tool, "label": label}, decision.reason)
+
+
 class _ListFilesInput(BaseModel):
     path: str = Field(default=".", description="Workspace-relative folder to list.")
     limit: int = Field(default=80, description="Maximum entries to return.")
@@ -397,6 +406,8 @@ def _command_text(result, *, tool_name: str) -> str:
         details.append(f"code {result.code}")
     lines.append(" · ".join(details))
     decision = result.decision
+    if decision is not None and result.returncode is None:
+        _refused(decision, tool_name, "Run Developer shell command")
     if decision is not None and (result.returncode is None or decision.decision != "allow"):
         lines.append(f"policy: {decision.decision}" + (f" — {decision.reason}" if decision.reason else ""))
     if result.changed_files:
@@ -496,9 +507,12 @@ def _prepare_sandbox() -> str:
                 "or package.json. Ask the person what the tests need.")
     decision = decide_action(_active_approval_mode(), "run_install")
     if decision.decision == "block":
-        return ("Approvals are set to Block in this conversation, so Row-Bot can't prepare the container. Tell the "
-                "person; they can change Approvals, or use Prepare container under Where commands run in the code "
-                "folder's settings.")
+        from row_bot.tools.approval_gate import refused_by_check
+
+        return refused_by_check({"tool": "developer_prepare_sandbox", "label": "Prepare container"}, (
+            "Approvals are set to Block in this conversation, so Row-Bot can't prepare the container. Tell the "
+            "person; they can change Approvals, or use Prepare container under Where commands run in the code "
+            "folder's settings."))
 
     def prepare_card() -> dict:
         now = sandbox_prepare.plan_for(workspace.path) or plan
@@ -535,7 +549,7 @@ def _create_branch(branch_name: str) -> str:
             "args": {"workspace": workspace.name, "branch_name": branch_name},
         }) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_create_branch", "Create Developer branch")
     status = create_branch(workspace.path, branch_name)
     return compact_json(status.__dict__)
 
@@ -551,7 +565,7 @@ def _switch_branch(branch_name: str) -> str:
             "args": {"workspace": workspace.name, "branch_name": branch_name},
         }) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_switch_branch", "Switch Developer branch")
     status = switch_branch(workspace.path, branch_name)
     return compact_json(status.__dict__)
 
@@ -586,7 +600,7 @@ def _commit_changes(message: str, paths: list[str] | None = None) -> str:
 
         approval = _ask_for(commit_card) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_commit_changes", "Create Developer commit")
         decision = ApprovalDecision("allow", "User explicitly approved this commit.")
     status = commit_changes(workspace.path, message, paths or None)
     return compact_json({"decision": decision.__dict__, "status": status.__dict__})
@@ -601,6 +615,8 @@ def _push_current_branch() -> str:
         ], args={"workspace": workspace.name}, made_from=change_cards.head(workspace.path))):
             return "Push cancelled by user."
         result = push_current_branch(workspace.path, _active_approval_mode(), confirmed=True)
+    if result.decision:
+        _refused(result.decision, "developer_push_current_branch", "Push Developer branch")
     return compact_json(result.__dict__)
 
 
@@ -633,6 +649,8 @@ def _create_pull_request(title: str = "", body: str = "", draft: bool = True) ->
         result = create_pull_request(
             workspace.path, _active_approval_mode(), title=title, body=body, draft=draft, confirmed=True
         )
+    if result.decision:
+        _refused(result.decision, "developer_create_pull_request", "Open pull request")
     # The Git tab shows the branch's pull request instead of an empty form (B336).
     try:
         known = record_pull_request_result(workspace.id, workspace.path, branch, result, title=title, draft=draft)
@@ -671,7 +689,7 @@ def _fast_forward_merge(branch_name: str) -> str:
 
         approval = _ask_for(merge_card) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_fast_forward_merge", "Fast-forward merge")
     status = fast_forward_merge(workspace.path, branch_name)
     return compact_json(status.__dict__)
 
@@ -705,7 +723,7 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
     files = list(dict.fromkeys(path for change in batch for path in change.files))
     decision = decide_action(_active_approval_mode(), "edit")
     if decision.decision == "block":
-        return decision.reason
+        return _refused(decision, "developer_import_sandbox_changes", "Apply these changes")
     confirmed = False
     if decision.requires_approval:
         if not _ask_for(lambda: change_cards.card(
@@ -805,7 +823,7 @@ def _apply_patch(patch: str, summary: str = "", dry_run: bool = False) -> str:
     if workspace.execution_mode == "docker":
         decision = developer_edits.ordinary_edit_decision(_active_approval_mode())
         if decision.decision == "block":
-            return decision.reason
+            return _refused(decision, "developer_apply_patch", "Apply Developer patch")
         if decision.requires_approval:
             if not _ask_for(lambda: change_cards.card(
                     "developer_apply_patch", "Apply Developer patch in the container",
@@ -849,7 +867,7 @@ def _apply_patch(patch: str, summary: str = "", dry_run: bool = False) -> str:
             confirmed=True,
         )
     if change_set is None:
-        return decision.reason
+        return _refused(decision, "developer_apply_patch", "Apply Developer patch")
     return (
         f"Applied patch as change set {change_set.id}.\n"
         + "\n".join(f"- {item.action} {item.path}" for item in change_set.files)
@@ -891,7 +909,8 @@ def _import_media(media_ref: str, path: str) -> str:
             path=path, approval_mode=_active_approval_mode(), confirmed=True,
         )
     if change_set is None:
-        return decision.reason if decision.decision == "block" or decision.requires_approval else "Media already exists at that path."
+        return (_refused(decision, "developer_import_media", "Import generated media")
+                if decision.decision == "block" or decision.requires_approval else "Media already exists at that path.")
     return f"Imported {path} as change set {change_set.id}."
 
 
@@ -912,7 +931,7 @@ def _write_file(path: str, content: str, summary: str = "", expected_sha256: str
     if workspace.execution_mode == "docker":
         decision = developer_edits.ordinary_edit_decision(_active_approval_mode())
         if decision.decision == "block":
-            return decision.reason
+            return _refused(decision, "developer_write_file", "Write Developer file")
         if decision.requires_approval:
             if not _ask_for(lambda: change_cards.card(
                     "developer_write_file", "Write Developer file in the container",
@@ -959,7 +978,7 @@ def _write_file(path: str, content: str, summary: str = "", expected_sha256: str
             expected_sha256=expected_sha256,
         )
     if change_set is None:
-        return decision.reason
+        return _refused(decision, "developer_write_file", "Write Developer file")
     return f"Wrote {path} as change set {change_set.id}."
 
 
@@ -974,6 +993,7 @@ def _revert_change_set(change_set_id: str) -> str:
         from row_bot import agent, conversation_resources
         from row_bot.developer import client_undo
         from row_bot.runtime import admissions, executions
+        from row_bot.tools.approval_gate import refused_by_check
         thread_id = get_thread_id()
         context = conversation_resources.current_execution_context()
         captured = context.resolve("workspace") if context else None
@@ -987,7 +1007,8 @@ def _revert_change_set(change_set_id: str) -> str:
                 raise ValueError("resource_binding_revoked")
         review, command_id = client_undo.prepare_retained_undo(workspace.id, thread_id, change_set_id, validate=validate)
         if review.policy_decision == "block":
-            return "Undo is blocked by the current workspace policy."
+            return refused_by_check({"tool": "developer_revert_change_set", "label": "Undo imported workspace changes"},
+                                    "Undo is blocked by the current workspace policy.")
         client_undo.reserve_retained_undo_review(review, command_id, validate=validate)
         if review.approval_required:
             try:
@@ -1011,7 +1032,7 @@ def _revert_change_set(change_set_id: str) -> str:
         return f"Reverted {len(result.files_restored)} file(s) from change set {change_set_id}. Created directories were retained."
     decision = decide_action(_active_approval_mode(), "edit")
     if decision.decision == "block":
-        return decision.reason
+        return _refused(decision, "developer_revert_change_set", "Undo changes")
 
     def card():
         change, files = developer_edits.change_set_to_undo(workspace.id, change_set_id)

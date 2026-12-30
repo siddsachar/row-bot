@@ -6399,7 +6399,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     from functools import wraps
     from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK, SPENDS_RISK
     from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, approved_first, call_binding, first_in_chat,
-                                             payment_approval, person_approval,
+                                             payment_approval, person_approval, refused_by_check,
                                              resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
@@ -6416,7 +6416,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         refuses_first = getattr(sync_target, "row_bot_refuses_first", None)
         refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
         if refused:
-            return refused, ""
+            return refused_by_check({"tool": tool.name, "label": label, "args": kwargs}, refused), ""
         # A tool may word its own card for this call: a workspace folder's delete says "Delete folder" and how
         # much goes with it, on one card; a third part says it better than the call's own arguments.
         own_words = getattr(sync_target, "row_bot_card", None)
@@ -8846,7 +8846,7 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
             args = {**PRESET.get(name, {}), **dict(call.get("args") or {})}
             request = request.override(tool=renamed, tool_call={**call, "args": args})
     if getattr(request, "tool", None) is None:
-        from row_bot.tools.approval_gate import card_was_shown
+        from row_bot.tools.approval_gate import REFUSED_KEY, card_was_shown
 
         if get_approval_mode() == "block" and card_was_shown():
             # Block leaves changes out of the tool list: the chat was put on it while this call's card waited.
@@ -8855,6 +8855,7 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
                 content=(f"{BLOCKED_PREFIX}The chat was put on Block while this waited for an answer, so nothing ran. "
                          "Don't look for another way to do it: tell the person, who can choose another approval level."),
                 tool_call_id=str(call.get("id") or ""), name=str(call.get("name") or ""))
+            blocked.additional_kwargs[REFUSED_KEY] = "block"
             _activity_tool_call(request, [], result=blocked)
             return blocked
         # A name the model made up runs nothing; the reply names the nearest tool it has (tools audit WP1).
@@ -8872,7 +8873,8 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         handle.external_outcome = "uncertain"
     _note_media_tool_call(request.tool_call or {})
     from row_bot.tool_outputs import QUOTED_CONVERSATIONS_KEY, collect_quoted_conversations
-    from row_bot.tools.approval_gate import NO_PERSON_REFUSAL, collect_activity, refused_for_nobody
+    from row_bot.tools.approval_gate import (NO_PERSON_REFUSAL, REFUSED_KEY, collect_activity, refused_by,
+                                             refused_for_nobody)
     from row_bot.browser.model_view import collect_frames, keep_frames
     with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted, \
             collect_frames() as frames:
@@ -8891,6 +8893,10 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         if refused_for_nobody(decisions):
             # A headless run: nobody was there to ask, and the result says so in place of the person's no.
             result = result.model_copy(update={"content": NO_PERSON_REFUSAL})
+        if refused := refused_by(decisions):
+            # The chat's row says who refused it, from the decision itself, whatever the tool's words are (U69).
+            result = result.model_copy(update={"additional_kwargs": {**dict(result.additional_kwargs),
+                                                                     REFUSED_KEY: refused}})
         # Bounded once, when created (D1); the stamp below is computed on the capped text, and the
         # fence is rendered around it per request, so the tags are never cut.
         from row_bot.tool_outputs import cap_tool_message
@@ -10970,6 +10976,7 @@ def _stream_graph(agent, input_data, config: dict,
                             "content": getattr(m, "content", ""),
                             "media": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media", []),
                             "media_error": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media_error", ""),
+                            "refused": (getattr(m, "additional_kwargs", {}) or {}).get("platform_refused", ""),
                         })
 
             if _browser_budget_exceeded:
@@ -11139,6 +11146,7 @@ def _stream_graph(agent, input_data, config: dict,
                                         "content": getattr(m, "content", ""),
                                         "media": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media", []),
                                         "media_error": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media_error", ""),
+                                        "refused": (getattr(m, "additional_kwargs", {}) or {}).get("platform_refused", ""),
                                     })
                     elif mode == "messages":
                         msg, meta = data

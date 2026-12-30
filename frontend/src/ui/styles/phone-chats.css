@@ -173,6 +173,22 @@
   margin: 0;
   padding: 0 4px;
 }
+/* Every action stays inside the bar: its buttons touch, and the words take a second line. */
+.phone-chats .library-selection {
+  gap: 0;
+}
+.phone-chats .library-count {
+  min-width: 0;
+  margin: 0 0 0 2px;
+  white-space: normal;
+}
+.phone-chats .library-count small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+  font-weight: var(--weight-regular);
+}
 
 /* Rows: flat on the page, a finger high, no box, line or checkbox. */
 .phone-chat-list .library-group {

@@ -2740,6 +2740,7 @@ class ClientPlatformService:
                 args=getter("args"),
                 app=app,
                 media_prompt=prompt,
+                refused=str(getter("refused") or "") if kind == "tool_done" else "",
             )
             self.projection.publish(conversation_id, "tool.activity", {
                 "tool_name": tool_name[:128],
@@ -2754,6 +2755,7 @@ class ClientPlatformService:
                 "summary_truncated": item.summary_truncated,
                 "content_ref": item.content_ref,
                 **({"app": dict(app)} if app else {}),
+                **({"refused": item.refused} if item.refused else {}),
                 **({"specialization": public_specialization(item.specialization)}
                    if item.specialization is not None
                    and item.specialization.kind in CARD_SPECIALIZATIONS | {"request_corrected"}

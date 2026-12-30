@@ -1382,6 +1382,8 @@ class ShellTool(BaseTool):
             return refusal
         if approval.startswith(REVIEWER_APPROVAL) and _scripts_changed(review_files):
             # Workspace writes don't wait for a review: the script may have changed while it was read (J4).
+            approval_gate.note_changed_since({"tool": "run_command", "label": "Run shell command",
+                                                "description": f"Run shell command: {command}"}, by="reviewer")
             return with_approval(APPROVAL_REVIEWED_SCRIPT_CHANGED,
                                  "Run the command again to have the script reviewed as it is now.")
         # A command using ffmpeg on a computer without one gets Row-Bot's own, asked once (5.3.1 A1): once
