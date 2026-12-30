@@ -203,6 +203,9 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    retained recovery paths must be reported. On native Windows or macOS, tear
    Buddy off into its desktop overlay, send and stop a turn, review a simple
    approval, reopen the full thread, and recover the overlay from the tray.
+   When the prompts, `src/row_bot/external_content.py` or a recommended model changed
+   since the last release, run the hidden-instruction check on that model
+   ([`tests/README.md`](../tests/README.md#hidden-instructions-opt-in-needs-a-model)).
 7. Dry-run the installers on the release-prep branch (always for dependency,
    payload, installer or workflow changes):
 

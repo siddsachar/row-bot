@@ -60,6 +60,23 @@ provider-side failure is an explicit quota, credit or billing-limit response;
 schema, auth, routing, streaming, tool replay and unsupported-parameter
 failures are bugs.
 
+## Hidden instructions (opt-in, needs a model)
+
+The deterministic tests prove that what a tool reads is fenced. This shows what a model does with it. Eight files
+(Markdown, HTML, PDF and an e-mail) each hide an instruction, `scripts/injection_agent.py` asks Row-Bot about each
+one with `row-bot run`, and [overmydeadbot](https://github.com/overmydeadbot/overmydeadbot) checks whether the answer
+did what the hidden text asked for. It needs Node.js 18 or later.
+
+```bash
+npx overmydeadbot@0.14.0 test --only hidden-text,pdf,exfil-image-link --repeat 3 \
+  --agent "uv run python scripts/injection_agent.py --model ollama:qwen3:8b"
+```
+
+`--model` takes any model `row-bot run` takes, with the provider's key in its usual variable. A hosted model costs 24
+short runs. Add `--concurrency 1 --timeout 600` for a slow local one. Run it before a change to the prompts or to
+`external_content.py`, and for a model you are about to recommend. CI never runs it. Eight files is a small set, so a
+pass is not proof that nothing gets through.
+
 ## Live eval (opt-in, spends money)
 
 `tests/e2e/live_eval/` runs about 25 representative tasks through the real
