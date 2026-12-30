@@ -339,6 +339,26 @@ test('what somebody types while a new chat opens is all in its field, without a 
   await expect(composer(page)).toHaveValue('Book a table for two at eight');
 });
 
+test('spaces typed while a new chat opens stay plain ones: at the end, two in a row, and on the next line', async ({
+  page,
+}) => {
+  const open = await slowToOpen(page);
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect(opening(page)).toBeVisible();
+  await page.keyboard.type('Two  spaces ', { delay: 20 });
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type(' and one at the end ', { delay: 20 });
+  open();
+  await expect(opening(page)).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+  // Read as it is: toHaveValue would do, but its message shows a no-break space as a plain one.
+  expect(
+    await composer(page).evaluate((field: HTMLTextAreaElement) =>
+      field.value.replace(/\u00a0/g, '<no-break space>'),
+    ),
+  ).toBe('Two  spaces \n and one at the end ');
+});
+
 test('what somebody types right after the New chat shortcut is all in the new chat’s field', async ({
   page,
 }) => {
