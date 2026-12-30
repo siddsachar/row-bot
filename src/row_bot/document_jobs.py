@@ -1246,18 +1246,22 @@ class DocumentJobService:
     def removed_stored_names(self) -> set[str]:
         """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
         however far the removal got. A document added again has a new name."""
+        return set(self.removed_hashes())
+
+    def removed_hashes(self) -> dict[str, set[str]]:
+        """What each of ``removed_stored_names`` held, by its saved hash."""
         with contextlib.closing(self._connect()) as conn:
             removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
-            stored = {str(row["id"]): str(row["stored_name"])
-                      for row in conn.execute("SELECT id, stored_name FROM document_jobs")}
-        names: set[str] = set()
+            stored = {str(row["id"]): row for row in
+                      conn.execute("SELECT id, stored_name, content_sha256 FROM document_jobs")}
+        hashes: dict[str, set[str]] = {}
         for row in removals:
             snapshot = json.loads(row["snapshot"])
             targets = snapshot.get("documents") or [] if row["target"] == "*" else [row["target"]]
-            names.update(stored[str(target)] for target in targets if str(target) in stored)
-            if snapshot.get("record"):
-                names.add(str(snapshot["record"]["stored_name"]))
-        return names - {""}
+            for held in (*(stored.get(str(target)) for target in targets), snapshot.get("record")):
+                if held and held["stored_name"]:
+                    hashes.setdefault(str(held["stored_name"]), set()).add(str(held["content_sha256"]))
+        return hashes
 
     def begin_removal(self, target: str, snapshot: dict, result: dict, *, removal_id: str) -> dict:
         """Persist recovery information before any removal effects."""
