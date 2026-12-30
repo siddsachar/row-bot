@@ -145,6 +145,37 @@ describe('Settings › System › Activity › Always allow', () => {
     expect(await within(row).findByText(/^Off · /)).toBeVisible();
   });
 
+  it('says when a command in the list asks now, also when its sentence was cut', async () => {
+    const asks = 'but it asks now: it changes a file or leaves the folder';
+    const io = setup([
+      rule({
+        command: 'mv a.txt b.txt',
+        words: `Always allow \`mv a.txt b.txt\` in row-bot, ${asks}`,
+      }),
+      rule({
+        rule_id: '00000000000000aa',
+        command: 'mv long.txt b.txt',
+        words: `Always allow \`mv long, ${asks}`,
+      }),
+    ]);
+
+    const row = (await screen.findByText('mv a.txt b.txt')).closest('li')!;
+    expect(row).toHaveTextContent(
+      `Always allow mv a.txt b.txt in row-bot, ${asks}`,
+    );
+    expect(screen.getByText(`Always allow \`mv long, ${asks}`)).toBeVisible();
+
+    // Its sheet says the same until another command is typed.
+    io.dryRun.mockRejectedValue({ code: 'rule_command_refused', status: 422 });
+    fireEvent.click(within(row).getByRole('button', { name: 'Edit rule' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit rule' });
+    expect(sheet).toHaveTextContent(`in row-bot, ${asks}`);
+    fireEvent.change(within(sheet).getByRole('textbox'), {
+      target: { value: 'npm test' },
+    });
+    expect(sheet).not.toHaveTextContent('asks now');
+  });
+
   it('deletes a rule only after you confirm', async () => {
     const io = setup();
     const row = (await screen.findByText('npm test')).closest('li')!;

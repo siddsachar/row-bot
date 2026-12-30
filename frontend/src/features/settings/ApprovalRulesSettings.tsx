@@ -282,7 +282,12 @@ function RuleEditSheet({
   return (
     <div className="always-allow stack">
       <p className="always-allow-words">
-        <RuleWords rule={result?.rule ?? { ...rule, command: typed.trim() }} />
+        <RuleWords
+          rule={
+            result?.rule ??
+            (changed ? { ...rule, words: '', command: typed.trim() } : rule)
+          }
+        />
       </p>
       <label className="always-rule-command">
         <span>Exact command</span>

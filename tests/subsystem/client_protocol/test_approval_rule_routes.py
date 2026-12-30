@@ -126,7 +126,8 @@ def test_the_list_says_when_a_saved_command_asks_again(service, project):
                  client.get("/api/v1/approval-rules", headers=headers).json()["items"]}
 
     assert words["npm test"] == "Always allow `npm test` in row-bot"
-    assert "asks now: it changes a file or leaves the folder" in words["mv notes.txt old.txt"]
+    assert words["mv notes.txt old.txt"] == (
+        "Always allow `mv notes.txt old.txt` in row-bot, but it asks now: it changes a file or leaves the folder")
 
 
 def test_editing_switches_narrows_and_deletes(service, project):
