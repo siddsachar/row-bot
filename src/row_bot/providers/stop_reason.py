@@ -91,6 +91,8 @@ def is_cut_call(arguments: Any, stop_reason: str) -> bool:
     reason = stop_reason.strip().lower()
     if not isinstance(arguments, str) or not (reason in {"", "incomplete"} or stopped_at_output_limit(reason)):
         return False
+    if not arguments.strip():  # A call without arguments; or, at the limit, one whose arguments never came.
+        return stopped_at_output_limit(reason)
     try:
         json.loads(arguments, strict=False)
         return False

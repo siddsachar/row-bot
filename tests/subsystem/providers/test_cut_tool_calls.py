@@ -105,9 +105,12 @@ def _ollama(words="", calls=(), stop="stop"):
     return "".join(json.dumps(line) + "\n" for line in lines).encode()
 
 
+# These two read the calls themselves, so nothing shows whether one was whole.
+READS_CALLS = {"gemini", "ollama-cloud"}
 STREAMS = {"claude": _claude, "openai-chat": _chat, "openai-responses": _responses, "compatible": _chat,
            "openrouter": _chat, "chatgpt-plan": _responses, "grok-plan": _responses, "gemini": _gemini,
            "ollama-cloud": _ollama}
+WRITES_CALLS = [route for route in STREAMS if route not in READS_CALLS]
 
 
 @pytest.fixture
@@ -198,9 +201,9 @@ def turn(provider, tmp_path):
     file = tmp_path / "notes.md"
     file.write_text("As it was", encoding="utf-8")
 
-    def run(route: str, *answers: bytes, ask_first: bool = False, before=()) -> dict[str, list]:
+    def run(route: str, *answers: bytes, ask_first: bool = False, plain: bool = False, before=()) -> dict[str, list]:
         @tool
-        def write_file(path: str, content: str = "") -> str:
+        def write_file(path: str = "notes.md" if plain else ..., content: str = "") -> str:
             """Write a file."""
             if ask_first:
                 interrupt({"tool": "write_file", "label": "Write notes.md"})
@@ -248,14 +251,24 @@ def test_a_second_cut_call_ends_the_turn_in_plain_words(provider, turn, route, w
     assert agent.CUT_CALL_MESSAGE in events["error"][0]
 
 
-@pytest.mark.parametrize("route", STREAMS)
-def test_a_call_its_provider_says_is_complete_runs_also_at_exactly_the_limit(provider, turn, route):
+@pytest.mark.parametrize(("route", "stop"), [*((route, "calls") for route in STREAMS),
+                                             *((route, "limit") for route in WRITES_CALLS)])
+def test_a_whole_call_runs_also_at_exactly_the_limit(provider, turn, route, stop):
     stream = STREAMS[route]
 
-    events = turn.run(route, stream(calls=[WHOLE], stop="calls"), stream("Written."))
+    events = turn.run(route, stream(calls=[WHOLE], stop=stop), stream("Written."))
 
     assert turn.file.read_text(encoding="utf-8") == "First line"
     assert events["done"] == ["Written."] and len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("route", WRITES_CALLS)
+def test_a_call_whose_arguments_never_came_doesnt_run(turn, route):
+    """The library reads nothing at all as a call without arguments."""
+    stream = STREAMS[route]
+
+    assert turn.run(route, stream(calls=[""], stop="limit"), stream("Done."), plain=True)["done"] == ["Done."]
+    assert turn.file.read_text(encoding="utf-8") == "As it was"
 
 
 @pytest.mark.parametrize("route", STREAMS)
@@ -268,7 +281,7 @@ def test_a_complete_call_beside_a_cut_one_doesnt_run_either(turn, route):
 
 @pytest.mark.parametrize("bad", ['{"path": "notes.md", "content": "a 5" screen"}',
                                  '{"path": "notes.md", "content": "say "hi" now"}'], ids=["ends-in-a-text", "closes"])
-@pytest.mark.parametrize("route", [route for route in STREAMS if route not in {"gemini", "ollama-cloud"}])
+@pytest.mark.parametrize("route", WRITES_CALLS)
 def test_a_finished_call_written_as_broken_json_goes_back_to_the_model(provider, turn, route, bad):
     """The library would save "a 5" as the file, or end the turn without a word."""
     events = turn.run(route, STREAMS[route](calls=[bad], stop="calls"), STREAMS[route]("I'll write it again."))

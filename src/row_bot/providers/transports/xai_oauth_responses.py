@@ -715,7 +715,7 @@ def _tool_call_chunk_from_item(item: dict[str, Any], index: int) -> dict[str, An
     call_id = str(item.get("call_id") or item.get("id") or "").strip()
     if not name or not call_id:
         return None
-    arguments = item.get("arguments") or "{}"
+    arguments = "{}" if item.get("arguments") is None else item["arguments"]
     if not isinstance(arguments, str):
         arguments = _json_tool_arguments(arguments)
     return {"name": name, "args": arguments, "id": call_id, "index": index}
