@@ -20,7 +20,7 @@ from row_bot.runtime import admissions
 from tests.fixtures.channels import FakeChannel
 
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 
 class ConfigOwner:
@@ -53,7 +53,7 @@ class SecretOwner:
         self.writes.append((channel, env_key, value))
         self.values[(channel, env_key)] = value
 
-    def delete_channel_secret(self, channel: str, env_key: str) -> None:
+    def remove_channel_secret(self, channel: str, env_key: str) -> None:
         self.writes.append((channel, env_key, None))
         self.values.pop((channel, env_key), None)
 
@@ -372,6 +372,40 @@ def test_review_is_passive_and_one_field_configuration_is_write_only(
     # A channel with nothing to check leaves its other settings alone.
     assert owners["config_owner"].writes == []
     assert channel.messages == []
+
+
+def test_removing_a_running_channels_secret_stops_the_channel_too(environment) -> None:
+    channel, owners = environment
+    start, review = command(environment, "start")
+    asyncio.run(execute(environment, start, review))
+    value, review = command(environment, "configure", field_key="bot_token", value=None)
+
+    result = asyncio.run(execute(environment, value, review))
+
+    assert (result["status"], result["code"]) == ("completed", None)
+    assert owners["secret_owner"].values == {}
+    # Its connection held the removed token, and it doesn't start again by itself.
+    assert channel.is_running() is False and channel.stop_calls == 1
+    assert owners["config_owner"].writes[-1] == ("slack", "auto_start", False)
+
+
+def test_a_refused_removal_says_so_and_the_channel_runs_on(environment, monkeypatch) -> None:
+    from row_bot.secret_store import SecretStoreError
+
+    channel, owners = environment
+    start, review = command(environment, "start")
+    asyncio.run(execute(environment, start, review))
+
+    def refuse(_channel, _key):
+        raise SecretStoreError("secure_storage_delete_failed")
+
+    monkeypatch.setattr(owners["secret_owner"], "remove_channel_secret", refuse)
+    value, review = command(environment, "configure", field_key="bot_token", value=None)
+    result = asyncio.run(execute(environment, value, review))
+
+    assert (result["status"], result["code"]) == ("completed", "channel_secret_not_removed")
+    assert result["channel"]["fields"][0]["configured"] is True
+    assert channel.is_running() is True and channel.stop_calls == 0
 
 
 def test_start_transport_loss_is_uncertain_and_original_never_replays(

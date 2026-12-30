@@ -7749,6 +7749,8 @@ class RowBotSandboxPage(WireModel):
     sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
+    # After a delete: what stayed of it, and where: files another program holds, keys the keychain wouldn't delete.
+    stayed: str = Field(default="", max_length=512)
 
 
 class WatchWorkflowDraft(WireModel):

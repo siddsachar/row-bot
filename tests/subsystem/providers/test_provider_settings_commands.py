@@ -52,11 +52,11 @@ def test_review_exact_input_and_redacted_three_actions(store):
     assert "synthetic-replacement" not in json.dumps(first)
     assert Path(config.CONFIG_PATH).read_bytes() == original and store.writes == []
     execute(value)
-    for operation in ("clear", "restore"):
+    for operation, key in (("restore", "old-synthetic-secret"), ("clear", "")):
         command = intent(operation)
         execute(command)
         assert receipt(command)["status"] == "completed"
-    assert auth_store.get_provider_secret("openai") == "synthetic-replacement"
+        assert auth_store.get_provider_secret("openai") == key
 
 
 @pytest.mark.parametrize("secret", ["é" * 8193, "x" * 16385, "\ud800"], ids=["utf8-limit", "ascii-limit", "invalid-unicode"])

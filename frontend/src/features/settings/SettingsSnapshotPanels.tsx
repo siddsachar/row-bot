@@ -76,6 +76,7 @@ import { useSmallServer } from '../../api/server-memory';
 import { webPage } from '../shell/hosted-links';
 import { RuntimeContext } from '../../runtime';
 import SpeechModels, { useSpeechModels } from '../voice/SpeechModels';
+import { RemoveKeyQuestion } from './RemoveKeyQuestion';
 import { DeviceSettings, HotkeySetting } from '../voice/VoiceDevices';
 import SayToRunList from '../voice/SayToRunList';
 import { appPwaClient } from '../../pwa/client';
@@ -513,6 +514,7 @@ export function SavedSetting({
   row,
   savedMessage,
   onDraftChange,
+  onSaved,
   resettable = true,
   anchor,
   children,
@@ -547,6 +549,8 @@ export function SavedSetting({
   /** An outward choice asks first (decision 19): the question, or ''. */
   confirm?: (value: SettingsValue) => string;
   onDraftChange?: (value: SettingsValue) => void;
+  /** Once the change is saved: a write-only form closes. */
+  onSaved?: () => void;
   children: (state: {
     value: SettingsValue;
     setValue: (value: SettingsValue) => void;
@@ -668,8 +672,7 @@ export function SavedSetting({
       const receipt = await mutation.execute(request, result, commandId);
       if (receipt.status === 'completed' && receipt.snapshot) {
         setPendingCommand('');
-        mutation.drafts.discard(mutation.page, field);
-        if (field === 'computer_use.system_binary_verify') setDraft('');
+        finished();
         mutation.onSnapshot(receipt.snapshot);
         if (receipt.action_result)
           setNotice(
@@ -732,8 +735,7 @@ export function SavedSetting({
       }
       setPendingCommand('');
       if (receipt.status === 'completed' && receipt.snapshot) {
-        mutation.drafts.discard(mutation.page, field);
-        if (field === 'computer_use.system_binary_verify') setDraft('');
+        finished();
         mutation.onSnapshot(receipt.snapshot);
         setNotice(
           receipt.action_result
@@ -758,6 +760,13 @@ export function SavedSetting({
     } finally {
       setBusy('');
     }
+  }
+  /** The change is saved: nothing typed stays here, least of all a key. */
+  function finished() {
+    mutation.drafts.discard(mutation.page, field);
+    if (commit === 'explicit' || field === 'computer_use.system_binary_verify')
+      setDraft('');
+    onSaved?.();
   }
   const modifiedDot = modified ? (
     <span
@@ -936,12 +945,14 @@ export function ReviewedSettingsAction({
   showSize = false,
   icon,
   onRunning,
+  onDone,
+  question,
   value = true,
 }: {
   mutation: SettingsMutationIO;
   field: string;
   /** What the action sends: true, or what it acts on (computer use's restart: the waiting chat). */
-  value?: true | string;
+  value?: true | string | null;
   /** The action's accessible name (and its text unless `text` is given). */
   label: string;
   description: string;
@@ -962,6 +973,10 @@ export function ReviewedSettingsAction({
   icon?: ReactNode;
   /** Told when it starts and ends, also when another page started it: the row's other actions step aside. */
   onRunning?: (running: boolean) => void;
+  /** Told once it is done, instead of the words beside it (the row may be gone by then). */
+  onDone?: () => void;
+  /** Its own question in place of `confirm`'s. */
+  question?: (open: boolean, close: () => void, start: () => void) => ReactNode;
 }) {
   const tunnelRecovery =
     field === 'tunnel.start_main' || field === 'tunnel.stop_main';
@@ -1050,11 +1065,13 @@ export function ReviewedSettingsAction({
         storePending('');
         setPendingCommand('');
         mutation.onSnapshot(receipt.snapshot);
-        setMessage(
-          receipt.action_result
-            ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
-            : `${label}: done.`,
-        );
+        if (onDone) onDone();
+        else
+          setMessage(
+            receipt.action_result
+              ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
+              : `${label}: done.`,
+          );
       } else if (receipt.status === 'partial') {
         setMessage("Row-Bot couldn't confirm that. Check again.");
       } else {
@@ -1094,11 +1111,13 @@ export function ReviewedSettingsAction({
         setPendingCommand('');
         if (receipt.status === 'completed' && receipt.snapshot) {
           mutation.onSnapshot(receipt.snapshot);
-          setMessage(
-            receipt.action_result
-              ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
-              : `${label} confirmed.`,
-          );
+          if (onDone) onDone();
+          else
+            setMessage(
+              receipt.action_result
+                ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
+                : `${label} confirmed.`,
+            );
         } else
           setError(
             receipt.action_result
@@ -1119,7 +1138,8 @@ export function ReviewedSettingsAction({
     }
   }
 
-  const start = () => (confirm ? setConfirmOpen(true) : void runAction());
+  const start = () =>
+    confirm || question ? setConfirmOpen(true) : void runAction();
   const glyph =
     icon ??
     (/\.(install|download)$/.test(field) ? (
@@ -1198,8 +1218,13 @@ export function ReviewedSettingsAction({
       )}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
+      {question?.(
+        confirmOpen,
+        () => setConfirmOpen(false),
+        () => void runAction(),
+      )}
       <ModalTask
-        open={confirmOpen}
+        open={confirmOpen && !question}
         onOpenChange={setConfirmOpen}
         title={label}
         description={confirm || ''}
@@ -1774,6 +1799,10 @@ function GroupedOperationSetting({
   );
 }
 
+/**
+ * A key, token or password: what is saved, and how to replace or remove it. Remove asks once and then removes it
+ * from Row-Bot and the keychain. A saved one is never shown again, so the form closes, empty, once it is saved.
+ */
 function SecretSetting({
   mutation,
   field,
@@ -1781,6 +1810,7 @@ function SecretSetting({
   configured,
   source,
   fingerprint,
+  removeEffect,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -1788,7 +1818,10 @@ function SecretSetting({
   configured: boolean;
   source?: string | null;
   fingerprint?: string | null;
+  /** What removing it doesn't stop, said in the question. */
+  removeEffect?: string;
 }) {
+  const notify = useNotify();
   const [editing, setEditing] = useState(() =>
     mutation.drafts.has(mutation.page, field),
   );
@@ -1803,7 +1836,9 @@ function SecretSetting({
     source,
     place.kind === 'this_computer' ? undefined : place.name,
   );
-  const saved = /key|token|credential/i.test(label) ? 'Key saved' : 'Saved';
+  const isKey = /key|token|credential/i.test(label);
+  // A key the computer's environment gives is changed there, not here.
+  const ours = !['environment', 'secret_file'].includes(source ?? '');
   return (
     <div className="settings-secret-control" data-setting-anchor={field}>
       <div className="settings-secret-summary">
@@ -1812,7 +1847,7 @@ function SecretSetting({
           <span className="settings-secret-state">
             {configured ? (
               <>
-                {saved}
+                {isKey ? 'Key saved' : 'Saved'}
                 {tail && (
                   <>
                     {' · '}
@@ -1822,20 +1857,44 @@ function SecretSetting({
                 {where && ` · ${where}`}
               </>
             ) : (
-              'Not set'
+              <>{isKey ? 'No key saved' : 'Not set'}</>
             )}
           </span>
         </div>
         {!editing && (
-          <Button
-            variant={configured ? 'ghost' : 'secondary'}
-            aria-label={
-              configured ? `Replace or remove ${label}` : `Add ${label}`
-            }
-            onClick={() => setEditing(true)}
-          >
-            {configured ? 'Replace' : 'Add'}
-          </Button>
+          <>
+            <Button
+              variant={configured ? 'ghost' : 'secondary'}
+              aria-label={configured ? `Replace ${label}` : `Add ${label}`}
+              onClick={() => setEditing(true)}
+            >
+              {configured ? 'Replace' : 'Add'}
+            </Button>
+            {configured && ours && (
+              <ReviewedSettingsAction
+                mutation={mutation}
+                field={field}
+                value={null}
+                label={`Remove ${label}`}
+                text="Remove"
+                busyText="Removing…"
+                description=""
+                presentation="button"
+                variant="ghost"
+                icon={<Trash2 size={14} aria-hidden />}
+                onDone={() => notify(`${label} removed`)}
+                question={(open, onClose, onRemove) => (
+                  <RemoveKeyQuestion
+                    open={open}
+                    name={`the ${label}`}
+                    effect={removeEffect}
+                    onClose={onClose}
+                    onRemove={onRemove}
+                  />
+                )}
+              />
+            )}
+          </>
         )}
       </div>
       {editing && (
@@ -1844,9 +1903,10 @@ function SecretSetting({
           field={field}
           label={label}
           value=""
-          hint="Write-only. The saved value is never returned to this client."
+          hint="Once it’s saved, Row-Bot never shows it in full again."
           group
           commit="explicit"
+          onSaved={() => setEditing(false)}
         >
           {({ value, setValue, disabled }) => (
             <div className="settings-secret-input-row">
@@ -1856,20 +1916,9 @@ function SecretSetting({
                 value={value == null ? '' : String(value)}
                 disabled={disabled}
                 autoComplete="new-password"
-                placeholder={
-                  configured ? 'Enter a replacement' : 'Enter a value'
-                }
+                placeholder={configured ? 'Paste the new one' : 'Paste it here'}
                 onChange={(event) => setValue(event.target.value)}
               />
-              {configured && value !== null && (
-                <Button
-                  variant="danger"
-                  disabled={disabled}
-                  onClick={() => setValue(null)}
-                >
-                  Remove saved credential
-                </Button>
-              )}
               <Button
                 variant="ghost"
                 disabled={disabled}
@@ -1878,7 +1927,7 @@ function SecretSetting({
                   setEditing(false);
                 }}
               >
-                Cancel credential edit
+                Cancel
               </Button>
             </div>
           )}
@@ -3311,6 +3360,7 @@ export function SystemSnapshotPanel({
               <SecretSetting
                 mutation={mutation}
                 field="tunnel.credential"
+                removeEffect="A public link that is on stays on until you stop it."
                 label="Tunnel credential"
                 configured={snapshot.tunnel.credential.configured}
                 source={snapshot.tunnel.credential.source}

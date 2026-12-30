@@ -95,7 +95,7 @@ def test_probe_started_before_same_url_recreation_cannot_publish(store, monkeypa
     assert "models" not in custom.get_custom_endpoint("synthetic")
 
 
-def test_save_clear_restore_retires_unreferenced_bytes_and_keeps_scope(store):
+def test_save_restore_and_remove_retire_unreferenced_bytes_and_keep_scope(store):
     start()
     before = dict(store.values)
     superseded = {key for key in before if key[1].startswith(f"providers:{PROVIDER}:api_key.g.")}
@@ -103,15 +103,15 @@ def test_save_clear_restore_retires_unreferenced_bytes_and_keeps_scope(store):
     first_scope = config.load_provider_config()["custom_endpoints"][0]["credential_scope"]
     execute(command())
     assert auth_store.get_provider_secret(PROVIDER) == "replacement-synthetic-value"
+    execute(command("restore"))
+    assert auth_store.get_provider_secret(PROVIDER) != "replacement-synthetic-value"
     execute(command("clear"))
     assert auth_store.get_provider_secret(PROVIDER) == ""
-    execute(command("restore"))
-    assert auth_store.get_provider_secret(PROVIDER) == "replacement-synthetic-value"
-    assert superseded.isdisjoint(store.values)
+    assert not [account for _service, account in store.values if account.startswith(f"providers:{PROVIDER}:")]
     assert config.load_provider_config()["custom_endpoints"][0]["credential_scope"] == first_scope
 
 
-def test_delete_recreate_blocks_old_key_and_command_until_explicit_restore(store, monkeypatch):
+def test_delete_recreate_forgets_the_old_key_and_blocks_its_command(store, monkeypatch):
     start()
     old_command = command()
     execute(old_command)
@@ -121,14 +121,14 @@ def test_delete_recreate_blocks_old_key_and_command_until_explicit_restore(store
     assert config.load_provider_config()["custom_endpoints"][0]["credential_scope"] != old_scope
     assert auth_store.get_provider_secret(PROVIDER) == ""
     snapshot = controls.read_custom_provider_credentials(PROVIDER)
-    assert not snapshot.configured and snapshot.recovery_available
+    assert not snapshot.configured and not snapshot.recovery_available
+    assert not [account for _service, account in store.values if account.startswith(f"providers:{PROVIDER}:")]
     with monkeypatch.context() as guarded:
         guarded.setattr(auth_store.secret_store, "get_secret", lambda *_a, **_kw: pytest.fail("Old command must not read secret"))
         guarded.setattr(auth_store.secret_store, "set_secret", lambda *_a, **_kw: pytest.fail("Old command must not write secret"))
         with pytest.raises(controls.CredentialControlError, match="revision_conflict"):
             execute(old_command)
-    execute(command("restore"))
-    assert auth_store.get_provider_secret(PROVIDER) == "replacement-synthetic-value"
+    assert auth_store.get_provider_secret(PROVIDER) == ""
 
 
 def test_old_unsubmitted_review_after_recreation_rejects_before_secret_access(store, monkeypatch):

@@ -1052,21 +1052,28 @@ def execute_plugin_command(
             record_manifest_health(manifest, validate=validate)
             enabled = plugin_state.is_plugin_enabled(plugin_id)
         elif action == "plugin.configure":
+            # Removals first: one the keychain refuses then ends the command with nothing changed.
+            removed = [name for name, value in review_payload["secrets"].items() if value is None]
+            for index, name in enumerate(removed):
+                validate()
+                try:
+                    plugin_state.remove_plugin_secret(plugin_id, name)
+                except plugin_state.secret_store.SecretStoreError:
+                    raise _error("plugin_configuration_unconfirmed" if index else "plugin_secret_not_removed") from None
+                if plugin_state.get_plugin_secret(plugin_id, name) is not None:
+                    raise _error("plugin_configuration_unconfirmed")
             for name, value in review_payload["settings"].items():
                 validate()
                 plugin_state.set_plugin_config(plugin_id, name, value)
                 if plugin_state.get_plugin_config(plugin_id, name) != value:
                     raise _error("plugin_configuration_unconfirmed")
             for name, value in review_payload["secrets"].items():
-                validate()
                 if value is None:
-                    plugin_state.delete_plugin_secret(plugin_id, name)
-                    if plugin_state.get_plugin_secret(plugin_id, name) is not None:
-                        raise _error("plugin_configuration_unconfirmed")
-                else:
-                    plugin_state.set_plugin_secret(plugin_id, name, value)
-                    if plugin_state.get_plugin_secret(plugin_id, name) != value:
-                        raise _error("plugin_configuration_unconfirmed")
+                    continue
+                validate()
+                plugin_state.set_plugin_secret(plugin_id, name, value)
+                if plugin_state.get_plugin_secret(plugin_id, name) != value:
+                    raise _error("plugin_configuration_unconfirmed")
             enabled = False
         else:
             enabled = action == "plugin.enable"
@@ -1100,10 +1107,11 @@ def execute_plugin_command(
         # The log names what failed, by its code or type only (never a value).
         logger.warning("%s for plugin %s ended unconfirmed: %s", action, plugin_id,
                        str(error) if isinstance(error, PluginCommandError) else type(error).__name__)
+        refused = isinstance(error, PluginCommandError) and str(error) == "plugin_secret_not_removed"
         result = {
             "command_id": command_id,
-            "status": "partial",
-            "code": "plugin_operation_unconfirmed",
+            "status": "rejected" if refused else "partial",
+            "code": "plugin_secret_not_removed" if refused else "plugin_operation_unconfirmed",
             "plugin": {"plugin_id": plugin_id, "action": action},
         }
     admissions.complete_command(owner_id, key, result)

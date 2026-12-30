@@ -288,3 +288,38 @@ def test_runtime_getter_reads_channel_namespace(data_dir, reload_for_data_dir):
 
     (telegram,) = reload_for_data_dir(data_dir, "row_bot.channels.telegram")
     assert telegram._get_bot_token() == "tg-runtime"
+
+
+def test_a_removed_channel_secret_is_gone_with_its_older_copy(data_dir, reload_for_data_dir):
+    _secret_store, api_keys, channel_auth, backend = _reload_auth_modules(reload_for_data_dir, data_dir)
+    api_keys.set_key("DISCORD_BOT_TOKEN", "legacy-discord-token")
+    channel_auth.set_channel_secret("discord", "DISCORD_BOT_TOKEN", "new-discord-token")
+
+    channel_auth.remove_channel_secret("discord", "DISCORD_BOT_TOKEN")
+
+    assert backend.values == {}
+    assert channel_auth.get_channel_secret("discord", "DISCORD_BOT_TOKEN") == ""
+    assert channel_auth.channel_secret_status("discord", "DISCORD_BOT_TOKEN")["configured"] is False
+
+
+def test_another_channels_secret_never_takes_a_key_a_tool_uses(data_dir, reload_for_data_dir):
+    _secret_store, api_keys, channel_auth, _backend = _reload_auth_modules(reload_for_data_dir, data_dir)
+    api_keys.set_key("OPENAI_API_KEY", "synthetic-provider-key")
+    channel_auth.set_channel_secret("a-plugin-channel", "OPENAI_API_KEY", "synthetic-channel-key")
+
+    channel_auth.remove_channel_secret("a-plugin-channel", "OPENAI_API_KEY")
+
+    assert api_keys.get_key("OPENAI_API_KEY") == "synthetic-provider-key"
+
+
+def test_a_refused_channel_removal_raises_and_keeps_the_secret(data_dir, monkeypatch, reload_for_data_dir):
+    secret_store, _api_keys, channel_auth, backend = _reload_auth_modules(reload_for_data_dir, data_dir)
+    channel_auth.set_channel_secret("slack", "SLACK_BOT_TOKEN", "xoxb-synthetic")
+
+    def refuse(_service, _account):
+        raise OSError("synthetic keychain is locked")
+
+    monkeypatch.setattr(backend, "delete_password", refuse)
+    with pytest.raises(secret_store.SecretStoreError):
+        channel_auth.remove_channel_secret("slack", "SLACK_BOT_TOKEN")
+    assert channel_auth.get_channel_secret("slack", "SLACK_BOT_TOKEN") == "xoxb-synthetic"

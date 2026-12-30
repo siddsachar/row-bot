@@ -31,11 +31,11 @@ def review(client, headers, operation='save'):
                 **({'value': fields['value']} if operation == 'save' else {})}}
 
 
-def test_custom_save_clear_restore_and_receipt_retain_endpoint_identity(service, store):
+def test_custom_save_restore_clear_and_receipt_retain_endpoint_identity(service, store):
     with _client(service) as client:
         _, headers = bootstrap(client)
         assert send(client, headers, endpoint_review(client, headers)).status_code == 200
-        for operation in ('save', 'clear', 'restore'):
+        for operation, kept in (('save', 1), ('save', 2), ('restore', 2), ('clear', 0)):
             before = Path(config.CONFIG_PATH).read_bytes()
             body = review(client, headers, operation)
             assert Path(config.CONFIG_PATH).read_bytes() == before
@@ -49,8 +49,11 @@ def test_custom_save_clear_restore_and_receipt_retain_endpoint_identity(service,
             assert receipt.json()['credential']['provider_id'] == PROVIDER
             assert receipt.json()['credential']['display_name'] == 'Synthetic endpoint'
             assert store.writes == writes
+            assert sum(value == 'synthetic-custom-value' for value in store.values.values()) == kept
             assert 'synthetic-custom-value' not in receipt.text + saved.text
-        assert auth_store.get_provider_secret(PROVIDER) == 'synthetic-custom-value'
+        # A key the person removed is gone, not waiting to be restored (U135).
+        assert auth_store.get_provider_secret(PROVIDER) == ''
+        assert client.get(BASE + '/credential', headers=headers).json()['recovery_available'] is False
 
 
 def test_custom_review_tamper_cannot_claim_original_or_cross_endpoint_namespace(service, store):

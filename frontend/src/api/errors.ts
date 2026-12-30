@@ -1104,6 +1104,11 @@ const CATALOG: Record<string, Entry> = {
     'review',
     PROVIDERS,
   ],
+  provider_key_not_removed: [
+    "The key couldn't be removed. It's still saved and in use. Unlock your computer's keychain, then try again.",
+    'retry',
+    RETRY,
+  ],
   provider_endpoint_identity_conflict: [
     'An endpoint with that name already exists. Choose another name.',
     'review',
