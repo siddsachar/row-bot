@@ -279,6 +279,37 @@ it('changes model without forwarding the previous model reasoning setting', asyn
   });
 });
 
+it('looks for models installed on this computer when the picker opens, once in 30 seconds', async () => {
+  vi.resetModules();
+  const { default: Fresh } = await import('./ComposerControls');
+  const localRuntime = vi.fn(async () => ({}));
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  Object.assign(mock.controller, { localRuntime });
+  try {
+    render(<Fresh onError={vi.fn()} onNotice={vi.fn()} />);
+    expect(localRuntime).not.toHaveBeenCalled();
+    await picker();
+    expect(localRuntime).toHaveBeenCalledTimes(1);
+    const press = () =>
+      act(async () =>
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Model', hidden: true }),
+        ),
+      );
+    await press();
+    await press();
+    expect(localRuntime).toHaveBeenCalledTimes(1);
+    await press();
+    now.mockReturnValue(1_031_000);
+    localRuntime.mockRejectedValueOnce(new Error('away'));
+    await press();
+    expect(localRuntime).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+    Reflect.deleteProperty(mock.controller, 'localRuntime');
+  }
+});
+
 it('searches models by name and provider and chooses with the keyboard', async () => {
   render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const models = await picker();
