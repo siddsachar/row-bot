@@ -107,6 +107,22 @@ jobs:
       - name: Install Python packages
         run: uv sync --locked --all-extras --group test
 
+      - name: Install the ffmpeg Row-Bot downloads (Windows and macOS)
+        # The slow video tests skip themselves without one, and these runners have none. This is Row-Bot's own
+        # pinned build, checked against the SHA-256 fingerprints in src/row_bot/ffmpeg_runtime.py.
+        if: runner.os != 'Linux'
+        shell: bash
+        env:
+          ROW_BOT_DATA_DIR: ${{ runner.temp }}/ci-ffmpeg
+        run: |
+          folder=""
+          for try in 1 2 3; do
+            folder="$(uv run python -c 'from row_bot import ffmpeg_runtime; print(ffmpeg_runtime.install().folder)')" && break
+            sleep 10
+          done
+          "$folder/ffmpeg" -hide_banner -version
+          echo "$folder" >> "$GITHUB_PATH"
+
       - name: Run the ${{ matrix.tier }} tier (one shard)
         env:
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
