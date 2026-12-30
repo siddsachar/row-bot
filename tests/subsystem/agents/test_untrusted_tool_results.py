@@ -62,6 +62,7 @@ def _assert_fenced_and_scanned(seen: str, name: str, raw: str) -> None:
         ("wikipedia", {"wikipedia"}),
         ("arxiv", {"arxiv"}),
         ("web_search", {"web_search"}),
+        ("youcom_search", {"youcom_search"}),
         ("url_reader", {"read_url"}),
         ("youtube", {"youtube_search", "youtube_transcript"}),
         ("documents", {"documents"}),

@@ -767,7 +767,7 @@ def check_search_tools() -> CheckResult:
     try:
         from row_bot.tools import registry as _tool_reg
         search_tools = {
-            "web_search", "duckduckgo", "wolfram_alpha", "arxiv",
+            "web_search", "youcom_search", "duckduckgo", "wolfram_alpha", "arxiv",
             "wikipedia", "youtube",
         }
         available = [tool for tool in _tool_reg.get_all_tools() if tool.name in search_tools]

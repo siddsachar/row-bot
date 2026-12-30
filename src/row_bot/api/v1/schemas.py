@@ -1521,6 +1521,10 @@ class DocumentSettingsSnapshot(WireModel):
 class SettingsCredentialField(SettingsCredentialState):
     label: str = Field(max_length=128)
     name: str = Field(max_length=128)
+    # The tool works without this key.
+    optional: bool = False
+    # The service refused this key the last time it was used.
+    refused: bool = False
 
 
 class ToolSettingsItem(WireModel):
