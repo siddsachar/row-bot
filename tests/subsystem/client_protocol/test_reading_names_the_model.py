@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,11 +42,17 @@ TEXT = b"The spare key is under the third pot. " * 3
 def box():
     """A model server that keeps what it is sent. It listens here; its settings say whose computer it is."""
     received: list[str] = []
+    near: list[str] = []  # What the same server got as a model on this computer.
+    found = SimpleNamespace(received=received, near=near, meanwhile=None)
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            received.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
-            words = "[]" if len(received) % 3 == 0 else "A detailed synthetic article about the retained reviewed source."
+            (near if self.path.startswith("/near") else received).append(
+                self.rfile.read(int(self.headers["Content-Length"])).decode())
+            if found.meanwhile is not None:
+                found.meanwhile, act = None, found.meanwhile
+                act()
+            words = "[]" if (len(received) + len(near)) % 3 == 0 else "A detailed synthetic article about the retained reviewed source."
             body = json.dumps({"id": "x", "object": "chat.completion", "created": 0, "model": "reader", "choices": [
                 {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": words}}],
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode()
@@ -60,7 +67,9 @@ def box():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}/v1", received=received)
+    found.url = f"http://127.0.0.1:{server.server_port}/v1"
+    found.near_url = f"http://127.0.0.1:{server.server_port}/near/v1"
+    yield found
     server.shutdown()
     server.server_close()
 
@@ -184,6 +193,103 @@ def test_a_model_on_this_computer_reads_an_earlier_upload_without_asking(library
     run(library)
     assert library.owner.get_job(job.id).status == "completed" and library.received
     assert row(library, job.batch_id)["status"] == "completed"
+
+
+def reading(library, box, kind):
+    """Two documents a model on this computer may read, queued now or by an earlier Row-Bot."""
+    library.read_with("local", "Near box", box.near_url)
+    if kind == "earlier":
+        batch = library.owner.create_batch()
+        for number in range(2):
+            job = library.owner.create_staging_job(batch, number, f"{number}.txt")
+            source = Path(job.staged_path)
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(b"The words of document %d. " % number * 5)
+            library.owner.complete_staging(job.id, hashlib.sha256(source.read_bytes()).hexdigest(),
+                                           source.stat().st_size, source)
+        library.owner.finish_batch_staging(batch)
+        return batch
+    contents = [b"The words of document %d. " % number * 5 for number in range(2)]
+    _, command = upload_review(library.client, library.headers, [
+        {"name": f"{number}.txt", "size_bytes": len(data)} for number, data in enumerate(contents)])
+    batch = upload_send(library.client, library.headers, command, contents).json()["batch_id"]
+    start(library, batch, asks=False)
+    return batch
+
+
+def going_on(library, box, kind, way, restart, change):
+    """Takes *way* back to reading, with *change* made before it goes on. The batch, as it is named now."""
+    batch = reading(library, box, kind)
+    first, _ = library.owner.list_jobs(batch)
+    if way != "restart":
+        library.owner.adopt_earlier_batches()  # As a start does; a restart does it itself.
+    current = lambda: library.owner.get_job(first.id).batch_id  # noqa: E731
+    if way == "meanwhile":
+        box.meanwhile = change
+        worker = jobs.DocumentSupervisor(library.owner)
+        worker.start()  # The real loop, which decides what a refused document means for the rest.
+        try:
+            wait_until(lambda: library.owner.get_batch(current()).status not in {"queued", "running"})
+        finally:
+            worker.stop()
+            worker._thread.join(30)
+        return current()
+    library.owner.claim_next("synthetic-worker")
+    if way == "restart":
+        library.owner.mark_searchable(first.id)
+        library.owner.claim_next("synthetic-worker")  # Being read when Row-Bot closes.
+        change()
+        restart()
+        jobs._supervisor.stop()
+        jobs._supervisor._thread.join(30)
+        return current()
+    if way == "retry":
+        library.owner.mark_failed(first.id, "synthetic", "synthetic", stage="parse")
+    library.owner.pause_batch(current())
+    if way == "resume":
+        library.owner.recover_unfinished()
+    library.owner.release_lease("synthetic-worker")
+    change()
+    control(library, *(("document.job.retry", first.id) if way == "retry" else ("document.batch.resume", current())))
+    run(library)
+    return current()
+
+
+def wait_until(done, seconds=60):
+    end = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < end, "still going on"
+        time.sleep(0.05)
+
+
+WAYS = ("retry", "resume", "meanwhile", "restart")
+
+
+@pytest.mark.parametrize("kind", ["earlier", "uploaded"])
+@pytest.mark.parametrize("way", [
+    way if way != "meanwhile" else pytest.param(way, marks=pytest.mark.slow) for way in WAYS])
+def test_a_model_elsewhere_gets_nothing_however_reading_goes_on(library, box, restart, way, kind):
+    batch = going_on(library, box, kind, way, restart, lambda: library.read_with("remote"))
+
+    assert not library.received
+    assert len(box.near) == (1 if way == "meanwhile" else 0), "nothing after the change"
+    waiting = row(library, batch)
+    assert (waiting["status"], waiting["sends_to"]) == ("paused", "Far box")
+    assert waiting["reason"] in {"asks", "changed", "restarted"}
+    assert not {"failed", "cancelled"} & {job.status for job in library.owner.list_jobs(batch)}
+    assert len(library.owner.list_jobs(batch)) == 2
+    assert all(Path(job.staged_path).is_file() for job in library.owner.list_jobs(batch)), "nothing is lost"
+    assert start(library, batch, asks=True)["chat"]["connection"] == "Far box"
+    assert not library.received
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["earlier", "uploaded"])
+@pytest.mark.parametrize("way", ["retry", "resume", "meanwhile"])
+def test_a_model_on_this_computer_goes_on_without_asking(library, box, restart, way, kind):
+    batch = going_on(library, box, kind, way, restart, lambda: None)
+    assert row(library, batch)["status"] == "completed"
+    assert box.near and not library.received
 
 
 def test_the_model_changed_since_a_batch_started(library):

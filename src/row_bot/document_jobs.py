@@ -2227,6 +2227,26 @@ class DocumentJobService:
             conn.execute("UPDATE document_batch_admissions SET stop_reason=? WHERE batch_id=?", (reason, batch_id))
             logger.info("Reading documents stopped (%s); it goes on once the person starts it again", reason)
 
+    def put_back_unapproved(self, job_id: str) -> bool:
+        """A document whose go-ahead ended while it was read didn't fail: it waits again, with the rest of its batch and
+        why, and keeps what was read of it. False when the go-ahead still holds."""
+        job = self.get_job(job_id)
+        if (job.status not in ACTIVE_JOB_STATUSES or job.stage == "finalize"  # Read already: nothing is sent any more.
+                or not job.batch_id.startswith("client_")):
+            return False
+        try:
+            self.processing_admission(job.batch_id)
+            return False
+        except Exception as error:
+            reason = stop_reason(error)
+        status, stage = ("queued", "parse") if job.status == "indexing" else ("searchable", "knowledge_map")
+        try:
+            self.transition_job(job_id, status, stage=stage)
+        except InvalidJobTransition:
+            return False  # Cancelled meanwhile.
+        self.stop_batch(job.batch_id, reason)
+        return True
+
     def _stop_unless_approved(self, conn: sqlite3.Connection, batch_id: str) -> None:
         """Resumed or tried again, a batch without a go-ahead that still holds waits for one at once, and says so."""
         if batch_id.startswith("client_"):
@@ -3127,6 +3147,8 @@ class DocumentSupervisor:
                             error_message="Cancelled by the user.",
                         )
                 except Exception as exc:
+                    if self.service.put_back_unapproved(job.id):
+                        continue
                     from row_bot.embedding_providers import search_model_failure
 
                     logger.exception("Document ingestion failed for %s", job.original_name)
