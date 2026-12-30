@@ -459,7 +459,7 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
       /^Where it came fromLearned in “Budget planning”, .+ ago\.$/,
     );
     await user.click(
-      within(origin).getByRole('button', {
+      within(origin).getByRole('link', {
         name: 'Open the chat “Budget planning”',
       }),
     );
@@ -480,7 +480,7 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
       ['“Budget planning”', 'A voice chat', 'An incognito chat'],
     );
     await user.click(
-      within(uses[0]).getByRole('button', {
+      within(uses[0]).getByRole('link', {
         name: 'Open the chat “Budget planning”',
       }),
     );

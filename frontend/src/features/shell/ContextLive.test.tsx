@@ -256,6 +256,21 @@ it('lists the chats this one runs, what each is doing, working ones first, and o
   );
 });
 
+it('says a chat waits for the code folder instead of the step that waits', async () => {
+  setup({
+    chats: [
+      chat('Write the menu', 'working', {
+        step: { tool: 'developer_write_file', detail: '{"path":"menu.html"}' },
+        folder_wait: true,
+      }),
+    ],
+  });
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  expect(within(chats).getByRole('listitem')).toHaveTextContent(
+    /^Write the menuWorkingWaiting for the folder$/,
+  );
+});
+
 it('stops a chat that is still going, and offers no Stop on one that has ended', async () => {
   const { controller } = setup({
     chats: [

@@ -143,7 +143,7 @@ Point a chat at documents in Knowledge with **+ › Add resource… › Document
 If you ask for something none of your apps can do, Row-Bot can suggest apps from its own catalog, the copy kept on this computer. A card says "Row-Bot can do this with one of these apps." (or "with an app." for one) and lists up to three. Each shows what Row-Bot's catalog knows about it, never text from the model or a web page: its logo and name, who publishes it (**by _publisher_** with a check when the service's own vendor publishes it, **Built in**, or **Community · _publisher_**) and its status.
 
 - When you name an app, such as Notion or ElevenLabs, the card offers only that app, never look-alikes from other people. Its other ways to connect are on its page. One that Row-Bot can't set up by itself says so and offers **Set up in Advanced**.
-- Some services, such as Spotify, have no app of their own. The card says so and offers at most two well-kept community servers, each marked **Not made by _service_**. For money, email, files or accounts it offers none.
+- Some services, such as Spotify, have no app of their own. The card says so and offers at most two well-kept community servers, each marked **Community** with who made it and **Not made by _service_**. For money, email, files or accounts it offers none: it looks for that in your message and in the server's own name and description. If you ask about a bank, broker, wallet or payment company with no app Row-Bot can connect, it says so and offers no other way in.
 
 - **Details** opens the app's page in Settings › Apps.
 - **Connect** (or **Sign in**, **Set up** or whatever the app needs next) opens the same **Connect _app_** sheet and setup as Settings › Apps, right in the chat, ending with **Here's what _app_ can do** and **Allow**. For an app built into Row-Bot, **Set up** opens its own settings instead.
@@ -366,6 +366,8 @@ You can also ask Row-Bot, in your own words: "find the chat where we planned the
 - In a chat app such as Telegram or Slack, in an email, and in what you copy or export, the chat's name stands in place of the link.
 
 Deleting a conversation stops its running work, then removes its messages, drafts, attachments, media, tool sessions, workflow state and agent state after you confirm. Bound designs and code folders remain. Developer worktrees with changes and containers with unimported work are kept and reported, so deletion does not discard source work. Deleting one conversation from the sidebar or the details card offers **Undo** for a few seconds; deleting a selection in the library asks first ("Delete 3 conversations?") and cannot be undone, so export anything you need before confirming.
+
+Row-Bot also overwrites what a deleted conversation leaves in the unused space of its chat database. That happens about half a minute after you delete it, or the next time Row-Bot is idle when there is a lot to overwrite. If that database is larger than 256 MB, small pieces of an older copy of the conversation can stay in it, because Row-Bot doesn't rewrite a file of that size after a delete. Backups and other copies you made still hold the conversation.
 
 ## What Is Saved
 

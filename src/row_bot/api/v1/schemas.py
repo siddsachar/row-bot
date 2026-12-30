@@ -7789,7 +7789,8 @@ class ProactiveMomentView(WireModel):
     evidence_count: int = Field(ge=0, le=20)
     # For you's group, decided on the server from what the moment is about (never from when it was shown).
     group: Literal["now", "later_today", "ready"] = "ready"
-    # When the thing it's about happens (a meeting's start), "" when it has no time of its own.
+    # When the thing it's about happens (a meeting's start, a date's day at noon, a promise's time), "" when it
+    # has no time of its own.
     starts_at: ProactiveTime = ""
 
 
@@ -11490,6 +11491,12 @@ class ConversationView(WireModel):
         default_factory=list, max_length=200
     )
     keep_going: ConversationKeepGoing | None = None
+    # How its last turn ended, when it was stopped or didn't finish.
+    last_turn: Literal["stopped", "failed"] | None = None
+    # Its turn waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
+    # A chat without a message yet holds one that isn't sent.
+    unsent: bool = False
 
 
 class ConversationPage(WireModel):
@@ -11905,8 +11912,11 @@ class TraceAppRef(WireModel):
     # A Connect card's app offered to allow changes: the work changes something in an app that only looks
     # things up. Any other ready app's card continues the request.
     allow_changes: bool = False
-    # A Connect card's app: who publishes it, and the service it is named after when that one has no app of its own.
+    # A Connect card's app: who publishes it; whether that is just someone (a community server) and the company it is
+    # named after that didn't make it; and that company again when it has no app of its own.
     publisher: str = Field(default="", max_length=160)
+    community: bool = False
+    not_made_by: str = Field(default="", max_length=128)
     no_app_from: str = Field(default="", max_length=128)
 
 
@@ -12128,6 +12138,8 @@ class ConversationLinkView(WireModel):
     waits_on: str = Field(default="", max_length=240)
     # Told to stop, and its turn hasn't ended yet.
     stopping: bool = False
+    # It waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)

@@ -2606,8 +2606,12 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
         memories, recall_block = _turn_recall(messages, max_tokens)
     except Exception as exc:
         logger.debug("Auto-recall failed (non-fatal): %s", what_failed(exc))
+    from row_bot.schedule_zones import is_bare_utc, local_zone_name
+
+    zone = local_zone_name()
     return TurnContextValues(
         now=now,
+        zone="" if is_bare_utc(zone) else zone,
         fields=tuple(fields),
         skills=tuple(skills),
         memories=tuple(memories),

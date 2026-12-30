@@ -111,6 +111,7 @@ def test_finalization_fault_restarts_without_repeating_ingestion(owner, monkeypa
     assert result["finalization_recovered"] == 1
     assert result["indexing_restarted"] == result["extraction_resumed"] == 0
     completed = assert_complete(resumed, job.id)
+    assert not (service.root / "recovery_orphans" / f"finalize-{job.id}").exists(), "its second name goes with it"
     assert resumed.mark_completed(job.id) == completed
     assert resumed.recover_unfinished()["finalization_recovered"] == 0
 

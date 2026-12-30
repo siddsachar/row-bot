@@ -23,8 +23,9 @@ Row-Bot uses semantic versioning:
   `CI / ci-ok` is the one required check; every commit on `main` keeps its own
   completed run.
 - **Nightly** (`nightly.yml`): the whole deterministic suite with the slow tests
-  on Linux, Windows and macOS, the browser nightly set at desktop and phone
-  width, and a Linux package build and install smoke.
+  on Linux, Windows and macOS, the client's unit tests with the clock 7 and
+  60 days ahead (left out with `without_linux`), the browser nightly set at
+  desktop and phone width, and a Linux package build and install smoke.
   Weekly (or `weekly: true` on a manual run): Installer Verify on Windows and
   macOS and the browser smoke on Firefox and WebKit. A manual run on a branch
   can leave parts out (`without_linux`, `without_windows`, `without_macos`,

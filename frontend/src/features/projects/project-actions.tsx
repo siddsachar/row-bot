@@ -334,7 +334,8 @@ function DeleteProject({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const name = useId();
-  const chats = plural(project.chat_count, 'chat');
+  const single = project.chat_count === 1;
+  const chats = single ? 'chat' : plural(project.chat_count, 'chat');
   const run = async () => {
     setBusy(true);
     setError('');
@@ -375,8 +376,12 @@ function DeleteProject({
               onChange={() => setDeleteChats(false)}
             />
             <span>
-              Move the chats out and keep them
-              <small>Its {chats} stay in your chat list.</small>
+              {single
+                ? 'Move the chat out and keep it'
+                : 'Move the chats out and keep them'}
+              <small>
+                Its {chats} {single ? 'stays' : 'stay'} in your chat list.
+              </small>
             </span>
           </label>
           <label>
@@ -387,8 +392,10 @@ function DeleteProject({
               onChange={() => setDeleteChats(true)}
             />
             <span>
-              Delete the chats too
-              <small>Its {chats} are deleted with it.</small>
+              {single ? 'Delete the chat too' : 'Delete the chats too'}
+              <small>
+                Its {chats} {single ? 'is' : 'are'} deleted with it.
+              </small>
             </span>
           </label>
         </fieldset>

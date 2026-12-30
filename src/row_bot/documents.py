@@ -892,6 +892,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                 document_reading.forget_document(document_id)
                 result["status"] = "complete"
                 service.save_removal_result(result["removal_id"], result)
+                removed_copies.keep(result["removal_id"])  # What was uploaded of one that couldn't be read.
                 return result
 
             for stage in ("index", "source", "raw_copy", "derived_knowledge", "markers", "record"):

@@ -17,14 +17,15 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
   model, agent, approval level and code folder. Chats already in it keep their own settings.
 - **Documents for a project** - add documents from Knowledge or upload new ones on the project's page. Its chats
-  search only those, and **Always include** sends a short one in full with every message.
+  search only those, and **Always include** sends a short one in full with every message. **Upload** offers **Add and
+  read**, so a new document is ready for its chats in one press.
 - **Memory that stays with the project** - what Row-Bot learns from a project's chats and documents is recalled
   there, never in another project's chats. What it knows about you stays general memory, and chats outside projects recall
   everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
   chat. To keep a chat out of memory, make it incognito, in a project or not.
 - **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts the
-  other chats, with a board on the project's page showing each chat's state and time, and the tokens of a chat that
-  keeps going.
+  other chats, with a board on the project's page showing each chat's state and time, which ones were stopped or
+  didn't finish, and the tokens of a chat that keeps going.
 - **Find and organise** - search a project's chats and messages from its page, filter the Library by project, give
   a workflow a project so its runs land there, and use `/project` in a chat app to show or change a conversation's
   project. Archive a project to set it aside; delete it with **Undo**, keeping its chats unless you choose otherwise.
@@ -39,6 +40,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   one being recalled until you check it. Until then the model only hears that something is held when it searches your
   memories, never the memory's name or words. You still see it in Knowledge, and can ask for it to be changed or deleted
   by its name.
+- **Dates that say when they are** - a birthday or renewal in For you says "in 3 days", counted to the day itself, also
+  after **Not now**. **Open memory** opens that memory, not the whole list. A morning brief written in plain sentences
+  shows its words.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
@@ -113,9 +117,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   pages".
 - **Documents take half the space** - Row-Bot no longer keeps a second copy of each document it has finished reading.
   Copies left by earlier versions show in Settings › Storage › **Document copies**: **Set aside** keeps them 30 days
-  with **Put back**, then deletes them.
-- **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
-  30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
+  with **Put back**, then deletes them. The second name Row-Bot gave each document's file while finishing it goes too.
+- **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes every copy it made
+  of the file 30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
   list of your documents that Row-Bot set aside goes the same way, and so does an earlier search index, unless it has
   the last text of a document you didn't remove. That one stays until you delete it in Settings › Storage, and until
@@ -214,6 +218,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 ### Chats, Tools And Answers
 
+- **Chats share a code folder without standing still** - a chat takes its code folder when it first uses it, not when
+  its turn starts, so chats that don't touch the code work side by side. One that has to wait says **Waiting for the
+  code folder**, with **Stop**, and a project's board shows it too.
 - **Keep going until it's done** - press **∞** beside Send, or type `/keepgoing` and what to do, and Row-Bot keeps
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
   **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
@@ -292,6 +299,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   blink, and the docked Buddy shows a turn's progress as it happens.
 - **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
   **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
+- **A waiting message stays until you send it** - if Row-Bot stopped just as it was about to send a message you had
+  waiting, or couldn't save it to the chat, the message locked or disappeared after a restart. It now stays above the
+  message box until you send, edit or discard it. Thanks to @Dripping5384. (#2132)
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
@@ -358,6 +368,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
+  Ask for your Revolut balance, and it says that the bank offers no app Row-Bot can connect. A community server's card
+  always says who made it, and one named after a well-known bank, broker, wallet or payment company says that the
+  company didn't, in Settings › Apps too.
   When an app doesn't say it can do what you asked, Row-Bot tells you so and points to its browser.
   Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
 - **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
@@ -441,6 +454,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   provider** in Settings › Models, instead of the top of the page. A few other links to Settings had the same fault.
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **A chat puts its helpers' work together** - in a chat with a code folder, Row-Bot can change files there again when it
+  goes on after its helpers have finished. Before, it could only say what they had done.
+- **Stop ends the helper a chat waits for** - when Row-Bot waited for a helper, Stop left the helper working. Now both
+  end at once. And Row-Bot no longer waits a minute for a helper that can't start before the reply ends, because both
+  write in the same folder.
 - **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
   that wait too, which could last a minute.
 - **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.
@@ -564,8 +582,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   says it wasn't compared with your budget.
 - **"Show me pictures" shows the products** - after Row-Bot finds products, asking to see pictures draws the product
   cards again with their photos.
-- **A drawing is never a payment approval** - a button such as Approve or Pay that a reply draws next to an amount has
-  a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card."
+- **A drawing is never a payment approval** - a button such as Approve, Pay, Send or Buy that a reply draws with an
+  amount has a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card." The
+  amount counts however it is drawn, also in a chart or table or with its currency beside it.
 - **Pause payments from a chat** - with the Payments preview on, ask Row-Bot to stop all payments and it pauses them,
   as **Pause payments** in Settings › Payments does. Only you can resume them, there.
 
@@ -632,6 +651,14 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 ### On The Computer
 
+- **Restoring a backup gives back that backup** - a restore could mix what you did after the backup into the restored
+  chats, workflows and memories, and damage some of them. Now what you get is the backup as it was made, and the copy
+  set aside beside it has everything up to the restore. If the computer stops in the middle, the next start finishes
+  the restore; if a file is in use, Row-Bot says the restore failed and your profile stays as it was. The same goes
+  for moving Row-Bot to another computer.
+- **When Row-Bot can't start, it says why** - if its data is being compacted, or a restore can't finish because another
+  program holds a file, a message says so and Row-Bot closes. Before, it said **Loading** and then opened a page that
+  didn't answer.
 - **Ask Row-Bot from your code editor** - Claude Code, Cursor, Codex and Zed can ask Row-Bot, search its memory and
   list your chats. Connect one in Settings › Devices & remote access › **Editors**.
 - **Copy diagnostics for a bug report** - Settings › System › Logs has **Copy diagnostics**. It shows the whole text
@@ -694,6 +721,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   own browser no longer signs itself in to the Microsoft account Windows or Edge uses.
 - **Cua sends no usage data** - computer use always runs the Cua Driver with its own usage reporting and update check
   off.
+- **A deleted chat's words leave the disk space too** - Row-Bot now overwrites what a deleted chat leaves in its chat
+  database, about half a minute after you delete it, or the next time it's idle when there is a lot. The first idle time
+  after the update does it for chats you deleted before 5.6. If that database is larger than 256 MB, small pieces
+  of deleted chats can stay in it. Backups and other copies you made still hold deleted chats.
 - **Google's data stays out of Learning** - once Google results come into a chat, nothing more from that chat goes to
   Learning, and what Learning kept from such chats before 5.6 is deleted.
 

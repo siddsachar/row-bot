@@ -145,3 +145,31 @@ def test_buddy_does_not_wear_workflow_running_for_the_morning_briefs_own_run(pro
     other = brain.resolve(BuddyEvent(BuddyEventType.WORKFLOW_STARTED, source="tasks",
                                      payload={"task_id": "weekly-report", "label": "Weekly report"}, id=4))
     assert other.message == "Weekly report" and other.animation == "pack_bag"
+
+
+def test_what_a_moment_is_about_keeps_its_own_time_whenever_the_moment_is_due(proactive):
+    """The date shown is the event's: not when the note was due, and Not now moves only the note (U98)."""
+    from datetime import datetime
+
+    from row_bot.application.client_proactive import moment_view
+    from row_bot.proactive import feedback
+    from row_bot.proactive.follow_ups import ChatsWatcher
+
+    now = at("2026-12-29 18:00")
+    birthday = _moment(proactive, "date:m1:birthday:2027-01-01", kind="date", made="2026-12-29 18:00")
+    [promise] = ChatsWatcher._promise(type("Line", (), {
+        "conversation_id": "c1", "id": "l1", "conversation_title": "Dinner",
+        "text": "I'll book the table at Nopi tomorrow."}), now)
+    promised = proactive.store.add_moment(promise, title=promise.title, body="", now=now)
+    failed = _moment(proactive, "run:r1", kind="change", made="2026-12-29 18:00", due_at=at("2026-12-29 20:00"))
+
+    def shown() -> list[str]:
+        return [moment_view(proactive.store.get_moment(moment["id"]), now=now, not_now=frozenset())["starts_at"]
+                for moment in (birthday, promised, failed)]
+
+    first = shown()
+    assert [text and datetime.fromisoformat(text).timestamp() for text in first] == [
+        at("2027-01-01 12:00"), at("2026-12-30 09:00"), ""], "a failed run has no time of its own"
+    for moment in (birthday, promised, failed):
+        feedback.not_now(moment["id"], now=now)
+    assert shown() == first
