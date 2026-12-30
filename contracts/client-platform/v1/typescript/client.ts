@@ -2289,7 +2289,7 @@ export type GenerationActivityEvent = {
   "type": "generation.activity";
 };
 export type GenerationError = {
-  "code": "generation_failed" | "sign_in_required" | "provider_unavailable";
+  "code": "generation_failed" | "sign_in_required" | "provider_unavailable" | "reply_withdrawn";
   "message"?: string;
   "provider"?: string;
 };
@@ -2323,6 +2323,7 @@ export type GenerationState = {
   "revision": string;
   "segment_id"?: string | null;
   "status": "running" | "stopping" | "stopped" | "waiting_approval" | "completed" | "interrupted";
+  "withdrawn"?: boolean;
 };
 export type GenerationStateEvent = {
   "conversation_id": string;
@@ -15571,7 +15572,7 @@ const wireDefs: Record<string, any> = {
 "GenerationError": {
 "additionalProperties": false,
 "properties": {
-"code": {"enum":["generation_failed","provider_unavailable","sign_in_required"],"title":"Code","type":"string"},
+"code": {"enum":["generation_failed","provider_unavailable","reply_withdrawn","sign_in_required"],"title":"Code","type":"string"},
 "message": {"default":"","maxLength":400,"title":"Message","type":"string"},
 "provider": {"default":"","maxLength":64,"title":"Provider","type":"string"},
 },
@@ -15617,6 +15618,7 @@ const wireDefs: Record<string, any> = {
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "segment_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Segment Id"},
 "status": {"enum":["completed","interrupted","running","stopped","stopping","waiting_approval"],"title":"Status","type":"string"},
+"withdrawn": {"default":false,"title":"Withdrawn","type":"boolean"},
 },
 "required": ["approval_id","can_stop","cancel_requested","cleanup_complete","conversation_id","execution_id","external_outcome","generation_id","pass_id","quiesced","revision","status"],
 "title": "GenerationState",

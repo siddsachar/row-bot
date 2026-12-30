@@ -159,9 +159,13 @@ def name_first_message(conversation_id: str, text: str, *, reply_too: bool = Tru
         _LOG.warning("Conversation %s could not be named from its first message", conversation_id, exc_info=True)
 
 
-def after_turn(service: Any, conversation_id: str, *, status: str, reply: str, model_ref: str) -> None:
-    """Ask for the smart name once the first reply has finished and nothing else runs."""
+def after_turn(service: Any, conversation_id: str, *, status: str, reply: str, model_ref: str,
+               withdrawn: bool = False) -> None:
+    """Ask for the smart name once the first reply has finished and nothing else runs. A message whose reply Claude
+    took back (*withdrawn*) goes to no model again: its first words stay the name."""
     try:
+        if withdrawn:
+            _AWAITING_REPLY.pop(conversation_id, None)
         if status != "completed" or service.registry.active(conversation_id):
             return
         waiting = _AWAITING_REPLY.pop(conversation_id, None)

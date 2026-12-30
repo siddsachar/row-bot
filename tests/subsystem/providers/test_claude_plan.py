@@ -178,6 +178,25 @@ def test_a_reply_streams_and_the_conversation_goes_in_as_frames(store, tmp_path,
     assert not os.path.exists(run["argv"][24])
 
 
+def test_a_reply_claude_refused_says_so_also_when_claude_code_calls_it_an_error(store, tmp_path, monkeypatch):
+    from row_bot.providers.stop_reason import broken_off, stop_reason
+
+    events = text_reply("Half an answer", stop_reason="refusal")
+    at = next(index for index, event in enumerate(events) if event.get("event", {}).get("type") == "message_delta")
+    details = {"type": "refusal", "category": None, "explanation": "Asks for something unsafe."}
+    events[at]["event"]["delta"]["stop_details"] = details
+    events.insert(at + 1, {"type": "assistant", "error": "invalid_request", "message": {
+        "role": "assistant", "content": [{"type": "text", "text": "API Error: unable to respond to this request"}]}})
+    install_fake_claude(tmp_path, monkeypatch, reply=events)
+
+    metadata = {}
+    for chunk in _model().stream([HumanMessage(content="Hi")]):
+        metadata.update(chunk.response_metadata)
+
+    stopped = broken_off(stop_reason(metadata), "Claude", details=metadata["stop_details"])
+    assert stopped.code == "reply_withdrawn" and "Asks for something unsafe." in str(stopped)
+
+
 def test_tool_calls_come_back_under_row_bots_names_and_claude_code_never_runs_them(store, tmp_path, monkeypatch):
     long_name = "mcp_google_workspace_calendar_events_list_for_a_shared_calendar"
     from row_bot.providers.transports.claude_plan_cli import wire_tool_name

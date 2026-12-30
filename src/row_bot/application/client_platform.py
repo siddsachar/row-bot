@@ -794,7 +794,8 @@ class ClientPlatformService:
                     "execution_id": handle.execution_id, "server_epoch": handle.server_epoch,
                     "segment_id": handle.segment_id, "message_id": handle.output_message_id,
                     "checkpoint_revision": handle.output_checkpoint_revision,
-                    "handed_over": handle.handed_over}, failure_reason=handle.failure_reason)
+                    "handed_over": handle.handed_over}, failure_reason=handle.failure_reason,
+                    withdrawn=handle.withdrawn)
             with _turn_end_step(conversation_id, "publishing the queue"):
                 self._publish_queue(conversation_id)
             from row_bot.application import client_queue
@@ -809,6 +810,8 @@ class ClientPlatformService:
             if status == "interrupted" and handle.failure_reason:
                 # A reload reads the turn's state, not the error event: it keeps the reason (I4).
                 final_view["failure_reason"] = handle.failure_reason
+                if handle.withdrawn:
+                    final_view["withdrawn"] = True
             # And Row-Bot's reply (or its question) moves it up again when the turn ends.
             with _turn_end_step(conversation_id, "moving the chat up the list"):
                 from row_bot.threads import touch_thread
@@ -889,15 +892,17 @@ class ClientPlatformService:
         finished just before) is left as it is. A tool call it had begun is never part of that text.
         ``cut``: nobody pressed Stop, so Resume goes on from these words (``turn_context.CUT_REPLY_KEY``).
         Words the provider's own filter stopped stay on the screen only: sent back, they would be refused again.
+        Those Claude took back stay nowhere (``agent._leave_declined_turn_out`` saved what stands for them).
         """
         from langchain_core.messages import AIMessage
         from row_bot import threads
         from row_bot.agent import turn_went_on_after
         from row_bot.application.live_content import read_text
-        from row_bot.providers.stop_reason import was_filtered
+        from row_bot.providers.stop_reason import FILTERED, WITHDRAWN
         from row_bot.turn_context import CUT_REPLY_KEY
         conversation_id = handle.conversation_id
-        if not handle.segment_id or handle.segment_committed:
+        ended_by = str((handle.refusal or {}).get("code") or "")
+        if not handle.segment_id or handle.segment_committed or ended_by == WITHDRAWN:
             return ""
         try:
             if admissions.deletion_state(conversation_id) != "active":
@@ -915,7 +920,7 @@ class ClientPlatformService:
                    else f"row-bot:stopped:{handle.submission_id or handle.pass_id}")
             identity = str(uuid.uuid5(uuid.NAMESPACE_URL, key))
             shown = text + (_CUT_MARKER if cut else _STOPPED_MARKER)
-            if cut and was_filtered(handle.failure_reason):
+            if cut and ended_by == FILTERED:
                 reply = AIMessage(id=identity, content="", additional_kwargs={"platform_public_content": shown})
             else:
                 reply = AIMessage(id=identity, content=shown, additional_kwargs={CUT_REPLY_KEY: True} if cut else {})
@@ -1347,7 +1352,8 @@ class ClientPlatformService:
         try:
             with admissions.reading() as conn:
                 row = conn.execute(
-                    "SELECT pass_id, generation_id, state, failure_reason FROM generation_passes WHERE conversation_id=? AND "
+                    "SELECT pass_id, generation_id, state, failure_reason, withdrawn FROM generation_passes "
+                    "WHERE conversation_id=? AND "
                     "state IN ('terminal','interrupted') ORDER BY admission_sequence DESC LIMIT 1",
                     (conversation_id,)).fetchone()
         except sqlite3.Error:
@@ -1358,7 +1364,8 @@ class ClientPlatformService:
                 "generation_id": str(row["generation_id"]), "pass_id": str(row["pass_id"]), "segment_id": None,
                 "status": "interrupted", "revision": "0", "cancel_requested": False, "quiesced": True,
                 "cleanup_complete": True, "external_outcome": "not_applicable", "approval_id": None,
-                "can_stop": False, **({"failure_reason": str(row["failure_reason"])} if row["failure_reason"] else {})}
+                "can_stop": False, **({"withdrawn": True} if row["withdrawn"] else {}),
+                **({"failure_reason": str(row["failure_reason"])} if row["failure_reason"] else {})}
 
     def snapshot(self, conversation_id: str) -> dict:
         from row_bot.application.live_content import references
@@ -1883,6 +1890,8 @@ class ClientPlatformService:
                     "AND status='pending'", (target,))}
             if kind == "conversation.resume" and waiting:
                 raise ClientPlatformError("approval_required")
+            if kind == "conversation.resume" and (self._interrupted_generation(target) or {}).get("withdrawn"):
+                raise ClientPlatformError("reply_withdrawn")
             started = self._start(target, payload, resume=kind.endswith("resume"), command_id=str(command["command_id"]),
                                   runtime_surface=runtime_surface, editor=editor,
                                   **({"frozen_context": frozen_context} if frozen_context is not None else {}))
@@ -2542,6 +2551,8 @@ class ClientPlatformService:
                             status = "waiting_approval"
                         elif event[0] == "provider_refusal":
                             sign_in = _sign_in_reason(event[1])
+                            if handle.withdrawn:  # What Claude took back goes nowhere: no goal, run or other chat.
+                                last_reply, run_answer, run_result = "", [], None
                         elif event[0] == "error":
                             status = "interrupted"
                             error_text = str(event[1] if len(event) > 1 else "")
@@ -2598,7 +2609,7 @@ class ClientPlatformService:
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
                     after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text,
-                                        can_retry=not sign_in,
+                                        can_retry=not sign_in and not handle.withdrawn,
                                         answer=answer_of(run_earlier, "".join(run_answer)),
                                         result="".join(run_result or ()))
                 self.finish_execution(handle, status)
@@ -2611,7 +2622,8 @@ class ClientPlatformService:
                             conversation_id, generation_id=generation_id, status=status, reply=final_text,
                             reason=CANCELLED_WHY.get(handle.cancel_scope.reason) or sign_in or error_text)
                 from row_bot.application.conversation_naming import after_turn
-                after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref)
+                after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref,
+                           withdrawn=handle.withdrawn)
         def start_failed(_exc: BaseException) -> None:
             try:
                 self.projection.publish(conversation_id, "generation.error", {"code": "generation_failed"})
@@ -2877,7 +2889,9 @@ class ClientPlatformService:
             from row_bot.application.turn_failure import failure_reason
             handle.failure_reason = ((handle.refusal or {}).get("message") or _sign_in_reason(handle.refusal)
                                      or failure_reason(str(payload or "")))
-            self.projection.publish(conversation_id, "generation.error", handle.refusal or {
+            from row_bot.providers.stop_reason import FILTERED
+            told = handle.refusal if (handle.refusal or {}).get("code") != FILTERED else None
+            self.projection.publish(conversation_id, "generation.error", told or {
                 "code": "generation_failed", "message": handle.failure_reason})
 
     def get_approval(self, approval_id: str, *, whole: bool = False, covers: bool = False) -> dict:
