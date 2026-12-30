@@ -421,10 +421,14 @@ def check_provider_key(provider_id: str, value: str) -> dict[str, Any]:
                 "detail": f"{label} is checked when Row-Bot loads its models."}
     try:
         valid = bool(validator(key))
-    except Exception as exc:
-        logger.info("Could not reach %s to check a key (%s)", provider_id, type(exc).__name__)
-        return {"schema_version": 1, "state": "unreachable",
-                "detail": f"Row-Bot couldn't reach {label} to check the key. Check your connection and try again."}
+    except Exception as exc:  # Its text may hold the key (Google's is part of the address): never logged.
+        import httpx
+
+        logger.info("Could not ask %s to check a key (%s)", provider_id, type(exc).__name__)
+        detail = (f"Row-Bot couldn't reach {label}, so this key wasn't checked or saved. Check your connection and try again."
+                  if isinstance(exc, (httpx.TransportError, OSError)) else
+                  f"{label} couldn't check this key just now, so it wasn't saved. Try again in a moment.")
+        return {"schema_version": 1, "state": "unreachable", "detail": detail}
     if not valid:
         return {"schema_version": 1, "state": "invalid",
                 "detail": f"{label} didn't accept this key. Check that you copied all of it."}
