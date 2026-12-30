@@ -973,10 +973,11 @@ def closer(name: str) -> str:
     """The check result's one short line on checking *name* (a chat file or edit-…) more closely, only when the person
     asks (D11): the model watches it with watch_video, on whichever route the person turned on (one that hears the sound
     may cost money). The check run on every make never does. And whose fault it is (U103): *name*'s own, which may be a
-    file of the person's, never a clip's that nobody looked at."""
+    file of the person's, never a clip's that wasn't measured: frames looked at can be misread."""
     return (f"For a closer look at motion and sound if asked: watch_video {name}. These checks are about {name} "
             "itself. Don't tell the person that a clip it was made from has a fault unless a line above says that clip "
-            "itself has it, or you looked at that clip: what isn't in the clip came from making this video.")
+            "itself has it, or this check, run on that clip, finds it there: what isn't in the clip came from "
+            "making this video.")
 
 
 # ── The lines ───────────────────────────────────────────────────────────────

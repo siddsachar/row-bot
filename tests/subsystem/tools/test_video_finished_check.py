@@ -753,6 +753,8 @@ def test_edit_videos_check_reads_any_video_and_looks_at_a_sheet_of_its_frames_on
     assert "\nFor a closer look at motion and sound if asked: watch_video beach.mp4." in said, \
         "how to check it closer, if the person asks"
     assert "These checks are about beach.mp4 itself." in said, "the person's own file: what's wrong is in it"
+    assert "unless a line above says that clip itself has it, or this check, run on that clip, finds it there" in said, \
+        "a clip is measured before it's blamed"
     assert "beach review.jpg" in [item["name"] for item in list_conversation_files(chat)], "the person can open it"
 
     from row_bot import video_watch
