@@ -35,6 +35,7 @@ _OTHER_KEY_NAMES = frozenset({"GITHUB_TOKEN", "GH_TOKEN", "NGROK_AUTHTOKEN"})
 # All API keys the app can use – label shown in UI → env-var name
 API_KEY_DEFINITIONS = {
     "Tavily": "TAVILY_API_KEY",
+    "You.com": "YDC_API_KEY",
 }
 
 # Telegram Bot credentials – stored the same way but managed
