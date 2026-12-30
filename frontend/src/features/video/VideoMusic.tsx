@@ -149,6 +149,11 @@ export function VideoMusic({
         />
         <span aria-hidden>No sound</span>
       </label>
+      {silent && (
+        <p className="video-silent-note">
+          Lines and music are kept, not heard.
+        </p>
+      )}
     </div>
   );
 }

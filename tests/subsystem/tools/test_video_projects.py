@@ -401,7 +401,8 @@ def test_no_sound_goes_with_the_storyboard_and_keeps_what_would_be_heard(studio)
               {"source": "pricing.mp4", "end": 3}]
     project = video_projects.create("conversation-a", "Quiet", scenes, music="fit", silent=True)
     assert video_projects.view(project)["silent"] is True
-    assert "Sound: none, as asked." in video_projects.summary(project)
+    told = video_projects.summary(project)
+    assert "Sound: none, as asked." in told and "the words of scene 1 won't be heard" in told
     video_projects.make(project, 1)
     _wait(project.project_id, 1)
     asked = studio["started"][0]

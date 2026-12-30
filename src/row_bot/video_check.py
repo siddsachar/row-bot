@@ -36,6 +36,8 @@ import subprocess
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from statistics import median
+from textwrap import shorten
 from typing import Any
 
 from row_bot.video_editing import (
@@ -57,10 +59,12 @@ LONG_STILL_SECONDS = 10.0
 NARRATED_STILL_SECONDS = 20.0
 # A sudden jump in the picture this large (ffmpeg's scene score, 0-100) inside a scene, away from its cuts.
 JUMP_SCORE = 12.0
-# A skip: one step between two frames this many times larger than the steps around it (within SKIP_AROUND seconds),
-# and at least SKIP_STEP (ffmpeg's mean luma difference, 0-100: a small ball leaping a third of the frame is 0.56, the
-# same ball rolling 0.04); this many are looked at, each no nearer a cut than CUT_ROOM seconds.
-SKIP_TIMES, SKIP_AROUND, SKIP_STEP, MAX_SKIPS, CUT_ROOM = 4.0, 0.5, 0.15, 3, 0.3
+# A skip: one step between two frames that stands out from the steps around it (within SKIP_AROUND seconds): SKIP_TIMES
+# as far above their middle as the second largest is, SKIP_MORE times that one, and at least SKIP_STEP (ffmpeg's mean
+# luma difference, 0-100: a small ball leaping a third of the frame is 0.56, the same ball rolling 0.04). So frames
+# missing from a pan are found (5.2 where the pan steps by 3.2 to 3.4), and a shaking camera isn't. This many are
+# looked at, each no nearer a cut than CUT_ROOM seconds.
+SKIP_TIMES, SKIP_MORE, SKIP_AROUND, SKIP_STEP, MAX_SKIPS, CUT_ROOM = 4.0, 1.25, 0.5, 0.15, 3, 0.3
 # Words covering this share of what's being done, or of a face, for this long, hide it.
 COVERED, COVERED_SECONDS = 0.25, 0.3
 # Two shots of one character or style whose colours match less than this have drifted apart.
@@ -556,7 +560,7 @@ RUBRIC = (
     "OK. Don't describe what's fine."
 )
 _LABELLED = re.compile(r"(scene\s+\d+|\d+:\d{2})", re.IGNORECASE)
-_PICTURE_NUMBER = re.compile(r"^(?:tile|image|sheet|frame|picture)\s*#?\d+\s*[·:,–-]?\s*(?=scene\s+\d|\d+:\d{2})",
+_PICTURE_NUMBER = re.compile(r"^(?:(?:tile|image|sheet|frame|picture)\s*)?#?\d+\s*[·:,–-]?\s*(?=scene\s+\d|\d+:\d{2})",
                              re.IGNORECASE)
 
 
@@ -642,17 +646,31 @@ SKIP_QUESTION = (
     "These are two frames of one video, one right after the other: image 1, then image 2. Compare them. What happened "
     "between them? Start your answer with one of these words:\n"
     "JUMP: the same shot goes on, but something in it is suddenly in another place, as if frames were missing\n"
-    "CUT: the video changes to another shot or another picture\n"
+    "CUT: the video changes to another shot or another picture, or to another view of the same place: much closer, "
+    "from another side, turned or mirrored\n"
     "WORDS: only words or a graphic laid over the picture came, went or changed\n"
     "FINE: anything else a viewer would expect, such as a flash or a light going on\n"
-    "After JUMP, say in a few words what jumps and from where to where."
+    "After JUMP, say in at most 12 words what jumps and from where to where, without naming the images."
+)
+MOVING_QUESTION = (
+    "These are four frames of one video, one right after the other: images 1 to 4. The picture moves all the time. "
+    "Compare how far it moves from image 2 to image 3 with how far it moves from 1 to 2 and from 3 to 4. Start your "
+    "answer with one of these words:\n"
+    "JUMP: the same shot goes on, but from 2 to 3 it moves much further than in the other steps, as if frames were "
+    "missing\n"
+    "CUT: from 2 to 3 the video changes to another shot or another picture, or to another view of the same place, such "
+    "as everything suddenly much larger while 1 and 2 are the same size and 3 and 4 are the same size\n"
+    "WORDS: only words or a graphic laid over the picture came, went or changed\n"
+    "FINE: it moves about as far in each step, or anything else a viewer would expect, such as a flash\n"
+    "After JUMP, say in at most 12 words what jumps and from where to where, without naming the images."
 )
 
 
-def skips(render: Render | None, measures: Measures) -> list[tuple[float, float]]:
+def skips(render: Render | None, measures: Measures, most: int | None = MAX_SKIPS) -> list[tuple[float, float]]:
     """Where the finished video may skip: (the frame before, the frame after), in seconds, the largest first. A step
-    ``SKIP_TIMES`` larger than all but one of those around it, so even motion, a start, a stop and a held frame aren't
-    any. *render*: its cuts and the scenes that move are known; None for a video Row-Bot didn't make."""
+    that stands out from all but one of those around it (``SKIP_TIMES``), so even motion, a start, a stop and a held
+    frame aren't any. *render*: its cuts and the scenes that move are known; None for a video Row-Bot didn't make.
+    *most*: how many at most (None: all)."""
     from bisect import bisect_left, bisect_right
 
     steps = measures.steps
@@ -669,9 +687,12 @@ def skips(render: Render | None, measures: Measures) -> list[tuple[float, float]
             continue
         low, high = bisect_left(times, moment - SKIP_AROUND), bisect_right(times, moment + SKIP_AROUND)
         around = sorted((steps[near][1] for near in range(max(1, low), high) if near != index), reverse=True)
-        if len(around) >= 4 and size >= SKIP_TIMES * around[1]:
+        if len(around) < 4:
+            continue
+        middle = median(around)
+        if size >= SKIP_MORE * around[1] and size - middle >= SKIP_TIMES * (around[1] - middle):
             found.append((size, times[index - 1], moment))
-    return [(before, after) for _size, before, after in sorted(found, reverse=True)[:MAX_SKIPS]]
+    return [(before, after) for _size, before, after in sorted(found, reverse=True)[:most]]
 
 
 def _looks(render: Render | None, measures: Measures) -> list[tuple[float, float]]:
@@ -686,6 +707,20 @@ def _looks(render: Render | None, measures: Measures) -> list[tuple[float, float
         if index and abs(times[index] - moment) < 0.05:
             pairs.setdefault(times[index], times[index - 1])
     return [(pairs[after], after) for after in sorted(pairs, key=lambda after: sizes[after], reverse=True)[:MAX_SKIPS]]
+
+
+def _compared(measures: Measures, before: float, after: float) -> tuple[list[float], str]:
+    """The moments whose frames are compared for a sudden step, and what's asked: the two it is between, or, where the
+    picture moves all the time (a pan), those and the one on each side, which show how far it moves otherwise. Where the
+    whole picture changes at once, the two say it best: most often it's a cut."""
+    if any(score >= JUMP_SCORE and abs(moment - after) < 0.05 for moment, score in measures.jumps):
+        return [before, after], SKIP_QUESTION
+    times = [at for at, _size in measures.steps]
+    around = [size for at, size in measures.steps if abs(at - after) <= SKIP_AROUND and at != after]
+    index = times.index(after)
+    if median(around or [0.0]) < SKIP_STEP or index < 2 or index + 1 >= len(times):
+        return [before, after], SKIP_QUESTION
+    return times[index - 2:index + 2], MOVING_QUESTION
 
 
 def _only_words(plan: Plan, before: bytes, after: bytes, moment: float) -> bool:
@@ -721,23 +756,26 @@ def skip_looks(ffmpeg: Any, path: Path, render: Render | None, measures: Measure
     found: list[Finding] = []
     for before, after in _looks(render, measures):
         # The first picture at or after each time: just before a frame's own time is that frame.
-        times = [max(0.0, round(moment - 0.004, 3)) for moment in (before, after)]
+        moments, question = _compared(measures, before, after)
+        times = [max(0.0, round(moment - 0.004, 3)) for moment in moments]
+        labels = ["the frame before", "the next frame"] if len(moments) == 2 else [str(n) for n in range(1, 5)]
         answer = ""
         try:
             pictures = [data for _at, data in video_watch.timed_frames(ffmpeg, str(path), key, times,
                                                                        video_watch.FEW_FRAMES_WIDTH, folder=folder)]
-            if len(pictures) == 2:
-                if render is not None and _only_words(render.plan, *pictures, after):
+            if len(pictures) == len(moments):
+                middle = len(pictures) // 2
+                if render is not None and _only_words(render.plan, pictures[middle - 1], pictures[middle], after):
                     continue
-                answer = str(get_vision_service().analyze_many(
-                    [(pictures[0], "the frame before"), (pictures[1], "the next frame")], SKIP_QUESTION) or "").strip()
+                answer = str(get_vision_service().analyze_many(list(zip(pictures, labels, strict=True)), question)
+                             or "").strip()
         except Exception:  # The frames or the provider: the rest of the check still stands.
             logger.info("Two frames of a finished video couldn't be compared", exc_info=True)
         said = re.match(r"\W*(JUMP|CUT|WORDS|FINE)\b\W*(.*)", answer, re.IGNORECASE | re.DOTALL)
         if said is not None and said.group(1).upper() == "JUMP":
-            what = " ".join(said.group(2).split())[:160].rstrip(" .")
+            what = shorten(said.group(2), 160, placeholder="…").rstrip(" .")
             found.append(Finding(f"Check {_at(render, after)}: the picture jumps from one frame to the next (measured)"
-                                 f"{': ' + what if what else ''}.{_same_in_file(ffmpeg, render, after)}", fix=False))
+                                 f"{': ' + what if what else ''}.{_same_in_file(ffmpeg, render, after, dict(measures.steps)[after])}", fix=False))
         elif said is None and render is not None and any(abs(after - moment) < 0.1 for moment in strong):
             found.append(_sudden(render, after))
     return found
@@ -747,8 +785,8 @@ def _file_of(shot: _Shot) -> str:
     return Path(shot.source.label or shot.source.path).name
 
 
-def _same_in_file(ffmpeg: Any, render: Render | None, moment: float) -> str:
-    """Whether the clip a scene shows skips at this moment too, read from the clip itself: which of the two, the
+def _same_in_file(ffmpeg: Any, render: Render | None, moment: float, size: float) -> str:
+    """Whether the clip a scene shows skips at this moment too (by *size* in this video), read from the clip itself: which of the two, the
     person's file or this video, it comes from."""
     shot = next((item for item in _shots(render) if item.begin <= moment < item.end), None) if render else None
     if shot is None:
@@ -771,7 +809,7 @@ def _same_in_file(ffmpeg: Any, render: Render | None, moment: float) -> str:
     near = [size for at, size in own.steps if abs(begin + at - seconds) < 0.1]
     if any(abs(begin + after - seconds) < 0.1 for _before, after in skips(None, own)):
         return f" {name} itself jumps there too, at {clock(seconds)}."
-    if near and max(near) < SKIP_STEP:
+    if near and max(near) < size / 2:
         return f" {name} itself doesn't jump there: it comes from this video."
     return _unseen(shot)
 
@@ -935,10 +973,11 @@ def closer(name: str) -> str:
     """The check result's one short line on checking *name* (a chat file or edit-…) more closely, only when the person
     asks (D11): the model watches it with watch_video, on whichever route the person turned on (one that hears the sound
     may cost money). The check run on every make never does. And whose fault it is (U103): *name*'s own, which may be a
-    file of the person's, never a clip's that nobody looked at."""
+    file of the person's, never a clip's that wasn't measured: frames looked at can be misread."""
     return (f"For a closer look at motion and sound if asked: watch_video {name}. These checks are about {name} "
             "itself. Don't tell the person that a clip it was made from has a fault unless a line above says that clip "
-            "itself has it, or you looked at that clip: what isn't in the clip came from making this video.")
+            "itself has it, or this check, run on that clip, finds it there: what isn't in the clip came from "
+            "making this video.")
 
 
 # ── The lines ───────────────────────────────────────────────────────────────
@@ -975,6 +1014,81 @@ def _sound(info: VideoInfo, measures: Measures, target: float | None = None,
     return None
 
 
+def _black_inside(measures: Measures, duration: float) -> list[tuple[float, float]]:
+    """The black stretches, without a fade at the very start or end: that isn't a problem."""
+    return [(a, b) for a, b in measures.black if not (a <= 1.0 and b - a <= 1.5)
+            and not (b >= duration - 1.0 and b - a <= 1.5)]
+
+
+# What watch_video measures beside its frames: at most this many seconds of the video, for at most this long.
+WATCHED_SECONDS, WATCHED_TIMEOUT = 180.0, 20
+# What was measured lately, by the video's key and the stretch, so a closer look doesn't read it again ("": it couldn't).
+_MEASURED: dict[tuple[str, float, float], str] = {}
+
+
+def watched(ffmpeg: Any, path: Path | str, folder: Path, key: str, info: VideoInfo, start: float, end: float) -> str:
+    """What the check measures, for a video being watched (``watch_video``): its sudden changes, black and still
+    stretches and its loudness, as facts with their times, since frames apart in time show none of them surely. ffmpeg
+    alone, no model: a sudden change may be a cut, a flash or a jump, so whoever watches says which. The whole video,
+    or, when it's long, the stretch watched; "" when that is long too or can't be measured."""
+    from row_bot import video_edits
+    from row_bot.video_editing import EditError
+
+    seek = None
+    if info.duration > WATCHED_SECONDS:
+        start = max(0.0, start - SKIP_AROUND)
+        end = min(info.duration, (end if end > 0 else info.duration) + SKIP_AROUND)
+        if not 0 < end - start <= WATCHED_SECONDS:
+            return ""
+        seek = (start, end - start)
+    asked = (key, *(seek or (0.0, 0.0)))
+    if asked not in _MEASURED:
+        try:
+            _info, measures = video_edits.measure_file(ffmpeg, path, folder, info=info, seek=seek,
+                                                       timeout=WATCHED_TIMEOUT)
+            said = _measured(info, measures, seek) if measures.steps else ""
+        except (EditError, OSError, ValueError, subprocess.SubprocessError):
+            logger.info("A watched video couldn't be measured", exc_info=True)
+            said = ""
+        while len(_MEASURED) >= 64:
+            _MEASURED.pop(next(iter(_MEASURED)))
+        _MEASURED[asked] = said
+    return _MEASURED[asked]
+
+
+def _measured(info: VideoInfo, measures: Measures, seek: tuple[float, float] | None) -> str:
+    """The measured facts as one line. *seek*: the stretch they're of (its times start at 0 there), None: all of it."""
+    begin = seek[0] if seek else 0.0
+    changes = [after for _before, after in skips(None, measures, None)]  # The largest first.
+    changes += [at for at, score in measures.jumps
+                if score >= JUMP_SCORE and all(abs(at - other) > 0.05 for other in changes)]
+    facts = []
+    if changes:
+        at = ", ".join(clock(begin + moment) for moment in sorted(changes[:MAX_SKIPS]))
+        facts.append(f"at {at} the picture changes suddenly between two frames that follow each other"
+                     if len(changes) <= MAX_SKIPS else "the picture changes suddenly between two frames that follow "
+                     f"each other {len(changes)} times, the largest at {at}")
+    black = _black_inside(measures, info.duration) if seek is None else measures.black
+    if black:
+        facts.append("black " + ", ".join(f"{clock(begin + a)}–{clock(begin + b)}" for a, b in black[:5]))
+    held = [(a, d) for a, d in measures.frozen if d >= LONG_STILL_SECONDS]
+    if held:
+        facts.append("nothing moves " + ", ".join(f"{clock(begin + a)} for {d:.0f} s" for a, d in held[:5]))
+    sound = _sound(info, measures) if seek is None and measures.loudness is not None else None
+    if sound is not None:
+        facts.append(sound.line[0].lower() + sound.line[1:].rstrip("."))
+    if not changes:
+        facts.append("no sudden change measured between frames that follow each other")
+    where = f" from {clock(begin)} to {clock(begin + seek[1])}" if seek else " of the file"
+    line = f"Measured on every frame{where}, not only those shown here: " + "; ".join(facts) + "."
+    if not changes:
+        return line + " A small one, or one in a shaking shot, can be missed."
+    closer = (f"from {clock(begin + changes[0] - 0.3)} to {clock(begin + changes[0] + 0.3)}" if len(changes) == 1 else
+              "the 0.3 seconds on each side of it")
+    return (f"{line} That's a cut, a new page, a flash, or something jumping as if frames were missing: watch {closer} "
+            "at 10 fps, then say which.")
+
+
 def checks(info: VideoInfo, measures: Measures, found: list[Finding], *, narrated: bool = False,
            review: list[str] | None = None, target: float | None = None,
            silent: bool | None = None) -> Checks:
@@ -984,9 +1098,7 @@ def checks(info: VideoInfo, measures: Measures, found: list[Finding], *, narrate
     lines = [f"Length {clock(info.duration)}, {info.width}×{info.height}."]
     sound = _sound(info, measures, target, silent)
     fixes = [sound] if sound is not None else []
-    # A fade at the very start or end isn't a problem.
-    inside = [(a, b) for a, b in measures.black if not (a <= 1.0 and b - a <= 1.5)
-              and not (b >= info.duration - 1.0 and b - a <= 1.5)]
+    inside = _black_inside(measures, info.duration)
     if inside:
         fixes.append(Finding("Black: " + ", ".join(f"{clock(a)}–{clock(b)}" for a, b in inside[:5])
                              + ". Cut it, or put a picture there."))

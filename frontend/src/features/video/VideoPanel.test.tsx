@@ -1336,7 +1336,10 @@ it('No sound is chosen beside the music, which is kept and not heard, and a stor
   });
   const quiet = screen.getByRole('switch', { name: 'No sound' });
   expect(quiet).not.toBeChecked();
+  const note = 'Lines and music are kept, not heard.';
+  expect(screen.queryByText(note)).toBeNull();
   await userEvent.click(quiet);
+  expect(screen.getByText(note)).toBeVisible();
   expect(music).toBeDisabled();
   expect(music).toHaveValue('our song.mp3');
   expect(

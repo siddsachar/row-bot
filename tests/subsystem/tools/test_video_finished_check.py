@@ -337,7 +337,10 @@ def _steps(sizes) -> Measures:
     ([0.0, 0.6] * 60, None),  # Drawn at half the rate: every second frame is held.
     ([0.0] * 60 + [0.5, 0.6, 0.5] + [0.0] * 60, None),  # A quick move.
     ([0.001] * 60 + [0.1] + [0.001] * 60, None),  # Too small to see.
-], ids=["even", "leap", "start", "held", "quick", "tiny"])
+    ([3.2, 3.3, 3.4] * 20 + [5.2] + [3.3, 3.2, 3.4] * 20, 60),  # Frames missing from an even pan.
+    ([4.0, 5.0, 4.4, 5.1] * 15 + [6.0] + [4.2, 5.0, 4.6] * 20, None),  # A camera shaken by hand.
+    ([0.0, 4.0] * 60, None),  # A pan at half the rate.
+], ids=["even", "leap", "start", "held", "quick", "tiny", "pan", "shaken", "held pan"])
 def test_a_skip_is_one_step_far_larger_than_those_around_it(sizes, at):
     expected = [] if at is None else [(round((at - 1) / 30, 4), round(at / 30, 4))]
     assert video_check.skips(None, _steps(sizes)) == expected
@@ -367,7 +370,7 @@ def pairs(monkeypatch):
             pictures = []
             for index, moment in enumerate(times):
                 image = Image.new("RGB", (640, 360), (200, 220, 230))
-                left = 60 if words or not index else 460
+                left = 60 if words or index < len(times) // 2 else 460
                 ImageDraw.Draw(image).ellipse((left, 100, left + 60, 160), fill=(220, 110, 30))
                 if words and index:
                     ImageDraw.Draw(image).rectangle((200, 300, 440, 340), fill=(0, 0, 0))
@@ -438,13 +441,26 @@ def test_a_jump_says_whether_the_persons_own_clip_has_it(own, said, pairs, monke
     assert args[args.index("-ss") + 1].startswith("3.66"), "only the two seconds around it are read"
 
 
+def test_a_leap_in_a_moving_shot_is_compared_with_the_steps_beside_it(pairs, monkeypatch):
+    pairs(words=False)
+    vision = _Vision("", moving="JUMP: the whole view, to the left")
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: vision)
+    sizes = [3.3] * 200 + [5.2] + [3.3] * 159
+
+    [found] = video_check.skip_looks(object(), "made.mp4", _render(FIVE, FIVE_SCENES), _steps(sizes))
+
+    assert "0:06.7: the picture jumps from one frame to the next (measured): the whole view" in found.line
+    [(images, question)] = vision.watched
+    assert [label for _data, label in images] == ["1", "2", "3", "4"] and "from image 2 to image 3" in question
+
+
 def test_a_sudden_change_in_busy_footage_is_looked_at_too(pairs, monkeypatch):
     pairs(words=False)
     vision = _Vision("", moving="JUMP: the ball")
     monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: vision)
     render = _render(FIVE, FIVE_SCENES)
-    shaky = [6.0, 9.0] * 180
-    shaky[200] = 20.0  # Not 4 times what's around it, but the whole picture changes.
+    shaky = [4.0, 6.0, 9.0, 12.0] * 90
+    shaky[200] = 20.0  # It doesn't stand out from what's around it, but the whole picture changes.
     busy = replace(_steps(shaky), jumps=[(6.667, 14.0)])
     assert video_check.skips(render, busy) == []
 
@@ -585,6 +601,9 @@ def test_what_the_vision_model_sees_moving_badly_is_worth_a_look_and_never_holds
     assert 'for example "scene 2 · 0:04.5: the hand stutters"' in question
 
     # A video with no scenes: its tiles say only their time, and qwen numbered the tile first (23 Dec).
+    vision.moving = "2 · scene 2 · 0:03.3: the grey"
+    [numbered] = video_check.motion_look(SHEETS)
+    assert numbered.line == "Check scene 2 · 0:03.3: the grey", "as qwen wrote it (29 Dec)"
     vision.moving = "tile 2 · 0:03.3: the grey square melts into the wall"
     plain = [(b"sheet", "0:02–0:04, around a sudden change")]
     assert [item.line for item in video_check.motion_look(plain)] == [
@@ -734,6 +753,8 @@ def test_edit_videos_check_reads_any_video_and_looks_at_a_sheet_of_its_frames_on
     assert "\nFor a closer look at motion and sound if asked: watch_video beach.mp4." in said, \
         "how to check it closer, if the person asks"
     assert "These checks are about beach.mp4 itself." in said, "the person's own file: what's wrong is in it"
+    assert "unless a line above says that clip itself has it, or this check, run on that clip, finds it there" in said, \
+        "a clip is measured before it's blamed"
     assert "beach review.jpg" in [item["name"] for item in list_conversation_files(chat)], "the person can open it"
 
     from row_bot import video_watch
