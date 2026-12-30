@@ -469,14 +469,14 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **OrcaRouter and MartLLM** - **Add a provider** › API key offers OrcaRouter, a router that passes your requests to
   the company serving the model you pick, and MartLLM, which runs them on sellers' provider accounts, each with a
   **Get a key** link. Thanks to @al-global-tech for MartLLM.
+- **Grok stays signed in** - Grok no longer shows as signed out once its hour-long access passes, or after a usage
+  limit.
 - **Connect Trace Engine** - **Add a provider** › On this computer offers Trace Engine, a separate app that runs models
   on your own computers, or online if you set that up in it. Approve a code in its app and Row-Bot adds it to your
   servers, with nothing to type. Row-Bot treats it as over the internet, because the app decides where a message goes.
   Thanks to @Thomaspeel6.
 - **Change where your server runs** - **Edit › Advanced › Where it runs** now works on a server you already added. For
   one marked **Over the internet**, Row-Bot no longer treats its models as private.
-- **Grok stays signed in** - Grok no longer shows as signed out once its hour-long access passes, or after a usage
-  limit.
 - **Claude's sign-in finishes on Windows** - signing in to Claude through Claude Code no longer keeps showing as in
   progress after it has worked.
 - **What Ollama has installed can be chosen at once** - models Ollama has on this computer are in every model picker
