@@ -2793,6 +2793,40 @@ it('while the search model is repaired, its row shows only the progress', async 
   expect(within(row).queryByText("Couldn't load")).toBeNull();
 });
 
+it.each([
+  ['updating', 2000],
+  ['pending', 10_000],
+] as const)(
+  'a memory index that is %s is read again until it is done',
+  async (state, every) => {
+    vi.useFakeTimers();
+    try {
+      mutation.page = 'models';
+      const documents = (memory: 'updating' | 'pending' | 'not_checked') => ({
+        ...snapshot.documents,
+        local_runtime: { state: 'cached' as const, detail: '' },
+        memory_index: { state: memory, detail: '' },
+      });
+      const done = { ...snapshot, documents: documents('not_checked') };
+      mutation.refreshSnapshot = vi.fn(async () => done);
+      const page = render(
+        <SearchModel snapshot={documents(state)} mutation={mutation} />,
+      );
+      await act(() => vi.advanceTimersByTimeAsync(every - 1));
+      expect(mutation.onSnapshot).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(mutation.onSnapshot).toHaveBeenCalledWith(done);
+      page.rerender(
+        <SearchModel snapshot={done.documents} mutation={mutation} />,
+      );
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it('a search model that loads is followed until it is ready', async () => {
   vi.useFakeTimers();
   try {
@@ -2824,7 +2858,8 @@ it('a search model that loads is followed until it is ready', async () => {
 it.each([
   ['missing', 'Not built yet'],
   ['not_checked', 'Not checked'],
-  ['pending', 'Updating…'],
+  ['pending', 'Waiting'],
+  ['updating', 'Updating…'],
   ['ready', 'Ready'],
   ['current', 'Up to date'],
   ['stale', 'Needs a rebuild'],
@@ -3072,7 +3107,7 @@ it('renders editable document, tool, and preference owners', async () => {
   ).not.toHaveAttribute('open');
   fireEvent.click(screen.getByText('Search index'));
   expect(screen.getAllByText('Downloaded')[0]).toBeVisible();
-  expect(screen.getByText('Updating…')).toBeVisible();
+  expect(screen.getByText('Waiting')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Rebuild document index' }),
   ).toBeEnabled();
