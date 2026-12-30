@@ -1619,26 +1619,20 @@ def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> Sou
             source_id):
         raise KnowledgeViewError("invalid_knowledge_query")
     from row_bot import memory_evolution, unasked_changes
-    from row_bot.knowledge_graph import SHARED_RECORD
-    from row_bot.memory_origins import KEY
+    from row_bot.knowledge_graph import DOCUMENT_ALONE, SHARED_RECORD
+    from row_bot.memory_origins import ALONE, AMONG, DOCUMENT_ENTRY
 
     conn.row_factory = sqlite3.Row
     origin = f"{kind}:{source_id}"
-    listed = (f"(CASE WHEN json_valid(properties) THEN CASE WHEN json_type(properties,'$.{KEY}')='array'"
-              f" THEN json_extract(properties,'$.{KEY}') END END)")
-    # Learned here alone: its list says so, or, saved before there were lists, its label does and nothing changed it.
-    alone = (f"({_prop(f'$.{KEY}[0]')}=? AND json_array_length({listed})=1"
-             f" OR {listed} IS NULL AND created_at=updated_at)")
-    among = f"EXISTS (SELECT 1 FROM json_each(COALESCE({listed},'[]')) WHERE value=?)"
 
     def rows(where: str, *values: Any, limit: int = -1) -> list[dict[str, Any]]:
         return [dict(row) for row in conn.execute(f"SELECT * FROM entities WHERE {where} ORDER BY id LIMIT ?",
                                                   (*values, limit))]
 
     if kind == "chat":
-        entities = rows(f"{_prop('$.source_thread_id')}=? AND {alone} AND NOT {SHARED_RECORD}",
+        entities = rows(f"{_prop('$.source_thread_id')}=? AND {ALONE} AND NOT {SHARED_RECORD}",
                         source_id, origin, limit=FORGET_LIMIT + 1)
-        in_it = rows(f"{_prop('$.source_thread_id')}=? OR {_prop('$.source_context.thread_id')}=? OR {among}",
+        in_it = rows(f"{_prop('$.source_thread_id')}=? OR {_prop('$.source_context.thread_id')}=? OR {AMONG}",
                      source_id, source_id, origin)
         unrecorded = conn.execute(
             f"SELECT COUNT(*) FROM entities WHERE source IN ('live','manual','chat') AND"
@@ -1649,12 +1643,10 @@ def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> Sou
             f" AND (CASE WHEN json_valid(properties) THEN json_array_length(properties,'$.source_thread_ids') END)=1"
             f" ORDER BY id LIMIT ?", (source_id, FORGET_LIMIT * 4 + 1)).fetchall()
     else:
-        hub = "(entity_type='media' AND " + _prop("$.source_context.kind") + "='document')"
         learned = f"(source='document:'||? OR {_prop('$.source_context.document_id')}=?)"
-        entities = rows(f"source='document:'||? AND {alone} AND NOT {hub} AND NOT {SHARED_RECORD}",
-                        source_id, origin, limit=FORGET_LIMIT + 1)
-        in_it = rows(f"({learned} OR {among}) AND NOT {hub}", source_id, source_id, origin)
-        hubs = {row[0] for row in conn.execute(f"SELECT id FROM entities WHERE {learned} AND {hub}",
+        entities = rows(DOCUMENT_ALONE, origin, origin, limit=FORGET_LIMIT + 1)
+        in_it = rows(f"({learned} OR {AMONG}) AND NOT {DOCUMENT_ENTRY}", source_id, source_id, origin)
+        hubs = {row[0] for row in conn.execute(f"SELECT id FROM entities WHERE {learned} AND {DOCUMENT_ENTRY}",
                                                (source_id, source_id))}
         links = [row for row in conn.execute(
             "SELECT * FROM relations WHERE source='document:'||? ORDER BY id LIMIT ?",

@@ -98,8 +98,17 @@ function useForgetCopies(
 
 type KeptMemory = NonNullable<KnowledgeMaintenanceReview['kept']>[number];
 
+/** What the person knows a memory by, where a chat renamed it, and whether its earlier words are still there. */
+function known({ called_before, put_back }: KeptMemory) {
+  const says = [
+    called_before && `called “${called_before}” before`,
+    put_back && 'earlier words can be put back',
+  ].filter(Boolean);
+  return says.length > 0 && ` (${says.join('; ')})`;
+}
+
 /** Memories by name, each a link that opens it in Knowledge. */
-function MemoryLinks({
+export function MemoryLinks({
   label,
   items,
   count,
@@ -120,7 +129,7 @@ function MemoryLinks({
           >
             {item.subject || 'A memory'}
           </AppLink>
-          {item.put_back && ' (earlier words can be put back)'}
+          {known(item)}
         </li>
       ))}
       {count > items.length && <li>and {count - items.length} more</li>}
@@ -190,12 +199,14 @@ export function ForgetKept({
   );
 }
 
-/** What the review found, in the dialog under its question (5.6 F2). */
+/** What the review found, in the dialog under its question (5.6 F2); also for removing a document, which deletes. */
 export function ForgetReviewDetails({
   review,
+  gone = 'forgotten',
   onOpen,
 }: {
   review: KnowledgeMaintenanceReview;
+  gone?: 'forgotten' | 'deleted';
   /** A named memory was opened: the dialog closes. */
   onOpen: () => void;
 }) {
@@ -207,7 +218,11 @@ export function ForgetReviewDetails({
   return (
     <div className="forget-review">
       {subjects.length > 0 && (
-        <ul aria-label="Memories to forget">
+        <ul
+          aria-label={
+            gone === 'deleted' ? 'Memories to delete' : 'Memories to forget'
+          }
+        >
           {subjects.map((subject, index) => (
             <li key={`${index}-${subject}`}>{subject}</li>
           ))}
@@ -230,7 +245,7 @@ export function ForgetReviewDetails({
             : `${unrecorded} memories saved by Row-Bot before 5.6 don’t record their chat.`}
         </p>
       )}
-      <VaultLeaves leaves={review.vault} gone="forgotten" />
+      <VaultLeaves leaves={review.vault} gone={gone} />
     </div>
   );
 }
@@ -308,7 +323,9 @@ export function useForgetBySource(): (
           (count > 0 && linkCount > 0
             ? `This also forgets ${links(linkCount)} learned there. `
             : '') +
-          'Row-Bot won’t recall them again. A copy is kept for 30 days so you can bring them back, then it’s deleted.',
+          (count + linkCount === 1
+            ? 'Row-Bot won’t recall it again. A copy is kept for 30 days so you can bring it back, then it’s deleted.'
+            : 'Row-Bot won’t recall them again. A copy is kept for 30 days so you can bring them back, then it’s deleted.'),
         content: <ForgetReviewDetails review={review} onOpen={close} />,
         confirmLabel: `Forget ${what}`,
         returnFocusTo: opener ?? null,

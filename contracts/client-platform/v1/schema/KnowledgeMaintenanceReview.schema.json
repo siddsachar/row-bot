@@ -23,8 +23,14 @@
     },
     "KnowledgeForgetKept": {
       "additionalProperties": false,
-      "description": "A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,\nuntil this forget.",
+      "description": "A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,\nuntil this forget. ``called_before``: its name until a chat gave it another.",
       "properties": {
+        "called_before": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Called Before",
+          "type": "string"
+        },
         "entity_id": {
           "pattern": "^[A-Za-z0-9_-]{1,128}$",
           "title": "Entity Id",

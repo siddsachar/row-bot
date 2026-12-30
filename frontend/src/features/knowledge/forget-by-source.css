@@ -44,10 +44,16 @@
   overflow-wrap: anywhere;
 }
 @media (pointer: coarse) {
+  /* A tap's height without pushing the words beside and under it apart. */
   .forget-kept a {
     display: inline-flex;
     align-items: center;
     min-width: 44px;
     min-height: 44px;
+    margin-block: -12px;
+  }
+  .forget-kept ul {
+    gap: 24px;
+    padding-block: 10px;
   }
 }

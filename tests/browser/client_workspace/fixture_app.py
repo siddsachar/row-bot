@@ -7364,8 +7364,9 @@ _removal_seeds: list[str] = []
 
 
 @app.post("/__p4_fixture/document-removal")
-def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
-    """Seed a synthetic searchable source and one controlled retirement failure."""
+def p4_document_removal(added: bool = False, x_fixture_token: str = Header(default="")) -> dict:
+    """Seed a synthetic searchable source and one controlled retirement failure. With *added*, the person added to one
+    of its memories, which stays; reading the result deletes it."""
     predecessor._authorize(x_fixture_token)
     import hashlib
     from row_bot.data_paths import get_row_bot_data_dir
@@ -7398,6 +7399,9 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     live.mkdir(parents=True)
     (live / 'synthetic-vector-data').write_bytes(b'synthetic retained vector bytes')
     kg.save_entity('fact', 'Synthetic removed knowledge', 'Synthetic document fact.', source='document:' + job.id)
+    if added:
+        fact = kg.save_entity('fact', 'Synthetic added knowledge', 'Synthetic fact.', source='document:' + job.id)
+        kg.update_entity(fact['id'], 'Synthetic fact. The person added this.')
     original = document_index.remove_document_shard
     remaining = True
     def fail_once(document_id, *args, **kwargs):
@@ -7497,6 +7501,8 @@ def p4_document_removal_result(document_id: str, x_fixture_token: str = Header(d
         raise HTTPException(status_code=404, detail="No synthetic removal")
     with sqlite3.connect(kg.DB_PATH) as connection:
         derived = connection.execute('SELECT COUNT(*) FROM entities WHERE source=?', ('document:' + document_id,)).fetchone()[0]
+    for kept in kg.search_entities('Synthetic added knowledge'):
+        kg.delete_entity(kept['id'])
     manifest = document_index.read_corpus_manifest(documents.DOCUMENT_INDEX_DIR)
     copies = result['result']['retained_copies']
     return {'status':result['result']['status'], 'derived_count':derived,
@@ -12230,7 +12236,7 @@ def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> di
 
 # U92 what a chat's update changed unasked: the person spoke of a new job, and the rewrite moved the home with it and
 # lost the allergy. "seeded" makes the memory, the chat and its update step; "taught" has the chat teach a memory of its
-# own too, which replaced one written by hand (U122); "removed" takes them away.
+# own too, which replaced one written by hand, and give the first its full name (U122); "removed" takes them away.
 _UNASKED_CHAT = "unasked-changes-chat"
 
 
@@ -12256,10 +12262,11 @@ def unasked_changes_fixture(state: str, x_fixture_token: str = Header(default=""
         moved = kg.save_entity("place", "Nell's new studio", "Nell's studio is in Hackney.", source="extraction",
                                properties={"source_thread_id": _UNASKED_CHAT})
         memory_evolution.mark_superseded(studio["id"], moved["id"], reason="A newer statement replaces it")
-    before = kg.save_entity("person", "Nell Harker", "Lives in Leeds with a partner and two cats. Works for Anvil as a "
+    before = kg.save_entity("person", "Nell" if state == "taught" else "Nell Harker", "Lives in Leeds with a partner and two cats. Works for Anvil as a "
                             "sound engineer. Is allergic to penicillin.")
     after = kg.update_entity(before["id"], "Lives in London (moved from Leeds) with a partner and two cats. Works for "
-                             "Beacon in London as a sound engineer.", origin=f"chat:{_UNASKED_CHAT}")
+                             "Beacon in London as a sound engineer.", subject="Nell Harker",
+                             origin=f"chat:{_UNASKED_CHAT}")
     asked = "Nell works for Beacon in London now, no longer for Anvil."
     unasked_changes.note(before, after, asked, conversation_id=_UNASKED_CHAT, call_id="unasked-call")
     threads.create_thread("Nell's new job", thread_id=_UNASKED_CHAT, seed_default_skills=False)

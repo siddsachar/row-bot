@@ -271,6 +271,76 @@ def test_a_memory_two_documents_taught_is_named_for_both(stack) -> None:
         assert found.entities == () and names(found.kept) == ["Mira"], name
 
 
+def test_removing_a_document_leaves_a_memory_a_chat_added_to(stack, monkeypatch) -> None:
+    kg = stack["kg"]
+    _document_reads(stack, "cv.pdf", SISTER)
+    _document_reads(stack, "cv.pdf", "Leeds is a city in Yorkshire.", subject="Leeds")
+    update_tool(stack, "chat-a", kg.find_by_subject(None, "Mira")["id"], monkeypatch)
+    assert kg.delete_entities_by_source("document:cv.pdf") == 1
+    [kept] = kg.list_entities()
+    # The document is gone for good, so the memory is no longer its own.
+    assert kept["description"] == FULLER and kept["source"] == "live"
+
+
+def test_removing_a_document_leaves_a_memory_the_person_corrected_but_never_its_own_entry(stack) -> None:
+    kg = stack["kg"]
+    for changed_before in (False, True):  # Before memories listed their sources, too.
+        fact = kg.save_entity("person", "Mira", SISTER, source="document:cv.pdf", properties={})["id"]
+        entry = kg.save_entity("media", "cv.pdf", "A CV.", source="document:cv.pdf",
+                               properties={"source_context": {"kind": "document", "document_id": "cv.pdf"}})["id"]
+        if changed_before:
+            for memory_id in (fact, entry):
+                kg.update_entity(memory_id, None, tags="read", properties={
+                    key: value for key, value in props(stack, memory_id).items() if key != "learned_from"}, origin="")
+        for memory_id in (fact, entry):
+            kg.update_entity(memory_id, FULLER)
+        assert kg.delete_entities_by_source("document:cv.pdf") == 1
+        assert kg.get_entity(entry) is None and kg.get_entity(fact)["description"] == FULLER
+        kg.delete_entity(fact)
+
+
+def test_removing_a_document_leaves_a_memory_from_before_that_was_changed_since(stack) -> None:
+    """5.5.2's Dream Cycle folded memories written by hand into a document's, and nothing on them says so."""
+    kg = stack["kg"]
+    folded = kg.save_entity("person", "Mira", SISTER, source="document:cv.pdf")["id"]
+    clean = kg.save_entity("place", "Leeds", "A city.", source="document:cv.pdf")["id"]
+    kg.update_entity(folded, None, tags="read")
+    with closing(kg._get_conn()) as conn:
+        conn.execute("UPDATE entities SET properties='{}'")  # No list, as 5.5.2 leaves them.
+        conn.commit()
+    assert names(selection(stack, "document", "cv.pdf").entities) == ["Leeds"]
+    kg.delete_entities_by_source("document:cv.pdf")
+    assert kg.get_entity(clean) is None
+    kept = kg.get_entity(folded)
+    assert kept["description"] == SISTER and kept["source"] == "live"
+
+
+# ── A name a chat gave ──
+
+
+def test_a_memory_a_chat_renamed_keeps_the_name_the_person_knows_it_by(stack) -> None:
+    from row_bot import memory_origins
+
+    kg = stack["kg"]
+    mira = by_hand(stack)
+
+    def rename(chat: str, name: str) -> str:
+        with chat_turn(HumanMessage("Her name is Mira Berg."), stack["memory_tool"]._list_memories(), thread_id=chat):
+            answer = stack["memory_tool"]._update_memory(mira, FULLER, subject=name)
+        assert answer.startswith("Memory updated"), answer
+        return memory_origins.called_before(kg.get_entity(mira))
+
+    assert rename("chat-a", "Mira Berg") == "Mira"
+    assert rename("chat-b", "Mira Berg-Lund") == "Mira"
+    [kept] = selection(stack, "chat", "chat-a").kept
+    assert kept["subject"] == "Mira Berg-Lund" and memory_origins.called_before(kept) == "Mira"
+    # A name the person gives is one they know.
+    kg.update_entity(mira, FULLER, subject="Mira B.")
+    assert memory_origins.called_before(kg.get_entity(mira)) == ""
+    # Called again what it was: nothing to say.
+    assert rename("chat-a", "Mira Berg") == "Mira B." and rename("chat-a", "Mira B.") == ""
+
+
 # ── A memory a newer one replaced ──
 
 

@@ -2616,6 +2616,9 @@ def is_the_person(entity: dict) -> bool:
 # is no single source's, so it never goes with one (versions before 5.6 kept naming the first).
 SHARED_RECORD = ("(updated_at<>created_at AND (lower(trim(subject))='user'"
                   " OR ','||replace(lower(aliases),' ','')||',' LIKE '%,user,%'))")
+#: The facts that go with a document (``document:<id>``, given twice), forgotten or removed: only it taught them.
+DOCUMENT_ALONE = (f"(source=? AND {memory_origins.ALONE} AND NOT {memory_origins.DOCUMENT_ENTRY}"
+                  f" AND NOT {SHARED_RECORD})")
 
 
 def joined_text(said: str, more: str) -> str:
@@ -2879,6 +2882,10 @@ def update_entity(
         told = memory_origins.after(
             dict(before), properties, origin=origin,
             text_changed=description is not None and _sanitize_text(description.strip()) != said)
+        if subject is not None:
+            called = memory_origins.renamed(dict(before), _sanitize_text(subject.strip()),
+                                            properties if told is None else told, origin)
+            told = told if called is None else called
         if told is not None or properties is not None:
             fields.append("properties = ?")
             params.append(json.dumps(properties if told is None else told))
@@ -3615,7 +3622,9 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                               validate: Callable[[], None] | None = None) -> int:
     """Delete all entities (and their relations via FK CASCADE) matching *source*.
 
-    Re-syncs the NetworkX graph and rebuilds the vector index once at the end.
+    Of a document's memories only those go that forgetting it takes (``DOCUMENT_ALONE``), and its own entry; the
+    others stay, and are the document's no longer. Re-syncs the NetworkX graph and rebuilds the vector index once at
+    the end.
     Returns the number of entities deleted. A durable removal owner may supply
     previously captured entities to retry projection/wiki cleanup after commit.
     """
@@ -3626,14 +3635,15 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
-        # The person's own record, once more than this document is in it, stays. (One whose source is Google's is
-        # all Google's: _joined_source.)
-        stays = f" AND NOT {SHARED_RECORD}" if source.startswith("document:") else ""
-        rows = conn.execute(
-            f"SELECT * FROM entities WHERE source = ?{stays}",
-            (source,),
-        ).fetchall()
-        if not rows and retry_entities is None:
+        kept: list[sqlite3.Row] = []
+        if source.startswith("document:"):
+            goes = f"({DOCUMENT_ALONE} OR source=? AND {memory_origins.DOCUMENT_ENTRY})"
+            rows = conn.execute(f"SELECT * FROM entities WHERE {goes}", (source,) * 3).fetchall()
+            kept = conn.execute(f"SELECT * FROM entities WHERE (source=? OR {memory_origins.AMONG})"
+                                f" AND NOT COALESCE({goes},0)", (source,) * 5).fetchall()
+        else:  # Google's: all of it goes, as disconnecting says.
+            rows = conn.execute("SELECT * FROM entities WHERE source = ?", (source,)).fetchall()
+        if not rows and not kept and retry_entities is None:
             unasked_changes.source_gone(source, source.partition(":")[2])
             return 0
 
@@ -3646,6 +3656,10 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                     raise ValueError("Derived knowledge changed after removal capture; preserve for review")
 
         current_ids = [row["id"] for row in rows]
+        for row in kept:
+            label, properties = memory_origins.without(dict(row), source)
+            conn.execute("UPDATE entities SET source=?,properties=? WHERE id=?",
+                         (label, json.dumps(properties), row["id"]))
         cleanup_entities = {}
         for entity in retry_entities or []:
             current = conn.execute("SELECT source FROM entities WHERE id=?", (str(entity["id"]),)).fetchone()
@@ -3653,9 +3667,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                 cleanup_entities[str(entity["id"])] = entity
         cleanup_entities.update({str(row["id"]): dict(dict(row), wiki_revision=wiki_vault._source_revision(dict(row)))
                                  for row in rows})
-        conn.execute(
-            f"DELETE FROM entities WHERE source = ?{stays}", (source,),
-        )
+        conn.executemany("DELETE FROM entities WHERE id=?", [(key,) for key in current_ids])
         released = _release_replaced(conn, current_ids)
         # Also delete relations that reference this source (orphaned by other docs)
         conn.execute("DELETE FROM relations WHERE source = ?", (source,))
@@ -3667,6 +3679,8 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     _memories_deleted(rows)
     unasked_changes.source_gone(source, source.partition(":")[2])
     _released(released, source=source)
+    for entity in filter(None, (get_entity(row["id"]) for row in kept)):
+        _wiki_export_entity(entity)
 
     if validate is None:
         _remove_from_index("")

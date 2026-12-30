@@ -87,7 +87,8 @@ def test_a_chat_is_counted_first_then_forgotten_exactly_and_never_another_chats(
 
     assert reviewed["entity_count"] == 3 and reviewed["link_count"] == 1
     assert reviewed["kept_elsewhere_count"] == 1 and reviewed["unrecorded_count"] == 1
-    assert reviewed["kept"] == [{"entity_id": elsewhere["id"], "subject": "Lives in Leeds", "put_back": False}]
+    assert reviewed["kept"] == [{"entity_id": elsewhere["id"], "subject": "Lives in Leeds",
+                                  "called_before": "", "put_back": False}]
     assert reviewed["put_back_elsewhere"] == [] and reviewed["returning"] == []
     assert sorted(reviewed["subjects"]) == sorted(item["subject"] for item in ours)
     assert reviewed["action"] == "knowledge.forget_source" and len(reviewed["action_digest"]) == 64

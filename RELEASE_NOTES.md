@@ -127,6 +127,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Documents take half the space** - Row-Bot no longer keeps a second copy of each document it has finished reading.
   Copies left by earlier versions show in Settings › Storage › **Document copies**: **Set aside** keeps them 30 days
   with **Put back**, then deletes them. The second name Row-Bot gave each document's file while finishing it goes too.
+- **Removing a document keeps what you added** - the memories learned only from it are deleted for good, and the
+  question names them. One that you, a chat or another document added to stays, and so does one from before 5.6 that was
+  changed since. **Show** lists what stayed.
 - **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes every copy it made
   of the file 30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged

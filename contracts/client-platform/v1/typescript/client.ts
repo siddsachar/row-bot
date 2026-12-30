@@ -2067,9 +2067,11 @@ export type DocumentReader = {
   "provider_id": string;
 };
 export type DocumentRemovalOutcome = {
+  "derived_entities_kept"?: number;
   "derived_entities_removed": number;
   "document_id": string | null;
   "failure_codes": Array<string>;
+  "kept_memory_ids"?: Array<string>;
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
@@ -2751,6 +2753,7 @@ export type KnowledgeForgetCopy = {
   "link_count": number;
 };
 export type KnowledgeForgetKept = {
+  "called_before"?: string;
   "entity_id": string;
   "put_back": boolean;
   "subject": string;
@@ -15134,9 +15137,11 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalOutcome": {
 "additionalProperties": false,
 "properties": {
+"derived_entities_kept": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Kept","type":"integer"},
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
 "document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
+"kept_memory_ids": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":20,"title":"Kept Memory Ids","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
@@ -16347,8 +16352,9 @@ const wireDefs: Record<string, any> = {
 },
 "KnowledgeForgetKept": {
 "additionalProperties": false,
-"description": "A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,\nuntil this forget.",
+"description": "A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,\nuntil this forget. ``called_before``: its name until a chat gave it another.",
 "properties": {
+"called_before": {"default":"","maxLength":256,"title":"Called Before","type":"string"},
 "entity_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Entity Id","type":"string"},
 "put_back": {"title":"Put Back","type":"boolean"},
 "subject": {"maxLength":256,"title":"Subject","type":"string"},

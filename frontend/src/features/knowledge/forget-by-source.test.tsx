@@ -274,8 +274,18 @@ it('names the memories a chat only added to, instead of saying there is nothing'
       unrecorded_count: 0,
       kept_elsewhere_count: 3,
       kept: [
-        { entity_id: 'mira', subject: 'Mira', put_back: true },
-        { entity_id: 'leeds', subject: 'Leeds', put_back: false },
+        {
+          entity_id: 'mira',
+          subject: 'Mira Berg',
+          called_before: 'Mira',
+          put_back: true,
+        },
+        {
+          entity_id: 'leeds',
+          subject: 'Leeds',
+          called_before: 'Home',
+          put_back: false,
+        },
       ],
     }),
   );
@@ -289,7 +299,11 @@ it('names the memories a chat only added to, instead of saying there is nothing'
     within(said)
       .getAllByRole('listitem')
       .map((item) => item.textContent),
-  ).toEqual(['Mira (earlier words can be put back)', 'Leeds', 'and 1 more']);
+  ).toEqual([
+    'Mira Berg (called “Mira” before; earlier words can be put back)',
+    'Leeds (called “Home” before)',
+    'and 1 more',
+  ]);
   // Nothing is forgotten here, so no offer goes.
   expect(said).not.toHaveTextContent('also lets go');
   expect(io.executeKnowledgeMaintenance).not.toHaveBeenCalled();

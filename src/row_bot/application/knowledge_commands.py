@@ -23,6 +23,7 @@ from uuid import UUID
 from row_bot import knowledge_views, project_memory
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.data_paths import get_memory_db_path
+from row_bot.memory_origins import called_before
 from row_bot.runtime import admissions
 
 # Closed client capability enum, checked against its canonical owner in tests.
@@ -428,7 +429,7 @@ def _vault_leaves(entities, *, forgotten: bool = False) -> dict | None:
 
 def _kept(row: dict, put_back) -> dict:
     return {'entity_id': str(row['id']), 'subject': str(row.get('subject') or '')[:256],
-            'put_back': row['id'] in put_back}
+            'called_before': called_before(row)[:256], 'put_back': row['id'] in put_back}
 
 
 def _forget_review(intent: dict) -> dict:

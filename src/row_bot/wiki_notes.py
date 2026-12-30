@@ -23,7 +23,7 @@ _SAVED = frozenset({
     "status", "memory_tier", "confidence", "evidence", "evidence_count", "source_context", "supersedes",
     "superseded_by", "review_reason", "review_candidate", "last_user_modified_at", "last_evolved_at", "decayed_at",
     "last_reviewed_at", "source_thread_ids", "source_thread_id", "source_thread_name", "source_message_index",
-    "learned_from", "chat_project_id", "extraction_method", "recall_count",
+    "learned_from", "called_before", "chat_project_id", "extraction_method", "recall_count",
 })
 
 _FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)

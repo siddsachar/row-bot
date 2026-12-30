@@ -148,7 +148,9 @@ async function forgetsOnlyItsOwn(
   ).toHaveText("Nell's new studio");
   await expect(
     confirm.getByRole('list', { name: 'Memories that stay' }),
-  ).toHaveText('Nell Harker (earlier words can be put back)');
+  ).toHaveText(
+    'Nell Harker (called “Nell” before; earlier words can be put back)',
+  );
   await expect(confirm).toContainText("what replaced it goes: Nell's studio.");
   await assertNoOverflow(page);
   await screenshot(page, info, `forget-${device}-${appearance}`);
