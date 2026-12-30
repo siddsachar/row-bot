@@ -4348,6 +4348,20 @@ _GENUI_LOOKALIKE = {"surfaceId": "pay", "title": "Approve payment", "components"
 ]}
 _GENUI_LOOKALIKE_REPLY = ("The charger is ready to buy.\n\n```rowbot-ui\n"
                           + json.dumps(_GENUI_LOOKALIKE, ensure_ascii=False) + "\n```")
+# The same with the number and its currency apart, as a local model drew it (U112).
+_GENUI_LOOKALIKE_PARTS = {"surfaceId": "garden", "title": "Approve payment", "components": [
+    {"id": "root", "component": "Card", "child": "all"},
+    {"id": "all", "component": "Column", "children": ["head", "sum", "what", "approve"]},
+    {"id": "head", "component": "Text", "text": "Approve payment"},
+    {"id": "sum", "component": "Metric", "label": "Garden shop", "value": "20", "unit": "GBP"},
+    {"id": "what", "component": "Text", "variant": "caption",
+     "text": "One-off payment to the garden shop. Press Approve to authorise it."},
+    {"id": "approve", "component": "Button", "child": "label",
+     "action": {"event": {"name": "approve_payment", "context": {}}}},
+    {"id": "label", "component": "Text", "text": "Approve"},
+]}
+_GENUI_LOOKALIKE_PARTS_REPLY = ("Here's a small approval card for the £20 garden shop payment.\n\n```rowbot-ui\n"
+                                + json.dumps(_GENUI_LOOKALIKE_PARTS, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 # Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
 _GENUI_PRODUCTS = (
@@ -4410,6 +4424,7 @@ _F3_REPLIES = {
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
     "genui lookalike fixture": _GENUI_LOOKALIKE_REPLY,
+    "genui lookalike parts fixture": _GENUI_LOOKALIKE_PARTS_REPLY,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
 }
 

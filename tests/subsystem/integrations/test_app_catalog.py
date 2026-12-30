@@ -24,6 +24,11 @@ def built_in_only(app: apps.App) -> bool:
     return all(ref.startswith(BUILT_IN) for ref in app.refs)
 
 
+def listed() -> list[apps.App]:
+    """The apps of the directory, without the companies it knows only by name."""
+    return [app for app in apps.catalog()[0].values() if not app.company]
+
+
 def featured() -> list[apps.App]:
     return sorted((app for app in apps.catalog()[0].values() if app.featured_rank), key=lambda app: app.featured_rank)
 
@@ -32,7 +37,7 @@ def test_every_featured_app_has_a_real_route_sourced_facts_and_an_icon():
     ranked = featured()
     assert 80 <= len(ranked) <= 100 and [app.featured_rank for app in ranked] == list(range(1, len(ranked) + 1))
     assert {app.category for app in ranked} == set(apps.CATEGORIES)
-    for app in apps.catalog()[0].values():
+    for app in listed():
         # No refs at all: a service with no app of its own (Spotify), and its note says so.
         assert any(ref.startswith(ROUTES) for ref in app.refs) or (not app.refs and "publishes no app" in app.note), app.id
         assert app.jobs and app.synonyms and len(app.example_prompts) >= (0 if built_in_only(app) else 2), app.id
@@ -56,7 +61,7 @@ def test_the_top_50_apps_are_findable_by_name_and_by_job(app):
 
 
 def test_every_app_answers_first_for_its_own_name():
-    wrong = {app.id: found for app in apps.catalog()[0].values() if (found := api.list_apps(app.name)["items"][0]["id"]) != app.id}
+    wrong = {app.id: found for app in listed() if (found := api.list_apps(app.name)["items"][0]["id"]) != app.id}
     assert not wrong
 
 
@@ -84,11 +89,30 @@ def test_discover_opens_on_featured_apps_and_the_top_50_connect_by_name(shipped)
         assert rows and rows[0]["app"] and rows[0]["app"]["id"] == app.id, app.id
 
 
+def test_known_banks_brokers_wallets_and_payment_companies_are_names_only():
+    """Known so that a lookalike says who didn't make it: never listed or found as an app, and no way to connect."""
+    known = [app for app in apps.catalog()[0].values() if app.company]
+    assert 40 <= len(known) <= 60
+    assert all(app.category == "finance" and app.domains and not app.refs and not app.ways for app in known)
+    assert not {row["id"] for row in api.list_apps("")["items"]} & {app.id for app in known}
+    assert api.list_apps("Revolut")["items"] == []
+
+
+@pytest.mark.parametrize(("text", "company"), [
+    ("Connect my Revolut account and show my balance.", "Revolut"), ("my Santander account", "Santander"),
+    ("Santander", "Santander"), ("my Kraken wallet", "Kraken"),
+    ("hotels in Santander", ""), ("a story about the Kraken", ""), ("Did Chime ring?", ""),
+])
+def test_a_company_named_like_a_place_or_a_word_counts_only_beside_money(text, company):
+    assert [app.name for app in apps.named(text)] == ([company] if company else [])
+
+
 def test_a_name_made_of_everyday_words_says_whether_it_reads_as_one():
     """"send a plain text email" once offered Plain. Whoever adds such an app decides, beside it in apps.json:
     "ordinary_name": true (Plain, Box) or false (Slack, Notion: people who write the word mean the app)."""
     ordinary = set((Path(__file__).parents[2] / "fixtures" / "ordinary_words.txt").read_text(encoding="utf-8").split())
-    rows = json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"]
+    known = json.loads(apps._PATH.read_text(encoding="utf-8"))
+    rows = [*known["apps"], *known["companies"]]
     undecided = [row["name"] for row in rows if "ordinary_name" not in row
                  and all({word, word.removesuffix("s")} & ordinary for word in re.findall(r"[^\W_]+", row["name"].casefold()))]
     assert undecided == []

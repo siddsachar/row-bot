@@ -358,6 +358,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
+  Ask for your Revolut balance, and it says that the bank offers no app Row-Bot can connect. A community server's card
+  always says who made it, and one named after a well-known bank, broker, wallet or payment company says that the
+  company didn't, in Settings › Apps too.
   When an app doesn't say it can do what you asked, Row-Bot tells you so and points to its browser.
   Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
 - **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
@@ -564,8 +567,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   says it wasn't compared with your budget.
 - **"Show me pictures" shows the products** - after Row-Bot finds products, asking to see pictures draws the product
   cards again with their photos.
-- **A drawing is never a payment approval** - a button such as Approve or Pay that a reply draws next to an amount has
-  a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card."
+- **A drawing is never a payment approval** - a button such as Approve, Pay, Send or Buy that a reply draws with an
+  amount has a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card." The
+  amount counts however it is drawn, also in a chart or table or with its currency beside it.
 - **Pause payments from a chat** - with the Payments preview on, ask Row-Bot to stop all payments and it pauses them,
   as **Pause payments** in Settings › Payments does. Only you can resume them, there.
 

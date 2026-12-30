@@ -459,6 +459,11 @@
           "title": "Allow Changes",
           "type": "boolean"
         },
+        "community": {
+          "default": false,
+          "title": "Community",
+          "type": "boolean"
+        },
         "icon": {
           "maxLength": 128,
           "title": "Icon",
@@ -479,6 +484,12 @@
           "default": "",
           "maxLength": 128,
           "title": "No App From",
+          "type": "string"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
           "type": "string"
         },
         "publisher": {

@@ -11905,8 +11905,11 @@ class TraceAppRef(WireModel):
     # A Connect card's app offered to allow changes: the work changes something in an app that only looks
     # things up. Any other ready app's card continues the request.
     allow_changes: bool = False
-    # A Connect card's app: who publishes it, and the service it is named after when that one has no app of its own.
+    # A Connect card's app: who publishes it; whether that is just someone (a community server) and the company it is
+    # named after that didn't make it; and that company again when it has no app of its own.
     publisher: str = Field(default="", max_length=160)
+    community: bool = False
+    not_made_by: str = Field(default="", max_length=128)
     no_app_from: str = Field(default="", max_length=128)
 
 

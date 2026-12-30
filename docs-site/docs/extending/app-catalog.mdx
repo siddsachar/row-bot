@@ -32,6 +32,10 @@ This page is for developers adding or correcting an app, a featured skill or a l
 
 Unmatched catalog entries stay browsable as **Community**. Never attach an entry by its name alone.
 
+### Companies With No App
+
+`companies` lists well-known banks, brokers, wallets and payment companies that have no app Row-Bot can connect. They aren't apps, so Settings › Apps never lists them. They are known so that a server named after one says **Not made by _company_**, and so that a chat offers no community server for them. Each has an `id`, a `name`, a `kind` ("bank"), the `domains` it runs, and `ordinary_name` when its name is also an everyday word or a place. When a company publishes an app, move it to `apps`.
+
 ### Ways
 
 Each way is one server the vendor itself publishes, or an ended one someone else made for the app (`made_by`). Its recipe, every host it answers at and its package attach to the app on their own, so don't repeat them in `refs`.
