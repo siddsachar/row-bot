@@ -361,7 +361,7 @@ def test_a_youtube_link_is_suggested_only_to_a_route_that_takes_links(watching, 
 
 def test_what_row_bot_measured_goes_with_a_routes_answer(watching):
     watching["openai"] = FakeOpenAI(_answer("It plays smoothly."))
-    watching["measured"] = "Measured frame by frame, the whole video: no sudden change between frames."
+    watching["measured"] = "Measured frame by frame, the whole video: no sudden change measured between frames."
 
     assert watch_video_tool.watch_video("clip.mp4").splitlines()[-2:] == [
         "What it saw and heard: It plays smoothly.", watching["measured"]]

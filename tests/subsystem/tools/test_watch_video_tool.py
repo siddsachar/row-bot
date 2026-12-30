@@ -361,7 +361,7 @@ def test_a_video_without_a_sudden_change_says_so_too(watching):
     with model_view.collect_frames():
         said = watch_video_tool.watch_video("clip.mp4")
 
-    assert said.splitlines()[-1] == "Measured frame by frame, the whole video: no sudden change between frames."
+    assert said.splitlines()[-1] == "Measured frame by frame, the whole video: no sudden change measured between frames."
 
 
 def test_black_still_and_quiet_stretches_are_said_and_many_cuts_are_counted(watching):

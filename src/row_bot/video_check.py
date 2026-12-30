@@ -1075,7 +1075,7 @@ def _measured(info: VideoInfo, measures: Measures, seek: tuple[float, float] | N
         facts.append(sound.line[0].lower() + sound.line[1:].rstrip("."))
     where = f"{clock(begin)} to {clock(begin + seek[1])}" if seek else "the whole video"
     if not changes:
-        facts.append("no sudden change between frames")
+        facts.append("no sudden change measured between frames")
     line = f"Measured frame by frame, {where}: " + "; ".join(facts) + "."
     return line + (" That's a cut, a new page, a flash, or something jumping as if frames were missing: say which, from frames just "
                    "before and after it." if changes else "")
