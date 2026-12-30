@@ -95,6 +95,42 @@ def test_when_the_fetch_fails_the_newer_of_the_saved_and_bundled_copies_is_read(
     assert catalogue.lookup("openai", "gpt-7").context_window == 2_000_000
 
 
+@pytest.mark.parametrize("online", [True, False])
+def test_a_refresh_of_every_provider_asks_models_dev_once_and_the_next_one_asks_again(
+        catalogue, tmp_path, monkeypatch, online):
+    """Without a connection each provider asked again and waited again: 29 times, 84 s after a start (U86)."""
+    from row_bot import models
+
+    asked, refreshed = [], []
+
+    def download() -> bytes:
+        asked.append(len(refreshed))
+        if not online:
+            raise OSError("no route to models.dev")
+        return json.dumps(API).encode()
+
+    monkeypatch.setattr(catalogue, "_download", download)
+    monkeypatch.setattr(models, "fetch_context_catalog", lambda: 0)
+    monkeypatch.setattr(models, "_fetch_cloud_models", lambda provider: refreshed.append(provider) or 0)
+    monkeypatch.setattr(models, "_save_cloud_cache", lambda: None)
+    monkeypatch.setattr(models, "_current_model", "")
+    providers = len(models.REFRESHABLE_CLOUD_PROVIDER_IDS)
+
+    models.refresh_cloud_models_detailed()
+    assert len(refreshed) == providers > 1
+    assert asked == [0]  # Before the first provider, whose list may need it.
+
+    if online:
+        hour_ago = time.time() - 3601
+        os.utime(tmp_path / "model_capabilities.json", (hour_ago, hour_ago))
+    models.refresh_cloud_models_detailed()
+    assert asked == [0, providers]
+
+    if not online:  # One provider's own refresh, such as after a new key, asks as before.
+        models.refresh_cloud_provider_models("openai")
+        assert len(asked) == 3
+
+
 def test_a_new_model_on_openais_bare_list_is_ready_from_the_catalogue(catalogue, monkeypatch):
     import httpx
 

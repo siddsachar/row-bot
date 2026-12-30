@@ -312,6 +312,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
+- **No chat called "</think>"** - some models put such a tag before the title they give a chat, and it became the
+  chat's name. Row-Bot now takes the title after it, or keeps the first words of your message.
 - **Mockups you can click through** - in the chat of a landing page, app mockup or storyboard, ask Row-Bot to add
   screens and link them. Exported as HTML, the links work, and a small **Screens** menu leads to screens no link
   reaches. A shared app mockup now fits a phone's window instead of being cut off at the left.
@@ -481,6 +483,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Before, a workflow could wait on a dead connection until someone stopped it.
 - **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
   and each one may be paid for. It now waits up to 10 minutes for the answer.
+- **A model that thinks too long gets another go** - when a model used its whole reply limit on thinking, the same
+  request was sent again, or the reply just ended. Row-Bot now tells the model to think briefly and carry on, once.
+  If that runs out too, the chat says so and what you can change. This also keeps long `row-bot run` tasks going.
 - **Company gateways that speak Anthropic's API** - a custom endpoint in Settings › Models has an **API format**,
   OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**. A new
   endpoint's **Where it runs** follows its address until you choose it.
@@ -495,6 +500,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Free means your own server** - Row-Bot calls a model free only when its server is on this computer or your own
   network. An incognito chat's backup model follows the same rule, so such a chat never moves to a public address or
   to one of Ollama's cloud models.
+- **No stray `</think>` in answers** - a model running on your computer could leave the end mark of its thinking in an
+  answer, on screen and in the saved chat. It no longer shows or is saved, and code that writes about these marks
+  keeps them.
 - **Row-Bot says when it can't tell if a model sees pictures** - with a server you added yourself that doesn't say it,
   Row-Bot no longer claims the model can't see images. **Open endpoint** takes you to **Vision input** to turn it on.
 
@@ -1195,6 +1203,8 @@ once.
 - **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520, #1559)
 - **Outputs right away** - a picture or file Row-Bot just made shows in the chat's Outputs at once. It could take over
   ten seconds. (#1520)
+- **The model list is quicker without internet** - after a start, Row-Bot asked models.dev again for every provider,
+  and Ollama's models could take over two minutes to show. It now asks once for each refresh.
 - **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
   is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
   twice. (#1520)

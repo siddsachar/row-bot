@@ -31,11 +31,14 @@ from row_bot.prompt_cache import (
 from row_bot.providers import backup as backup_model
 from row_bot.providers import deferred_tools
 from row_bot.providers.capabilities import PROMPT_CACHE_SYSTEM_BREAKPOINT_ROUTES, prompt_cache_route
+from row_bot.providers.inline_thinking import InlineThinking, split_inline_thinking
 from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
-from row_bot.providers.stop_reason import stop_reason as provider_stop_reason, stopped_at_output_limit
+from row_bot.providers.stop_reason import (THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND, ThinkingLimitError,
+                                           is_thinking_limit, stop_reason as provider_stop_reason,
+                                           stopped_at_output_limit)
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
 from row_bot import history_hygiene
@@ -48,7 +51,7 @@ from row_bot.prompt_context import (
     stable_prefix_fingerprint,
     stable_section,
 )
-from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage, BaseMessage
+from langchain_core.messages import ToolMessage, AIMessage, AIMessageChunk, HumanMessage, SystemMessage, BaseMessage
 from langchain_core.messages.ai import add_usage
 from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.types import interrupt, Command
@@ -991,7 +994,19 @@ class _ReasoningTextStreamDecoder:
     """Split provider chunks into visible text and private reasoning parts."""
 
     def __init__(self) -> None:
-        self.in_think = False
+        self.inline = InlineThinking()
+        self._call: Any = None
+        self._message_id: Any = None
+
+    def another_call_began(self, call: Any, message_id: Any) -> bool:
+        """Another model call's pieces follow: the one before may have been cut before its last piece.
+
+        LangGraph gives a call's pieces one metadata object. The message id alone doesn't tell: it changes inside a
+        message too (the Responses API's ``resp_…`` then ``msg_…``, or a server that sends its id late).
+        """
+        began = self._call is not None and call is not self._call and message_id != self._message_id
+        self._call, self._message_id = call, message_id
+        return began
 
 
 def _chunk_content_blocks(chunk) -> list[dict[str, Any]]:
@@ -1013,57 +1028,40 @@ def _block_text(block: dict[str, Any]) -> str:
 
 
 def _decode_text_with_think_blocks(text: str, decoder: _ReasoningTextStreamDecoder) -> list[dict[str, str]]:
-    if not text:
-        return []
-    events: list[dict[str, str]] = []
-    content = str(text)
-    if decoder.in_think:
-        close_idx = content.find("</think>")
-        if close_idx == -1:
-            events.append({"type": "reasoning", "text": content})
-            return events
-        decoder.in_think = False
-        think_part = content[:close_idx]
-        if think_part:
-            events.append({"type": "reasoning", "text": think_part})
-        content = content[close_idx + len("</think>"):]
-        if not content:
-            return events
+    return [{"type": kind, "text": words} for kind, words in decoder.inline.feed(str(text or ""))]
 
-    parts = re.split(r"<think>(.*?)</think>", content, flags=re.DOTALL)
-    visible_parts: list[str] = []
-    for index, part in enumerate(parts):
-        if not part:
-            continue
-        if index % 2 == 1:
-            events.append({"type": "reasoning", "text": part})
-        else:
-            visible_parts.append(part)
-    content = "".join(visible_parts)
 
-    open_idx = content.find("<think>")
-    if open_idx != -1:
-        decoder.in_think = True
-        trailing = content[open_idx + len("<think>"):]
-        if trailing:
-            events.append({"type": "reasoning", "text": trailing})
-        content = content[:open_idx]
+def _held_words(decoder: _ReasoningTextStreamDecoder) -> list[dict[str, Any]]:
+    """The message ended: what the decoder still held back as a possible tag. The next piece starts afresh."""
+    return [{"type": kind, "text": words} for kind, words in decoder.inline.finish()]
 
-    content = re.sub(r"</?think>", "", content)
-    if content:
-        events.append({"type": "text", "text": content})
+
+def decode_ai_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder | None = None,
+                           call: Any = None) -> list[dict[str, Any]]:
+    """Return canonical stream parts for a LangChain AI message/chunk.
+
+    The decoder keeps legacy ``<think>`` state across chunks, and what may be a
+    tag cut in two until its rest comes or the message ends. Provider-native
+    reasoning metadata is emitted as reasoning only; it is never mixed into the
+    visible answer stream. *call* is the graph's metadata for the chunk. Whoever
+    reads a stream takes ``_held_words`` when it ends: a cut or stopped one has no
+    last piece.
+    """
+
+    alone = decoder is None
+    decoder = decoder or _ReasoningTextStreamDecoder()
+    events = _held_words(decoder) if call is not None and decoder.another_call_began(
+        call, getattr(chunk, "id", None)) else []
+    events.extend(_message_stream_parts(chunk, decoder))
+    # A whole message, or a stream's last piece (LangChain marks it, adding one where a transport doesn't): nothing
+    # more of this message comes. A tool call doesn't end it: the saved message is read whole, words after it too.
+    whole = isinstance(chunk, AIMessage) and not isinstance(chunk, AIMessageChunk)
+    if alone or whole or getattr(chunk, "chunk_position", None) == "last":
+        events.extend(_held_words(decoder))
     return events
 
 
-def decode_ai_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder | None = None) -> list[dict[str, Any]]:
-    """Return canonical stream parts for a LangChain AI message/chunk.
-
-    The decoder keeps legacy ``<think>`` state across chunks. Provider-native
-    reasoning metadata is emitted as reasoning only; it is never mixed into the
-    visible answer stream.
-    """
-
-    decoder = decoder or _ReasoningTextStreamDecoder()
+def _message_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     blocks = _chunk_content_blocks(chunk)
     if blocks:
@@ -1154,6 +1152,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
 
     if is_local_silence(exc_str):
         # A local model that sent nothing or ran to its reply limit: already in plain words.
+        return f"⚠️ {exc_str}"
+    if is_thinking_limit(exc_str):
         return f"⚠️ {exc_str}"
     if "recursion" in s or "recursion limit" in s:
         return "⚠️ I got stuck in a tool loop and had to stop. Try rephrasing your request or starting a new conversation."
@@ -5150,12 +5150,50 @@ EMPTY_REPLY_CUT_NOTE = ("Row-Bot note, not from the person: your reply after tha
                         "output limit, so nothing ran. Carry on in smaller steps, writing a long file in parts.")
 
 
-def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
-    """The model's empty reply, marked, when it came right after a tool result, else None."""
+# A reply can also reach its output limit while the model is still thinking. The turn goes on once then too, wherever
+# in the turn it came, on this note (and with less thinking, where the transport can ask for it). A second one in a
+# row ends the turn saying so (_AgentModelCall); a tool call or words in between make the next one a first again.
+THINKING_LIMIT_NOTE = ("Row-Bot note, not from the person: your last reply reached its output limit while you were still "
+                       "thinking, so the person saw nothing and nothing ran. Think only briefly this time, then take "
+                       "the next step or answer.")
+
+
+def _cut_while_thinking(message: Any) -> bool:
+    """Whether the model's reply reached its output limit with only thinking in it: no words and no tool call, not
+    even one that was cut off."""
+    if (not isinstance(message, AIMessage) or not _is_empty_assistant_without_action(message)
+            or getattr(message, "invalid_tool_calls", None)
+            or not stopped_at_output_limit(provider_stop_reason(getattr(message, "response_metadata", None)))):
+        return False
+    blocks = message.content if isinstance(message.content, list) else []
+    usage = getattr(message, "usage_metadata", None) or {}
+    return (any((message.additional_kwargs or {}).get(key) for key in turn_context.THINKING_KEYS)
+            or any(isinstance(block, dict) and block.get("type") in turn_context.THINKING_BLOCKS for block in blocks)
+            or bool((usage.get("output_token_details") or {}).get("reasoning")))
+
+
+def _runs_on_this_computer(inputs: Any) -> bool:
+    """Whether the model a request was prepared for runs on this computer."""
+    policy = getattr(inputs, "policy", None)
+    if getattr(policy, "policy_kind", "") == "local":
+        return True
+    from row_bot.models import is_local_custom_endpoint
+
+    return is_local_custom_endpoint(str(getattr(inputs, "model_ref", "") or ""))
+
+
+def _continues_after_empty_reply(state: Mapping[str, Any], config: dict | None = None) -> AIMessage | None:
+    """The model's empty reply, marked, when it came right after a tool result, or reached its limit while still
+    thinking (once in a row), else None. A model on this computer that thought to its limit is asked again only
+    after a tool result: it mostly does so again, and the person waits for it twice."""
     messages = list(state.get("messages") or [])
-    if len(messages) < 2 or not isinstance(messages[-2], ToolMessage):
+    if len(messages) < 2:
         return None
-    last = messages[-1]
+    before, last = messages[-2:]
+    if not isinstance(before, ToolMessage) and (
+            EMPTY_REPLY_KEY in (getattr(before, "additional_kwargs", None) or {}) or not _cut_while_thinking(last)
+            or _runs_on_this_computer(_last_preparation_inputs(config))):
+        return None
     if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None) or _has_visible_message_content(last)
             or EMPTY_REPLY_KEY in (last.additional_kwargs or {})):
         return None
@@ -5249,9 +5287,10 @@ def _open_items_note(items: list[str]) -> str:
 # the request was built with no thread, so the browser or computer picture never went with it.
 def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
-    after an empty reply to a tool result, or once after a computer-use reply that left the person's list open."""
+    after an empty reply to a tool result, after one that reached its limit while still thinking, or once after a
+    computer-use reply that left the person's list open."""
     update = post_model_budget_hook(state, config)
-    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state)
+    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state, config)
             or _continues_with_open_items(state))
     if line is None:
         return update
@@ -5264,6 +5303,11 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
 # reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
 CUT_REPLY_NOTE = ("Row-Bot note, not from the person: Row-Bot closed while you were writing that reply, so it was cut "
                   "short there. The person sees what you wrote. Carry on from where it stopped, without repeating it.")
+
+
+def _thinking_limit_note() -> HumanMessage:
+    return HumanMessage(content=THINKING_LIMIT_NOTE,
+                        additional_kwargs={"ephemeral": True, "row_bot_note": THINKING_LIMIT_NOTE_KIND})
 
 
 def _with_progress_note(messages: list, conversation: list) -> list:
@@ -5279,6 +5323,8 @@ def _with_progress_note(messages: list, conversation: list) -> list:
     if marks.get(OPEN_ITEMS_KEY):
         return [*messages, HumanMessage(content=_open_items_note(list(marks[OPEN_ITEMS_KEY])),
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "open_items"})]
+    if EMPTY_REPLY_KEY in marks and _cut_while_thinking(conversation[-1]):
+        return [*messages, _thinking_limit_note()]
     if EMPTY_REPLY_KEY in marks:
         cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
         return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
@@ -5348,33 +5394,27 @@ def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
 
 # ── The Agent graph's model call (WP A4b) ───────────────────────────────────────────────────────
 
-# Reasoning written inline in an answer; the transcript shows it as the answer's reasoning (F32).
-_INLINE_THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
-
-
 def _with_inline_thinking_moved(message: Any, provider_id: str | None) -> Any:
     """*message* with its inline ``<think>…</think>`` text kept as its reasoning, not its answer (F32).
 
     Models that think in their answer text had that text stored in the answer, and so sent back on
     every later call. It moves to ``reasoning_content``, where the transcript already shows it (the
-    same text, in the same place). Endpoints that replay reasoning keep the message as it came.
+    same text, in the same place). A lone ``</think>`` whose thinking came separately is dropped (U110).
+    Endpoints that replay reasoning keep the thinking they wrote inline as it came.
     """
     if not isinstance(message, AIMessage) or not isinstance(message.content, str):
         return message
-    if _custom_endpoint_supports_reasoning_replay(provider_id):
-        return message
-    parts = _INLINE_THINK_RE.findall(message.content)
-    if not parts:
+    answer, parts = split_inline_thinking(message.content)
+    if answer == message.content:
         return message
     additional = dict(getattr(message, "additional_kwargs", None) or {})
     previous = additional.get("reasoning_content")
     previous = previous if isinstance(previous, str) else ""
-    additional["reasoning_content"] = (previous + "\n" + "\n".join(parts)).strip()
-    return _copy_message(
-        message,
-        content=_INLINE_THINK_RE.sub("", message.content).strip(),
-        additional_kwargs=additional,
-    )
+    if (parts or not previous) and _custom_endpoint_supports_reasoning_replay(provider_id):
+        return message
+    if parts:
+        additional["reasoning_content"] = (previous + "\n" + "\n".join(parts)).strip()
+    return _copy_message(message, content=answer.strip(), additional_kwargs=additional)
 
 
 def _summed_attempts(metadata: Any) -> bool:
@@ -5484,6 +5524,8 @@ class _AgentModelCall:
     * a tool call the local runtime couldn't parse (Ollama's own parser refusing the model's text)
       is asked for once more, unchanged: the model usually writes it correctly the second time, and
       a second failure stands (B418);
+    * a reply that reached its limit while still thinking, in answer to the note about the last one that
+      did, ends the turn saying so (``_continues_after_empty_reply`` gave it its one next try);
     * the input the provider reports calibrates the request-size estimate (F29);
     * inline ``<think>`` text is stored as the answer's reasoning (F32).
     """
@@ -5511,6 +5553,9 @@ class _AgentModelCall:
             "messages": list(state.get("messages") or []),
             "execution_budget": state.get("execution_budget"),
         }
+
+        conversation = list(state.get("messages") or [])
+        next_try = bool(conversation) and EMPTY_REPLY_KEY in (conversation[-1].additional_kwargs or {})
 
         def call(messages: list, config: dict) -> Any:
             _refuse_when_stopped()
@@ -5565,6 +5610,8 @@ class _AgentModelCall:
             if turn is not None:
                 _learning_model_call(turn, sent, response=response, kept=kept, inputs=inputs,
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
+            if next_try and _cut_while_thinking(kept):
+                raise ThinkingLimitError
             return kept
 
         return RunnableLambda(call, name="row_bot_model_call")
@@ -8556,8 +8603,6 @@ def _learning_invoke_status(result: Any) -> str:
     return "completed"
 
 
-import re as _re  # noqa: E402
-
 # Map tool func names (search_xxx) back to display names
 _TOOL_DISPLAY_NAMES: dict[str, str] = {}
 
@@ -9159,6 +9204,18 @@ def _take_pending_context_events() -> list[tuple[str, dict]]:
     return events
 
 
+def _chat_only_reply(answer: list[str], reasoning: list[str], metadata: dict[str, Any]) -> AIMessage:
+    """What Chat Only has streamed of a reply, as one message."""
+    usage = metadata.get("usage_metadata")
+    counted = isinstance(usage, dict) and {"input_tokens", "output_tokens", "total_tokens"} <= usage.keys()
+    return AIMessage(
+        content="".join(answer),
+        additional_kwargs={"reasoning_content": "".join(reasoning)} if reasoning else {},
+        response_metadata={key: value for key, value in metadata.items() if key != "usage_metadata"},
+        usage_metadata=usage if counted else None,
+    )
+
+
 def _chat_only_request_after_overflow(
     exc: BaseException,
     inputs: PreparationInputs,
@@ -9342,6 +9399,12 @@ def _stream_chat_only_events(
     thinking_signalled = False
     decoder = _ReasoningTextStreamDecoder()
 
+    def words_still_held() -> Iterator[tuple[str, str]]:
+        for part in _held_words(decoder):
+            answers = part["type"] == "text"
+            (full_answer if answers else full_reasoning).append(part["text"])
+            yield ("token" if answers else "thinking_token", part["text"])
+
     # Learning (preview): this turn's one model call, captured when it ends (off: one check).
     _learning_begin_turn(configurable)
     learning_turn = _current_learning_turn_var.get() if learning.is_enabled() else None
@@ -9380,6 +9443,7 @@ def _stream_chat_only_events(
         acknowledge_consumed(execution, [str(getattr(message, "id", "") or "") for message in messages])
         generation_registry.check_dispatch(execution)
     overflow_retried = False
+    thought_to_limit = False
     while True:
         try:
             stream_iter = provider_stream()
@@ -9482,6 +9546,7 @@ def _stream_chat_only_events(
                         )
                         full_reasoning.append(text)
                         yield ("thinking_token", text)
+            yield from words_still_held()
         except Exception as exc:
             # Refused as too long before anything streamed: compacted once and asked again (F27).
             if (_is_context_overflow_error(exc) and not overflow_retried
@@ -9494,10 +9559,24 @@ def _stream_chat_only_events(
                     continue
             if _is_context_overflow_error(exc):
                 _mark_context_overflow(preparation_inputs)
+            yield from words_still_held()
             learn(exc)
             backup_model.note_failure(exc)
             yield ("error", _friendly_api_error(str(exc), model_label))
             return
+        if (not thought_to_limit and not (stop_event and stop_event.is_set())
+                and _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata))
+                and not _runs_on_this_computer(preparation_inputs)):
+            # As in Agent mode: one next try, told to think briefly.
+            thought_to_limit = True
+            learn()
+            messages = [*messages, _thinking_limit_note()]
+            full_answer.clear()
+            full_reasoning.clear()
+            latest_response_metadata.clear()
+            if execution is not None:
+                generation_registry.check_dispatch(execution)
+            continue
         break
     learn()
 
@@ -9560,6 +9639,9 @@ def _stream_chat_only_events(
         },
     )
     additional_kwargs = {"reasoning_content": "".join(full_reasoning)} if full_reasoning else {}
+    if _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata)):
+        yield ("error", _friendly_api_error(THINKING_LIMIT_MESSAGE))
+        return
     if not answer and full_reasoning:
         yield ("error", "The model returned reasoning but no final answer. Try again or switch models.")
         return
@@ -10774,6 +10856,21 @@ def _stream_graph(agent, input_data, config: dict,
         _provider_calls.append(_public_provider_call(_current_provider_call))
         _current_provider_call = None
 
+    def _words_still_held() -> Iterator[tuple[str, str]]:
+        """The stream ended, perhaps cut or stopped: words held back as a possible tag are shown after all."""
+        nonlocal _new_step, _answer_chars, _answer_chunks, _reasoning_chars, _reasoning_chunks
+        for part in _held_words(decoder):
+            if part["type"] == "reasoning":
+                _reasoning_chars += len(part["text"])
+                _reasoning_chunks += 1
+                yield ("thinking_token", part["text"])
+                continue
+            _answer_chars += len(part["text"])
+            _answer_chunks += 1
+            _append_step_words(full_answer, part["text"], _new_step)
+            _new_step = False
+            yield ("token", part["text"])
+
     # Domain-specific Browser protection remains separate from the global
     # exact-repeat guard enforced at the tool invocation boundary. A real task
     # (a multi-step form) takes dozens of page actions; this only stops a
@@ -11021,7 +11118,7 @@ def _stream_graph(agent, input_data, config: dict,
             )
             if has_tool_call_chunk:
                 provider_call["tool_call_chunks"] = int(provider_call.get("tool_call_chunks") or 0) + 1
-            decoded_parts = decode_ai_stream_parts(msg, decoder)
+            decoded_parts = decode_ai_stream_parts(msg, decoder, meta)
             if not decoded_parts:
                 if has_tool_call_chunk:
                     continue
@@ -11061,6 +11158,7 @@ def _stream_graph(agent, input_data, config: dict,
             continue
 
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
+        yield from _words_still_held()
         terminal = _handle_agent_terminal(
             agent,
             config,
@@ -11072,6 +11170,7 @@ def _stream_graph(agent, input_data, config: dict,
         yield ("done", terminal["message"])
         return
     except Exception as exc:
+        yield from _words_still_held()
         if stop_event and stop_event.is_set():
             # Stop ended the model call (it closes a request mid-way): stopped, not an API error.
             logger.info("_stream_graph: the model call ended after Stop (%s)", type(exc).__name__)
@@ -11104,6 +11203,7 @@ def _stream_graph(agent, input_data, config: dict,
                     input_data, config=config,
                     stream_mode=["messages", "updates", "custom"],
                 )
+                decoder = _ReasoningTextStreamDecoder()
                 for event in retry_iter:
                     if stop_event and stop_event.is_set():
                         _stopped_by_user = True
@@ -11154,12 +11254,10 @@ def _stream_graph(agent, input_data, config: dict,
                             continue
                         if meta.get("langgraph_node") != "agent":
                             continue
+                        parts = decode_ai_stream_parts(msg, decoder, meta)
                         if getattr(msg, "tool_calls", []) or getattr(msg, "tool_call_chunks", []):
                             continue
-                        content = _content_to_str(msg.content)
-                        if content:
-                            content = _re.sub(r"<think>.*?</think>", "", content, flags=_re.DOTALL)
-                            content = _re.sub(r"</?think>", "", content)
+                        content = "".join(str(part.get("text") or "") for part in parts if part.get("type") == "text")
                         if content:
                             phase_timings.setdefault(
                                 "generation.provider_first_answer_token_ms",
@@ -11171,6 +11269,7 @@ def _stream_graph(agent, input_data, config: dict,
                             _new_step = False
                             yield ("token", content)
             except Exception as retry_exc:
+                yield from _words_still_held()
                 if _refused_by_caller(retry_exc):
                     logger.info("A model call was refused by its caller's limit: %s", retry_exc)
                     yield ("error", str(retry_exc))
@@ -11219,6 +11318,7 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("error", _err)
         return
 
+    yield from _words_still_held()
     _stream_done_at = time.perf_counter()
     _finish_provider_call(_stream_done_at, "complete")
     phase_timings["generation.provider_stream_ms"] = (
@@ -11362,6 +11462,8 @@ def _stream_graph(agent, input_data, config: dict,
                     exc_info=True,
                 )
         _reasoning_only_msg = "The model returned reasoning but no final answer. Try again or switch models."
+        if _cut_while_thinking(latest_ai_message):
+            _reasoning_only_msg = _friendly_api_error(THINKING_LIMIT_MESSAGE)
         _notify_api_error(_reasoning_only_msg)
         yield ("error", _reasoning_only_msg)
         return
