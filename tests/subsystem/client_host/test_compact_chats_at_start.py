@@ -97,6 +97,19 @@ def test_a_chat_database_with_little_to_give_back_is_left_as_it_is(folder, monke
     assert (line["status"], line["reason"]) == ("skipped", why)
 
 
+def test_chats_a_restore_is_about_to_replace_are_left_as_they_are(folder, monkeypatch, caplog) -> None:
+    """The restore runs next, and one that was stopped may have moved the chats' last writes away already (U108)."""
+    caplog.set_level(logging.INFO, logger=launcher.logger.name)
+    database = _chats(folder, states=30, pruned_to=6)
+    before = database.read_bytes()
+    monkeypatch.setattr(chat_compact, "AT_START_MIN_BYTES", 1)
+    (folder / "restore-pending.json").write_text('{"phase": "moving_aside"}', encoding="utf-8")
+    launcher._compact_chats_at_start()
+    assert database.read_bytes() == before
+    line = _compaction_line(caplog)
+    assert (line["status"], line["reason"]) == ("skipped", "restore_pending")
+
+
 def test_a_start_without_a_chat_database_says_there_was_nothing_to_compact(folder, caplog) -> None:
     caplog.set_level(logging.INFO, logger=launcher.logger.name)
     launcher._compact_chats_at_start()
