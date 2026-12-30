@@ -2880,9 +2880,10 @@ class ClientPlatformService:
             self.projection.publish(conversation_id, "generation.error", handle.refusal or {
                 "code": "generation_failed", "message": handle.failure_reason})
 
-    def get_approval(self, approval_id: str, *, whole: bool = False) -> dict:
+    def get_approval(self, approval_id: str, *, whole: bool = False, covers: bool = False) -> dict:
         """A waiting approval as its card shows it, and whether that is ``cut``. *whole*: with every word of what it
-        asks and what its files would change, for Review; ``cut`` is then only what Row-Bot itself doesn't have."""
+        asks and what its files would change, for Review; ``cut`` is then only what Row-Bot itself doesn't have.
+        *covers*: with what "Allow in this chat" covers of a command, for a page that knows that field."""
         from row_bot.application.approval_projection import (
             SHORTENED, project_approval_context, waiting_file_changes, whole_cut)
         from row_bot.tasks import _get_conn
@@ -2906,7 +2907,7 @@ class ClientPlatformService:
         changes = waiting_file_changes(interrupt)
         cut = whole_cut(interrupt, full) or not whole and (
             bool(changes) or any(public_context.get(key) != full.get(key) for key in SHORTENED))
-        from row_bot.application.approval_grants import approval_kinds
+        from row_bot.application.approval_grants import approval_kinds, covers_in_words
         asked = context.get("interrupt")
         # Approving an app tool that uses credits already covers it for the chat: there is nothing more to allow.
         once = all(isinstance(item, dict) and item.get("first_in_chat") is True
@@ -2924,6 +2925,7 @@ class ClientPlatformService:
                 # doesn't know, so it goes on answering every request that its card shows whole.
                 **({"changes": changes} if whole and changes else {}),
                 **({"cut": True} if cut else {}),
+                **({"covers": words} if covers and repeatable and (words := covers_in_words(asked)) else {}),
                 **public_context}
 
     @staticmethod
