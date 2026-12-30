@@ -8,11 +8,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 
 from row_bot import agent
 from row_bot.application.turn_failure import failure_reason
+from row_bot.providers.stop_reason import CUT_CALL_KEY
 from row_bot.providers.transports import openai_compatible
 from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
 
@@ -245,6 +246,22 @@ def test_a_tool_call_cut_at_the_reply_limit_is_left_out(provider, stream):
     assert chunks[-1].response_metadata["finish_reason"] == "length"
 
 
+@pytest.mark.parametrize("stream", [True, False], ids=["stream", "whole"])
+def test_a_whole_call_beside_a_cut_one_says_that_one_was_cut(provider, stream):
+    """The agent runs neither: the model would think that both had run."""
+    calls = [{"index": index, "id": f"call_{index}", "function": {"name": "write_file", "arguments": arguments}}
+             for index, arguments in enumerate(['{"path": "notes.md"}', HALF])]
+    provider.answers.append(
+        [{"choices": [{"index": 0, "delta": {"tool_calls": calls}}]}, _finish("length")] if stream else
+        (200, {"choices": [{"message": {"content": None, "tool_calls": calls}, "finish_reason": "length"}]}))
+
+    _shown, failure, chunks = _run(provider(provider_id="somewhere" if stream else "custom_openai_fixture"),
+                                   tools=[TOOL])
+
+    assert failure is None and sum(len(chunk.tool_calls) for chunk in chunks) == 1
+    assert chunks[-1].response_metadata[CUT_CALL_KEY] is True
+
+
 def test_atlas_clouds_claude_stream_fails_the_same_way(provider):
     started = {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": "Half a"}}
     overloaded = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
@@ -302,20 +319,6 @@ def test_a_turn_that_breaks_off_keeps_its_words_and_fails_once(provider, plain_r
     assert [payload for kind, payload in events if kind == "error"][0].startswith("⚠️ Context too long")
     assert not [payload for kind, payload in events if kind == "done"]
     assert len(provider.requests) == 1
-
-
-@pytest.mark.parametrize("before", ["", "Writing it now."])
-def test_a_turn_never_runs_a_call_cut_at_the_limit_and_says_so(provider, plain_requests, before):
-    provider.answers.append([*([_text(before)] if before else []), _call(HALF), _finish("length")])
-
-    events = _turn(provider())
-
-    assert ran == [] and len(provider.requests) == 1
-    if before:
-        [done] = [payload for kind, payload in events if kind == "done"]
-        assert "cut short by the model's output token limit" in done
-    else:
-        assert agent.CUT_CALL_MESSAGE in [payload for kind, payload in events if kind == "error"][0]
 
 
 # A small model that ends its reply by its own word, but writes a quote it didn't escape.
@@ -391,18 +394,6 @@ def test_a_model_that_keeps_writing_broken_json_is_stopped_like_any_repeat(provi
 
     assert ran == [] and len(provider.requests) < 8
     assert "fourth identical action was blocked" in tool_turn.told(provider.requests[4])[3]
-
-
-def test_a_call_cut_at_the_limit_after_a_tool_result_goes_on_once():
-    call = {"name": "write_file", "args": {"path": "a"}, "id": "1"}
-    before = [HumanMessage("write it"), AIMessage("", tool_calls=[call]), ToolMessage("written", tool_call_id="1")]
-    cut = AIMessage("", response_metadata={"finish_reason": "length", agent.CUT_CALL_KEY: True})
-
-    marked = agent._continues_after_empty_reply({"messages": [*before, cut]})
-
-    assert marked is not None
-    note = agent._with_progress_note([], [*before, marked])[-1].content
-    assert note == agent.EMPTY_REPLY_CUT_NOTE
 
 
 # ── The other providers' own streams ────────────────────────────────────────

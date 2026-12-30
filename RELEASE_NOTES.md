@@ -486,8 +486,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   progress after it has worked.
 - **A reply that breaks off says so** - when a provider reports an error in the middle of a reply, or its content filter
   stops it, the chat keeps what was written and says why it ended, instead of showing half an answer as if it were
-  finished. With OpenAI-compatible providers and your own servers, a tool call cut in half never runs, and
-  one the model wrote wrongly goes back to it to write again.
+  finished. A tool call cut in half never runs, so a file is never saved half written: the model is asked once to carry
+  on in smaller steps. One the model wrote wrongly goes back to it to write again.
 - **What Ollama has installed can be chosen at once** - models Ollama has on this computer are in every model picker
   as soon as Row-Bot finds them, without pressing **Refresh**.
 - **Slow local servers are still found** - an Ollama or other server on this computer that takes a moment to list its

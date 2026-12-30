@@ -15,7 +15,9 @@ from contextlib import AbstractContextManager, contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables.config import merge_configs
 
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
@@ -36,8 +38,9 @@ from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
-from row_bot.providers.stop_reason import (CUT_CALL_KEY, THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND,
-                                           ThinkingLimitError, is_thinking_limit, stop_reason as provider_stop_reason,
+from row_bot.providers.stop_reason import (CUT_CALL_KEY, MALFORMED_CALL_STOP_REASONS, THINKING_LIMIT_MESSAGE,
+                                           THINKING_LIMIT_NOTE_KIND, ThinkingLimitError, broken_off, cut_in_a_call,
+                                           is_cut_call, is_thinking_limit, stop_reason as provider_stop_reason,
                                            stopped_at_output_limit)
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
@@ -5166,7 +5169,7 @@ def _cut_while_thinking(message: Any) -> bool:
     """Whether the model's reply reached its output limit with only thinking in it: no words and no tool call, not
     even one that was cut off."""
     if (not isinstance(message, AIMessage) or not _is_empty_assistant_without_action(message)
-            or getattr(message, "invalid_tool_calls", None)
+            or getattr(message, "invalid_tool_calls", None) or _had_a_cut_call(message)
             or not stopped_at_output_limit(provider_stop_reason(getattr(message, "response_metadata", None)))):
         return False
     blocks = message.content if isinstance(message.content, list) else []
@@ -5176,15 +5179,123 @@ def _cut_while_thinking(message: Any) -> bool:
             or bool((usage.get("output_token_details") or {}).get("reasoning")))
 
 
-# A reply that was only a tool call, cut off at the reply limit: it doesn't run. After a tool result the turn goes on
-# once (EMPTY_REPLY_CUT_NOTE); anywhere else it ends saying so.
+# A tool call the reply limit cut off never runs: the library repairs the unfinished JSON, and half a file would be
+# written. The others in its reply don't either, or the model would think that all of them had. The turn goes on once
+# (EMPTY_REPLY_CUT_NOTE); a second one in a row ends it.
 CUT_CALL_MESSAGE = ("The model reached its reply limit in the middle of a tool call, so nothing ran. Ask for smaller "
                     "steps, or choose a higher reply limit if its provider allows one, then try again.")
 
 
-def _only_a_cut_call(message: Any) -> bool:
-    return (CUT_CALL_KEY in (getattr(message, "response_metadata", None) or {})
-            and not getattr(message, "tool_calls", None) and not _has_visible_message_content(message))
+def _had_a_cut_call(message: Any) -> bool:
+    return isinstance(message, AIMessage) and CUT_CALL_KEY in (getattr(message, "response_metadata", None) or {})
+
+
+def _continues_after_cut_call(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's reply, marked, when its tool call was cut off at the reply limit, else None. The second in a row
+    raises what the person is told."""
+    messages = list(state.get("messages") or [])
+    last = messages[-1] if messages else None
+    if not _had_a_cut_call(last):
+        return None
+    if len(messages) > 1 and _had_a_cut_call(messages[-2]):
+        raise RuntimeError(CUT_CALL_MESSAGE)
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
+
+
+class _StreamedCalls(BaseCallbackHandler):
+    """A reply's tool calls as they streamed: the finished message holds them repaired, whatever the transport."""
+
+    run_inline = True
+
+    def __init__(self) -> None:
+        self._arguments: dict[Any, str] = {}
+        self._ids: dict[Any, str] = {}
+
+    def on_llm_new_token(self, token: Any, *, chunk: Any = None, run_id: Any = None, **kwargs: Any) -> None:
+        for call in getattr(getattr(chunk, "message", None), "tool_call_chunks", None) or []:
+            index = call.get("index")
+            key = (run_id, index if index is not None else f"alone-{len(self._arguments)}")
+            self._arguments[key] = self._arguments.get(key, "") + str(call.get("args") or "")
+            self._ids[key] = self._ids.get(key) or str(call.get("id") or "")
+
+    def __bool__(self) -> bool:
+        return bool(self._arguments)
+
+    def cut(self, stop_reason: str) -> bool:
+        return any(is_cut_call(arguments, stop_reason) for arguments in self._arguments.values())
+
+    def faults(self) -> dict[str, str]:
+        """What is wrong with each call whose arguments can't be read, by its id."""
+        from row_bot.providers.tool_protocol import read_arguments
+
+        found = {self._ids[key]: read_arguments(arguments)[1] for key, arguments in self._arguments.items()}
+        return {call_id: fault for call_id, fault in found.items() if call_id and fault}
+
+
+def _wrote_no_call(message: Any) -> bool:
+    """Whether the reply is empty because its provider couldn't write or read the model's tool call."""
+    return (isinstance(message, AIMessage) and _is_empty_assistant_without_action(message)
+            and provider_stop_reason(getattr(message, "response_metadata", None)) in MALFORMED_CALL_STOP_REASONS)
+
+
+def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> Any:
+    """The model's reply with only tool calls that may run: none when its limit cut one off. A reply its provider broke
+    off (its filter, an error, a stream that ended inside a call) raises what the person is told. ``_post_model_hook``
+    decides about an empty one whose call couldn't be written: right after a tool result, the turn goes on."""
+    if not isinstance(message, AIMessage):
+        return message
+    reason = provider_stop_reason(getattr(message, "response_metadata", None))
+    calls = message.tool_calls or message.invalid_tool_calls
+    if not stopped_at_output_limit(reason):
+        said = broken_off(reason, name)
+        if said and not _wrote_no_call(message):
+            raise RuntimeError(said)
+        # Responses APIs say that a reply finished in its status.
+        finished = reason or str((message.response_metadata or {}).get("status") or "")
+        if message.tool_calls and streamed.cut(finished):
+            raise RuntimeError(cut_in_a_call(name))
+        return _with_unreadable_calls_marked(message, streamed.faults())
+    # At the limit a reply can still hold only whole calls, but only the text the model wrote shows it: not a reply that
+    # wasn't streamed, nor Gemini or Ollama, which read the calls themselves.
+    metadata = message.response_metadata or {}
+    read_already = metadata.get("model_provider") == "google_genai" or "done_reason" in metadata
+    whole = streamed and not (read_already or streamed.cut(reason) or message.invalid_tool_calls
+                              or _had_a_cut_call(message))
+    if not calls or whole:
+        return message
+    logger.warning("A tool call was cut off at the reply limit, so none of the reply's %d ran", len(calls))
+    # Only its words stay: a provider refuses a call without its result, and reasoning without what followed it.
+    content = message.content
+    if isinstance(content, list):
+        content = [block for block in content if isinstance(block, str)
+                   or (isinstance(block, dict) and block.get("type") == "text" and block.get("text"))] or ""
+    thinking = (message.additional_kwargs or {}).get("reasoning_content")
+    return _copy_message(message, content=content, tool_calls=[], invalid_tool_calls=[],
+                         additional_kwargs={"reasoning_content": thinking} if thinking else {},
+                         response_metadata={**(message.response_metadata or {}), CUT_CALL_KEY: True})
+
+
+def _with_unreadable_calls_marked(message: AIMessage, faults: dict[str, str]) -> AIMessage:
+    """The reply with each call its model wrote as broken JSON marked, so it goes back to the model instead of running
+    on what the library could rescue of it, or ending the turn without a word (``_unreadable_call_message``)."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, read_arguments
+
+    broken = [{"name": call["name"], "args": {}, "id": call.get("id") or f"call_{uuid.uuid4().hex}",
+               "type": "tool_call", "fault": read_arguments(call.get("args"))[1] or "not a JSON object"}
+              for call in message.invalid_tool_calls if call.get("name")]
+    faults = {**faults, **{call["id"]: call.pop("fault") for call in broken}}
+    if not faults:
+        return message
+    calls = [{**call, "args": {}} if call.get("id") in faults else call for call in message.tool_calls]
+    extra = dict(message.additional_kwargs or {})
+    extra[UNREADABLE_CALLS_KEY] = {**dict(extra.get(UNREADABLE_CALLS_KEY) or {}), **faults}
+    return _copy_message(message, tool_calls=[*calls, *broken], invalid_tool_calls=[], additional_kwargs=extra)
+
+
+def _provider_name(provider_id: str | None) -> str:
+    from row_bot.providers.selection import provider_display_label
+
+    return (provider_display_label(provider_id) if provider_id else "") or "The provider"
 
 
 def _runs_on_this_computer(inputs: Any) -> bool:
@@ -5305,9 +5416,14 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     after an empty reply to a tool result, after one that reached its limit while still thinking, or once after a
     computer-use reply that left the person's list open."""
     update = post_model_budget_hook(state, config)
-    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state, config)
+    line = (_continues_after_cut_call(state) or _continues_after_progress_line(state)
+            or _continues_after_empty_reply(state, config)
             or _continues_with_open_items(state))
     if line is None:
+        last = (state.get("messages") or [None])[-1]
+        if _wrote_no_call(last):
+            raise RuntimeError(broken_off(provider_stop_reason(last.response_metadata), _provider_name(
+                getattr(_last_preparation_inputs(config), "provider_id", None))))
         return update
     from langgraph.types import Command
 
@@ -5342,7 +5458,10 @@ def _with_progress_note(messages: list, conversation: list) -> list:
         return [*messages, _thinking_limit_note()]
     if EMPTY_REPLY_KEY in marks:
         cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
-        return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
+        note = EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE
+        if not (len(conversation) > 1 and isinstance(conversation[-2], ToolMessage)):
+            note = note.replace(" after that tool result", "")
+        return [*messages, HumanMessage(content=note,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "empty_reply"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
@@ -5541,6 +5660,8 @@ class _AgentModelCall:
       a second failure stands (B418);
     * a reply that reached its limit while still thinking, in answer to the note about the last one that
       did, ends the turn saying so (``_continues_after_empty_reply`` gave it its one next try);
+    * no tool call runs from a reply that its limit, its provider or a broken stream cut off
+      (``_without_broken_calls``);
     * the input the provider reports calibrates the request-size estimate (F29);
     * inline ``<think>`` text is stored as the answer's reasoning (F32).
     """
@@ -5584,8 +5705,9 @@ class _AgentModelCall:
             if turn is not None:
                 run_config, ledger_id = _learning_ledger_config(config)
                 started = time.perf_counter()
+            streamed = _StreamedCalls()
             try:
-                response = model.invoke(messages, run_config)
+                response = model.invoke(messages, merge_configs(run_config, {"callbacks": [streamed]}))
             except Exception as exc:
                 unparsed = _is_unparsed_tool_call_error(exc)
                 # Once part of the reply was shown, asking again would say it twice.
@@ -5611,8 +5733,9 @@ class _AgentModelCall:
                 if turn is not None:
                     run_config, ledger_id = _learning_ledger_config(config)
                     started = time.perf_counter()
+                streamed = _StreamedCalls()
                 try:
-                    response = model.invoke(retry, run_config)
+                    response = model.invoke(retry, merge_configs(run_config, {"callbacks": [streamed]}))
                 except Exception as retry_exc:
                     if turn is not None:
                         _learning_model_call(turn, sent, inputs=_last_preparation_inputs(config), error=retry_exc,
@@ -5622,14 +5745,21 @@ class _AgentModelCall:
             latency_ms = (time.perf_counter() - started) * 1000 if turn is not None else None
             _observe_request_size(config, response)
             inputs = _last_preparation_inputs(config)
-            kept = _with_inline_thinking_moved(response, getattr(inputs, "provider_id", None))
+            provider_id = getattr(inputs, "provider_id", None)
+            kept = _with_inline_thinking_moved(response, provider_id)
+            broke_off = None
+            try:
+                kept = _without_broken_calls(kept, streamed, _provider_name(provider_id))
+            except RuntimeError as exc:
+                broke_off = exc
             if turn is not None:
                 _learning_model_call(turn, sent, response=response, kept=kept, inputs=inputs,
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
+            if broke_off is not None:
+                _refuse_when_stopped()  # Stop ended the reply, not its provider.
+                raise broke_off
             if next_try and _cut_while_thinking(kept):
                 raise ThinkingLimitError
-            if _only_a_cut_call(kept) and not (conversation and isinstance(conversation[-1], ToolMessage)):
-                raise RuntimeError(CUT_CALL_MESSAGE)
             return kept
 
         return RunnableLambda(call, name="row_bot_model_call")
@@ -9681,6 +9811,10 @@ def _stream_chat_only_events(
     if _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata)):
         yield ("error", _friendly_api_error(THINKING_LIMIT_MESSAGE))
         return
+    stopped = broken_off(provider_stop_reason(latest_response_metadata), _provider_name(preparation_inputs.provider_id))
+    if stopped and not (stop_event and stop_event.is_set()):
+        yield ("error", _friendly_api_error(stopped))
+        return
     if not answer and full_reasoning:
         yield ("error", "The model returned reasoning but no final answer. Try again or switch models.")
         return
@@ -11148,7 +11282,7 @@ def _stream_graph(agent, input_data, config: dict,
                 provider_call.update(_prompt_cache_usage)
             # Why the provider stopped, read from any provider's shape (F17).
             _sr = provider_stop_reason(_rm)
-            if _sr:
+            if _sr or _rm.get("status") == "completed":  # Responses APIs give a finished reply no reason.
                 _finish_reason = _sr
 
             content = _content_to_str(msg.content)
