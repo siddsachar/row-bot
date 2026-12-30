@@ -11,10 +11,10 @@ import pytest
 
 # How their names start. A turn's worker (the execution registry's thread for a conversation's turn), and what its
 # end starts: a goal's check, and for linked conversations the end of a message's turn and the next delivery. A check
-# or a delivery can start another turn. A sub-agent's run, and its going on after an approval. And an app's sign-in,
-# which records its end after the test stops it.
+# or a delivery can start another turn, and so can the follow-up a turn's end leaves on a timer. A sub-agent's run, and
+# its going on after an approval. And an app's sign-in, which records its end after the test stops it.
 TURN_WORKERS = ("row-bot-conversation", "row-bot-goal-check", "linked-ended", "linked-delivery", "agent-run-",
-                "agent-resume-", "mcp-sign-in")
+                "agent-resume-", "mcp-sign-in", "row-bot-follow-up")
 _real_monotonic, _real_sleep = time.monotonic, time.sleep  # tests patch time's own
 CEILING = 120.0  # Seconds after which something hangs. No machine is this slow, so it never decides a sound test.
 
@@ -27,9 +27,17 @@ def join_turn_workers(before: set[threading.Thread], timeout: float) -> list[thr
     """Join the turn threads started since ``before``; returns any still running at the timeout.
 
     A turn's worker keeps going after its handle reports done (queue dispatch, follow-ups that
-    read the goals), so waiting on the handle alone isn't enough.
+    read the goals), so waiting on the handle alone isn't enough. A follow-up whose time hasn't come is
+    dropped: a goal's next try may be hours away.
     """
-    return _join_all(lambda: [thread for thread in running_turn_workers() if thread not in before], timeout)
+    def running() -> list[threading.Thread]:
+        left = [thread for thread in running_turn_workers() if thread not in before]
+        for thread in left:
+            if isinstance(thread, threading.Timer):
+                thread.cancel()  # Changes nothing for one that already runs.
+        return left
+
+    return _join_all(running, timeout)
 
 
 def _join_all(running: Callable[[], list[threading.Thread]], timeout: float) -> list[threading.Thread]:
