@@ -2061,8 +2061,9 @@ export type DocumentQueueItem = {
   "index_total": number | null;
   "name": string;
   "pause_requested": boolean;
-  "reason"?: "restarted" | "changed" | "approval" | "saving" | "other_process" | null;
+  "reason"?: "restarted" | "changed" | "approval" | "saving" | "asks" | "other_process" | null;
   "revision": string;
+  "sends_to"?: string | null;
   "stage": string | null;
   "status": string;
 };
@@ -8739,6 +8740,7 @@ export type DocumentProcessingReceipt = {
 };
 export type DocumentProcessingReview = {
   "action": "document.batch.process";
+  "asks"?: boolean;
   "batch_id": string;
   "chat": DocumentProcessingChat;
   "conversation_id": string;
@@ -15135,8 +15137,9 @@ const wireDefs: Record<string, any> = {
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "pause_requested": {"title":"Pause Requested","type":"boolean"},
-"reason": {"anyOf":[{"enum":["approval","changed","other_process","restarted","saving"],"type":"string"},{"type":"null"}],"default":null,"title":"Reason"},
+"reason": {"anyOf":[{"enum":["approval","asks","changed","other_process","restarted","saving"],"type":"string"},{"type":"null"}],"default":null,"title":"Reason"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"sends_to": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Sends To"},
 "stage": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Stage"},
 "status": {"maxLength":64,"minLength":1,"title":"Status","type":"string"},
 },
@@ -27246,6 +27249,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "action": {"const":"document.batch.process","title":"Action","type":"string"},
+"asks": {"default":true,"title":"Asks","type":"boolean"},
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
 "chat": {"$ref":"#/$defs/DocumentProcessingChat"},
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},

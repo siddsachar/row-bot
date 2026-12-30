@@ -141,6 +141,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A restart no longer leaves a document hanging** - reading that Row-Bot's closing interrupted says so at once, with
   **Start reading** to go on, and documents added after a start no longer wait a minute and a half. A waiting upload
   says what it waits for.
+- **Your yes is for a document and its model** - when reading a document would send it to a model that isn't on this
+  computer, Row-Bot names who gets it and waits, whether you press **Retry** or **Resume**, choose another model, or
+  update while documents wait. The document says **Waits for you**, and so does Home. What you agreed to isn't asked
+  again, and models on this computer never ask.
 - **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new
   documents are finished all the same.
 - **No second copies left behind** - with the wiki vault on, documents that were only made searchable kept their

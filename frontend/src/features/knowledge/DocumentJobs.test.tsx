@@ -526,6 +526,38 @@ it.each([
   ).toBeEnabled();
 });
 
+it.each([
+  ['asks', 1, 'Waits for you: reading sends it to Far box'],
+  ['asks', 3, 'Waits for you: reading sends them to Far box'],
+  [
+    'restarted',
+    1,
+    'Stopped when Row-Bot closed. Start reading sends it to Far box.',
+  ],
+] as const)(
+  'names who gets an upload that waits: %s, %i',
+  async (reason, document_count, words) => {
+    const { session, transport } = fixture();
+    vi.mocked(transport.batches).mockResolvedValue(
+      page([
+        {
+          ...batch,
+          id: 'client_1',
+          name: 'Boiler manual.pdf',
+          status: 'paused',
+          pause_requested: true,
+          document_count,
+          reason,
+          sends_to: 'Far box',
+        },
+      ]),
+    );
+    await session.load();
+    render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+    expect(screen.getByText(words)).toBeVisible();
+  },
+);
+
 it('says what a queued upload waits for', async () => {
   const { session, transport } = fixture();
   const queued = { ...batch, status: 'queued', pause_requested: false };

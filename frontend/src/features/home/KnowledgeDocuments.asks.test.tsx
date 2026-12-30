@@ -1,0 +1,199 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { expect, it, vi } from 'vitest';
+import { RuntimeContext } from '../../runtime';
+import { OverlayProvider } from '../../ui/overlays';
+import { createDocumentProcessingSession } from '../knowledge/DocumentProcessingPanel';
+import { createDocumentQueueSession } from '../knowledge/DocumentQueuePanel';
+import KnowledgeDocuments, {
+  KnowledgeDocumentsReview,
+} from './KnowledgeDocuments';
+
+const owner = <T,>(value: T) => ({ get: () => value });
+
+/** A document Row-Bot couldn't read, whose Retry leaves it waiting for the person: a model elsewhere would get it. */
+function library(asks: boolean) {
+  let tried = false;
+  const state = {
+    conversations: [],
+    handshake: {
+      instance_id: 'instance',
+      server_epoch: 'epoch',
+      client_session_id: 'session',
+      models: [],
+    },
+  };
+  const page = (items: object[]) => ({
+    schema_version: 1,
+    revision: 'one',
+    availability: 'available',
+    total: items.length,
+    next_cursor: null,
+    items,
+  });
+  const row = { name: 'notes.md', cancel_requested: false, revision: 'row' };
+  const controller = {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    settingsSnapshot: vi.fn(async () => {
+      throw new Error('offline');
+    }),
+    savedDocuments: vi.fn(async (_query?: string, status?: string) =>
+      page(
+        tried && status === 'failed'
+          ? []
+          : [
+              {
+                ...row,
+                id: 'one',
+                batch_id: 'client_1',
+                status: tried ? 'queued' : 'failed',
+                stage: 'parse',
+                record_state: 'job_only',
+                waiting: tried,
+                updated_at: '',
+                error_code: null,
+              },
+            ],
+      ),
+    ),
+    documentQueue: vi.fn(async ({ kind }: { kind: string }) =>
+      page([
+        kind === 'jobs'
+          ? { ...row, id: 'one', batch_id: 'client_1', status: 'failed' }
+          : {
+              ...row,
+              id: 'client_1',
+              batch_id: null,
+              ...(tried
+                ? {
+                    status: 'paused',
+                    pause_requested: true,
+                    reason: 'asks',
+                    sends_to: 'Far box',
+                  }
+                : { status: 'completed_with_errors', pause_requested: false }),
+            },
+      ]),
+    ),
+    reviewDocumentControl: vi.fn(async (action: string) => ({
+      review_id: 'control',
+      action,
+      target_id: 'one',
+      batch_ids: ['client_1'],
+    })),
+    executeDocumentControl: vi.fn(async (command: { command_id: string }) => {
+      tried = true;
+      return {
+        command_id: command.command_id,
+        status: 'completed',
+        outcome: 'retried',
+        target_id: 'one',
+        batch_ids: ['client_1'],
+      };
+    }),
+    reviewDocumentProcessing: vi.fn(
+      async (conversation_id: string, batch_id: string, revision: string) => ({
+        schema_version: 1,
+        action: 'document.batch.process',
+        conversation_id,
+        batch_id,
+        revision,
+        review_id: 'review',
+        policy_digest: 'digest',
+        provider_work: true,
+        knowledge_projection_scope: 'saved_knowledge',
+        depth: 'read',
+        asks,
+        chat: {
+          model_ref: 'model:custom_openai_far:reader',
+          provider_id: 'custom_openai_far',
+          execution_location: 'remote',
+          connection: 'Far box',
+        },
+        embedding: { provider: 'local', execution_location: 'local' },
+      }),
+    ),
+    executeDocumentProcessing: vi.fn(
+      async (_conversation: string, command: { command_id: string }) => ({
+        command_id: command.command_id,
+        status: 'completed',
+        batch_id: 'client_1',
+        processing: 'admitted',
+      }),
+    ),
+  };
+  const runtime = {
+    controller,
+    platform: {},
+    documentQueueOwner: owner(createDocumentQueueSession(controller as never)),
+    documentProcessingOwner: owner(
+      createDocumentProcessingSession(controller as never),
+    ),
+  } as never;
+  const show = (content: React.ReactNode) =>
+    render(
+      <RuntimeContext.Provider value={runtime}>
+        <MemoryRouter>
+          <OverlayProvider>{content}</OverlayProvider>
+        </MemoryRouter>
+      </RuntimeContext.Provider>,
+    );
+  return { controller, show };
+}
+
+it('Retry names who gets the document, and nothing starts before the yes', async () => {
+  const { controller, show } = library(true);
+  show(<KnowledgeDocuments scope="" projectNames={{}} />);
+  await screen.findByText(/^Finished/);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Retry notes.md' }),
+  );
+  expect(
+    await screen.findByText(/Reading them sends their content to Far box\./),
+  ).toBeVisible();
+  expect(
+    screen.getByText('Waits for you: reading sends it to Far box'),
+  ).toBeVisible();
+  expect(screen.queryByText('Trying again.')).toBeNull();
+  expect(controller.executeDocumentProcessing).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+  await waitFor(() =>
+    expect(controller.executeDocumentProcessing).toHaveBeenCalledOnce(),
+  );
+});
+
+it('Retry goes on by itself when there is nothing left to ask', async () => {
+  const { controller, show } = library(false);
+  show(<KnowledgeDocuments scope="" projectNames={{}} />);
+  await screen.findByText(/^Finished/);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Retry notes.md' }),
+  );
+  await waitFor(() =>
+    expect(controller.executeDocumentProcessing).toHaveBeenCalledOnce(),
+  );
+});
+
+it.each([true, false])(
+  'Retry in Review leads to the question in Documents only when there is one (%s)',
+  async (asks) => {
+    const { controller, show } = library(asks);
+    const onOpen = vi.fn();
+    show(
+      <KnowledgeDocumentsReview scope="" projectNames={{}} onOpen={onOpen} />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Retry notes.md' }),
+    );
+    if (asks) await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());
+    else
+      await waitFor(() =>
+        expect(controller.executeDocumentProcessing).toHaveBeenCalledOnce(),
+      );
+    expect(onOpen).toHaveBeenCalledTimes(asks ? 1 : 0);
+    expect(controller.executeDocumentProcessing).toHaveBeenCalledTimes(
+      asks ? 0 : 1,
+    );
+  },
+);

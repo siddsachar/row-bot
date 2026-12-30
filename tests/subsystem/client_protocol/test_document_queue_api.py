@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 
 from row_bot import document_jobs as jobs, knowledge_views
+from row_bot.application import document_processing
 from row_bot.runtime import admissions
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
@@ -188,6 +189,8 @@ def worker(monkeypatch):
     monkeypatch.setattr(jobs, "_QUEUE_RETRY_SECONDS", 0.05)
     monkeypatch.setattr(jobs, "_queue_opener", None)
     monkeypatch.setattr(jobs, "_finalize_shared_knowledge_indexes", lambda **_kwargs: None)
+    # As with models on this computer: what waited goes on by itself.
+    monkeypatch.setattr(document_processing.EarlierDocumentsPolicy, "capture", lambda _self: SimpleNamespace(digest=""))
 
     def process(self, job):
         processed.append(job.original_name)

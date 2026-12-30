@@ -14,7 +14,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { BookOpen, FileText, FolderOpen } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import type { DocumentSummaryPage } from '../../api/types';
@@ -25,7 +25,9 @@ import { useNotify, useOptionalOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 import { plural } from './home-format';
 import { DocumentProcessingPanel } from '../knowledge/DocumentProcessingPanel';
+import { waitsForYou, type DocumentQueueItem } from '../knowledge/DocumentJobs';
 import {
+  goOnOrAsk,
   selectBatch,
   useAddAndRead,
   type ReadableBatch,
@@ -89,15 +91,23 @@ type QueueOwner = NonNullable<
 /**
  * Read a document again from its row: its upload's files are opened in the
  * queue above (where its progress then shows), and its job's reviewed retry
- * runs. A failure says why in the queue.
+ * runs. A failure says why in the queue. Its upload comes back when it waits
+ * for the person: a model that isn't on this computer gets nothing before.
  */
 async function retryDocument(queue: QueueOwner, item: Summary) {
   try {
+    // Pressed in Review, Documents may not have read the queue yet.
+    if (!queue.session.getSnapshot().batches) await queue.session.load();
     if (item.batch_id) await queue.session.openBatch(item.batch_id);
     await queue.session.start('document.job.retry', item.id);
   } catch {
     /* The queue shows the recoverable error. */
   }
+  return queue.session
+    .getSnapshot()
+    .batches?.items.find(
+      (batch) => batch.id === item.batch_id && waitsForYou(batch),
+    );
 }
 
 /** Where the vault's copy of a document from before 4.6.0 goes: Row-Bot can't tell if it was edited, so it never deletes it. */
@@ -350,8 +360,12 @@ export default function KnowledgeDocuments({
     });
   const retry = (item: Summary) => {
     if (!queue) return;
-    void retryDocument(queue, item).then(() => {
-      loadQueue();
+    void retryDocument(queue, item).then((waiting) => {
+      if (waiting) {
+        // Its question is on the list's page.
+        if (openDocument) closeDocument();
+        processBatch(waiting);
+      } else loadQueue();
       readAgain();
     });
   };
@@ -404,9 +418,21 @@ export default function KnowledgeDocuments({
     });
   };
   // The library processes on its own, never through whichever chat was open last.
-  const processBatch = (batch: ReadableBatch) => {
+  const processBatch = (
+    batch: ReadableBatch & Partial<Pick<DocumentQueueItem, 'reason'>>,
+  ) => {
     try {
-      if (processing) selectBatch(processing, batch);
+      if (processing) {
+        selectBatch(processing, batch);
+        // They asked for this one before: only a question it still has holds it.
+        if (batch.reason)
+          void goOnOrAsk(processing).then((asks) => {
+            if (asks && mounted.current)
+              root.current
+                ?.querySelector('.document-processing')
+                ?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          });
+      }
       setProcessingSelectionError('');
     } catch {
       setProcessingSelectionError(
@@ -608,8 +634,24 @@ export function KnowledgeDocumentsReview({
   /** Show Documents in place; without it, a link does. */
   onOpen?: () => void;
 }) {
-  const { controller, documentQueueOwner } = useRuntime();
+  const { controller, documentQueueOwner, documentProcessingOwner } =
+    useRuntime();
+  const navigate = useNavigate();
   const queue = documentQueueOwner?.get();
+  const processing = documentProcessingOwner?.get();
+  const retry = async (owner: QueueOwner, item: Summary) => {
+    const waiting = await retryDocument(owner, item);
+    setReads((value) => value + 1);
+    if (!waiting || !processing) return;
+    try {
+      selectBatch(processing, waiting);
+    } catch {
+      return; // Another start isn't confirmed yet; Documents says so.
+    }
+    // Its question is in Documents.
+    if (await goOnOrAsk(processing))
+      (onOpen ?? (() => void navigate(KNOWLEDGE_DOCUMENTS_HREF)))();
+  };
   const [failed, setFailed] = useState<readonly Summary[]>([]);
   // Those past the first page: Documents lists them all.
   const [more, setMore] = useState(0);
@@ -647,11 +689,7 @@ export function KnowledgeDocumentsReview({
                 variant="ghost"
                 className="settings-link"
                 aria-label={`Retry ${item.name}`}
-                onClick={() =>
-                  void retryDocument(queue, item).then(() =>
-                    setReads((value) => value + 1),
-                  )
-                }
+                onClick={() => void retry(queue, item)}
               >
                 Retry
               </Button>

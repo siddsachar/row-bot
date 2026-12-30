@@ -154,6 +154,7 @@ function readingControllers(
       revision: 'scope',
       policy_digest: 'policy',
       provider_work: true,
+      asks: place !== 'local',
       knowledge_projection_scope: 'saved_knowledge',
       depth: 'read',
       review_id: 'review',

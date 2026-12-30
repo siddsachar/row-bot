@@ -100,6 +100,7 @@ function open({ off = true, unreadable = false } = {}) {
         revision,
         policy_digest: 'policy',
         provider_work: true,
+        asks: false,
         knowledge_projection_scope: 'saved_knowledge',
         depth: memory.off ? 'search' : depth,
         memory_off: memory.off,

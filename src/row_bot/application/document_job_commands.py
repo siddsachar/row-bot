@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 import base64
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import re
 
@@ -48,9 +48,13 @@ class QueueItem:
     failed_count: int | None = None
     # Why it doesn't go on (``STOP_REASONS``) or, with "other_process", what a queued one waits for.
     reason: str | None = None
+    # Who a waiting batch would be sent to, when that isn't this computer.
+    sends_to: str | None = None
 
 
-STOP_REASONS = frozenset({"restarted", "changed", "approval", "saving"})
+STOP_REASONS = frozenset({"restarted", "changed", "approval", "saving", "asks"})
+# Stops that only the person ends: their words name who gets the documents.
+WAITS_FOR_PERSON = STOP_REASONS - {"saving"}
 
 
 @dataclass(frozen=True)
@@ -179,8 +183,38 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
         sql = f"SELECT *,1 matched FROM document_jobs WHERE {where} ORDER BY created_at,id"
     page = knowledge_views._read(_path(),required,leave_out_removed if kind == "batches" else sql,
         (batch_id,) if batch_id else (),_item,QueuePage,key,offset,expected,limit)
+    if any(item.reason in WAITS_FOR_PERSON for item in page.items):
+        from row_bot.application.document_processing import who_gets_documents
+        try:
+            name = who_gets_documents() or None
+        except Exception:
+            name = None  # Its question still names it.
+        page = replace(page,items=tuple(
+            replace(item,sends_to=name) if item.reason in WAITS_FOR_PERSON else item for item in page.items))
     validate()
     return page
+
+
+def all_agreed(batch_id: str, sent_to: dict[str, str], depth: str) -> bool:
+    """Whether nothing is left to ask before a batch goes on: the person already said yes to sending each of its
+    unfinished documents to these models, and didn't choose to only make them searchable before."""
+    from row_bot.document_jobs import unagreed_documents
+    left = None
+    def select(conn: Connection, _tables: set[str]) -> str:
+        nonlocal left
+        left = unagreed_documents(conn,batch_id,sent_to)
+        if depth == "read":
+            left += conn.execute("SELECT count(*) FROM document_batch_admissions WHERE batch_id=? AND read_depth='search'",
+                                 (batch_id,)).fetchone()[0]
+        return "SELECT 1 matched"
+    try:
+        knowledge_views.read_for_command(lambda: knowledge_views._read(
+            _path(),{"document_jobs":"id batch_id status content_sha256","document_reading_agreements":"document_id",
+                     "document_batch_admissions":"batch_id read_depth"},
+            select,(),lambda row:common._Row("read"),common._Page,"document-control",0,None,1))
+    except Exception:
+        return False
+    return left == 0
 
 
 def _find(kind, identifier):
