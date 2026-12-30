@@ -68,9 +68,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Export your memories** - Knowledge's menu has **Export memories**, on the computer and the phone: a .zip with one
   Markdown file per memory, the same memories as data for another app, and a list of anything left out. With a
   **Scope** chosen, it holds only that scope's memories. It is saved where you choose and sent nowhere.
-- **Your preferences reach your plans** - when you ask Row-Bot to find, book, order or buy something, it now recalls
-  the standing preferences you saved, such as "I only travel by train", even when they share no words with the
-  request.
+- **Your preferences reach your plans** - when you ask Row-Bot to plan, find, book, order or buy something, or how to
+  get somewhere, it now recalls the standing preferences you saved, such as "I only travel by train", even when they
+  share no words with the request.
 - **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
   pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
 - **Memory off means off** - with memory switched off in Settings › Memory & documents, Row-Bot saves no
