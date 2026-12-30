@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import {
@@ -572,10 +572,10 @@ async function lateAnswers(page: Page) {
       (changes += 1) === 1 &&
       !(await decided)
     ) {
-      await route.fulfill({
-        status: 409,
-        json: { code: 'generation_active', message: '' },
-      });
+      // Row-Bot refuses it: no other agent while a reply runs.
+      const refused = JSON.parse(body);
+      refused.payload.profile_id = 'another-agent';
+      await route.fallback({ postData: JSON.stringify(refused) });
       return;
     }
     await route.fallback().catch(() => undefined);
@@ -589,6 +589,20 @@ async function lateAnswers(page: Page) {
       });
   });
   return { messages, save: decide };
+}
+
+/** The one change or message Row-Bot refuses on purpose shows in the browser's console. */
+function expectOneRefusal(info: TestInfo): void {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 1,
+      owner: 'phone-composer-controls',
+      fixture: 'a level or a message Row-Bot refuses',
+    }),
+  });
 }
 
 /** Picks Block, by finger on a phone. */
@@ -663,6 +677,7 @@ for (const phone of [false, true])
     test('a level that is not saved keeps it in the box, with why until the next press', async ({
       page,
     }, info) => {
+      expectOneRefusal(info);
       if (phone) await asPairedPhone(page);
       const stop = await keepsWorking(page);
       await composer(page).fill(NEXT);
@@ -671,8 +686,10 @@ for (const phone of [false, true])
       await sendTwice(page, phone);
       save(false);
       await expect(reason(page)).toContainText(
-        "Your message wasn't sent, because your last change to this chat wasn't saved.",
+        /^Your message wasn't sent\. The approval level wasn't changed to Block\. This chat is on (?!Block)/,
       );
+      // The button shows the level that holds.
+      if (!phone) await levelIs(page, phone, /^Approvals: (?!Block)/);
       await page.waitForTimeout(2_000);
       await expect(reason(page)).toBeVisible();
       await expect(composer(page)).toHaveValue(NEXT);
@@ -688,6 +705,7 @@ for (const phone of [false, true])
     test('a level changed on another device still keeps it, with a reason that stays', async ({
       page,
     }, info) => {
+      expectOneRefusal(info);
       if (phone) await asPairedPhone(page);
       const stop = await keepsWorking(page);
       await composer(page).fill(NEXT);
@@ -698,9 +716,9 @@ for (const phone of [false, true])
         if (!route.request().postData()?.includes('"conversation.steer"'))
           return route.fallback();
         elsewhere = true;
-        await route.fulfill({
-          status: 409,
-          json: { code: 'revision_conflict', message: '' },
+        const stale = JSON.parse(route.request().postData()!);
+        await route.fallback({
+          postData: JSON.stringify({ ...stale, expected_revision: '0' }),
         });
       });
       await page.route('**/api/v1/conversations/*/workspace', async (route) => {

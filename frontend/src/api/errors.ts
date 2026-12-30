@@ -3812,10 +3812,15 @@ export class ChangeNotSavedError extends Error {
   readonly code = 'message_change_failed';
   constructor(cause: unknown) {
     super(
-      `Your message wasn't sent, because your last change to this chat wasn't saved. ${clientError(cause).message} Your message is still here.`,
+      cause instanceof LevelNotSavedError
+        ? `Your message wasn't sent. ${cause.message} Your message is still here.`
+        : `Your message wasn't sent, because your last change to this chat wasn't saved. ${clientError(cause).message} Your message is still here.`,
     );
   }
 }
+
+/** An approval level that wasn't saved: its message says which one the chat is on, and why. */
+export class LevelNotSavedError extends Error {}
 
 /** Never display a server title, arbitrary exception message, path or response body. */
 export function clientError(value: unknown): ClientError {

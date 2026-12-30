@@ -3553,6 +3553,43 @@ describe("a message sent right after the person's own change (U131)", () => {
     };
     return { transport, value, controls, send, hold };
   }
+  it('never puts the level shown back to one read before a change', async () => {
+    const { transport, value, controls } = await opened();
+    const before = await transport.workspace('conversation-a');
+    await controls({ approval_mode: 'block' });
+    transport.late = before;
+    await value.refreshWorkspace();
+    expect(value.getSnapshot().workspace!.controls!.approval_mode).toBe(
+      'block',
+    );
+  });
+
+  it('shows the level that holds when it changes while the chat is read or opened', async () => {
+    const { transport, value } = await opened();
+    const level = () => value.getSnapshot().workspace!.controls!.approval_mode;
+    transport.late = await transport.workspace('conversation-a');
+    transport.change({ approval_mode: 'block' });
+    await value.refreshWorkspace();
+    expect(level()).toBe('block');
+    transport.late = await transport.workspace('conversation-a');
+    transport.change({ approval_mode: 'auto' });
+    await value.selectConversation('conversation-a');
+    await flush();
+    expect(level()).toBe('auto');
+  });
+
+  it('reads the controls of a chat that is open or not, and shows them when it is', async () => {
+    const { transport, value } = await opened();
+    transport.change({ approval_mode: 'block' });
+    const now = await value.controlsNow('conversation-a');
+    expect(now?.controls?.approval_mode).toBe('block');
+    expect(value.getSnapshot().workspace!.controls!.approval_mode).toBe(
+      'block',
+    );
+    transport.workspace = vi.fn().mockRejectedValue({ code: 'not_found' });
+    expect(await value.controlsNow('conversation-b')).toBeNull();
+  });
+
   type Opened = Awaited<ReturnType<typeof opened>>;
   const incognito = ({ value }: Opened) =>
     value.intent(

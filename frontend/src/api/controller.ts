@@ -1957,6 +1957,9 @@ export class ClientController {
       this.madeIncognito.delete(id);
       this.keptOver.delete(id);
       this.keepOnDevice(id);
+      // It changed between the reads: its controls are the ones before.
+      if (workspace && newerRevision(conversation.revision, workspace.revision))
+        void this.refreshWorkspace();
       if (draft?.waiting || this.handovers.has(id)) void this.takeWaiting(id);
       if (this.visible) this.beginObservation(id, ticket, true);
     } catch (error) {
@@ -2921,23 +2924,29 @@ export class ClientController {
       this.trimCleanDrafts();
     }
   }
-  async refreshWorkspace(): Promise<void> {
+  async refreshWorkspace(again = 2): Promise<void> {
     const id = this.state.selectedConversationId,
       ticket = this.selectionNumber;
     if (!id || !this.transport.workspace || !this.state.handshake) return;
     try {
-      const [workspace, conversation] = await Promise.all([
+      const [read, conversation] = await Promise.all([
         this.transport.workspace(id, this.selection.signal),
         this.transport.getConversation(id, this.selection.signal),
       ]);
       if (ticket === this.selectionNumber && !this.selection.signal.aborted) {
         // A read that began before the chat last changed can come back last.
-        const shown = this.state.conversation;
+        const { conversation: shown, workspace: controls } = this.state;
         if (
           shown?.id === conversation.id &&
           newerRevision(shown.revision, conversation.revision)
         )
           return;
+        // Its controls too: the approval level shown is never put back to an older one (U131).
+        const workspace =
+          controls?.conversation_id === id &&
+          newerRevision(controls.revision, read.revision)
+            ? controls
+            : read;
         const replace = (row: import('./types').ConversationView) =>
           row.id === conversation.id ? conversation : row;
         const typed = this.state.typedConversations;
@@ -2953,10 +2962,32 @@ export class ClientController {
             rows: typed.rows.map(replace),
           },
         });
+        // The chat changed between the two reads: its controls are the ones before.
+        if (again && newerRevision(conversation.revision, workspace.revision))
+          await this.refreshWorkspace(again - 1);
       }
     } catch (error) {
       if (!aborted(error) && ticket === this.selectionNumber)
         this.conversationFailed(id, error);
+    }
+  }
+  /** A chat's controls as Row-Bot has them now, open or not; null when it can't be asked. */
+  async controlsNow(
+    id: string,
+  ): Promise<import('./types').ConversationWorkspace | null> {
+    await this.reconnectPromise?.catch(() => undefined);
+    if (this.state.status !== 'ready' || !this.transport.workspace) return null;
+    try {
+      const workspace = await this.workspaceFor(id);
+      const shown = this.state.workspace;
+      if (
+        shown?.conversation_id === id &&
+        shown.revision !== workspace.revision
+      )
+        await this.refreshWorkspace();
+      return workspace;
+    } catch {
+      return null;
     }
   }
   composer = (
@@ -7538,6 +7569,14 @@ export class ClientController {
     chosen: ChosenInChat,
   ): void {
     this.holding(conversation, change, chosen, control);
+  }
+  /** The changes a control is saving to a chat now: the next one follows them, also from a page opened since. */
+  async controlsSaved(conversation: string): Promise<void> {
+    await Promise.all(
+      [...(this.ownChanges.get(conversation) ?? [])]
+        .filter(({ control }) => control)
+        .map(({ done }) => done),
+    );
   }
   private savedByControl(conversation: string, type: Command['type']): boolean {
     return [...(this.ownChanges.get(conversation) ?? [])].some(

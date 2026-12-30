@@ -5,6 +5,7 @@ import type {
   ModelChoice,
   ResourceView,
 } from '../../api/types';
+import { ChangeNotSavedError } from '../../api/errors';
 import { OverlayProvider } from '../../ui/overlays';
 import ComposerControls from './ComposerControls';
 
@@ -27,7 +28,7 @@ const mock = vi.hoisted(() => ({
     intent: vi.fn(),
     getSelectionVersion: vi.fn(),
     getSnapshot: vi.fn(),
-    refreshWorkspace: vi.fn(),
+    controlsNow: vi.fn(),
     skills: vi.fn(),
     getDraft: vi.fn(),
     setDraft: vi.fn(),
@@ -47,7 +48,9 @@ beforeEach(() => {
   mock.controller.getSelectionVersion.mockImplementation(() => mock.version);
   mock.controller.intent.mockResolvedValue({ status: 'completed' });
   mock.controller.getSnapshot.mockImplementation(() => mock.state);
-  mock.controller.refreshWorkspace.mockResolvedValue(undefined);
+  mock.controller.controlsNow.mockImplementation(
+    async () => mock.state.workspace,
+  );
   mock.controller.skills.mockResolvedValue({
     schema_version: 1,
     revision: 'skills-a',
@@ -600,8 +603,9 @@ it('saves a second choice after the first, on what the chat is by then', async (
 
 it('saves a choice made on a chat that changed since it was read', async () => {
   mock.controller.intent.mockRejectedValueOnce({ code: 'revision_conflict' });
-  mock.controller.refreshWorkspace.mockImplementation(async () => {
+  mock.controller.controlsNow.mockImplementation(async () => {
     mock.state.workspace!.revision = '18';
+    return mock.state.workspace;
   });
   const onError = vi.fn();
   render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
@@ -616,10 +620,11 @@ it('saves a choice made on a chat that changed since it was read', async () => {
   expect(onError.mock.calls.every(([text]) => text === '')).toBe(true);
 });
 
-it('retains an error on rejected controls and ignores a late failure from another conversation', async () => {
+it('retains an error on rejected controls, and says a late failure of a chat that was left in a notice', async () => {
   const onError = vi.fn();
+  const onNotice = vi.fn();
   mock.controller.intent.mockRejectedValueOnce({ code: 'not_found' });
-  render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
+  render(<ComposerControls onError={onError} onNotice={onNotice} />);
   const models = await picker();
   await act(async () =>
     fireEvent.click(models.getByRole('radio', { name: 'Careful' })),
@@ -637,10 +642,11 @@ it('retains an error on rejected controls and ignores a late failure from anothe
   await act(async () =>
     fireEvent.click(models.getByRole('radio', { name: 'Careful' })),
   );
-  mock.version++;
+  mock.state.selectedConversationId = 'conversation-b';
   onError.mockClear();
   await act(async () => fail({ code: 'not_found' }));
   expect(onError).not.toHaveBeenCalled();
+  expect(onNotice).toHaveBeenCalledOnce();
 });
 
 it('shows the level at once, holds messages for it, and never clears what one says meanwhile (U131)', async () => {
@@ -671,16 +677,114 @@ it('shows the level at once, holds messages for it, and never clears what one sa
   expect(onError).not.toHaveBeenCalled();
 });
 
-it('goes back to the level the chat is on when the choice is not saved (U131)', async () => {
+async function pick(from: string, level: RegExp) {
+  const levels = await menu(`Approvals: ${from}`);
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitem', { name: level })),
+  );
+}
+const shield = (level: string) =>
+  expect(
+    screen.getByRole('button', { name: `Approvals: ${level}` }),
+  ).toBeVisible();
+
+// U131: a pick is never lost in silence, and the button shows the level that holds.
+it('goes back to the level the chat is on when the choice is not saved, and says which', async () => {
   mock.controller.intent.mockRejectedValueOnce({ code: 'not_found' });
+  const changing = vi.fn();
+  Object.assign(mock.controller, { changing });
+  onTestFinished(
+    () => void Object.assign(mock.controller, { changing: undefined }),
+  );
   const onError = vi.fn();
   render(<ComposerControls onError={onError} onNotice={vi.fn()} working />);
-  const levels = await menu('Approvals: Ask');
-  await act(async () =>
-    fireEvent.click(levels.getByRole('menuitem', { name: /^Block/ })),
+  await pick('Ask', /^Block/);
+  shield('Ask');
+  // A message that waited for it names the level too.
+  const cause = await changing.mock.lastCall![2].catch((e: unknown) => e);
+  expect(new ChangeNotSavedError(cause).message).toMatch(
+    /^Your message wasn't sent\. The approval level wasn't changed to Block\. This chat is on Ask\. .* Your message is still here\.$/,
   );
-  expect(screen.getByRole('button', { name: 'Approvals: Ask' })).toBeVisible();
-  expect(onError.mock.lastCall![0]).not.toBe('');
+  expect(onError.mock.lastCall![0]).toMatch(
+    /^The approval level wasn't changed to Block\. This chat is on Ask\. ./,
+  );
+});
+
+it('says so when a new connection cut the change off', async () => {
+  mock.controller.intent.mockImplementationOnce(async () => {
+    mock.version++;
+    throw new DOMException('Cancelled', 'AbortError');
+  });
+  const onError = vi.fn();
+  render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
+  await pick('Ask', /^Block/);
+  shield('Ask');
+  expect(onError).toHaveBeenLastCalledWith(
+    "The approval level wasn't changed to Block. This chat is on Ask. The connection was interrupted: choose it again.",
+  );
+});
+
+it('counts a change as saved when only its answer was lost', async () => {
+  mock.controller.intent.mockRejectedValueOnce({ code: 'operation_uncertain' });
+  mock.controller.controlsNow.mockImplementation(async () => {
+    const { workspace } = mock.state;
+    mock.state.workspace = {
+      ...workspace!,
+      revision: '18',
+      controls: { ...workspace!.controls!, approval_mode: 'block' },
+    };
+    return mock.state.workspace;
+  });
+  const onError = vi.fn();
+  render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
+  await pick('Ask', /^Block/);
+  shield('Block');
+  expect(onError.mock.calls).toEqual([['']]);
+});
+
+it('tries again while the chat keeps changing, then says it', async () => {
+  mock.controller.intent.mockRejectedValue({ code: 'revision_conflict' });
+  const onError = vi.fn();
+  render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
+  await pick('Ask', /^Block/);
+  expect(mock.controller.intent).toHaveBeenCalledTimes(3);
+  expect(onError.mock.lastCall![0]).toContain('choose it again');
+});
+
+it('saves the level that is shown too: it may have changed on another device', async () => {
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
+  await pick('Ask', /^Ask/);
+  expect(mock.controller.intent).toHaveBeenCalledExactlyOnceWith(
+    'conversation-a',
+    'conversation.controls',
+    expect.objectContaining({ approval_mode: 'approve' }),
+    '17',
+  );
+});
+
+it('saves a second level also when the chat is left before the first is in', async () => {
+  let done!: () => void;
+  mock.controller.intent.mockImplementationOnce(
+    () => new Promise<void>((resolve) => (done = resolve)),
+  );
+  const chat = mock.state.workspace!;
+  const view = render(
+    <ComposerControls onError={vi.fn()} onNotice={vi.fn()} />,
+  );
+  await pick('Ask', /^Auto/);
+  await pick('Auto', /^Block/);
+  shield('Block');
+  view.unmount();
+  mock.state.selectedConversationId = 'conversation-b';
+  mock.state.workspace = null;
+  mock.controller.controlsNow.mockResolvedValue({ ...chat, revision: '18' });
+  await act(async () => done());
+  expect(mock.controller.intent).toHaveBeenLastCalledWith(
+    'conversation-a',
+    'conversation.controls',
+    expect.objectContaining({ approval_mode: 'block' }),
+    '18',
+  );
 });
 
 it('renders no stale controls while the next conversation is loading', () => {

@@ -41,7 +41,7 @@ import type {
   ReasoningSelectionValue,
   ResourceView,
 } from '../../api/types';
-import { clientError } from '../../api/errors';
+import { aborted, clientError, LevelNotSavedError } from '../../api/errors';
 import type { FilePickerOptions } from '../../platform/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { Button, Hint, Menu, useMenuOpen } from '../../ui/primitives';
@@ -259,6 +259,23 @@ function IncognitoItem({
   );
 }
 
+/** Why a choice wasn't saved; for an approval level (`wanted`), with the one that `holds` when Row-Bot said. */
+function notSaved(
+  cause: unknown,
+  wanted?: ApprovalLevel,
+  holds?: ApprovalLevel | '',
+): string {
+  const { code, message } = clientError(cause);
+  if (!wanted) return message;
+  const why =
+    code === 'revision_conflict'
+      ? 'The chat kept changing at the same moment: choose it again.'
+      : aborted(cause) || code === 'operation_uncertain'
+        ? 'The connection was interrupted: choose it again.'
+        : message;
+  return `The approval level wasn't changed to ${APPROVAL_LABELS[wanted]}. ${holds ? `This chat is on ${APPROVAL_LABELS[holds]}. ` : ''}${why}`;
+}
+
 export default function ComposerControls({
   composer,
   onSkillAction = async () => undefined,
@@ -330,8 +347,14 @@ export default function ComposerControls({
   const setPickerOpen = onModelPickerOpenChange ?? setLocalPickerOpen;
   // One save at a time: a second choice made meanwhile follows the first.
   const saves = useRef<Promise<void>>(Promise.resolve());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
   // The level being saved, and a save that failed while the phone's sheet covers the composer's error line.
   const [changingTo, setChangingTo] = useState<ApprovalLevel | null>(null);
+  const levelPicks = useRef(0);
   const [problem, setProblem] = useState('');
   const openSkillsAfterMenu = useRef(false);
   const openPickerAfterMenu = useRef(false);
@@ -473,11 +496,18 @@ export default function ComposerControls({
     refusal: string,
     chosen: { approval_mode?: string; agent?: boolean },
   ): Promise<void> {
-    const selectionVersion = controller.getSelectionVersion();
+    const chat = id!;
+    const level = chosen.approval_mode as ApprovalLevel | undefined;
+    const title = state.conversation?.title;
+    // The chat may be left meanwhile, or its page opened anew after a lost connection: it is said all the same.
     const tell = (text: string) => {
-      if (controller.getSelectionVersion() !== selectionVersion) return;
-      onError(text);
-      setProblem(text);
+      if (
+        mounted.current &&
+        controller.getSnapshot().selectedConversationId === chat
+      ) {
+        onError(text);
+        setProblem(text);
+      } else if (text) onNotice(title ? `“${title}”: ${text}` : text);
     };
     if (refusal) {
       setProblem(refusal);
@@ -486,35 +516,52 @@ export default function ComposerControls({
     }
     // What an earlier one said is over now, not once this one is saved: by then a message may say why it stayed.
     tell('');
+    const shown = workspace!;
     const send = async () => {
-      const now = controller.getSnapshot().workspace;
-      const current = now?.conversation_id === id ? now : workspace!;
-      return controller.intent(
-        id!,
-        type,
-        payload(current.controls!),
-        current.revision,
-      );
+      const open = controller.getSnapshot().workspace;
+      let current =
+        open?.conversation_id === chat
+          ? open
+          : ((await controller.controlsNow?.(chat)) ?? shown);
+      for (let left = 2; ; left -= 1)
+        try {
+          return await controller.intent(
+            chat,
+            type,
+            payload(current.controls!),
+            current.revision,
+          );
+        } catch (cause) {
+          // The chat changed since it was read (its name, another device): this choice still stands.
+          if (!left || clientError(cause).code !== 'revision_conflict')
+            throw cause;
+          const now = await controller.controlsNow?.(chat);
+          if (!now) throw cause;
+          current = now;
+        }
     };
-    const saved = saves.current.then(async () => {
-      if (controller.getSelectionVersion() !== selectionVersion)
-        throw new DOMException('Cancelled', 'AbortError');
+    const saved = Promise.all([
+      saves.current,
+      controller.controlsSaved?.(chat),
+    ]).then(async () => {
       setSaving(true);
       try {
-        return await send().catch(async (cause) => {
-          // The chat changed since it was read (its name, another device): this choice still stands.
-          if (clientError(cause).code !== 'revision_conflict') throw cause;
-          await controller.refreshWorkspace();
-          return send();
-        });
+        return await send();
       } catch (cause) {
-        tell(clientError(cause).message);
-        throw cause;
+        // What holds is what Row-Bot has, not what was asked: read again, the button shows it.
+        const now = await controller.controlsNow?.(chat);
+        const holds = now?.controls?.approval_mode;
+        // Only its answer was lost, or the chat is on it anyway.
+        if (level && holds === level) return { revision: now!.revision };
+        const text = notSaved(cause, level, holds && approvalLevel(holds));
+        tell(text);
+        // A message that waited for the level says the same.
+        throw level ? new LevelNotSavedError(text) : cause;
       } finally {
         setSaving(false);
       }
     });
-    controller.changing?.(id!, type, saved, chosen);
+    controller.changing?.(chat, type, saved, chosen);
     const run = saved.then(
       () => undefined,
       () => undefined,
@@ -539,14 +586,15 @@ export default function ComposerControls({
   }
   /** Turns a level on; Hands-off asks once on this install, after which it never asks again. */
   function chooseLevel(level: ApprovalLevel, opener?: HTMLElement | null) {
-    if (level === mode && !changingTo) return;
+    // The level shown is saved too: another device may have changed it a moment ago.
     const set = (patch: Partial<ConversationControlsPayload>) => {
+      const pick = (levelPicks.current += 1);
       setChangingTo(level);
-      void save(patch).finally(() =>
-        setChangingTo((shown) => (shown === level ? null : shown)),
-      );
+      void save(patch).finally(() => {
+        if (levelPicks.current === pick) setChangingTo(null);
+      });
     };
-    if (level !== 'full' || fullConfirmed) {
+    if (level !== 'full' || fullConfirmed || mode === 'full') {
       set({ approval_mode: level });
       return;
     }
