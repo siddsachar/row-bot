@@ -4437,10 +4437,20 @@ function WorkspaceFolderSetting({
           pickError || selectedName || (configured && exists === false) ? (
             <>
               {configured && exists === false && (
-                <StatusLine tone="warning">
-                  Folder not found. Row-Bot works in {inUse} for now and goes
-                  back to yours once it’s there.
-                </StatusLine>
+                <>
+                  <StatusLine tone="warning">
+                    Folder not found. Row-Bot works in {inUse} for now and goes
+                    back to yours once it’s there.
+                  </StatusLine>
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="workspace.use_default"
+                    label={`Keep using ${inUse}`}
+                    description="Works in Row-Bot’s own folder and forgets the one that isn’t there."
+                    presentation="button"
+                    icon={<Folder size={16} aria-hidden />}
+                  />
+                </>
               )}
               {selectedName && (
                 <span role="status" className="settings-row-status-line">
@@ -4467,15 +4477,6 @@ function WorkspaceFolderSetting({
             </span>
           ) : (
             <span className="muted">{inUse}</span>
-          )}
-          {configured && exists === false && (
-            <ReviewedSettingsAction
-              mutation={mutation}
-              field="workspace.use_default"
-              label={`Keep using ${inUse}`}
-              description="Works in Row-Bot’s own folder and forgets the one that isn’t there."
-              presentation="button"
-            />
           )}
           <Button
             aria-label={

@@ -58,7 +58,10 @@ def missing() -> dict[str, str] | None:
     used = workspace_now(for_a_page=True)
     if not used.missing:
         return None
-    return {"title": TITLE, "detail": f"{words(used)} Once it’s back, Row-Bot uses it again.", "href": SETTING}
+    # Home shows one line of it: where Row-Bot works now comes first.
+    detail = (f"Row-Bot works in {in_use_words(used)} for now. It can’t find “{folder_words(used.missing)}” on this "
+              "computer; once it’s back, Row-Bot uses it again.")
+    return {"title": TITLE, "detail": detail, "href": SETTING}
 
 
 def tell_unbuilt(unbuilt: dict[str, tuple[str, str]], built: set[str]) -> None:

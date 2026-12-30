@@ -4568,6 +4568,10 @@ a.settings-row-open:hover {
   margin-top: 2px;
   min-width: 0;
 }
+.settings-row-status > .settings-inline-action.is-button {
+  justify-self: start;
+  margin-top: 6px;
+}
 .settings-row-status-line {
   display: flex;
   flex-wrap: wrap;
