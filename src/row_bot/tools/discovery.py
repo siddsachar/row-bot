@@ -359,7 +359,7 @@ def without_repeated_searches(messages: Sequence[Any]) -> list[Any]:
 
     A model copies a row of its own searches, whatever the last one answers: replaying that qwen3.8:27b chat, after
     four searches it searched again in 29 of 30 tries (26 of 30 told not to, 21 of 30 with tool_search taken off its
-    list), and with only the first and the latest one sent it ran the tool. The saved chat keeps them all."""
+    list), and with only the first and the latest one sent in 7 of 74. The saved chat keeps them all."""
 
     def searches_only(message: Any) -> bool:
         calls = getattr(message, "tool_calls", None) or []
