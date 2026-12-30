@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -131,6 +132,29 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue
             chosen.append(path)
     return chosen
+
+
+def _by_name(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _removed_documents(data_dir: Path) -> tuple[set[str], dict[str, tuple[Path, bytes]]]:
+    """Copies of removed documents that stayed in the wiki vault (``documents.vault_copies_for_a_backup``): what the
+    backup leaves out, and for each file it keeps marked, where its details go and what they say."""
+    if not (data_dir / "document_ingestion" / "jobs.db").is_file():
+        return set(), {}
+    from row_bot import documents, wiki_vault
+
+    if _by_name(documents.DATA_DIR) != _by_name(data_dir):
+        return set(), {}
+    try:
+        left_out, marked = documents.vault_copies_for_a_backup(wiki_vault.raw_folders(data_dir))
+    except (OSError, ValueError, sqlite3.Error):
+        logger.warning("Which vault copies are of removed documents couldn't be told for the backup", exc_info=True)
+        return set(), {}
+    return ({_by_name(path) for path in left_out},
+            {_by_name(path): (path.parent / ".metadata" / f"{path.name}.json", details)
+             for path, details in marked.items()})
 
 
 def _sqlite_copy(source: Path, target: Path) -> None:
@@ -255,7 +279,10 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
         target = destination / f"{stem} {counter}.zip"
         counter += 1
     partial = target.with_suffix(".zip.partial")
-    chosen = list(_files(data_dir, kept))
+    left_out, marked = _removed_documents(data_dir)
+    chosen = [path for path in _files(data_dir, kept) if _by_name(path) not in left_out]
+    details = {_by_name(marked[name][0]): marked[name] for path in chosen if (name := _by_name(path)) in marked}
+    chosen = [path for path in chosen if _by_name(path) not in details]
     # Room first (S6), as ``room`` says: nothing is written when it isn't there.
     if room(data_dir, destination, outside=outside) is not None:
         raise BackupError("backup_storage_full")
@@ -292,6 +319,9 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
                         continue
                     total += path.stat().st_size
                 files += 1
+            for path, said in details.values():
+                archive.writestr(PurePosixPath(*Path(os.path.relpath(path, data_dir)).parts).as_posix(), said)
+                files, total = files + 1, total + len(said)
             manifest = {
                 "format": FORMAT,
                 "format_version": FORMAT_VERSION,
