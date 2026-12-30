@@ -667,3 +667,23 @@ def test_a_profile_that_does_not_delegate_is_never_offered_delegate_work(monkeyp
     assert offered(None), "a chat without a profile delegates"
     assert not offered({"capability": "write_capable", "allow_delegation": False})
     assert offered({"capability": "orchestrator", "allow_delegation": True})
+
+
+@pytest.mark.parametrize(("error", "says"), [
+    (TimeoutError(), "Tool error: it didn't answer in time. It may still have done what was asked, so check before "
+                     "trying again."),
+    (KeyError(), "Tool error: it failed without saying why (KeyError)."),
+    (ValueError("No such page"), "Tool error: No such page")])
+def test_a_tool_that_fails_without_a_message_still_tells_the_model_what_happened(monkeypatch, error, says):
+    agent = _prepare_graph(monkeypatch)
+
+    def fails(query: str = "") -> str:
+        raise error
+
+    broken = StructuredTool.from_function(func=fails, name="filesystem", description="Reads a page")
+    monkeypatch.setattr(agent.tool_registry, "get_tool", lambda name: SimpleNamespace(
+        as_langchain_tools=lambda: [broken], destructive_tool_names=set()) if name == "filesystem" else None)
+
+    graph = agent.get_agent_graph(["filesystem"])
+
+    assert _bound_tools(graph)["filesystem"].invoke({"query": "x"}) == says

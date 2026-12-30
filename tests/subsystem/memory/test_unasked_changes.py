@@ -104,6 +104,57 @@ def test_only_the_last_such_update_is_kept_and_only_while_the_memory_still_says_
     assert _lines(user) == [] and "cats" not in _file(stack)
 
 
+def _reply(stack, said: str, *calls) -> None:
+    """One reply of a chat, with its memory calls one after the other."""
+    tool = stack["memory_tool"]
+    for number, call in enumerate(calls):  # Each has seen what the one before it wrote.
+        with chat_turn(HumanMessage(said, id="ask"), tool._list_memories(), thread_id="chat-a"):
+            answer = counted_tool_call(f"call-{number}", call)()
+        assert answer.startswith(("Memory saved successfully", "Memory updated")), answer
+
+
+@pytest.mark.parametrize("joined", [True, False])
+def test_what_the_same_reply_added_itself_is_never_a_line(stack, monkeypatch, joined) -> None:
+    """The model saved the move with a date of its own, then wrote the memory again without it (U127)."""
+    from row_bot import memory_reconcile
+
+    tool, user = stack["memory_tool"], _user(stack)
+    dated = "Lives in London (since the autumn of 2026)."
+    whole = f"{HOME.replace('Leeds', 'London')} {dated}"
+    monkeypatch.setattr(memory_reconcile, "reconcile", lambda memories, **more: memory_reconcile.apply(
+        [("update", memories[0], stack["kg"].get_entity(user), whole)] if joined
+        else [("add", memories[0], None, "Home")], **more))
+    ids: list[str] = []
+
+    def save() -> str:
+        answer = tool._save_memory("fact", "Home", dated)
+        ids.append(answer.partition("ID: ")[2].splitlines()[0])
+        return answer
+
+    kept = "Lives in London with two cats. Works for Anvil." if joined else "Lives in London."
+    _reply(stack, "I live in London now.", save, lambda: tool._update_memory(ids[0], kept))
+    assert (ids[0] == user) is joined
+    # The allergy was there before the reply: that one is said, whichever of its calls left it out.
+    assert _lines(ids[0]) == ([("Is allergic to penicillin", "")] if joined else [])
+
+
+def test_words_somebody_else_wrote_during_the_reply_are_said_when_it_leaves_them_out(stack) -> None:
+    tool, user = stack["memory_tool"], _user(stack)
+    told = HOME.replace("Anvil", "Beacon")
+
+    _reply(stack, JOB, lambda: tool._update_memory(user, told))
+    stack["kg"].update_entity(user, f"{told} Plays the cello.")
+    _reply(stack, JOB, lambda: tool._update_memory(user, told))
+    assert _lines(user) == [("Plays the cello", "")]
+
+
+@pytest.mark.parametrize("when", ["as of December 2026", "as of 2026-12-30"])
+def test_when_something_was_true_is_never_a_line_of_its_own(stack, when) -> None:
+    user = stack["kg"].save_entity("person", "User", f"Lives in Leeds ({when}). Is allergic to penicillin.")["id"]
+    _update(stack, user, "Lives in London.", "I live in London now.")
+    assert _lines(user) == [("Is allergic to penicillin", "")]
+
+
 def test_what_was_learned_since_stays_when_it_is_undone(stack, monkeypatch) -> None:
     user = _user(stack)
     _update(stack, user, HOME.replace(" Is allergic to penicillin.", "").replace("Anvil", "Beacon"))

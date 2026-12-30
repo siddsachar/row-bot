@@ -890,3 +890,36 @@ it("offers Chat only where it says the model can't use tools, and only then", ()
     screen.queryByRole('button', { name: 'Switch to Chat only' }),
   ).toBeNull();
 });
+
+it.each(['codex', 'chatgpt_siwc', 'claude_subscription', 'xai_oauth'])(
+  'offers to sign in again when the account behind %s stopped working',
+  async (provider) => {
+    const { onReconnect } = show(
+      `model:${provider}:some-model`,
+      { state: 'unavailable', reason: "It isn't connected", fix: 'reconnect' },
+      { open: true },
+    );
+    const banner = await screen.findByRole('status');
+    await act(async () =>
+      fireEvent.click(
+        within(banner).getByRole('button', { name: 'Sign in again' }),
+      ),
+    );
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('the tip on the model says what the icon before its name means', () => {
+  show('model:custom_openai_den:qwen', {
+    state: 'ready',
+    local: false,
+    execution_location: 'remote',
+    server_name: 'Den server',
+  });
+  expect(
+    within(pill()).getByRole('img', { name: 'Runs through Den server' }),
+  ).toBeVisible();
+  expect(pill()).toHaveAccessibleDescription(
+    'Model: qwen · Runs through Den server',
+  );
+});

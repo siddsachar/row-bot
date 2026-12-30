@@ -244,7 +244,7 @@ def sign_in_problems() -> list[dict[str, str]]:
         elif health == "error":
             # The model check's words for the same state (W3): one wording wherever it shows.
             problems.append(_sign_in_problem(definition.id, name, "warn",
-                                             f"{name} isn't connected. Reconnect it to use its models."))
+                                             f"{name} isn't connected. Sign in again to use its models."))
     # An API key the provider refused at its last model-list read, while it is still the key saved (T10).
     from row_bot.providers.auth_store import provider_secret_status
     from row_bot.providers.catalog import PROVIDER_DEFINITIONS

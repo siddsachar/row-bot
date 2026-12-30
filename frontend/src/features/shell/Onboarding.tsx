@@ -585,7 +585,7 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
                 })}
               </ul>
               <p className="setup-more">
-                <Link to="/settings/data#migration">
+                <Link to="/settings/data#import-everything">
                   Import from Hermes or OpenClaw
                 </Link>
                 <span aria-hidden>·</span>

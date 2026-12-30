@@ -17,6 +17,7 @@ export default function Preferences({
   part = 'preferences',
   host = null,
   onImportMemories,
+  memoriesWaiting,
 }: {
   snapshot?: SettingsSnapshot['preferences'];
   mutation?: SettingsMutationIO | null;
@@ -27,6 +28,8 @@ export default function Preferences({
   host?: SettingsSnapshot['system']['hosted_by'];
   /** Data: opens Import memories, beside the import from Hermes or OpenClaw. */
   onImportMemories?: () => void;
+  /** Data: how many imported memories wait to be checked there, in words. */
+  memoriesWaiting?: string;
 }) {
   return (
     <div className={`stack settings-preferences settings-${part}`}>
@@ -38,6 +41,7 @@ export default function Preferences({
           part={part}
           host={host}
           onImportMemories={onImportMemories}
+          memoriesWaiting={memoriesWaiting}
         />
       ) : (
         snapshotState

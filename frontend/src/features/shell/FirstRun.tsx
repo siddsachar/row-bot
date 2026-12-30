@@ -1618,7 +1618,7 @@ export default function FirstRun({
               keepImportWaiting(null);
               // The first chat after the import still has its suggestion.
               markFirstChat();
-              navigate('/settings/data#migration');
+              navigate('/settings/data#import-everything');
             }}
           >
             Import from {source.label}

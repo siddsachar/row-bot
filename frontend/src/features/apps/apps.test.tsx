@@ -2329,7 +2329,7 @@ it('after an abandoned sign-in, Retry leads back to one clear way to finish conn
   expect(
     // What is left, in words (G33).
     screen.getByText(
-      'Setup stopped before it finished. Test the connection and accept its tools. Anything already done is kept.',
+      'Setup isn’t finished yet. Test the connection and accept its tools. Anything already done is kept.',
     ),
   ).toBeVisible();
   expect(screen.getByText('Finish setup')).toBeVisible();
@@ -3144,6 +3144,7 @@ it.each([
   [false, 'ready', false, 'Not signed in'],
   [true, 'ready', false, 'Signed in'],
   [true, 'ready', true, 'Not checked yet'],
+  [true, 'needs_setup', true, 'Not checked yet'],
   [true, 'needs_sign_in', false, 'Sign-in expired'],
 ] as const)(
   'an account’s page uses its settings’ words: installed %s, %s, unchecked %s reads %s',
@@ -3774,4 +3775,28 @@ describe("an app Row-Bot is starting, whose files it's checking", () => {
     expect(screen.getByText('Stopped')).toBeVisible(); // Not "Needs attention".
     expect(stopIntegration).toHaveBeenCalledWith({ item_id: 'mcp:notion' });
   });
+});
+
+it.each([
+  ['http://127.0.0.1:8931', 'On this computer'],
+  ['http://192.168.1.20:8931', 'At 192.168.1.20:8931'],
+  ['http://nas.local:8931', 'At nas.local:8931'],
+  ['https://mcp.notion.com', 'Hosted by its publisher'],
+])('says where an app at %s runs', async (destination, runs) => {
+  show('/settings/apps/item?id=mcp%3Anotes', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:notes',
+          name: 'Notes',
+          lifecycle: 'installed',
+          installed: true,
+        }),
+        plan: null,
+        about: { ...detail().about, destination },
+      }),
+    ),
+  });
+  const label = await screen.findByText('Runs');
+  expect(label.parentElement).toHaveTextContent(`Runs${runs}`);
 });
