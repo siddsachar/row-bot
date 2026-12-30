@@ -116,6 +116,19 @@ def test_only_a_signed_in_session_changes_rules(service, project):
     assert approval_rules.get_rule(rule.rule_id).enabled
 
 
+def test_the_list_says_when_a_saved_command_asks_again(service, project):
+    (project / "notes.txt").write_text("words\n", encoding="utf-8")
+    for text in ("npm test", "mv notes.txt old.txt"):
+        approval_rules.create(approval_rules.Scope("command", "run_command", folder=str(project), command=text))
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        words = {item["command"]: item["words"] for item in
+                 client.get("/api/v1/approval-rules", headers=headers).json()["items"]}
+
+    assert words["npm test"] == "Always allow `npm test` in row-bot"
+    assert "asks now: it changes a file or leaves the folder" in words["mv notes.txt old.txt"]
+
+
 def test_editing_switches_narrows_and_deletes(service, project):
     rule = approval_rules.create(approval_rules.from_interrupt(_card("npm test", project)))
     with _client(service) as client:

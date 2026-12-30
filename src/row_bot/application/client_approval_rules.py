@@ -31,7 +31,10 @@ def _draft(scope: Scope) -> dict[str, Any]:
 
 
 def _view(rule: Rule) -> dict[str, Any]:
-    return {**_draft(rule.scope), "rule_id": rule.rule_id, "enabled": rule.enabled,
+    draft, scope = _draft(rule.scope), rule.scope
+    if scope.kind == "command" and not approval_rules.command_stays(scope.tool, scope.command, scope.folder):
+        draft["words"] = f"{draft['words'][:700]}, but it asks now: it changes a file or leaves the folder"
+    return {**draft, "rule_id": rule.rule_id, "enabled": rule.enabled,
             "created_at": _when(rule.created_at), "last_used_at": _when(rule.last_used_at),
             "uses": max(0, min(rule.uses, 2**31 - 1))}
 
