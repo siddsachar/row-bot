@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fallbackDue, LIVE_FALLBACK_MS, LiveUpdates } from './live-updates';
 import {
   ClientController,
+  LIST_AGAIN_MS,
   LIST_SIGNAL_WINDOW_MS,
   MODELS_SIGNAL_WINDOW_MS,
 } from './controller';
@@ -534,6 +535,85 @@ describe('live updates (B407)', () => {
     expect(controller.getSnapshot().conversations[0]?.title).toBe(
       'Quarterly numbers',
     );
+    controller.dispose();
+  });
+
+  /** The line drops (every read of the list is lost) until `back()`. */
+  function cut(listing: Awaited<ReturnType<typeof sidebar>>['listing']) {
+    const answers = listing.getMockImplementation()!;
+    listing.mockImplementation(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    return { back: () => listing.mockImplementation(answers) };
+  }
+
+  it.each(['after a message', 'for a change elsewhere'])(
+    'a read of the list %s that the line lost says nothing, and goes again until it arrives',
+    async (read) => {
+      const { controller, rows, listing, signal } = await sidebar();
+      const line = cut(listing);
+      if (read === 'after a message')
+        await controller.loadMoreConversations(true);
+      else {
+        await signal();
+        await vi.advanceTimersByTimeAsync(LIST_SIGNAL_WINDOW_MS);
+      }
+      expect(listing).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot()).toMatchObject({
+        conversationListError: null,
+        loadingConversations: false,
+      });
+      expect(controller.getSnapshot().conversations).toHaveLength(rows.length);
+
+      await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+      expect(listing).toHaveBeenCalledTimes(2); // Still lost.
+      rows[0] = { ...rows[0], title: 'Quarterly numbers' };
+      line.back();
+      await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+      expect(controller.getSnapshot().conversations[0]?.title).toBe(
+        'Quarterly numbers',
+      );
+      await vi.advanceTimersByTimeAsync(3 * LIST_AGAIN_MS);
+      expect(listing).toHaveBeenCalledTimes(3);
+      controller.dispose();
+    },
+  );
+
+  it('older chats the line lost say so, and only until it is back', async () => {
+    const { controller, rows, listing } = await sidebar();
+    listing.mockImplementation(async () => ({
+      items: [...rows],
+      has_more: true,
+      next_cursor: 'older',
+    }));
+    await controller.loadMoreConversations(true);
+    const line = cut(listing);
+    await controller.loadMoreConversations();
+    const said = () => controller.getSnapshot().conversationListError?.code;
+    expect(said()).toBe('network_unavailable');
+    await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+    expect(said()).toBe('network_unavailable');
+    line.back();
+    await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+    expect(said()).toBeUndefined();
+    controller.dispose();
+  });
+
+  it('a type filter the line lost is filled in once it is back, and then keeps its chats', async () => {
+    const { controller, rows, listing } = await sidebar();
+    const line = cut(listing);
+    await controller.setTypedConversations('artifact');
+    const typed = () => controller.getSnapshot().typedConversations!;
+    expect(typed().error?.code).toBe('network_unavailable');
+    line.back();
+    await vi.advanceTimersByTimeAsync(LIST_AGAIN_MS);
+    expect(typed()).toMatchObject({ error: null, loading: false });
+    expect(typed().rows).toHaveLength(rows.length);
+
+    cut(listing);
+    await controller.loadMoreConversations(true);
+    expect(typed()).toMatchObject({ error: null, loading: false });
+    expect(typed().rows).toHaveLength(rows.length);
     controller.dispose();
   });
 

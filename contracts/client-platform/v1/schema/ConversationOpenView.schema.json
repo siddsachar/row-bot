@@ -1182,6 +1182,11 @@
           "title": "Category",
           "type": "string"
         },
+        "folder_wait": {
+          "default": false,
+          "title": "Folder Wait",
+          "type": "boolean"
+        },
         "forked_from": {
           "anyOf": [
             {
@@ -1223,6 +1228,22 @@
             }
           ],
           "default": null
+        },
+        "last_turn": {
+          "anyOf": [
+            {
+              "enum": [
+                "stopped",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Turn"
         },
         "parent_conversation_id": {
           "anyOf": [
@@ -1290,6 +1311,11 @@
           "maxLength": 256,
           "title": "Title",
           "type": "string"
+        },
+        "unsent": {
+          "default": false,
+          "title": "Unsent",
+          "type": "boolean"
         },
         "updated_at": {
           "default": "",
@@ -2275,6 +2301,12 @@
           "maxLength": 256,
           "title": "Title",
           "type": "string"
+        },
+        "write_scope": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Write Scope",
+          "type": "string"
         }
       },
       "required": [
@@ -2715,6 +2747,11 @@
           "title": "Allow Changes",
           "type": "boolean"
         },
+        "community": {
+          "default": false,
+          "title": "Community",
+          "type": "boolean"
+        },
         "icon": {
           "maxLength": 128,
           "title": "Icon",
@@ -2735,6 +2772,12 @@
           "default": "",
           "maxLength": 128,
           "title": "No App From",
+          "type": "string"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
           "type": "string"
         },
         "publisher": {
@@ -2966,6 +3009,7 @@
             "sandbox_reply",
             "computer_use_setup",
             "memory_saved",
+            "memory_updated",
             "file_deleted"
           ],
           "title": "Kind",
@@ -3740,6 +3784,25 @@
           "minLength": 1,
           "title": "Item Id",
           "type": "string"
+        },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
         },
         "result_message_id": {
           "default": "",

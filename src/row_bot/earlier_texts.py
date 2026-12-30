@@ -10,7 +10,8 @@ a change made since, from this memory or another (:func:`changed`): 5.6 loses no
 one gone. What went before that can't be told from a loss, so the page says it may include things the person removed.
 
 ``earlier_memory_texts.json`` in the data folder has the sentences of the copies that went since, as hashes, and the
-memories whose line the person doesn't want to see. Copies are read, never written, and only from this computer.
+memories whose line the person doesn't want to see, and what a chat's update changed unasked (``unasked_changes``).
+Copies are read, never written, and only from this computer.
 """
 from __future__ import annotations
 
@@ -117,10 +118,14 @@ def _state() -> dict[str, Any]:
         value = kept_copies.read(kept_copies.folder(STATE)) or {}
     except FileNotFoundError:
         value = {}
+    from row_bot.unasked_changes import record
+
     dropped, hidden, gone = value.get("dropped"), value.get("hidden"), value.get("gone")
+    updates = value.get("updates") if isinstance(value.get("updates"), dict) else {}
     return {"dropped": {key: list(ids) for key, ids in dropped.items() if isinstance(ids, list)}
             if isinstance(dropped, dict) else {}, "hidden": list(hidden) if isinstance(hidden, list) else [],
-            "gone": list(gone) if isinstance(gone, list) else []}
+            "gone": list(gone) if isinstance(gone, list) else [],
+            "updates": {key: read for key, saved in updates.items() if (read := record(saved)) is not None}}
 
 
 def _save(state: dict[str, Any]) -> None:
@@ -177,12 +182,17 @@ def changed(entity_id: str, said: str, now_says: str) -> None:
 
 
 def forget(gone: Callable[[str], bool]) -> None:
-    """Drop what is noted of memories that are gone, and of dropped sentences once no copy has them."""
+    """Drop what is noted of memories that are gone, of dropped sentences once no copy has them, and of an update
+    after 30 days."""
+    from row_bot.unasked_changes import is_over
+
     with _LOCK:
         state = _state()
         copies = memory_backups.copies()
         kept = {"dropped": {key: ids for key, ids in state["dropped"].items() if copies and not gone(key)},
-                "hidden": [key for key in state["hidden"] if not gone(key)], "gone": state["gone"] if copies else []}
+                "hidden": [key for key in state["hidden"] if not gone(key)], "gone": state["gone"] if copies else [],
+                "updates": {key: record for key, record in state["updates"].items()
+                            if not gone(key) and not is_over(record)}}
         if kept != state:
             _save(kept)
 

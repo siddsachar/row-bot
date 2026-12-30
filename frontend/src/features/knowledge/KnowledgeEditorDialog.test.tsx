@@ -138,6 +138,37 @@ it('a completed save tells the page its knowledge changed before any reload', as
   expect(screen.queryByText(/^Saved\./)).toBeNull();
 });
 
+it('a summary is edited in one box, and saved like any other memory', async () => {
+  const owner = setup();
+  render(
+    <>
+      <button onClick={() => owner.open('entry', 'Field guide.pdf')}>
+        Edit summary
+      </button>
+      <button onClick={() => owner.open('entry')}>Edit the memory</button>
+      <KnowledgeEditorDialog owner={owner} />
+    </>,
+    { wrapper: OverlayProvider },
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Edit summary' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit summary' });
+  const box = await screen.findByRole('textbox');
+  expect(box).toHaveValue('Saved description');
+  expect(dialog).toHaveTextContent('Field guide.pdf');
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Relations/ })).toBeNull();
+  fireEvent.change(box, { target: { value: 'Birds of the coast.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(await screen.findByText('Summary saved.')).toBeInTheDocument();
+  // From the memories it opens whole.
+  fireEvent.click(screen.getByRole('button', { name: 'Edit the memory' }));
+  expect(
+    await screen.findByRole('textbox', { name: 'Subject' }),
+  ).toBeInTheDocument();
+});
+
 it('Add memory closes once the memory is saved', async () => {
   const owner = setup();
   render(

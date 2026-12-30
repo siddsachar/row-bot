@@ -20,6 +20,7 @@ import {
   type MemoryPanelServices,
 } from './MemoryPanel';
 import EarlierVersion from './EarlierVersion';
+import UnaskedChanges from '../knowledge/UnaskedChanges';
 import MemoryProvenance from './MemoryProvenance';
 import { When, plural } from './home-format';
 import type { KnowledgeHomeProps, MemorySummary } from './KnowledgeHome';
@@ -125,6 +126,15 @@ export default function PhoneMemorySheet({
       <p className="phone-memory-sheet-words">
         {value ? value.description || 'No description.' : memory.description}
       </p>
+      {services.unasked && (
+        <UnaskedChanges
+          key={`unasked-${id}`}
+          id={id}
+          revision={value && (value.revision ?? '')}
+          service={services.unasked}
+          onChanged={() => setAgain((count) => count + 1)}
+        />
+      )}
       {services.earlier && (
         <EarlierVersion
           key={id}

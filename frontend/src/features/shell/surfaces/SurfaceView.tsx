@@ -97,7 +97,7 @@ import {
   evaluate,
   failedCheck,
   openableUrl,
-  readPath,
+  childList,
   readsSource,
   readSurface,
   writePath,
@@ -208,35 +208,6 @@ const FLEX: Record<string, string> = {
 };
 
 /** The ids (or template items) a container draws, with each child's scope. */
-function childList(
-  value: unknown,
-  context: Context,
-  scope: Scope,
-): { id: string; scope: Scope; key: string }[] {
-  if (Array.isArray(value))
-    return value
-      .filter((id): id is string => typeof id === 'string')
-      .map((id) => ({ id, scope, key: id }));
-  if (value && typeof value === 'object') {
-    const template = value as { path?: string; componentId?: string };
-    if (!template.path || !template.componentId) return [];
-    const items = readPath(context.model, template.path, scope);
-    if (!Array.isArray(items)) return [];
-    const base =
-      template.path.startsWith('/') || !scope
-        ? template.path.startsWith('/')
-          ? template.path
-          : `/${template.path}`
-        : `${scope.base}/${template.path}`;
-    return items.slice(0, 200).map((_item, index) => ({
-      id: template.componentId!,
-      scope: { base: `${base}/${index}`, index },
-      key: `${template.componentId}:${index}`,
-    }));
-  }
-  return [];
-}
-
 function Node({
   id,
   scope,
@@ -260,7 +231,7 @@ function Node({
       />
     ) : null;
   const children = (value: unknown) =>
-    childList(value, context, scope).map((item) => (
+    childList(value, context.model, scope).map((item) => (
       <Fragment key={item.key}>
         <Node
           id={item.id}
@@ -351,7 +322,7 @@ function Node({
           }
           {...props}
         >
-          {childList(component.children, context, scope).map((item) => (
+          {childList(component.children, context.model, scope).map((item) => (
             <div role="listitem" key={item.key} className="genui-list-item">
               <Node
                 id={item.id}

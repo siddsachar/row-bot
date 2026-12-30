@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import pathlib
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -31,6 +33,8 @@ _refresh_state: dict[str, Any] = {
 }
 # Providers that changed while a refresh was running: refreshed again once it ends (id -> reason).
 _follow_ups: dict[str, str] = {}
+# One look at this computer's Ollama at a time.
+_installed_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -295,6 +299,72 @@ def provider_connection_changed(provider_id: str, *, connected: bool) -> None:
                                                provider_id=provider_id, follow_up=True)
     except Exception:
         logger.warning("Could not start refreshing the %s model catalog", provider_id, exc_info=True)
+
+
+def offer_installed_ollama(names: Iterable[str]) -> bool:
+    """The models Ollama has on this computer can be chosen without a Refresh (U86).
+
+    *names* is what a running Ollama has just listed. When the saved list has others, Ollama's own list is
+    read again in the background, and open pages hear of it on the ``models`` live topic. Only an Ollama on
+    this computer is read this way, never one elsewhere on the network, and no other provider is asked.
+    Returns whether a read started.
+    """
+    listed = set(names)
+    if not listed or not _ollama_is_on_this_computer() or not _ollama_list_differs(listed):
+        return False
+    if not _installed_lock.acquire(blocking=False):
+        return False
+
+    def _runner() -> None:
+        try:
+            with _refresh_lock:  # A refresh that is writing the catalog ends first; it may have listed them.
+                changed = _ollama_list_differs(listed) and _save_ollama_rows()
+        except Exception:
+            logger.warning("Could not list the models Ollama has installed", exc_info=True)
+            return
+        finally:
+            _installed_lock.release()
+        if changed:
+            _publish_live("models")
+
+    try:
+        threading.Thread(target=_runner, name="ollama-installed-models", daemon=True).start()
+    except RuntimeError:
+        _installed_lock.release()
+        raise
+    return True
+
+
+def _ollama_is_on_this_computer() -> bool:
+    from row_bot.hosting import docker_host
+    from row_bot.models import _ollama_endpoint_parts
+
+    host = _ollama_endpoint_parts()[0].strip("[]").lower()
+    if host == "localhost" or host == docker_host():
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _ollama_list_differs(names: set[str]) -> bool:
+    from row_bot.providers.ollama import is_ollama_chat_candidate
+
+    saved = {str(row.get("model_id") or "") for row in read_model_catalog_cache().ollama_rows}
+    return {name for name in names if is_ollama_chat_candidate(name)} != saved
+
+
+def _save_ollama_rows() -> bool:
+    """Save Ollama's own list; the cloud providers' part of the catalog stays as it is, and as old as it is."""
+    rows = _refresh_ollama_rows()
+    if not rows:  # Ollama stopped answering in between: what was listed stays.
+        return False
+    previous = read_model_catalog_cache()
+    write_model_catalog_cache(replace(
+        previous, ollama_rows=rows, reason="ollama_installed",
+        provider_status={**previous.provider_status, "ollama": {"status": "ok", "count": len(rows)}}))
+    return True
 
 
 def model_catalog_refresh_state() -> dict[str, Any]:

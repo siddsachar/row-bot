@@ -7,6 +7,7 @@ import type {
 import { ComposerAttachments } from './ComposerAttachments';
 import { useOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
+import { APPROVAL_LABELS, approvalLevel } from './approval-levels';
 
 /**
  * Messages typed while Row-Bot was answering, until they are sent or
@@ -24,6 +25,8 @@ export type WaitingMessage = {
   editable: boolean;
   /** The files sent with it, read with it. */
   attachments?: ClientQueueItem['attachments'];
+  /** What it may write to changed since: why it didn't go (U113). */
+  stopped?: ClientQueueItem['stopped'];
   /** Guidance already handed to running agents: listed, never changed. */
   forAgents?: boolean;
 };
@@ -47,6 +50,7 @@ export function waitingFrom(
       state: item.state,
       editable: item.editable,
       attachments: item.attachments,
+      stopped: item.stopped,
     }));
   const agents: WaitingMessage[] = (steering?.items ?? [])
     .filter((item) => item.state === 'queued')
@@ -167,27 +171,117 @@ export function useWaitingMessages({
 
 export type WaitingAction = 'dispatch' | 'edit' | 'remove';
 
-/** The first waiting message, when nothing is running, can be sent now. */
+/** The first waiting message, when nothing is running, can be sent now. Not
+ * one whose design or folder is gone, away or no longer trusted. */
 export function sendable(items: WaitingMessage[], running: boolean) {
   const first = items.find((item) => !item.forAgents);
   return !running &&
     first &&
     first.editable &&
-    (first.state === 'paused' || first.state === 'queued')
+    (first.state === 'paused' || first.state === 'queued') &&
+    (!first.stopped || first.stopped.shown)
     ? first
     : null;
+}
+
+type Stopped = NonNullable<WaitingMessage['stopped']>;
+type Change = NonNullable<Stopped['changes']>[number];
+
+const PARTS: Record<Change['part'], string> = {
+  folder: 'Folder',
+  leads_to: 'Leads to',
+  repository: 'Repository',
+  runs: 'Commands run',
+  network: 'Container’s network',
+  image: 'Container’s image',
+  environment: 'Container gets',
+  trusted: 'Folder',
+  level: 'Folder’s approval level',
+};
+
+function inWords({ part }: Change, value: string): string {
+  if (part === 'folder' || part === 'leads_to')
+    return value || 'another place with the same name';
+  if (part === 'runs')
+    return value === 'docker' ? 'in a container' : 'on this computer';
+  if (part === 'network')
+    return value === 'on' ? 'on' : value === 'ask' ? 'asks first' : 'off';
+  if (part === 'trusted') return value === 'yes' ? 'trusted' : 'not trusted';
+  if (part === 'level') return APPROVAL_LABELS[approvalLevel(value)];
+  return value || 'none';
+}
+
+/** What it was; a place that couldn't be found then has none to name. */
+const before = (change: Change): string =>
+  !change.before && (change.part === 'folder' || change.part === 'leads_to')
+    ? 'couldn’t be found'
+    : inWords(change, change.before);
+
+function why({ reason, kind }: Stopped, canSend: boolean): string {
+  const thing = kind === 'artifact' ? 'design' : 'code folder';
+  const keep = 'To keep your words, copy them with Edit.';
+  switch (reason) {
+    case 'another':
+      return `Not sent: its ${thing} is no longer in this chat. ${keep}`;
+    case 'deleted':
+      return `Not sent: its ${thing} is no longer in Row-Bot. ${keep}`;
+    case 'missing':
+      return `Not sent: its ${thing} can’t be found right now. You can send it once the folder is back.`;
+    case 'untrusted':
+      return `Not sent: its ${thing} isn’t trusted.`;
+    case 'unknown':
+      return `Not sent: its ${thing} changed, and Row-Bot can’t tell how. ${keep}`;
+    case 'changed':
+      return (
+        `Not sent: its ${thing} changed in the meantime.` +
+        (canSend ? ' Send now uses it as it is now:' : '')
+      );
+  }
+}
+
+/** Why a message didn't go, with what each part was and is now. */
+function WhyStopped({
+  stopped,
+  canSend,
+}: {
+  stopped: Stopped;
+  canSend: boolean;
+}) {
+  const changes = stopped.changes ?? [];
+  const several = new Set(changes.map(({ folder }) => folder)).size > 1;
+  return (
+    <div className="waiting-message-why">
+      <p>{why(stopped, canSend)}</p>
+      {changes.length > 0 && (
+        <ul>
+          {changes.map((change) => (
+            <li key={`${change.folder}:${change.part}`}>
+              {several && `${change.folder} · `}
+              {PARTS[change.part]}: {before(change)}
+              <span aria-hidden> → </span>
+              <span className="sr-only">, now </span>
+              <strong>{inWords(change, change.now)}</strong>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export default function WaitingMessages({
   items,
   running,
   busy,
+  onCheck,
   onAction,
 }: {
   items: WaitingMessage[];
   /** A run is active: waiting messages go on their own when it finishes. */
   running: boolean;
   busy: boolean;
+  /** Reads the list again: whether a folder that was away is back. */
+  onCheck: () => void;
   onAction: (
     action: WaitingAction,
     item: WaitingMessage,
@@ -304,6 +398,12 @@ export default function WaitingMessages({
                           Send now
                         </Button>
                       )}
+                      {(item.stopped?.reason === 'missing' ||
+                        item.stopped?.reason === 'untrusted') && (
+                        <Button disabled={disabled} onClick={onCheck}>
+                          Check again
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         disabled={disabled}
@@ -321,6 +421,12 @@ export default function WaitingMessages({
                         Discard
                       </Button>
                     </div>
+                  )}
+                  {item.stopped && (
+                    <WhyStopped
+                      stopped={item.stopped}
+                      canSend={next?.id === item.id}
+                    />
                   )}
                 </>
               )}

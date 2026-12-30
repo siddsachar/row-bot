@@ -6,7 +6,7 @@ import {
   type ProjectCreateRequest,
   type ProjectUpdateRequest,
 } from '../../../contracts/client-platform/v1/typescript/client';
-import { aborted, clientError, failureStatus } from './errors';
+import { aborted, clientError, failureStatus, notSent } from './errors';
 import { LiveUpdates } from './live-updates';
 import { networkFailure, reportNetworkFailures } from './network-failure';
 import { Acknowledgements } from './acknowledgements';
@@ -23,6 +23,7 @@ import { sha256Hex } from '../platform/crypto';
 import type {
   AnswerStateChange,
   ClientState,
+  WriteTarget,
   OutputFilter,
   PageDecisionWrite,
   PageTheme,
@@ -121,6 +122,8 @@ const NOTICE_READ_MS = 30000;
  * one read a second, and never more than a second late.
  */
 export const LIST_SIGNAL_WINDOW_MS = 1000;
+/** A read of the sidebar's list that the line lost goes again after this, until one arrives. */
+export const LIST_AGAIN_MS = 4000;
 /** One check, or one provider connected, tells of itself more than once: read once. */
 export const MODELS_SIGNAL_WINDOW_MS = 300;
 /**
@@ -134,18 +137,25 @@ export const FIRST_SCREEN_SETTLE_MS = 300;
 export const FIRST_SCREEN_LONGEST_MS = 3000;
 const NOTICE_POSITION_KEY = 'row-bot.notices.v1';
 
-/**
- * The last notice this device showed, per start of the server (its epoch).
- * Kept per device, not per window: a start-up warning (a plugin that did not
- * load) shows once after each start, not in every window opened since;
- * Monitor › Start-up keeps listing it.
- */
+/** A message of the person's: refused only over a version, it goes once more by itself. */
+const MESSAGES = new Set<Command['type']>([
+  'conversation.submit',
+  'conversation.steer',
+]);
+
 /** Whether a chat's revision is a later one than another of the same chat. */
 function newerRevision(value: string, than: string): boolean {
   return (
     /^\d+$/.test(value) && /^\d+$/.test(than) && BigInt(value) > BigInt(than)
   );
 }
+
+/**
+ * The last notice this device showed, per start of the server (its epoch).
+ * Kept per device, not per window: a start-up warning (a plugin that did not
+ * load) shows once after each start, not in every window opened since;
+ * Monitor › Start-up keeps listing it.
+ */
 function readNoticePosition(): { after: number; epoch: string } {
   try {
     const value = JSON.parse(
@@ -1242,11 +1252,33 @@ export class ClientController {
           this.failed(error);
         else
           this.update({
-            conversationListError: safe,
+            conversationListError: this.lostListRead(
+              safe,
+              reset && this.state.conversations.length > 0,
+            ),
             loadingConversations: false,
           });
       }
     }
+  }
+  private listAgain: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * A list read that didn't arrive, and what the sidebar says of it. One the
+   * line lost goes again by itself, so "Disconnected" never stays there once
+   * the line is back; while the chats are still listed (`listed`) a refresh
+   * that was lost says nothing, as the person asked for none (U59).
+   */
+  private lostListRead(
+    error: import('./types').ClientError,
+    listed: boolean,
+  ): import('./types').ClientError | null {
+    if (error.code !== 'network_unavailable') return error;
+    if (!this.listAgain && !this.disposed)
+      this.listAgain = setTimeout(() => {
+        this.listAgain = null;
+        void this.refreshConversationList();
+      }, LIST_AGAIN_MS);
+    return listed ? null : error;
   }
   private listSignal: ReturnType<typeof setTimeout> | null = null;
   /** A `conversations` signal: read the list at the end of its window. */
@@ -1324,8 +1356,10 @@ export class ClientController {
           // instead of keeping a chat that is gone (G37).
           if (open && openWasListed && !listed.has(open))
             void this.confirmOpenConversation(open);
-        } catch {
-          // The next change, or the sidebar's own read, tries again.
+        } catch (error) {
+          // Lost on the way, it goes again by itself; anything else waits for
+          // the next change, or the sidebar's own read.
+          this.lostListRead(clientError(error), true);
         }
         if (this.state.typedConversations)
           await this.loadMoreTypedConversations(true).catch(() => undefined);
@@ -1583,7 +1617,14 @@ export class ClientController {
       const safe = clientError(error);
       if (safe.recovery === 'authenticate' || safe.recovery === 'update')
         this.failed(error);
-      else patch({ error: safe, loading: false });
+      else
+        patch({
+          error: this.lostListRead(
+            safe,
+            reset && this.state.typedConversations!.rows.length > 0,
+          ),
+          loading: false,
+        });
     }
   }
 
@@ -3724,6 +3765,17 @@ export class ClientController {
         throw clientError({ code: 'unsupported_command' });
       return this.transport.changeKnowledgeEarlierText(entity, body, signal);
     });
+  unaskedMemoryChanges = (entity: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.unaskedMemoryChanges?.(entity, signal));
+  putBackMemoryChange = (
+    entity: string,
+    body: import('./types').KnowledgeUnaskedRequest,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.putBackMemoryChange)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.putBackMemoryChange(entity, body, signal);
+    });
   knowledgeRecalls = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>
@@ -4281,6 +4333,9 @@ export class ClientController {
   /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
   storage = (signal?: AbortSignal) =>
     this.query(() => this.transport.storage?.(signal));
+  /** What an earlier restore damaged is read (U108): gone until another restore. */
+  dismissRestoredDamage = () =>
+    this.query(() => this.transport.dismissRestoredDamage?.());
   planStorageFreeUp = (area: string, signal?: AbortSignal) =>
     this.query(() => this.transport.planStorageFreeUp?.(area, signal));
   freeUpStorage = (area: string) =>
@@ -6088,7 +6143,7 @@ export class ClientController {
     };
     if (!isCommand(command))
       return Promise.reject(clientError({ code: 'invalid_command' }));
-    return this.authenticatedResult(async (signal) => {
+    const saved = this.authenticatedResult(async (signal) => {
       const result = await this.transport.command(
         conversation,
         command,
@@ -6102,6 +6157,10 @@ export class ClientController {
         await this.refreshWorkspace();
       return result;
     });
+    // Not for one a model or an import takes its time over: a message doesn't wait for those.
+    if (type === 'artifact.design.control' || type === 'artifact.preset.mutate')
+      this.holdSends(conversation, saved);
+    return saved;
   };
   providerConfiguration = (query = '', cursor?: string, signal?: AbortSignal) =>
     this.query(() =>
@@ -7391,7 +7450,7 @@ export class ClientController {
     return run;
   }
   /** What a send waits for: this change, and any other still saving. */
-  private holdSends(conversation: string, change: Promise<unknown>): void {
+  holdSends(conversation: string, change: Promise<unknown>): void {
     const all = Promise.allSettled([
       this.controlSaves.get(conversation),
       change,
@@ -7424,6 +7483,68 @@ export class ClientController {
       );
     return run;
   }
+  /**
+   * A message refused only because the chat, its design or its code folder had
+   * moved on, at the versions they have now (U113). Throws why it stays unsent
+   * when what moved matters to it: what it works on is gone or writes to
+   * another place or with other permissions, or the chat's approval level or
+   * incognito isn't what the person saw when they sent it.
+   */
+  private async asItIsNow(
+    target: string,
+    command: Command,
+    shown: ClientState,
+    refused: unknown,
+  ): Promise<Command> {
+    const why = notSent(refused);
+    const { code } = clientError(refused);
+    if (code !== 'revision_conflict' && code !== 'resource_revision_conflict')
+      throw why;
+    if (
+      shown.workspace?.conversation_id !== target ||
+      shown.conversation?.id !== target
+    )
+      throw why;
+    const [workspace, conversation] = await Promise.all([
+      this.workspaceFor(target),
+      this.authenticatedResult((signal) =>
+        this.transport.getConversation(target, signal),
+      ),
+    ]).catch(() => {
+      throw why;
+    });
+    if (
+      workspace.controls?.approval_mode !==
+        shown.workspace.controls?.approval_mode ||
+      Boolean(conversation.incognito) !== Boolean(shown.conversation.incognito)
+    )
+      throw clientError({ code: 'message_chat_changed' });
+    const { write_targets: targets, ...payload } = command.payload as {
+      write_targets?: WriteTarget[];
+    };
+    const now = targets?.map((sent) => {
+      const found = workspace.resources.find(
+        ({ binding }) =>
+          binding.binding_id === sent.binding_id &&
+          binding.resource_id === sent.resource_id &&
+          binding.revision === sent.binding_revision,
+      );
+      if (!found?.available)
+        throw clientError({ code: 'message_resource_gone' });
+      // Its content may move on, never where or how the message writes.
+      const seen = shown.workspace!.resources.find(
+        ({ binding }) => binding.binding_id === sent.binding_id,
+      );
+      if (!seen || seen.write_scope !== found.write_scope)
+        throw clientError({ code: 'resource_target_changed' });
+      return { ...sent, resource_revision: found.resource_revision };
+    });
+    return {
+      ...command,
+      expected_revision: conversation.revision,
+      payload: now ? { ...payload, write_targets: now } : payload,
+    } as Command;
+  }
   private async runIntent(
     target: string | null,
     type: Command['type'],
@@ -7446,14 +7567,29 @@ export class ClientController {
       expected_revision: revision,
     } as Command;
     let receipt: CommandReceipt;
+    // How the chat was shown when the message was written.
+    const shown = this.state;
     try {
-      receipt = await this.command(target, command, identity);
+      receipt = await this.command(target, command, identity).catch(
+        async (error) => {
+          if (!target || !MESSAGES.has(type)) throw error;
+          const again = await this.asItIsNow(target, command, shown, error);
+          // Refused, it never ran: the same message under the same id, once.
+          this.commandClaims.delete(identity);
+          return this.command(target, again, identity).catch((refused) => {
+            throw notSent(refused);
+          });
+        },
+      );
     } catch (error) {
       // It did change somewhere else: nothing was done. The chat is read
       // again, so the person sees how it is now and can press once more.
+      const { code } = clientError(error);
       if (
         target === this.state.selectedConversationId &&
-        clientError(error).code === 'revision_conflict'
+        (code === 'revision_conflict' ||
+          code === 'resource_target_changed' ||
+          code.startsWith('message_'))
       )
         void this.refreshWorkspace();
       throw error;
@@ -7885,6 +8021,8 @@ export class ClientController {
     this.noticeTimer = null;
     if (this.listSignal) clearTimeout(this.listSignal);
     this.listSignal = null;
+    if (this.listAgain) clearTimeout(this.listAgain);
+    this.listAgain = null;
     if (this.modelsSignal) clearTimeout(this.modelsSignal);
     this.modelsSignal = null;
     if (this.firstScreenTimer) clearTimeout(this.firstScreenTimer);

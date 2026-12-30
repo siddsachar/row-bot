@@ -48,3 +48,22 @@ def stop_reason(response_metadata: Mapping[str, Any] | None) -> str:
 def stopped_at_output_limit(reason: str | None) -> bool:
     """Whether a stop reason (as ``stop_reason`` returns it) means the output limit cut the reply."""
     return (reason or "") in OUTPUT_LIMIT_STOP_REASONS
+
+
+# The ``row_bot_note`` of the note a request ends on after a reply that held only thinking when it reached its limit:
+# a transport that sends a reasoning effort sends a lower one with that request.
+THINKING_LIMIT_NOTE_KIND = "thinking_limit"
+THINKING_LIMIT_MESSAGE = ("The model used its whole reply limit on thinking, so it never got to an answer. Choose less "
+                          "thinking for it, or a higher reply limit if its provider allows one, then try again.")
+
+
+def is_thinking_limit(text: str) -> bool:
+    """Whether an error's text is ``THINKING_LIMIT_MESSAGE``, also shortened."""
+    return THINKING_LIMIT_MESSAGE[:60] in str(text or "")
+
+
+class ThinkingLimitError(RuntimeError):
+    """The model's next try also reached its reply limit while still thinking. Its words are the person's."""
+
+    def __init__(self) -> None:
+        super().__init__(THINKING_LIMIT_MESSAGE)

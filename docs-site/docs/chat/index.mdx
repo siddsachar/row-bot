@@ -43,6 +43,7 @@ A chat shows when Row-Bot saves a memory and which saved memories a reply brough
 
 - **Remembered** appears when Row-Bot saves a memory while it answers, with the memory's name. **Edit** opens the memory. **Undo** forgets it at once, and **Redo** brings it back for up to 10 minutes, unless Row-Bot restarts.
 - **Updated memory** means the save changed a memory you already had, and **Already remembered** that nothing changed. Both offer **Edit** only, because Undo would remove more than the chat added.
+- **Changed:** and **Left out:**, under **Updated memory**, show what the update did to something your message said nothing about: "Lives in Leeds", now "Lives in London", or a fact that is gone. **Put it back** or **Keep it too** brings the words back, and **Undo** takes them out again for up to 10 minutes, unless Row-Bot restarts. If the change was right, leave it: nothing needs a press.
 - **Used 3 memories**, under a reply, opens the list of memories Row-Bot recalled for it. When an earlier reply in the chat had already recalled some, it says **Recalled 3 memories this turn** and lists only the new ones.
 - In that list, **Hold for review** stops a memory being recalled in any chat until you check it in Knowledge › **Review**; the notice offers **Undo**. When Row-Bot searches your memories meanwhile, the model hears only that one is held, not its name or what it says. You can still ask it to change or delete that memory by its name: a change is added to what the memory says, and it stays held. **Open** shows the memory, so you can edit it.
 
@@ -143,7 +144,7 @@ Point a chat at documents in Knowledge with **+ › Add resource… › Document
 If you ask for something none of your apps can do, Row-Bot can suggest apps from its own catalog, the copy kept on this computer. A card says "Row-Bot can do this with one of these apps." (or "with an app." for one) and lists up to three. Each shows what Row-Bot's catalog knows about it, never text from the model or a web page: its logo and name, who publishes it (**by _publisher_** with a check when the service's own vendor publishes it, **Built in**, or **Community · _publisher_**) and its status.
 
 - When you name an app, such as Notion or ElevenLabs, the card offers only that app, never look-alikes from other people. Its other ways to connect are on its page. One that Row-Bot can't set up by itself says so and offers **Set up in Advanced**.
-- Some services, such as Spotify, have no app of their own. The card says so and offers at most two well-kept community servers, each marked **Not made by _service_**. For money, email, files or accounts it offers none.
+- Some services, such as Spotify, have no app of their own. The card says so and offers at most two well-kept community servers, each marked **Community** with who made it and **Not made by _service_**. For money, email, files or accounts it offers none: it looks for that in your message and in the server's own name and description. If you ask about a bank, broker, wallet or payment company with no app Row-Bot can connect, it says so and offers no other way in.
 
 - **Details** opens the app's page in Settings › Apps.
 - **Connect** (or **Sign in**, **Set up** or whatever the app needs next) opens the same **Connect _app_** sheet and setup as Settings › Apps, right in the chat, ending with **Here's what _app_ can do** and **Allow**. For an app built into Row-Bot, **Set up** opens its own settings instead.
@@ -241,7 +242,7 @@ Helpers stay as they are: quick sub-tasks whose results come back in the same tu
 
 ## Messages While Row-Bot Works
 
-You can keep typing while Row-Bot works. What you send waits above the message box (**1 message waiting · Row-Bot reads it at its next step**), and Row-Bot reads it at its next step, as part of what it is doing: to steer it ("use the blue logo instead"), or to add the next thing to do. Files you attach wait with their message and are read with it. Until it is read you can **Edit** or **Discard** it; once read it stops waiting and shows in the chat as your message, with what Row-Bot does next below it. A message Row-Bot has no step left to read is sent as the next turn. After **Stop**, waiting messages stay until you send them.
+You can keep typing while Row-Bot works. What you send waits above the message box (**1 message waiting · Row-Bot reads it at its next step**), and Row-Bot reads it at its next step, as part of what it is doing: to steer it ("use the blue logo instead"), or to add the next thing to do. Files you attach wait with their message and are read with it. Until it is read you can **Edit** or **Discard** it; once read it stops waiting and shows in the chat as your message, with what Row-Bot does next below it. A message Row-Bot has no step left to read is sent as the next turn. After **Stop**, waiting messages stay until you send them. If the code folder it was written for moved, now leads somewhere else or got other settings, it stops and says what each was and is now; **Send now** sends it for the folder as it is. If its design or folder is gone, it stays there for you to copy or discard.
 
 ## Conversation Details
 

@@ -595,11 +595,11 @@ test('a chat and the person change one design in turn, also while text is being 
     description: JSON.stringify({
       signature:
         'Failed to load resource: the server responded with a status of 409 (Conflict)',
-      count: 4,
+      count: 5,
       upTo: true,
       owner: 'Design panel reads',
       fixture:
-        'A panel read for the version before a save answers 409 and the panel reads the new one',
+        'A panel read for the version before a save answers 409 and the panel reads the new one; so does the one message sent at an old version below',
     }),
   });
   const conversation = await newConversation(page);
@@ -631,15 +631,57 @@ test('a chat and the person change one design in turn, also while text is being 
     return target;
   };
 
+  // The page hears late of a hand edit, as on a slow machine (U113): its reads
+  // of the chat's design answer as before the edit until a message was refused,
+  // or wait until the next message was sent.
+  let reads: 'as they are' | 'as before' | Promise<void> = 'as they are';
+  let refused = 0;
+  let before = '';
+  await page.route(/\/conversations\/[^/]+\/workspace$/, async (route) => {
+    if (reads === 'as before' && before)
+      return route.fulfill({ contentType: 'application/json', body: before });
+    if (reads instanceof Promise) await reads;
+    const answer = await route.fetch();
+    if (answer.ok() && reads === 'as they are') before = await answer.text();
+    await route.fulfill({ response: answer });
+  });
+  await page.route(/\/conversations\/[^/]+\/commands$/, async (route) => {
+    const answer = await route.fetch();
+    if (
+      answer.status() === 409 &&
+      route.request().postDataJSON().type === 'conversation.submit'
+    ) {
+      refused += 1;
+      reads = 'as they are';
+    }
+    await route.fulfill({ response: answer });
+  });
+  const saved = () =>
+    page.waitForResponse(
+      (answer) =>
+        /\/commands$/.test(new URL(answer.url()).pathname) &&
+        answer.request().postDataJSON()?.type === 'artifact.edit',
+    );
+
   // The chat, the person, then the chat again: each builds on the other.
   await ask('design section fixture: From the chat first');
   await expect(frame).toHaveAttribute('srcdoc', /From the chat first/);
-  await (await type('Typed by hand')).press('Enter');
-  await expect(frame).toHaveAttribute('srcdoc', /Typed by hand/);
+  const byHand = await type('Typed by hand');
+  reads = 'as before';
+  await Promise.all([saved(), byHand.press('Enter')]);
   await ask('design section fixture: From the chat again');
+  // Refused once over the design's old version, it went again by itself.
+  await expect.poll(() => refused).toBe(1);
   await expect(frame).toHaveAttribute('srcdoc', /From the chat again/);
   await expect(frame).toHaveAttribute('srcdoc', /Typed by hand/);
   await expect(page.getByText('Added “From the chat again”.')).toBeVisible();
+  await expect(
+    page
+      .getByRole('log', { name: 'Conversation' })
+      .getByText('design section fixture: From the chat again', {
+        exact: true,
+      }),
+  ).toHaveCount(1);
 
   // Row-Bot saves while the person is still typing: the page stays as typed.
   await ask('design section fixture hold: Added while typing');
@@ -653,14 +695,18 @@ test('a chat and the person change one design in turn, also while text is being 
   await expect(page.getByText('Added “Added while typing”.')).toBeVisible();
   await expect(target).toHaveText('Typed while Row-Bot worked');
   await expect(target).toHaveAttribute('contenteditable', 'true');
-  await target.press('Enter');
+  let release = () => {};
+  reads = new Promise((resolve) => (release = resolve));
+  await Promise.all([saved(), target.press('Enter')]);
+
+  // Row-Bot changes the very text being typed: it isn't overwritten, and the
+  // person's words are offered back. The message waits for the edit before it.
+  await ask('design text fixture hold: Written by Row-Bot');
+  reads = 'as they are';
+  release();
   await expect(frame).toHaveAttribute('srcdoc', /Typed while Row-Bot worked/);
   await expect(frame).toHaveAttribute('srcdoc', /Added while typing/);
   await expect(region.getByRole('alert')).toHaveCount(0);
-
-  // Row-Bot changes the very text being typed: it isn't overwritten, and the
-  // person's words are offered back.
-  await ask('design text fixture hold: Written by Row-Bot');
   await expect.poll(async () => !!(await working())).toBe(true);
   const same = await type('Typed at the same moment');
   await releaseProducer(page, (await working())!);
@@ -676,6 +722,8 @@ test('a chat and the person change one design in turn, also while text is being 
   await expect(
     region.getByRole('textbox', { name: 'Element text' }),
   ).toHaveValue('Written by Row-Bot');
+  expect(refused).toBe(1);
+  await expect(page.getByText(/Your message wasn't sent/)).toHaveCount(0);
   await screenshot(page, info, 'design-chat-and-hand-edits');
   await page.emulateMedia({ colorScheme: 'dark' });
   await screenshot(page, info, 'design-chat-and-hand-edits-dark');

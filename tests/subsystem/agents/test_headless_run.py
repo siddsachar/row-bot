@@ -18,6 +18,7 @@ import json
 import threading
 
 import pytest
+from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
 import row_bot.agent as agent_module
@@ -163,6 +164,42 @@ def test_a_provider_error_ends_the_run_with_its_own_exit_code(monkeypatch, tmp_p
 
     assert (result.status, result.exit_code) == ("provider_error", EXIT_PROVIDER)
     assert result.reason
+
+
+def _thought_to_the_limit() -> AIMessage:
+    return AIMessage(content="", additional_kwargs={"reasoning_content": "Let me think about every file."},
+                     response_metadata={"finish_reason": "length"})
+
+
+def test_a_reply_cut_off_while_thinking_does_not_end_the_run(monkeypatch, tmp_path):
+    """Asked the same again, this model thinks to its reply limit again, which ended the run after its good steps."""
+    from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
+    from tests.helpers.fake_chat_endpoint import MODEL, ScriptedReply, calls, fake_chat_endpoint, text
+
+    thought = ScriptedReply(reasoning="Let me think about every file.", finish="length")
+    with fake_chat_endpoint([thought]) as fake:
+        def reply_to(body):
+            results = sum(item["role"] == "tool" for item in body["messages"])
+            if not body.get("tools") or str(body["messages"][-1]["content"]).startswith("Row-Bot note"):
+                return text("Deleted both.") if results == 2 else calls(("delete_file", {"path": f"{results}.txt"}))
+            return thought
+
+        fake.reply_to = reply_to
+        model = ChatOpenAICompatible(model_name=MODEL, base_url=fake.url, endpoint={
+            "provider_id": "custom_openai_run", "transport": "openai_chat"})
+        result, _, _ = _run(monkeypatch, tmp_path, model=model, approval="hands-off")
+
+    assert DELETED == ["0.txt", "1.txt"]
+    assert (result.status, result.exit_code, result.answer) == ("done", EXIT_DONE, "Deleted both.")
+    assert len(fake.agent_requests()) == 6, "each step's reply was cut off once, and each got one next try"
+
+
+def test_two_in_a_row_end_the_run_saying_what_happened(monkeypatch, tmp_path):
+    result, model, _ = _run(monkeypatch, tmp_path, _thought_to_the_limit(), _thought_to_the_limit(), says("unused"))
+
+    assert (result.status, result.exit_code, result.answer) == ("provider_error", EXIT_PROVIDER, "")
+    assert "used its whole reply limit on thinking" in result.reason
+    assert len(model.seen) == 2
 
 
 def _wrap_up_model(monkeypatch) -> ScriptedModel:
@@ -551,6 +588,7 @@ def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path
     """T6 (6 Dec): a benchmark that stopped a run at its time limit got no trajectory and no summary."""
     import signal
 
+    from row_bot.cancellation import current_cancellation_scope
     from row_bot.headless import run as run_module
 
     before = signal.getsignal(signal.SIGTERM)
@@ -561,7 +599,7 @@ def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path
         if signal.getsignal(signal.SIGTERM) == before:
             return "SIGTERM isn't caught: sending it would end the test process"
         signal.raise_signal(signal.SIGTERM)  # Handled in the main thread, as a real one is.
-        return "built"
+        return "stopped" if current_cancellation_scope().stop_event.wait(20) else "built"
 
     model = ScriptedModel(responses=[asks(call("build", "b1")), says("unused")], seen=[])
     turns = AgentTurns(monkeypatch, model, [build], approval_mode=APPROVALS["ask"])
@@ -634,3 +672,121 @@ def test_the_time_limit_ends_a_turn_that_went_on_after_a_card_and_the_run_still_
     assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["status"] == "budget"
     trajectory = json.loads((out / "trajectory.json").read_text(encoding="utf-8"))
     assert problems(trajectory) == []
+
+
+def _look_at_a_picture(monkeypatch, tmp_path, *, sees_images: bool, elsewhere: str = ""):
+    """A run whose model asks to look at a picture in the workspace: (the summary, the tool's answer, the endpoint)."""
+    from PIL import Image
+
+    import row_bot.providers.config as provider_config
+    from row_bot import models, secret_store, vision_runtime
+    from row_bot.headless import run as run_module
+    from row_bot.providers import backup, custom, runtime
+    from row_bot.tools.vision_tool import VisionTool
+    from row_bot.vision import VisionService
+    from tests.helpers.fake_chat_endpoint import MODEL, calls, fake_chat_endpoint, text
+
+    service = VisionService()
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    monkeypatch.setattr(secret_store, "_backend_override", secret_store.MemoryBackend())
+    monkeypatch.setattr(vision_runtime, "_vision_service", service)
+    monkeypatch.setattr(models, "_override_llm_cache", {})  # Never another test's endpoint.
+    monkeypatch.setattr(backup, "off_in_this_process", False)
+    if elsewhere:  # A data folder with a Vision model and a backup model of its own, on another server.
+        custom.save_custom_endpoint({"id": "other", "base_url": elsewhere, "transport": "openai_chat",
+                                     "auth_required": False, "manual_capabilities": {"vision": True}})
+        custom.declare_endpoint_model("other", MODEL)
+        other = f"model:{custom.custom_provider_id('other')}:{MODEL}"
+        service._model = other
+        monkeypatch.setattr(backup, "read_setting", lambda: {"enabled": True, "ref": other})
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    Image.new("RGB", (32, 32), "red").save(workspace / "red.png")
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(workspace))
+    out = tmp_path / "out"
+
+    script = [calls(("analyze_image", {"question": "Which colour?", "file_path": str(workspace / "red.png")})),
+              text("It is red.")]
+    with fake_chat_endpoint(script) as fake:
+        fake.side_reply = "All red."
+        options = RunOptions(task="Which colour is red.png?", workspace=workspace, model=MODEL, base_url=fake.url,
+                             approval="hands-off", sees_images=sees_images, output_dir=out)
+        ref = run_module._endpoint_model(options, None)
+        turns = AgentTurns(monkeypatch, runtime.create_chat_model(
+            MODEL, provider_id=custom.custom_provider_id(run_module.RUN_ENDPOINT_ID)),
+            VisionTool().as_langchain_tools(), approval_mode="full")
+        monkeypatch.setattr(run_module, "_setup", lambda options, data_dir: ref)
+        monkeypatch.setattr(run_module, "_new_conversation", lambda model_ref, options: turns.thread_id)
+        run_module.run(options, data_dir=tmp_path / "data", throwaway=False)
+    trajectory = json.loads((out / "trajectory.json").read_text(encoding="utf-8"))
+    [seen] = [item["content"] for step in trajectory["steps"]
+              for item in (step.get("observation") or {}).get("results", [])]
+    return json.loads((out / "summary.json").read_text(encoding="utf-8")), seen, fake
+
+
+def _pictures(body: dict) -> list[dict]:
+    return [part for item in body["messages"] if isinstance(item.get("content"), list)
+            for part in item["content"] if part.get("type") == "image_url"]
+
+
+def test_a_run_told_that_its_model_sees_images_shows_it_the_picture(monkeypatch, tmp_path):
+    summary, seen, fake = _look_at_a_picture(monkeypatch, tmp_path, sees_images=True)
+
+    assert "All red." in seen
+    [asked] = [body for body in fake.requests if _pictures(body)]
+    assert _pictures(asked)[0]["image_url"]["url"].startswith("data:image/")
+    assert summary["settings"]["sees_images"] is True
+
+
+def test_without_the_flag_no_picture_is_sent_and_the_tool_names_the_flag(monkeypatch, tmp_path):
+    summary, seen, fake = _look_at_a_picture(monkeypatch, tmp_path, sees_images=False)
+
+    assert "--sees-images" in seen and "Settings" not in seen
+    assert not any(_pictures(body) for body in fake.requests)
+    assert summary["settings"]["sees_images"] is False
+
+
+def test_in_the_app_the_same_answer_still_names_settings(monkeypatch, tmp_path):
+    from row_bot import vision_runtime
+
+    _look_at_a_picture(monkeypatch, tmp_path, sees_images=False)
+    from row_bot.headless.run import RUN_ENDPOINT_ID
+    from row_bot.providers.custom import custom_provider_id
+
+    said = vision_runtime.get_vision_service().cannot_see(f"model:{custom_provider_id(RUN_ENDPOINT_ID)}:fake-model")
+    assert "Settings › Models" in said and "--sees-images" not in said
+
+
+@pytest.mark.parametrize("outage", [False, True], ids=["answers", "an outage"])
+def test_a_runs_pictures_go_to_its_own_endpoint_only(monkeypatch, tmp_path, outage):
+    from row_bot.providers.transports import openai_compatible
+    from tests.helpers.fake_chat_endpoint import fake_chat_endpoint, text
+
+    shown: list[str] = []
+    request = openai_compatible.ChatOpenAICompatible._request_body
+
+    def watched(self, *args, **kwargs):
+        body = request(self, *args, **kwargs)
+        if _pictures(body):
+            shown.append(self.base_url)
+            if outage:  # After which a backup model would answer.
+                raise openai_compatible.EndpointBusyError("HTTP 503", 503)
+        return body
+
+    monkeypatch.setattr(openai_compatible.ChatOpenAICompatible, "_request_body", watched)
+    with fake_chat_endpoint([text("unused")]) as other:
+        _, seen, fake = _look_at_a_picture(monkeypatch, tmp_path, sees_images=True, elsewhere=other.url)
+
+    assert shown == [fake.url] and other.requests == []
+    assert ("Vision analysis failed" if outage else "All red.") in seen
+
+
+def test_a_later_run_without_the_flag_in_the_same_data_folder_is_shown_no_pictures(monkeypatch, tmp_path):
+    from row_bot.headless.run import RUN_ENDPOINT_ID, _endpoint_model
+    from row_bot.providers import custom
+
+    _look_at_a_picture(monkeypatch, tmp_path, sees_images=True)
+    options = RunOptions(task="x", workspace=tmp_path, model="fake-model", base_url="http://127.0.0.1:9/v1")
+    _endpoint_model(options, None)
+
+    assert "vision" not in custom.get_custom_endpoint(RUN_ENDPOINT_ID)["manual_capabilities"]

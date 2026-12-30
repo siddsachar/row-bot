@@ -582,7 +582,7 @@ const leftReasons: Record<LeftReason, string> = {
   details:
     'one of Row-Bot’s own properties was changed, and it can’t save that. Undo it, or add a property of your own.',
   unreadable:
-    'Row-Bot couldn’t read it. Check that the properties at the top and the title line are still there.',
+    'Row-Bot couldn’t read it. Check the title line and the properties at the top: a lost quote or colon is enough.',
   both_changed:
     'the memory changed in Row-Bot too. Use Resolve versions to choose one.',
   changed_meanwhile: 'it changed while Row-Bot was reading it. Sync it again.',

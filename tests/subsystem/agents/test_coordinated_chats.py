@@ -18,7 +18,7 @@ from langchain_core.tools import tool
 import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
-from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+from tests.helpers.learning_turns import AgentTurns, ChatModels, asks, call, says
 from tests.subsystem.agents.test_linked_conversations import settle
 
 pytestmark = pytest.mark.subsystem
@@ -35,28 +35,6 @@ def _until(done: Any, failure: str) -> None:
             return
         time.sleep(0.025)
     raise AssertionError(failure)
-
-
-class ChatModels(ScriptedModel):
-    """Each chat's own replies in order, by its id or name; an exception is raised, a function makes the reply.
-    Requests are kept by chat."""
-
-    replies: dict[str, list[Any]] = {}
-    asked: dict[str, list[list[Any]]] = {}
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        from langchain_core.outputs import ChatGeneration, ChatResult
-
-        from row_bot import linked_conversations
-        from row_bot.runtime.executions import current_execution
-
-        chat = current_execution().conversation_id
-        name = chat if chat in self.replies else linked_conversations._name(chat)
-        self.asked.setdefault(name, []).append(list(messages))
-        reply = self.replies[name].pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return ChatResult(generations=[ChatGeneration(message=reply() if callable(reply) else reply)])
 
 
 @pytest.fixture
@@ -570,6 +548,43 @@ def test_a_working_chat_is_read_with_the_step_it_is_on_and_its_last_messages(cha
     assert "working since" in seen and "using work" in seen
     assert seen.endswith("Person: Draw the chart\n\nRow-Bot: On it.")
     assert chats.linked.read(OTHER, 1).endswith("\n\nRow-Bot: Drawn.") and ": done since" in chats.linked.read(OTHER, 1)
+
+
+def test_a_chat_that_waits_for_its_code_folder_says_so(chats):
+    from row_bot.agent_runs import acquire_agent_write_lock, create_agent_run, release_agent_write_lock
+    from row_bot.application.conversation_writer import hold_folder, waiting_for_folder, writer_run
+
+    linked = chats.linked
+    chats.as_tool_of(HERE)
+    chats.model.replies = {"Menu": [asks(call("work", "w1")), says("Done.")]}
+    menu = linked.start("Menu", "Write the menu.")["conversation_id"]
+    assert chats.working.wait(WAIT)
+
+    def row():
+        return chats.platform.get_conversation(menu)
+
+    create_agent_run(run_id="holder", status="running", thread_id="other-chat", prompt="Other work")
+    assert acquire_agent_write_lock("developer:site", "holder")
+    stop = threading.Event()
+
+    def turn():
+        with writer_run(menu, "site", "menu-turn", stop) as run_id:
+            hold_folder(run_id)
+
+    held = threading.Thread(target=turn)
+    held.start()
+    try:
+        _until(lambda: menu in waiting_for_folder(), "it never waited for the folder")
+        [shown] = linked.links(HERE)
+        assert shown["state"] == "working" and shown["folder_wait"] and row()["folder_wait"]
+        assert "waiting for its code folder" in linked.read(menu)
+    finally:
+        release_agent_write_lock(run_id="holder")
+        held.join(WAIT)
+    assert not held.is_alive() and not row()["folder_wait"]
+    assert not linked.links(HERE)[0]["folder_wait"]
+    chats.go_on.set()
+    settle(chats.platform, menu)
 
 
 def test_nothing_of_an_incognito_chat_is_read_and_it_takes_no_message(chats):

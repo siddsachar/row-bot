@@ -68,6 +68,15 @@ class _Server:
         self.http.server_close()
 
 
+def _let_checks_end() -> None:
+    """A check goes on by itself after its turn was stopped. The next test's server and models have the same
+    names, so its first message would join that check, and hear that it ended."""
+    for thread in threading.enumerate():
+        if thread.name == "row-bot-first-use-check":
+            thread.join(20)
+    assert custom._running_checks == [], "A model check still runs after its test"  # noqa: SLF001
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     import row_bot.providers.config as provider_config
@@ -82,8 +91,12 @@ def server(tmp_path, monkeypatch):
                                  "execution_location": "local", "auth_required": False}, manage_secret=False)
     custom.refresh_custom_endpoint_models("found")
     yield fake
-    fake.close()
-    workspace_setup.forget_model_readiness()
+    fake.go.set()
+    try:
+        _let_checks_end()
+    finally:
+        fake.close()
+        workspace_setup.forget_model_readiness()
 
 
 FIRST, SECOND = "model:custom_openai_found:first", "model:custom_openai_found:second"

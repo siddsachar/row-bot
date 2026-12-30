@@ -151,19 +151,18 @@ it('never re-sends an answer to an approval that changed after the person read i
 it('ignores Ctrl+Enter typed in a text field (B134)', async () => {
   await renderCard();
   const composer = document.createElement('textarea');
-  document.body.append(composer);
-  composer.focus();
-  await act(async () => {
-    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
-  });
-  expect(intent).not.toHaveBeenCalled();
   const editable = document.createElement('div');
   editable.setAttribute('contenteditable', '');
-  document.body.append(editable);
-  await act(async () => {
+  document.body.append(composer, editable);
+  composer.focus();
+  // The same press outside them approves right after: the shortcut was listening.
+  await waitFor(() => {
+    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
     fireEvent.keyDown(editable, { key: 'Enter', metaKey: true });
+    expect(intent).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    expect(intent).toHaveBeenCalledOnce();
   });
-  expect(intent).not.toHaveBeenCalled();
   composer.remove();
   editable.remove();
 });
@@ -1478,9 +1477,13 @@ it('Ctrl+Enter opens Review for a request that doesn’t fit, and approves nothi
   render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
   await screen.findByText(MORE);
 
-  fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+  // The shortcut can start listening a moment after the words show.
+  await waitFor(() => {
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    expect(open).toHaveBeenCalled();
+  });
 
-  expect(open).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledOnce();
   expect(intent).not.toHaveBeenCalled();
 });
 

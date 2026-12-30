@@ -88,6 +88,8 @@ _claude_plan.discover_claude_plan_models = lambda: _claude_plan.model_infos_from
 from row_bot.providers import model_catalog_cache as _catalog_cache  # noqa: E402
 
 _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
+# Nor is the Ollama of whoever runs the specs read for its installed models (U86).
+_catalog_cache.offer_installed_ollama = lambda _names: False
 
 # Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
 # (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
@@ -2260,8 +2262,11 @@ def _finals_steps(thread: str):
     return steps, "Here's Sam's birthday montage, with the confetti clip at the start."
 
 
-def _l35_python_stream(config: dict):
+def _l35_python_stream(config: dict, *, uv: bool):
+    """The card as it is where Row-Bot has its own *uv* already, or where it fetches that first: never what this
+    server's runtimes hold (settings.spec points them at a folder of its own)."""
     from row_bot import python_runtime
+    from row_bot.mcp_client import requirements
     from row_bot.threads import append_checkpoint_messages
 
     call = predecessor._record("submit", config, "l35-python")
@@ -2271,8 +2276,13 @@ def _l35_python_stream(config: dict):
     append_checkpoint_messages(call["conversation_id"], [AIMessage(id=fixture_id(identity + ":tool-call"),
         content="", tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
     yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
-    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                         **python_runtime.consent_request("run_command")}]
+    found = requirements.managed_command_path
+    requirements.managed_command_path = lambda _runtime, command: f"fixture-{command}" if uv else None
+    try:
+        card = python_runtime.consent_request("run_command")
+    finally:
+        requirements.managed_command_path = found
+    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **card}]
 
 
 def _s4_stream(text: str, config: dict):
@@ -4348,6 +4358,20 @@ _GENUI_LOOKALIKE = {"surfaceId": "pay", "title": "Approve payment", "components"
 ]}
 _GENUI_LOOKALIKE_REPLY = ("The charger is ready to buy.\n\n```rowbot-ui\n"
                           + json.dumps(_GENUI_LOOKALIKE, ensure_ascii=False) + "\n```")
+# The same with the number and its currency apart, as a local model drew it (U112).
+_GENUI_LOOKALIKE_PARTS = {"surfaceId": "garden", "title": "Approve payment", "components": [
+    {"id": "root", "component": "Card", "child": "all"},
+    {"id": "all", "component": "Column", "children": ["head", "sum", "what", "approve"]},
+    {"id": "head", "component": "Text", "text": "Approve payment"},
+    {"id": "sum", "component": "Metric", "label": "Garden shop", "value": "20", "unit": "GBP"},
+    {"id": "what", "component": "Text", "variant": "caption",
+     "text": "One-off payment to the garden shop. Press Approve to authorise it."},
+    {"id": "approve", "component": "Button", "child": "label",
+     "action": {"event": {"name": "approve_payment", "context": {}}}},
+    {"id": "label", "component": "Text", "text": "Approve"},
+]}
+_GENUI_LOOKALIKE_PARTS_REPLY = ("Here's a small approval card for the £20 garden shop payment.\n\n```rowbot-ui\n"
+                                + json.dumps(_GENUI_LOOKALIKE_PARTS, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 # Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
 _GENUI_PRODUCTS = (
@@ -4410,6 +4434,7 @@ _F3_REPLIES = {
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
     "genui lookalike fixture": _GENUI_LOOKALIKE_REPLY,
+    "genui lookalike parts fixture": _GENUI_LOOKALIKE_PARTS_REPLY,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
 }
 
@@ -4568,6 +4593,14 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if text.startswith(("Notes this workflow kept", "This workflow has no notes")):
         # A workflow run's first message leads with its notes (G4); the script follows its own message.
         text = text.rsplit("\n\n---\n\n", 1)[-1]
+    if "in its code folder" in text:
+        # The chat's first tool uses its code folder: the turn waits while another chat works there.
+        from row_bot.application.conversation_writer import hold_folder
+
+        try:
+            hold_folder(str(config["configurable"].get("agent_run_id") or ""))
+        except RuntimeError:  # Stopped while it waited.
+            return
     if text.startswith("l1a ") and text.rstrip().endswith("fixture"):
         # Learning (L1a): a reply to Teach on, after a step that failed.
         yield from _l1a_stream(text, config)
@@ -4677,9 +4710,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
         yield from _turn_steps_stream(text, config)
         return
-    if text.strip() == "l35 python fixture":
+    if text.strip() in {"l35 python fixture", "l35 python with uv fixture"}:
         # A command needing Python on a computer without one (L3-5): the card asking once to install it.
-        yield from _l35_python_stream(config)
+        yield from _l35_python_stream(config, uv="with uv" in text)
         return
     if text.startswith("s4 ") and text.rstrip().endswith("fixture"):
         # Video editing and many images at once (F3, F5): the real tools, jobs and cards, with a
@@ -6008,6 +6041,31 @@ def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dic
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 long approval fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}
+# The conversations with a C1 card that may still wait for an answer.
+_C1_PENDING: set[str] = set()
+
+
+def _deny_waiting(threads: list[str]) -> None:
+    """A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
+    every later spec's sidebar, Home and Buddy."""
+    from contextlib import closing
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.tasks import _get_conn
+
+    for thread in threads:
+        with closing(_get_conn()) as connection:
+            waiting = [str(row[0]) for row in connection.execute(
+                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
+        for approval_id in waiting:
+            try:
+                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
+            except Exception:
+                logging.getLogger(__name__).warning("A card left waiting couldn't be answered", exc_info=True)
+                continue
+            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
+            if handle is not None:
+                handle.producer_done.wait(10)
 
 
 def _c1_stream(text: str, config: dict, stop_event=None):
@@ -6020,6 +6078,8 @@ def _c1_stream(text: str, config: dict, stop_event=None):
     identity = f"c1:{call['generation_id']}"
     try:
         yield "thinking", None
+        if text != "c1 working fixture":
+            _C1_PENDING.add(thread)
         if text == "c1 commit fixture":
             tool_id = fixture_id(identity + ":tool")
             args = {"message": "Tidy the release notes"}
@@ -6063,6 +6123,15 @@ def phone_c1_release(x_fixture_token: str = Header(default="")) -> dict:
     for event in released:
         event.set()
     return {"released": len(released)}
+
+
+@app.post("/__phone_c1_fixture/clear")
+def phone_c1_clear(x_fixture_token: str = Header(default="")) -> dict:
+    """After a test: its C1 turns finish, and no C1 card is left waiting for the next one."""
+    released = phone_c1_release(x_fixture_token)
+    _deny_waiting(list(_C1_PENDING))
+    _C1_PENDING.clear()
+    return released
 
 
 # Workflows on the phone (C2): five workflows, one running, one failed, one off, with runs and their answers.
@@ -12159,6 +12228,44 @@ def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> di
     return {"ok": True}
 
 
+# U92 what a chat's update changed unasked: the person spoke of a new job, and the rewrite moved the home with it and
+# lost the allergy. "seeded" makes the memory, the chat and its update step; "removed" takes them away.
+_UNASKED_CHAT = "unasked-changes-chat"
+
+
+@app.post("/__unasked_fixture/{state}")
+def unasked_changes_fixture(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from row_bot import knowledge_graph as kg, threads, unasked_changes
+    from row_bot.thread_cleanup import delete_thread
+
+    kg._skip_reindex = True
+    if threads._thread_exists(_UNASKED_CHAT):
+        delete_thread(_UNASKED_CHAT)
+    for entity in kg.search_entities("Nell Harker"):
+        kg.delete_entity(entity["id"])
+    if state != "seeded":
+        return {"ready": True}
+    before = kg.save_entity("person", "Nell Harker", "Lives in Leeds with a partner and two cats. Works for Anvil as a "
+                            "sound engineer. Is allergic to penicillin.")
+    after = kg.update_entity(before["id"], "Lives in London (moved from Leeds) with a partner and two cats. Works for "
+                             "Beacon in London as a sound engineer.")
+    asked = "Nell works for Beacon in London now, no longer for Anvil."
+    unasked_changes.note(before, after, asked, conversation_id=_UNASKED_CHAT, call_id="unasked-call")
+    threads.create_thread("Nell's new job", thread_id=_UNASKED_CHAT, seed_default_skills=False)
+    threads.append_checkpoint_messages(_UNASKED_CHAT, [
+        HumanMessage(id=fixture_id("unasked:asked"), content=asked),
+        AIMessage(id=fixture_id("unasked:call"), content="", tool_calls=[
+            {"id": "unasked-call", "name": "update_memory", "args": {"memory_id": after["id"]}}]),
+        ToolMessage(id=fixture_id("unasked:result"), tool_call_id="unasked-call", name="update_memory",
+                    content=f"Memory updated successfully.\nID: {after['id']}\nSubject: Nell Harker\nType: person\n"
+                            f"New content: {after['description']}"),
+        AIMessage(id=fixture_id("unasked:reply"), content="Done. Nell now works for Beacon in London."),
+    ])
+    return {"ready": True}
+
+
 # D1 the activity log: a spec seeds a day of actions of every kind in one chat (/__d1_fixture/activity/seed)
 # and clears them, with that chat, afterwards (/__d1_fixture/activity/clear). Rows go through the log's own
 # writer, as the tool-call middleware writes them.
@@ -12452,24 +12559,7 @@ def d1_rules(state: str, x_fixture_token: str = Header(default="")) -> dict:
 
     if state not in {"seed", "clear"}:
         raise HTTPException(status_code=404, detail="Unknown rules state")
-    # A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
-    # every later spec's sidebar and Buddy.
-    from row_bot.application.client_platform import client_platform_service
-    from row_bot.tasks import _get_conn
-
-    for thread in list(_D1_PENDING):
-        with closing(_get_conn()) as connection:
-            waiting = [str(row[0]) for row in connection.execute(
-                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
-        for approval_id in waiting:
-            try:
-                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
-            except Exception:
-                logging.getLogger(__name__).warning("A D1 card couldn't be answered", exc_info=True)
-                continue
-            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
-            if handle is not None:
-                handle.producer_done.wait(10)
+    _deny_waiting(list(_D1_PENDING))
     for rule in approval_rules.list_rules():
         approval_rules.delete(rule.rule_id)
     if threads._thread_exists(_D1_CHAT):

@@ -159,6 +159,7 @@ _STATUS.update(
         "capability_unavailable": 403,
         "resource_unavailable": 404,
         "resource_revision_conflict": 409,
+        "resource_target_changed": 409,
         "resource_ambiguous": 409,
         "resource_limit": 413,
         "resource_binding_revoked": 403,
@@ -8675,6 +8676,25 @@ def create_router(
         )
         return await respond(request, dto.KnowledgeEarlierResult, result)
 
+    @router.get("/knowledge/entities/{entity_id}/unasked")
+    async def unasked_memory_changes(entity_id: str, request: Request) -> JSONResponse:
+        """What a chat's last update of a memory changed though the person said nothing of it (U92)."""
+        await session(request, lane="view")
+        from row_bot.unasked_changes import read_view
+
+        return await respond(request, dto.KnowledgeUnaskedChanges, await call(read_view, entity_id))
+
+    @router.post("/knowledge/entities/{entity_id}/unasked")
+    async def put_back_memory_change(entity_id: str, request: Request) -> JSONResponse:
+        """Put one of them back, or undo that. The person's own press."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.KnowledgeUnaskedRequest, 1024)
+        from row_bot.unasked_changes import act
+
+        result = await call(act, entity_id, body.action, body.change_id,
+                            validate=dispatch_validation(request, current))
+        return await respond(request, dto.KnowledgeUnaskedResult, result)
+
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
         await session(request)
@@ -12518,14 +12538,28 @@ def create_router(
             raise ProtocolError("not_found", 404)
         return area_id
 
+    async def storage_state(request: Request) -> JSONResponse:
+        from row_bot import restored_data, storage_areas
+
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView, {
+            **view, "open_available": on_this_computer(await _context(request)),
+            "restored_damage": await call(restored_data.found)})
+
     @router.get("/storage")
     async def storage_view(request: Request) -> JSONResponse:
         await session(request)
-        from row_bot import storage_areas
+        return await storage_state(request)
 
-        view = await call(storage_areas.view)
-        return await respond(request, dto.StorageView,
-                             {**view, "open_available": on_this_computer(await _context(request))})
+    @router.delete("/storage/restored-damage")
+    async def storage_dismiss_restored_damage(request: Request) -> JSONResponse:
+        # The person read what an earlier restore damaged (U108): it stays away until another restore does.
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        from row_bot.application.client_diagnosis import dismiss_restored_data
+
+        await call(dismiss_restored_data)
+        return await storage_state(request)
 
     @router.get("/storage/areas/{area_id}/free-up")
     async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:

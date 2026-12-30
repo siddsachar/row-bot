@@ -326,7 +326,7 @@ describe('document upload retained staging', () => {
     await session.confirm();
     render(<DocumentUploads session={session} />);
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added (1 already in your documents)',
+      'Nothing new to add (1 already in your documents).',
     );
   });
 });

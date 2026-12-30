@@ -21,6 +21,9 @@ import MemoryProvenance, {
   type LoadMemoryProvenance,
 } from './MemoryProvenance';
 import EarlierVersion, { type EarlierVersionService } from './EarlierVersion';
+import UnaskedChanges, {
+  type UnaskedChangesService,
+} from '../knowledge/UnaskedChanges';
 
 export type KnowledgeNodeRelation = {
   relation_type: string;
@@ -94,6 +97,8 @@ export type MemoryPanelServices = {
   loadProvenance?: LoadMemoryProvenance;
   /** What a kept copy says of a memory and the memory doesn't any more (U50). */
   earlier?: EarlierVersionService;
+  /** What a chat's update of a memory changed unasked (U92). */
+  unasked?: UnaskedChangesService;
 };
 
 /** "thread id: abc" lines from the detail's source context. */
@@ -292,6 +297,15 @@ export default function MemoryPanel({
             >
               {summaryOpen ? 'Show less' : 'Show more'}
             </button>
+          )}
+          {services.unasked && (
+            <UnaskedChanges
+              key={`unasked-${memory.id}`}
+              id={memory.id}
+              revision={value && (value.revision ?? '')}
+              service={services.unasked}
+              onChanged={onReload}
+            />
           )}
           {services.earlier && (
             <EarlierVersion

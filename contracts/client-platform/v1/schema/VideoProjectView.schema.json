@@ -1014,6 +1014,11 @@
       "title": "Scenes",
       "type": "array"
     },
+    "silent": {
+      "default": false,
+      "title": "Silent",
+      "type": "boolean"
+    },
     "status": {
       "enum": [
         "draft",

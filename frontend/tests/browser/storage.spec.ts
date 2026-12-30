@@ -294,15 +294,21 @@ test('a command needing Python asks once to install it, and Storage shows and re
     '/__l31_fixture/downloads/restore',
   );
   expect(size).toMatch(/^about \d+ MB$/);
-  await newConversation(page);
-  await composer(page).fill('l35 python fixture');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
   const card = page.getByRole('complementary', {
     name: 'Approval required: Install Python for your projects?',
   });
-  await expect(card).toContainText(
-    `Row-Bot downloads Python 3.13 (${size}), checks it, and keeps it in its models folder.`,
-  );
+  // Where Row-Bot already has uv, only Python; else uv too, which comes first.
+  for (const [said, downloads] of [
+    ['l35 python with uv fixture', ''],
+    ['l35 python fixture', ' and uv, the tool that installs it (about 17 MB),'],
+  ] as const) {
+    await newConversation(page);
+    await composer(page).fill(said);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(card).toContainText(
+      `Row-Bot downloads Python 3.13 (${size})${downloads} from GitHub, checks it, and keeps it in its models folder.`,
+    );
+  }
   await expect(card).toContainText('This happens once.');
   await card.scrollIntoViewIfNeeded();
   await shoot(page, info, 'python-ask');

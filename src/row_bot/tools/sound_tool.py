@@ -74,9 +74,9 @@ class _SpeakInput(BaseModel):
 
 def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
     """(refusal, approval line): Row-Bot's voice, downloaded the first time it's needed after the person agrees
-    (by the approval level), as ffmpeg is. Nothing to ask when it's there."""
+    (under Auto too), as ffmpeg is. Nothing to ask when it's there."""
     from row_bot import tts
-    from row_bot.tools.approval_gate import approval_check
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK, approval_check
 
     service = tts.TTSService()
     if service.is_installed():
@@ -92,7 +92,7 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
                          "computer. This happens once."),
          "risk_class": "medium",
          "args": {"download": f"Kokoro voice ({size})", "from": tts.VOICE_DOWNLOAD_HOST}},
-        risks=(f"downloads a voice model ({size}) from GitHub and keeps it in Row-Bot's models folder",),
+        risks=(OWN_DOWNLOAD_RISK, f"downloads a voice model ({size}) from GitHub and keeps it in Row-Bot's models folder"),
         blocked_message=(f"{BLOCKED_PREFIX}this needs Row-Bot's voice, and downloading it needs approval, but this chat is "
                          "on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading Row-Bot's voice; nothing was downloaded.",
@@ -173,9 +173,9 @@ def _sent_words(voice: sound.CloudVoice, characters: int) -> str:
 
 def speech_model_consent(tool: str, purpose: str = "To transcribe this") -> tuple[str, str]:
     """(refusal, approval line): the Whisper speech model, downloaded the first time a transcript needs it after
-    the person agrees (by the approval level), as Row-Bot's voice is. Nothing to ask when it's there. purpose
+    the person agrees (under Auto too), as Row-Bot's voice is. Nothing to ask when it's there. purpose
     opens the card's question in the words of what the person asked for; the model's name waits in the details."""
-    from row_bot.tools.approval_gate import approval_check
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK, approval_check
     from row_bot.voice import get_voice_service
 
     voice = get_voice_service()
@@ -194,7 +194,8 @@ def speech_model_consent(tool: str, purpose: str = "To transcribe this") -> tupl
                          "This happens once."),
          "risk_class": "medium",
          "args": {"download": f"{model} ({size})", "from": "huggingface.co"}},
-        risks=(f"downloads a speech model ({size}) from Hugging Face and keeps it in Row-Bot's models folder",),
+        risks=(OWN_DOWNLOAD_RISK,
+               f"downloads a speech model ({size}) from Hugging Face and keeps it in Row-Bot's models folder"),
         blocked_message=(f"{BLOCKED_PREFIX}transcribing needs the speech model, and downloading it needs approval, but this "
                          "chat is on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading the speech model; nothing was downloaded.",

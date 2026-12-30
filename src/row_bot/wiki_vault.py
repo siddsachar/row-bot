@@ -2846,6 +2846,9 @@ def _parse_entity_text(text: str) -> dict | None:
                 value = json.loads(value)
             except json.JSONDecodeError:
                 value = value[1:-1]
+        if key == "subject" and not quoted_string:
+            fm[key] = wiki_notes.text_value(block)  # A name stays text: 'Ada', 1984.
+            continue
         # Handle list syntax [a, b, c]
         if isinstance(value, str) and value.startswith("[") and value.endswith("]"):
             inner = value[1:-1]
@@ -3064,6 +3067,10 @@ def sync_article(
             return None  # Nobody changed the article: there is nothing to take.
         if expected_db_revision is not None and expected_db_revision != current_revision:
             return left("both_changed")
+        header, _body = wiki_notes.split_article(text) or ("", "")
+        ours = _render_frontmatter(existing, wiki_notes.OwnText.load(baseline.get("own")).details)
+        if not wiki_notes.header_reads(header, ours) or not str(parsed["subject"]).strip():
+            return left("unreadable")
         try:
             description, own = _read_own_text(text, existing, baseline, names, strict=True)
         except wiki_notes.NotTaken as refused:

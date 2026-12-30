@@ -1,0 +1,45 @@
+/* What a chat's update of a memory changed unasked (U92): in the chat, under
+   its step, and on the memory in Knowledge. */
+.unasked-changes {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.unasked-changes p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.unasked-changes q {
+  color: var(--text-primary);
+}
+.unasked-changes .knowledge-caption-action {
+  white-space: nowrap;
+}
+.unasked-changes-said:focus {
+  outline: none;
+}
+/* In the chat's card: under the memory's name, not its icon. */
+.transcript-card > .unasked-changes {
+  grid-column: 2 / -1;
+  padding-bottom: 6px;
+}
+@media (pointer: coarse) {
+  /* The press on a row of its own: a full tap area, and lines that stay close. */
+  .unasked-changes {
+    gap: 2px;
+  }
+  .unasked-changes p:not(.unasked-changes-said) {
+    display: grid;
+    justify-items: start;
+  }
+  .unasked-changes p:not(.unasked-changes-said) .knowledge-caption-action {
+    padding-inline: 0;
+  }
+  .unasked-changes .knowledge-caption-action {
+    min-width: 44px;
+    min-height: 44px;
+    text-align: start;
+  }
+}

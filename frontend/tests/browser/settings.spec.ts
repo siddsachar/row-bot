@@ -921,6 +921,15 @@ test('Document processing reviews the selected conversation and runs the admitte
   await expect(processing.getByRole('status')).toContainText(
     'Processing started.',
   );
+  await processing
+    .getByRole('button', {
+      name: 'Check processing',
+      exact: true,
+    })
+    .click();
+  await expect(processing.getByRole('status')).toContainText(
+    'Processing started.',
+  );
   const run = await page.request.post(
     `/__p4_fixture/document-processing/${batch_id}/run`,
     { headers },
@@ -954,8 +963,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   );
   // Every saved memory is in the index afterwards.
   expect(result.not_searchable).toEqual([]);
-  // The queue reads the finished batch (it polls while one runs); the panel
-  // keeps the batch it started, with Check processing.
+  // The queue reads the finished batch (it polls while one runs).
   await page
     .getByRole('button', { name: 'Refresh queue', exact: true })
     .click();
@@ -973,15 +981,8 @@ test('Document processing reviews the selected conversation and runs the admitte
       })
       .getByText('Completed', { exact: true }),
   ).toBeVisible();
-  await processing
-    .getByRole('button', {
-      name: 'Check processing',
-      exact: true,
-    })
-    .click();
-  await expect(processing.getByRole('status')).toContainText(
-    'Processing started.',
-  );
+  // Nothing is left to start or to check: the panel is gone (U87).
+  await expect(processing).toHaveCount(0);
   expect(
     await (
       await page.request.get('/__p4_fixture/document-processing', { headers })

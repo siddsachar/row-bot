@@ -616,6 +616,7 @@
     "resource_revision_conflict": 409,
     "resource_setup_partial": 409,
     "resource_state_invalid": 503,
+    "resource_target_changed": 409,
     "resource_too_large": 413,
     "resource_unavailable": 404,
     "restore_expired": 409,

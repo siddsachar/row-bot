@@ -8,13 +8,13 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 
-from row_bot import agent, approval_review
+from row_bot import agent, approval_review, questions
 from row_bot.approval_review import ReviewVerdict
 from tests.fixtures.tasks import fresh_tasks_module
 
@@ -26,14 +26,14 @@ MESSAGE = "Save today's numbers to numbers.txt.\nThen tell me what changed since
 class Call:
     """One tool call of a chat: the card it waits on, or its result."""
 
-    def __init__(self, chat: Chat, name: str, args: dict) -> None:
+    def __init__(self, chat: Chat, name: str, args: dict, before: tuple = ()) -> None:
         builder = StateGraph(MessagesState)
         builder.add_node("tools", ToolNode(chat.tools, wrap_tool_call=agent._wrap_platform_tool_call))
         builder.add_edge(START, "tools")
         builder.add_edge("tools", END)
         self._graph = builder.compile(checkpointer=InMemorySaver())
         self._config = {"configurable": {"thread_id": "one-call"}}
-        self._run({"messages": [AIMessage(content="", tool_calls=[
+        self._run({"messages": [*before, AIMessage(content="", tool_calls=[
             {"name": name, "args": args, "id": "call-1", "type": "tool_call"}])]})
 
     def _run(self, given) -> None:
@@ -53,6 +53,7 @@ class Chat:
         self.tasks, self.tools = tasks, tools
         self.reviewed: list[dict] = []
         self.started: list[str] = []
+        self.before: tuple = ()  # What the chat already holds.
 
     def on(self, level: str) -> Chat:
         agent._approval_mode_var.set(level)
@@ -61,7 +62,7 @@ class Chat:
     def call(self, tool: str, /, **args) -> Call:
         if tool == "task_update":  # A chat reads a workflow before it changes it, and reading never asks.
             assert Call(self, "task_list", {"task_id": args["task_id"]}).card is None
-        return Call(self, tool, args)
+        return Call(self, tool, args, self.before)
 
     def make(self, **args) -> Call:
         return self.call("task_create", **{"name": "Daily numbers", "prompts": [MESSAGE], "delay_minutes": 1, **args})
@@ -250,12 +251,13 @@ def test_what_was_refused_is_not_done_through_a_workflow_there_is_already(chat, 
 
 
 @pytest.mark.parametrize("level", ["block", "approve"])
-def test_a_time_a_minute_ahead_on_a_looser_workflow_is_not_set_after_a_no(chat, loose, level):
-    """What a chat was refused must not run by itself a minute later."""
+def test_a_time_just_ahead_on_a_looser_workflow_is_not_set_after_a_no(chat, loose, level):
+    """What a chat was refused must not run by itself moments later."""
     from datetime import datetime, timedelta
 
     before = chat.tasks.get_task(loose)
-    soon = (datetime.now() + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    # Two minutes: a time is kept to the minute, so "in one" has passed when the minute turns before the call.
+    soon = (datetime.now() + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S")
     for _again in range(2):
         call = chat.on(level).call("task_update", task_id=loose, run_at=soon)
         if level == "block":
@@ -475,6 +477,115 @@ def test_switching_it_on_first_is_a_change_like_any_other(chat, loose):
     assert chat.tasks.get_task(loose)["enabled"] is False
     assert chat.on("auto").call("task_update", task_id=loose, enabled=True).card is None
     assert len(chat.reviewed) == 1 and chat.tasks.get_task(loose)["enabled"] is True
+
+
+def _asked(outcome: dict) -> tuple:
+    """The person asks for a run, and Row-Bot's question about it ends in *outcome*."""
+    card = questions.card(questions.normalize([{"header": "Photo names", "question": "It is off. What now?", "options": [
+        {"label": "Switch it on and run it", "recommended": True}, {"label": "Leave it off"}]}]))
+    return (HumanMessage("Run Photo names."), AIMessage(content="", tool_calls=[
+        {"name": "ask_person", "args": {}, "id": "q-1", "type": "tool_call"}]),
+        ToolMessage(questions.result(card, outcome), name="ask_person", tool_call_id="q-1"))
+
+
+@pytest.mark.parametrize("outcome", [questions.skipped(), questions.timed_out(), questions.no_person()])
+@pytest.mark.parametrize("level", ["approve", "auto"])
+def test_a_question_without_an_answer_is_no_yes_to_switching_a_workflow_on(chat, level, outcome):
+    task_id = chat.tasks.create_task(name="Photo names", prompts=["List the photos."], safety_mode=level, enabled=False)
+    chat.before = _asked(outcome)
+
+    asked = chat.on(level).call("task_update", task_id=task_id, enabled=True)
+    assert asked.card["person_only"] is True and "Photo names" in asked.card["question"]
+    assert "You didn't answer a question" in asked.card["review"]["reason"] and chat.reviewed == []
+    assert "said no" in asked.answer(False).result and chat.tasks.get_task(task_id)["enabled"] is False
+
+    chat.call("task_update", task_id=task_id, enabled=True).answer(True)
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
+def test_on_block_a_question_without_an_answer_leaves_the_workflow_off(chat):
+    task_id = chat.tasks.create_task(name="Photo names", prompts=["Read."], safety_mode="block", enabled=False)
+    chat.before = _asked(questions.skipped())
+
+    refused = chat.on("block").call("task_update", task_id=task_id, enabled=True)
+    assert refused.card is None and "stays switched off" in refused.result
+    assert chat.tasks.get_task(task_id)["enabled"] is False
+
+
+def _start_asked(chat, task_id: str, *, then: tuple = ()) -> tuple:
+    """The person asks for a run, and the start is refused because the workflow is off."""
+    refused = chat.call("task_run_now", task_id=task_id).result
+    assert "is switched off" in refused
+    return (HumanMessage("Run it now, please."), AIMessage(content="", tool_calls=[
+        {"name": "task_run_now", "args": {"task_id": task_id}, "id": "r-1", "type": "tool_call"}]),
+        ToolMessage(refused, name="task_run_now", tool_call_id="r-1"), *then)
+
+
+@pytest.mark.parametrize("level", ["approve", "auto"])
+def test_a_refused_start_is_no_yes_to_switching_the_workflow_on(chat, level):
+    """The person asked for one run: switching it on brings its schedule back as well, so only they do that."""
+    task_id = chat.tasks.create_task(name="Weekly notes", prompts=["Read notes.txt."], schedule="weekly:mon:09:00",
+                                     timezone="Europe/London", safety_mode=level, enabled=False)
+    chat.before = _start_asked(chat.on(level), task_id)
+
+    asked = chat.call("task_update", task_id=task_id, enabled=True)
+    assert asked.card["person_only"] is True and chat.reviewed == []
+    assert asked.card["question"] == ("Switch on “Weekly notes”? It then runs again every Monday at 09:00 "
+                                      "(Europe/London).")
+    assert "switched on, so it runs by itself again" in asked.card["description"]
+    assert "only you can switch it on" in asked.card["review"]["reason"]
+    assert "said no" in asked.answer(False).result and chat.tasks.get_task(task_id)["enabled"] is False
+
+    chat.call("task_update", task_id=task_id, enabled=True).answer(True)
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
+def test_after_a_refused_start_hands_off_switches_it_on_and_block_refuses(chat):
+    task_id = chat.tasks.create_task(name="Notes", prompts=["Read."], safety_mode="block", enabled=False)
+    chat.before = _start_asked(chat.on("block"), task_id)
+
+    refused = chat.call("task_update", task_id=task_id, enabled=True)
+    assert refused.result.startswith("BLOCKED") and chat.tasks.get_task(task_id)["enabled"] is False
+    assert chat.on("full").call("task_update", task_id=task_id, enabled=True).card is None
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
+@pytest.mark.parametrize("before", ["nothing", "another workflow", "wrote again"])
+def test_switching_one_on_that_was_asked_for_stays_as_it_was(chat, before):
+    task_id = chat.tasks.create_task(name="Notes", prompts=["Read."], safety_mode="approve", enabled=False)
+    other = chat.tasks.create_task(name="Other", prompts=["Read."], safety_mode="approve", enabled=False)
+    if before != "nothing":
+        chat.before = _start_asked(chat.on("approve"), other if before == "another workflow" else task_id, then=(
+            (AIMessage("It is off."), HumanMessage("Switch it on.")) if before == "wrote again" else ()))
+
+    assert chat.on("approve").call("task_update", task_id=task_id, enabled=True).card is None
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
+@pytest.mark.parametrize("then", ["answered", "wrote again"])
+def test_an_answer_or_a_new_message_makes_it_an_ordinary_change_again(chat, then):
+    task_id = chat.tasks.create_task(name="Photo names", prompts=["List."], safety_mode="approve", enabled=False)
+    chosen = {"row_bot_answer": "answered", "answers": [{"choices": [0], "other": ""}]}
+    chat.before = (_asked(chosen) if then == "answered"
+                   else (*_asked(questions.skipped()), AIMessage("It stays off."), HumanMessage("Switch it on.")))
+
+    assert chat.on("approve").call("task_update", task_id=task_id, enabled=True).card is None
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
+def test_starting_one_that_still_runs_says_so_and_asks_nothing(chat, loose):
+    chat.tasks._record_run_start(loose, "its-conversation", 1)
+
+    call = chat.on("approve").call("task_run_now", task_id=loose)
+    assert call.card is None and "still running" in call.result and "started in" not in call.result
+    assert chat.started == [] and len(chat.tasks.get_run_history(loose)) == 1
+
+
+def test_one_that_waits_on_its_own_card_can_be_started_anew(chat, loose):
+    run_id = chat.tasks._record_run_start(loose, "its-conversation", 1)
+    chat.tasks.mark_run_waiting(run_id, {"name": "Tidy up"})
+
+    assert "started in" in chat.on("approve").call("task_run_now", task_id=loose).answer(True).result
 
 
 def test_one_switched_off_while_its_card_waits_does_not_start(chat, loose):

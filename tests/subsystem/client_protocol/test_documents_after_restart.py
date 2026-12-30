@@ -287,10 +287,11 @@ def in_the_queue(client, batch):
     return item["status"], item["reason"]
 
 
+@pytest.mark.parametrize(("memory", "button"), [(True, "Start reading"), (False, "Make searchable")])
 def test_reading_that_a_restart_stopped_says_so_at_once_and_new_documents_wait_for_nothing(
-        library, earlier_run, restart, monkeypatch):
+        library, earlier_run, restart, monkeypatch, memory, button):
     """The process that read has ended: its lease, good for another minute and a half, holds nothing up."""
-    from row_bot import notifications
+    from row_bot import memory_switch, notifications
 
     told = []
     monkeypatch.setattr(notifications, "notify", lambda _title, message, **_: told.append(message))
@@ -298,13 +299,15 @@ def test_reading_that_a_restart_stopped_says_so_at_once_and_new_documents_wait_f
     batch = add(client, owner, ["atlas.txt"], through=lambda _: None)
     assert in_the_queue(client, batch) == ("queued", None)
     stop = earlier_run()
+    monkeypatch.setattr(memory_switch, "memory_on", lambda: memory)
     assert in_the_queue(client, batch) == ("running", None)
     stop()
 
     again = restart()
 
     assert in_the_queue(client, batch) == ("paused", "restarted")
-    assert [message for message in told if "stopped when Row-Bot closed" in message]
+    assert told == [f"Reading your documents stopped when Row-Bot closed. Press {button} in Knowledge › Documents to "
+                    "continue."]
     (job,) = again.list_jobs(batch)
     assert job.status == "queued" and Path(job.staged_path).is_file()
     # The page's button: the same document goes on, and is claimed at once.

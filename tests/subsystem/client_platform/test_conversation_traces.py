@@ -296,6 +296,23 @@ def test_a_saved_memory_is_a_remembered_chip_with_what_the_save_did(heading, act
     assert "No meat" not in repr(specialized)
 
 
+@pytest.mark.parametrize("content, named", [
+    ("Memory updated successfully.\nID: 3f2a9c1b7d4e\nSubject: Alex\nType: person\nNew content: Lives in London.", True),
+    # Held for review: its name stays out of the chat.
+    ("Memory updated successfully.\nIt stays held for review.\nID: 3f2a9c1b7d4e", False),
+    ("Memory not changed yet: this chat hasn't been shown all of it.\nID: 3f2a9c1b7d4e\nSubject: Alex", False),
+])
+def test_an_updated_memory_is_named_by_its_id_for_the_line_about_it(content, named):
+    """U92: what the update changed unasked is read by the memory's id, never taken from the step."""
+    specialized = specialize_tool_result({"name": "update_memory", "content": content})
+
+    if not named:
+        assert specialized is None or specialized.kind != "memory_updated"
+        return
+    assert (specialized.kind, specialized.memory_id, specialized.display_name) == ("memory_updated", "3f2a9c1b7d4e", "Alex")
+    assert "London" not in repr(specialized)
+
+
 @pytest.mark.parametrize("content", [
     "Not saved: this chat is incognito, and the person chose not to save this to memory.",
     "Error: the memory store is unavailable",

@@ -125,14 +125,22 @@ def detect_local_runtime() -> dict[str, Any]:
     """Loopback-only detection; lists models only when the runtime answers.
 
     Each model says whether it is starred and whether Row-Bot suggests it
-    first; Setup and Settings › Models list them that way.
+    first; Setup and Settings › Models list them that way. Models the saved
+    catalog doesn't have yet are added to it in the background, so every
+    picker offers them without a Refresh (U86).
     """
     from row_bot.models import _ollama_endpoint_parts, is_tool_compatible
+    from row_bot.providers import model_catalog_cache
     from row_bot.providers.model_visibility import annotate, read_model_visibility, withheld
 
     running = ollama_running()
+    listed = local_models() if running else []
+    try:
+        model_catalog_cache.offer_installed_ollama(listed)
+    except Exception:
+        logger.warning("Ollama's installed models could not be offered", exc_info=True)
     # Learning's personal models are offered by Learning itself, never here (L2c).
-    names = [name for name in (local_models() if running else []) if not withheld("ollama", name)]
+    names = [name for name in listed if not withheld("ollama", name)]
     models = []
     for name in names[:256]:
         # The family list only knows some models; an unknown one is not "Chat

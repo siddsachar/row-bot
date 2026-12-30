@@ -526,6 +526,21 @@ def test_auto_shows_prepare_to_the_reviewer_first(sandbox, monkeypatch, decision
     assert any("network on" in risk for risk in risks)
 
 
+def test_auto_asks_the_person_when_the_containers_image_is_downloaded_first(sandbox, monkeypatch):
+    env = sandbox
+    env.docker.images.clear()
+    monkeypatch.setattr("row_bot.approval_review.review", lambda *_a, **_k: pytest.fail("the reviewer was asked"))
+    env.mode("auto")
+    env.answer["approve"] = False
+
+    assert "nothing was installed" in env.tool._prepare_sandbox()
+
+    [asked] = env.approvals
+    assert f"First Row-Bot downloads the container's image, {IMAGE}" in asked["description"]
+    assert "This happens once." in asked["description"]
+    assert ["pull", IMAGE] not in env.docker.calls and env.docker.runs == []
+
+
 def test_a_test_run_that_lacked_pytest_offers_prepare(sandbox, monkeypatch):
     env = sandbox
     from row_bot.developer.runtime import CommandResult

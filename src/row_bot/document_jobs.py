@@ -507,12 +507,13 @@ class DocumentJobService:
                 f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}.db"
             )
             logger.error("Recovering corrupt document-ingestion DB to %s: %s", corrupt, exc)
-            if self.db_path.exists():
-                os.replace(self.db_path, corrupt)
+            # First what SQLite keeps beside it: a stop after the move would leave its last writes for the new one.
             for suffix in ("-wal", "-shm"):
                 sidecar = pathlib.Path(f"{self.db_path}{suffix}")
                 with contextlib.suppress(FileNotFoundError):
                     sidecar.unlink()
+            if self.db_path.exists():
+                os.replace(self.db_path, corrupt)
             self._initialize_schema()
 
     def _initialize_schema(self) -> None:
@@ -3148,9 +3149,12 @@ def _finalize_shared_knowledge_indexes(*, cancelled: Callable[[], bool] | None =
 
 def _notify_reading_stopped() -> None:
     try:
+        from row_bot import memory_switch
         from row_bot.notifications import notify
 
-        notify("Documents", "Reading your documents stopped when Row-Bot closed. Go on in Knowledge › Documents.",
+        button = "Start reading" if memory_switch.memory_on() else "Make searchable"  # As the page's own is named.
+        notify("Documents", f"Reading your documents stopped when Row-Bot closed. Press {button} in Knowledge › "
+                            "Documents to continue.",
                toast_type="warning", source="documents", requested=True)
     except Exception:
         logger.debug("The notice that reading stopped was skipped", exc_info=True)

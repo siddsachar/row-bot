@@ -382,6 +382,50 @@ def test_undoing_an_agent_change_is_refused_at_block(studio):
     assert BAD in (studio.repo / "README.md").read_text(encoding="utf-8"), "Block lets no change through"
 
 
+CHANGING = {
+    "write": _write,
+    "patch": _patch,
+    "import": _import,
+    "commit": lambda studio: studio.tool._commit_changes("Tidy up"),
+    "new branch": lambda studio: studio.tool._create_branch("feature"),
+    "switch branch": lambda studio: studio.tool._switch_branch("feature"),
+    "merge": lambda studio: studio.tool._fast_forward_merge("feature"),
+    "push": lambda studio: studio.tool._push_current_branch(),
+    "pull request": lambda studio: studio.tool._create_pull_request("Tidy up"),
+    "command": lambda studio: studio.tool._run_command("python make.py > made.txt"),
+}
+
+
+def _refused_by(studio: Studio, act, level: str) -> str:
+    """Who the chat's row says refused what *act* did."""
+    from row_bot.tools import approval_gate
+
+    studio.level(level)
+    studio.monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: level)
+    with approval_gate.collect_activity() as notes:
+        act(studio)
+    return approval_gate.refused_by(notes)
+
+
+@pytest.mark.parametrize("tool", CHANGING)
+def test_the_chat_can_say_that_block_refused_it(studio, tool):
+    """The row said "Wrote a file" with a tick: a Developer tool's own refusal was nothing but its words."""
+    _prepare(studio, "import" if tool == "import" else "write")
+
+    assert _refused_by(studio, CHANGING[tool], "block") == "block"
+
+    assert (studio.repo / "README.md").read_text(encoding="utf-8") == README
+    assert not (studio.repo / "made.txt").exists()
+
+
+@pytest.mark.parametrize("tool", ["write", "patch", "commit", "command"])
+def test_the_chat_can_say_that_the_person_refused_it(studio, tool):
+    _prepare(studio, "write")
+    studio.answer = False
+
+    assert _refused_by(studio, CHANGING[tool], "approve") == "denied"
+
+
 # ── The other cards ─────────────────────────────────────────────────────────
 
 
