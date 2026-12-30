@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
 import threading
@@ -62,6 +63,10 @@ WAIT_POLL_SECONDS = 2.0
 NOT_IN_A_RUN = frozenset({"presentation"})
 # How long a run waits at its end for the video of a recording its task left running.
 SAVE_SECONDS = 15.0
+# How long a run tries to delete its throwaway data folder while something has a file in it open, and with a thread
+# of its own still busy, which may never let go.
+FORGET_SECONDS = 5.0
+BUSY_FORGET_SECONDS = 1.0
 _EXIT_BY_STATUS = {"done": EXIT_DONE, "refused": EXIT_REFUSED, "budget": EXIT_BUDGET,
                    "provider_error": EXIT_PROVIDER, "usage_error": EXIT_USAGE, "error": EXIT_ERROR}
 
@@ -170,12 +175,13 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
                 sandboxes.stop_all()
             except Exception:  # noqa: BLE001 - the run's result stands
                 logger.warning("A sandbox the run started may still be running", exc_info=True)
-        if log is not None:
+        if log is not None and not written:  # Not closed: the folder it is in may hang too.
             logging.getLogger().removeHandler(log)
-            if written:  # Else the folder it is in may hang too.
-                log.close()
         if throwaway:
-            _forget(data_dir)
+            _forget(data_dir, BUSY_FORGET_SECONDS if result.left_busy else FORGET_SECONDS)
+        if log is not None and written:
+            logging.getLogger().removeHandler(log)
+            log.close()
     return result
 
 
@@ -221,16 +227,44 @@ def _say(line: str) -> None:
     print(f"row-bot run: {line}", file=sys.stderr, flush=True)
 
 
-def _forget(data_dir: Path) -> None:
-    """Delete the throwaway data folder, its conversation database closed first (Windows keeps open files)."""
+def _forget(data_dir: Path, seconds: float) -> None:
+    """Delete the throwaway data folder. Windows keeps a file something has open: what this process has open is
+    closed first, and what is left is tried again for *seconds* at most; a stop signal ends that wait. A folder that
+    stays is named, as it holds the run's chat."""
 
-    threads = sys.modules.get("row_bot.threads")
-    if threads is not None:
-        try:
-            threads.conn.close()
-        except Exception:  # noqa: BLE001 - the folder goes all the same, or what is left with it
-            logger.debug("The conversation database didn't close", exc_info=True)
-    shutil.rmtree(data_dir, ignore_errors=True)
+    signals = stopping.Signals()
+    over = threading.Event()
+
+    def forget() -> None:
+        stopping.run_within(seconds / 2, _let_go, "row-bot-run-let-go", signals)
+        while True:
+            shutil.rmtree(data_dir, ignore_errors=True)
+            if not data_dir.exists() or signals.heard or over.wait(0.1):
+                return
+
+    with signals.listening():
+        stopping.run_within(seconds, forget, "row-bot-run-forget")
+    over.set()
+    if data_dir.exists():
+        left = [str(Path(folder, name).relative_to(data_dir)) for folder, _, names in os.walk(data_dir) for name in names]
+        logger.info("The run's throwaway data folder wasn't deleted: %s (%s)", data_dir, ", ".join(left[:10]))
+        _say(f"this run's throwaway data folder wasn't deleted, and it holds its chat. Delete it yourself: {data_dir}")
+
+
+def _let_go() -> None:
+    """Close what this process has open in the data folder. The activity log's last rows are written first (its own
+    thread writes them, one for a command that was just stopped too), and the browser, the slowest, goes last."""
+
+    for name, close in (("activity_log", lambda module: module.flush(1.0)),
+                        ("background_processes", lambda module: module.close_logs()),
+                        ("threads", lambda module: module.conn.close()),
+                        ("tools.browser_tool", lambda module: module.get_session_manager().kill_all())):
+        module = sys.modules.get(f"row_bot.{name}")
+        if module is not None:
+            try:
+                close(module)
+            except Exception:  # noqa: BLE001 - the folder goes all the same, or what is left with it
+                logger.debug("%s didn't close", name, exc_info=True)
 
 
 # ── Set-up ───────────────────────────────────────────────────────────────────

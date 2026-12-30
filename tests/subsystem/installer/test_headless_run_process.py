@@ -131,6 +131,33 @@ def test_a_headless_run_does_the_task_on_a_throwaway_folder_and_leaves_a_valid_t
     assert list(run.temp.iterdir()) == []
 
 
+def test_a_server_the_task_leaves_running_goes_on_and_the_throwaway_folder_still_goes(tmp_path):
+    """Its log is a file in that folder, which Windows keeps while it is open."""
+    import psutil
+
+    run = Run(tmp_path)
+    server = run.workspace / "server.py"
+    server.write_text("import os, pathlib, time\npathlib.Path('part').write_text(str(os.getpid()))\n"
+                      "os.replace('part', 'started.txt')\nprint('serving', flush=True)\ntime.sleep(120)\n",
+                      encoding="utf-8")
+    command = f"& '{sys.executable}' server.py" if WINDOWS else f"'{sys.executable}' server.py"
+    wait = ("Get-Content started.txt" if WINDOWS else "cat started.txt")
+    with fake_chat_endpoint([calls(("run_command", {"command": command, "background": True})),
+                             calls(("run_command", {"command": wait})), text("It is up.")]) as endpoint:
+        finished = run("--task", "Start it", "--base-url", endpoint.url, "--model", MODEL, "--approval", "hands-off")
+
+    assert finished.returncode == EXIT_DONE, finished.stderr[-3000:]
+    deadline = time.monotonic() + 60
+    while not (run.workspace / "started.txt").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    server_process = psutil.Process(int((run.workspace / "started.txt").read_text(encoding="utf-8")))
+    try:
+        assert server_process.is_running()
+        assert list(run.temp.iterdir()) == []
+    finally:
+        server_process.kill()
+
+
 def _closed_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

@@ -857,6 +857,15 @@ def release_running() -> int:
     return sum(1 for record in running if runtime.release_tracked_process(record.tracked))
 
 
+def close_logs() -> None:
+    """At the end of a headless ``row-bot run`` whose data folder goes with it: what a process that keeps running
+    (:func:`release_running`) writes from here isn't kept, and its log file isn't open any more."""
+    with _LOCK:
+        logs = [record.log for record in _RECORDS.values()]
+    for log in logs:
+        log.close()
+
+
 def delete_conversation_logs(conversation_id: str) -> int:
     """Forget a deleted conversation's processes and remove their logs; returns 1 when a folder was removed."""
     with _LOCK:
