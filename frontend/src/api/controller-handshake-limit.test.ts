@@ -1,0 +1,141 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ClientController, HANDSHAKE_LIMITS_MS } from './controller';
+import { FixtureTransport } from './fixtures';
+
+/*
+ * The handshake that never gets its answer (U138): a restart or a change of
+ * network can swallow it, and the page then waited until it was reloaded.
+ */
+
+const clients: ClientController[] = [];
+afterEach(() => {
+  clients.splice(0).forEach((client) => client.dispose());
+  vi.useRealTimers();
+});
+
+/** Holds the first `held` handshakes for good, as a swallowed request is. */
+class Swallows extends FixtureTransport {
+  asked: number[] = [];
+  atWork = 0;
+  most = 0;
+  constructor(public held: number) {
+    super();
+  }
+  override async connect(signal?: AbortSignal) {
+    this.asked.push(Date.now());
+    if (this.held-- <= 0) return super.connect(signal);
+    this.atWork += 1;
+    this.most = Math.max(this.most, this.atWork);
+    try {
+      return await new Promise<never>((_, reject) =>
+        signal!.addEventListener('abort', () =>
+          reject(new DOMException('Cancelled', 'AbortError')),
+        ),
+      );
+    } finally {
+      this.atWork -= 1;
+    }
+  }
+}
+
+function opened(transport: FixtureTransport) {
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  return controller;
+}
+
+describe('a handshake without an answer', () => {
+  it('is asked again with growing gaps, one at a time, until it is answered', async () => {
+    vi.useFakeTimers();
+    const transport = new Swallows(5);
+    const controller = opened(transport);
+    const started = controller.start();
+    await vi.advanceTimersByTimeAsync(HANDSHAKE_LIMITS_MS[0] - 1);
+    expect(transport.asked).toHaveLength(1);
+    expect(controller.getSnapshot().status).toBe('loading');
+
+    await vi.advanceTimersByTimeAsync(182_001);
+    await started;
+
+    const gaps = transport.asked
+      .slice(1)
+      .map((at, i) => at - transport.asked[i]);
+    expect(gaps).toEqual([12000, 20000, 30000, 60000, 60000]);
+    expect(transport.most).toBe(1);
+    expect(controller.getSnapshot().status).toBe('ready');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(transport.asked).toHaveLength(6);
+  });
+
+  it('still counts when it comes late, and asks no more', async () => {
+    vi.useFakeTimers();
+    const transport = new FixtureTransport();
+    const connect = transport.connect.bind(transport);
+    const slow = vi
+      .spyOn(transport, 'connect')
+      .mockImplementation(async (signal) => {
+        await new Promise((resolve) => setTimeout(resolve, 11_000));
+        signal!.throwIfAborted();
+        return connect(signal);
+      });
+    const controller = opened(transport);
+    const started = controller.start();
+    await vi.advanceTimersByTimeAsync(11_000);
+    await started;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(slow).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().status).toBe('ready');
+  });
+
+  it('is asked again at once by a device that slept through its time', async () => {
+    vi.useFakeTimers();
+    const transport = new Swallows(1);
+    const controller = opened(transport);
+    const started = controller.start();
+    controller.setVisible(false);
+    controller.setVisible(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.asked).toHaveLength(1);
+
+    controller.setVisible(false);
+    vi.setSystemTime(Date.now() + 60_000); // Asleep: the clock went on, the timers didn't.
+    controller.setVisible(true);
+    await vi.advanceTimersByTimeAsync(0);
+    await started;
+    expect(transport.asked).toHaveLength(2);
+    expect(controller.getSnapshot().status).toBe('ready');
+  });
+
+  it('ends when the device goes offline, and one is asked when it is back', async () => {
+    vi.useFakeTimers();
+    const transport = new Swallows(1);
+    const controller = opened(transport);
+    void controller.start();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await controller.setOnline(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(transport.asked).toHaveLength(1);
+    expect(transport.atWork).toBe(0);
+
+    await controller.setOnline(true);
+    expect(transport.asked).toHaveLength(2);
+    expect(controller.getSnapshot().status).toBe('ready');
+    controller.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('after a restart, brings the open conversation back by itself', async () => {
+    vi.useFakeTimers();
+    const transport = new Swallows(0);
+    const controller = opened(transport);
+    await controller.start();
+    await controller.selectConversation('conversation-a');
+    transport.held = 1;
+    const back = controller.reconnect();
+    await vi.advanceTimersByTimeAsync(HANDSHAKE_LIMITS_MS[0]);
+    await back;
+    expect(transport.asked).toHaveLength(3);
+    expect(controller.getSnapshot().status).toBe('ready');
+    expect(controller.getSnapshot().conversation?.id).toBe('conversation-a');
+  });
+});

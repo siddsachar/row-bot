@@ -1367,6 +1367,11 @@ html[data-pwa-status] .notification-layer {
       var(--virtual-keyboard-inset, 0px) + var(--pwa-status-height, 0px) + 8px
   );
 }
+/* A card at the foot of the chat waits for an answer: its buttons stay free. */
+.notification-layer[data-top] {
+  top: 72px;
+  justify-content: flex-start;
+}
 .notification-layer[hidden] {
   display: none;
 }

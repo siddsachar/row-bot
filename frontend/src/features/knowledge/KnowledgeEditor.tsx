@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { MAY_BE_SAVED } from '../../api/behind-page';
+import { clientError } from '../../api/errors';
 import { Button, ErrorState, Field, Input, Select } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 
@@ -71,6 +72,8 @@ const empty: KnowledgeFields = {
   aliases: '',
   tags: '',
 };
+const CHANGED_MEANWHILE =
+  'This memory changed meanwhile, so nothing was saved. What you typed is still here. To see the memory as it is now, discard it and load again.';
 type State = {
   saved: KnowledgeEditorState | null;
   draft: KnowledgeFields;
@@ -139,7 +142,10 @@ export function createKnowledgeEditorSession(
     } catch (error) {
       if (ticket === epoch)
         emit({
-          error: "Row-Bot couldn't confirm that. Your draft is kept.",
+          error:
+            clientError(error).code === 'knowledge_changed'
+              ? CHANGED_MEANWHILE
+              : "Row-Bot couldn't confirm that. Your draft is kept.",
         });
       throw error;
     } finally {
@@ -157,23 +163,38 @@ export function createKnowledgeEditorSession(
           (target !== null && result.entity_id !== target)))
     )
       throw new Error('knowledge_receipt_changed');
+    const { saved, draft } = state;
     if (result.status === 'completed') target = result.entity_id!;
     // Saved: the entry is at the receipt's revision now, so the next change saves too (it was refused as
-    // changed elsewhere). Its fields are what was saved; the draft stays as typed.
-    const entity = state.saved?.entity;
+    // changed elsewhere). Its fields are what was saved; the draft stays as typed. One just added has an
+    // entry from here on (U143); one Row-Bot already had may say more, so it is read before a change.
+    const entity: KnowledgeEntity | null =
+      saved?.entity ??
+      (result.reused
+        ? null
+        : {
+            id: result.entity_id ?? '',
+            revision: '',
+            fields: draft,
+            status: 'active',
+            created_at: '',
+            updated_at: '',
+            saved_state: 'saved',
+            projection_state: 'unknown',
+          });
     emit({
       receipt: result,
       done: command.type,
       pending: result.status === 'partial',
       review: null,
-      ...(result.status === 'completed' && state.saved && entity
+      ...(result.status === 'completed' && saved
         ? {
             saved: {
-              ...state.saved,
-              entity: {
+              ...saved,
+              entity: entity && {
                 ...entity,
                 revision: result.revision!,
-                fields: { ...state.draft },
+                fields: { ...draft },
               },
             },
             dirty: false,
@@ -182,6 +203,9 @@ export function createKnowledgeEditorSession(
     });
     // Keep draft until an explicit load; an event/read response cannot overwrite it.
   }
+  /** "Saved." is said of the last change only: it goes when the next begins (U143). */
+  const settled = (): Partial<State> =>
+    state.receipt?.status === 'partial' ? {} : { receipt: null };
   const session = {
     getSnapshot: () => state,
     subscribe(notify: () => void) {
@@ -199,12 +223,14 @@ export function createKnowledgeEditorSession(
         draft: { ...state.draft, [name]: value },
         dirty: true,
         review: null,
+        ...settled(),
       });
     },
     load: (discardDraft = false) =>
       run(async () => {
         if (state.pending || (state.dirty && !discardDraft))
           throw new Error('knowledge_draft_retained');
+        emit(settled());
         const value = await read(() => transport.load(target));
         if ((value.entity?.id ?? null) !== target)
           throw new Error('knowledge_target_changed');
@@ -223,6 +249,14 @@ export function createKnowledgeEditorSession(
           throw new Error('knowledge_review_unavailable');
         if ((action === 'knowledge.create') !== (target === null))
           throw new Error('knowledge_target_changed');
+        emit(settled());
+        // A change always names the version it is for: without one, the memory is read first.
+        if (target !== null && !state.saved.entity?.revision) {
+          const value = await read(() => transport.load(target));
+          if (value.entity?.id !== target || !value.entity.revision)
+            throw new Error('knowledge_target_changed');
+          emit({ saved: value });
+        }
         const payload: Record<string, unknown> = {
           entity_id: target,
           revision: state.saved.entity?.revision ?? '',
@@ -336,8 +370,42 @@ export default function KnowledgeEditor({
   const perform = (call: () => Promise<unknown>) => {
     void call().catch(() => {});
   };
+  // Why nothing was saved is said beside Save, and scrolled to if the window is too low for both.
+  const said = useRef<HTMLDivElement>(null);
+  const refused = state.error || state.receipt?.status === 'rejected';
+  useEffect(() => {
+    if (refused) said.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [refused]);
   if (state.revoked) return <p>Sign in again to open knowledge.</p>;
   const locked = state.busy || state.pending;
+  const outcome = (state.receipt || state.pending || state.error) && (
+    <div className="stack" ref={said}>
+      {state.receipt?.status === 'completed' && (
+        <p role="status">
+          {state.receipt.reused ? 'Row-Bot already had this memory.' : 'Saved.'}{' '}
+          {state.receipt.projection_state === 'pending' &&
+            'Search and the wiki vault catch up in a moment.'}
+        </p>
+      )}
+      {state.receipt?.status === 'rejected' && (
+        <p role="status">{CHANGED_MEANWHILE}</p>
+      )}
+      {state.pending && (
+        <p role="status">
+          Row-Bot couldn&apos;t confirm the change. Check again before changing
+          anything else.
+        </p>
+      )}
+      {(state.pending || state.receipt) && (
+        <Button disabled={state.busy} onClick={() => perform(session.refresh)}>
+          Check again
+        </Button>
+      )}
+      {state.error && (
+        <ErrorState title="That didn’t work">{state.error}</ErrorState>
+      )}
+    </div>
+  );
   return (
     <section
       className="stack"
@@ -350,6 +418,7 @@ export default function KnowledgeEditor({
           Open editor
         </Button>
       )}
+      {!state.saved && outcome}
       {state.saved && (
         <>
           {!summaryOnly && (
@@ -413,6 +482,7 @@ export default function KnowledgeEditor({
               )}
             </>
           )}
+          {outcome}
           <div className="button-row">
             <Button
               variant="primary"
@@ -467,33 +537,6 @@ export default function KnowledgeEditor({
             )}
           </div>
         </>
-      )}
-      {state.receipt?.status === 'completed' && (
-        <p role="status">
-          {state.receipt.reused ? 'Row-Bot already had this memory.' : 'Saved.'}{' '}
-          {state.receipt.projection_state === 'pending' &&
-            'Search and the wiki vault catch up in a moment.'}
-        </p>
-      )}
-      {state.receipt?.status === 'rejected' && (
-        <p role="status">
-          This memory changed meanwhile, so nothing was saved. What you typed is
-          still here. To see the memory as it is now, discard it and load again.
-        </p>
-      )}
-      {state.pending && (
-        <p role="status">
-          Row-Bot couldn&apos;t confirm the change. Check again before changing
-          anything else.
-        </p>
-      )}
-      {(state.pending || state.receipt) && (
-        <Button disabled={state.busy} onClick={() => perform(session.refresh)}>
-          Check again
-        </Button>
-      )}
-      {state.error && (
-        <ErrorState title="That didn’t work">{state.error}</ErrorState>
       )}
     </section>
   );

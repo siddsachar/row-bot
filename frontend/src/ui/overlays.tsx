@@ -179,14 +179,15 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     phoneSheets.open,
   );
   // So does a question or approval waiting on a phone's screen: a notice would
-  // cover the words the person approves by.
+  // cover the words the person approves by. A larger window has room for both:
+  // there the notices go to the top, away from the card's buttons (U142).
   const phone = useMedia(PHONE_LAYOUT);
-  const cardWaits =
-    useSyncExternalStore(
-      noticesHeld.subscribe,
-      noticesHeld.now,
-      noticesHeld.now,
-    ) && phone;
+  const cardShown = useSyncExternalStore(
+    noticesHeld.subscribe,
+    noticesHeld.now,
+    noticesHeld.now,
+  );
+  const cardWaits = cardShown && phone;
   // Content that put its own actions in the footer (useDialogFooter): they
   // render into footerHost, and the footer's Close steps aside meanwhile.
   const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
@@ -483,12 +484,14 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
           </Dialog.Root>
           {/* Floats at the bottom centre, above the composer and the app
               notice, never over a page header, and takes no room in the
-              layout (styles.css). */}
+              layout (styles.css). While a card waits for an answer it is
+              under the page header instead. */}
           <div
             ref={layer}
             className="notification-layer"
             hidden={noticesWait || notices.length === 0}
             data-crowded={crowded || undefined}
+            data-top={(cardShown && !phone) || undefined}
             onFocus={(event) => {
               const from = event.relatedTarget;
               if (from instanceof HTMLElement && !layer.current?.contains(from))

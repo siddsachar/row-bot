@@ -744,7 +744,9 @@ export default function Home({
     try {
       const review = await controller.reviewKnowledge(action, {
         entity_id: id,
-        revision,
+        // Never sent without the version it is for (U143).
+        revision:
+          revision || (await controller.knowledgeEntityDetail(id)).revision,
       });
       const receipt = await controller.executeKnowledge({
         command_id: crypto.randomUUID(),

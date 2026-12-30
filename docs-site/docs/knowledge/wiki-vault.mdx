@@ -22,7 +22,13 @@ Row-Bot keeps a record of the articles it wrote and only ever updates or moves t
 
 ## Your Edits
 
-When you edit an article in the vault, **Sync vault edits** brings the change back to the memory. If the memory changed in Row-Bot too, **Resolve versions** lets you choose between the database version and the vault version. Correct important facts in Knowledge first when you can, so the graph remains the source of truth.
+An article you edit in the vault doesn't change the memory by itself. Row-Bot leaves your file as it is, also when you rebuild, until you bring the edit in from the Row-Bot desktop app:
+
+1. Open **Settings › Memory & documents** and find **Markdown copy (Obsidian)**. The line under **Vault folder** says how many edits wait.
+2. Choose the same folder again with **Change…**. Your articles are listed below it.
+3. Press **Import edit** beside an edited article. For several at once, tick **Select edit** on each and press **Sync selected edits**, which also says how many you ticked.
+
+If the memory changed in Row-Bot too, **Resolve versions** lets you choose between the database version and the vault version. Correct important facts in Knowledge first when you can, so the graph remains the source of truth.
 
 The title's text, the name, kind, tags and status go into the memory. Everything else you write stays in the article only, and Row-Bot keeps it there each time it updates the file: your own properties, text above the title, and text or sections below **Connections**. In an article without connections, a new heading at the end starts your own text.
 

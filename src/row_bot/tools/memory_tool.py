@@ -680,6 +680,21 @@ def _settle_delete(arguments: dict) -> dict:
     return arguments
 
 
+def _delete_refusal(arguments: dict) -> str:
+    """Why a delete can't run, said before anyone is asked: a card for an ID that is no memory has nothing to name,
+    so nobody could judge it. Empty when it names a memory."""
+    given = str(arguments.get("memory_id") or "")
+    if memory_db.get_memory(given) is not None:
+        return ""
+    if _held_named(given):
+        return _MORE_HELD
+    if kg.is_relation(given):
+        return (f"Nothing was deleted: '{given}' is the ID of a link between two memories, not of a memory. No tool "
+                "removes a link; the person can, with Edit memory on either memory in Knowledge.")
+    return (f"Nothing was deleted: no memory has the ID '{given}'. Use search_memory or list_memories to find the "
+            "correct ID.")
+
+
 def _delete_memory(memory_id: str) -> str:
     """Delete a memory by ID, or one held for review by its name."""
     memory_id = _settle_delete({"memory_id": memory_id})["memory_id"]
@@ -687,10 +702,11 @@ def _delete_memory(memory_id: str) -> str:
         from row_bot.memory_traces import STAYS_IN_CHAT
 
         return f"Memory '{memory_id}' deleted. {STAYS_IN_CHAT}"
-    return _MORE_HELD if _held_named(memory_id) else f"Memory '{memory_id}' not found."
+    return _delete_refusal({"memory_id": memory_id}) or f"Memory '{memory_id}' not found."
 
 
 _delete_memory.row_bot_settles = _settle_delete  # type: ignore[attr-defined]
+_delete_memory.row_bot_refuses_first = _delete_refusal  # type: ignore[attr-defined]
 
 
 def _resolve_entity(name_or_id: str) -> dict | None:

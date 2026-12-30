@@ -591,3 +591,31 @@ test('on a computer several notices at once stay whole too, also zoomed in', asy
     )
     .toBeLessThan(2);
 });
+
+test('on a computer a notice leaves an approval’s buttons free, also beside an open panel', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await tell(page, false);
+  await newConversation(page);
+  await composer(page).fill('c1 long approval fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page
+    .getByRole('log', { name: 'Conversation' })
+    .locator('.approval-card')
+    .last();
+  const deny = card.getByRole('button', { name: 'Deny', exact: true });
+  await expect(deny).toBeInViewport();
+  for (const width of [1280, 800]) {
+    await page.setViewportSize({ width, height: 800 });
+    await deny.scrollIntoViewIfNeeded();
+    await staysClear(page, info, `notice-beside-approval-${width}`, [deny]);
+  }
+  await deny.click();
+  // Answered, the next one is at the foot again.
+  await tell(page);
+  await expect(notice(page)).toHaveCount(1);
+  await expect
+    .poll(async () => (await notice(page).boundingBox())!.y)
+    .toBeGreaterThan(400);
+});
