@@ -2969,6 +2969,25 @@
           "default": null,
           "title": "Pass Id"
         },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
+        },
         "runtime_tool": {
           "default": "",
           "maxLength": 64,

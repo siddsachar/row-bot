@@ -100,7 +100,7 @@ def test_block_mode_refuses_without_asking_and_full_autonomy_opens_without_askin
     mode("block")
     refused = json.loads(developer_tool._create_pull_request(title="Ready"))
     assert refused["ok"] is False
-    assert "blocks attempts to open a pull request" in refused["error"]
+    assert "this chat is on Block, so it can't open a pull request" in refused["error"]
     assert pr_creates(gh) == []
 
     mode("full")

@@ -1518,7 +1518,6 @@ def stop_agent_run(run_id: str) -> dict[str, Any] | None:
     if not run:
         return None
     now = _now()
-    terminal = str(run.get("status") or "") in TERMINAL_STATUSES
     from row_bot.runtime.executions import generation_registry
     handles = [h for h in generation_registry.active() if h.domain_id == str(run_id)]
     for handle in handles:
@@ -1526,17 +1525,18 @@ def stop_agent_run(run_id: str) -> dict[str, Any] | None:
     stopping = bool(handles)
     conn = _get_conn()
     try:
+        # Told to stop, a helper may have ended by now: the state it ended in stays.
+        ends = sorted(TERMINAL_STATUSES)
+        terminal = not conn.execute(
+            "UPDATE agent_runs SET stop_requested = 1, status = ?, "
+            "status_message = 'Stop requested', finished_at = ?, updated_at = ? "
+            f"WHERE id = ? AND status NOT IN ({', '.join('?' for _ in ends)})",
+            ("stopping" if stopping else "stopped", "" if stopping else now, now, str(run_id), *ends),
+        ).rowcount
         if terminal:
             conn.execute(
                 "UPDATE agent_runs SET stop_requested = 1, updated_at = ? WHERE id = ?",
                 (now, str(run_id)),
-            )
-        else:
-            conn.execute(
-                "UPDATE agent_runs SET stop_requested = 1, status = ?, "
-                "status_message = 'Stop requested', finished_at = ?, updated_at = ? "
-                "WHERE id = ?",
-                ("stopping" if stopping else "stopped", "" if stopping else now, now, str(run_id)),
             )
         conn.commit()
     finally:

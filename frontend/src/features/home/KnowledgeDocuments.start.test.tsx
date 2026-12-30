@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { DocumentProcessingOwner } from '../knowledge/DocumentProcessingPanel';
-import { useStartWhenLocal } from './KnowledgeDocuments';
+import { useStartWhenLocal } from '../knowledge/add-and-read';
 
 /** A processing check that comes back for one upload, read where it says. */
 function owner(chat: string, embedding: string, memory_off = false) {

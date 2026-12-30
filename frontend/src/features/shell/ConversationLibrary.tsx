@@ -76,6 +76,7 @@ import {
 } from './delete-with-undo';
 import { listPlace, useListPlace } from './list-place';
 import { useLongPress } from './long-press';
+import { unusedAndEmpty } from './new-chat';
 import {
   CONVERSATION_TYPES,
   groupConversations,
@@ -458,6 +459,8 @@ export default function ConversationLibrary({
         ? 'A project'
         : 'All projects';
   const [query, setQuery] = useState(() => params.get('q') ?? '');
+  // Opened by a project's Search without words: the box is ready to type in.
+  const [typeAtOnce] = useState(() => params.get('q') === '');
   // Words a project's page searched for start the search once, then leave the address.
   useEffect(() => {
     if (!params.has('q')) return;
@@ -555,6 +558,8 @@ export default function ConversationLibrary({
       (row) =>
         matchesType(row, filter) &&
         !deleting.has(row.id) &&
+        // Never used: nothing to go back to, as in the sidebar.
+        !unusedAndEmpty(row, (id) => controller.getDraft(id)) &&
         (!project ||
           (project === 'none' ? !row.project_id : row.project_id === project)),
     ),
@@ -579,6 +584,9 @@ export default function ConversationLibrary({
   const allSelected =
     matching.length > 0 && matching.every((row) => selected.has(row.id));
   const someSelected = matching.some((row) => selected.has(row.id));
+  // Ticked chats stay ticked when another project or type is chosen, so the bar says how many aren't in view (U67).
+  const hidden =
+    selectedRows.length - matching.filter((row) => selected.has(row.id)).length;
   const allPinned =
     selectedRows.length > 0 && selectedRows.every((row) => row.pinned);
   const searching = Boolean(searchedFor) && hasSearch;
@@ -1261,6 +1269,7 @@ export default function ConversationLibrary({
               ? `Search ${scope.name}`
               : 'Search titles and messages'
         }
+        autoFocus={typeAtOnce}
         value={query}
         maxLength={200}
         onChange={(event) => {
@@ -1444,6 +1453,12 @@ export default function ConversationLibrary({
                     {selected.size
                       ? `${selected.size.toLocaleString()} selected`
                       : 'Tap chats to select'}
+                    {hidden > 0 && (
+                      <>
+                        <span className="visually-hidden">, </span>
+                        <small>{hidden.toLocaleString()} hidden</small>
+                      </>
+                    )}
                   </span>
                   <span className="library-bar-spacer" />
                   {bulkActions}
@@ -1468,7 +1483,7 @@ export default function ConversationLibrary({
                   />
                 </label>
                 <span className="library-count" aria-live="polite">
-                  {selected.size.toLocaleString()} selected
+                  {`${selected.size.toLocaleString()} selected${hidden ? ` · ${hidden.toLocaleString()} hidden by the filter` : ''}`}
                 </span>
                 <ToolbarSeparator />
                 {bulkActions}

@@ -609,3 +609,191 @@ def test_a_message_the_turn_read_never_waits_again_after_a_restart(platform):
     client_queue.recover_queue(platform.server_epoch)
     assert waiting() == []
     assert client_queue.dispatch(platform, "conversation-a", automatic=True) is None
+
+
+class _Quit(BaseException):
+    """Row-Bot is gone at this very moment."""
+
+
+def _waiting(service):
+    return client_queue.read_queue(service, "conversation-a", waiting=True).items
+
+
+def _in_chat(submission_id):
+    from row_bot import threads
+    return sum(message.id == submission_id for message in threads.get_latest_checkpoint_messages("conversation-a"))
+
+
+def _finish_parent_only(service, monkeypatch, *texts, edit=""):
+    """A finished reply with ``texts`` waiting behind it, none of them sent on yet."""
+    barrier = StreamBarrier()
+    fake = ScriptedAgentStream(completed("parent", barrier), *(completed(f"reply-{i}") for i in range(3)))
+    receipt = submit(service, fake, "reserved-parent")
+    assert barrier.entered.wait(10)
+    with monkeypatch.context() as patch:
+        patch.setattr(client_queue, "dispatch", lambda *args, **kwargs: None)
+        try:
+            ids = [enqueue(service, f"reserved-{i}", text)["submission_id"] for i, text in enumerate(texts)]
+            if edit:
+                client_queue.change(service, "conversation-a", ids[0], "0", text=edit)
+        finally:
+            barrier.release.set()
+            assert service.registry.get(receipt["execution_id"]).producer_done.wait(10)
+            settle(service)
+    return fake, ids
+
+
+def _quit_once_reserved(service, monkeypatch, **dispatch):
+    """The next message's turn is reserved, and Row-Bot is gone before the chat has the message."""
+    def quit_now(thread, payload, *, queue_record, **kwargs):
+        admissions.reserve(thread, payload["submission_id"], queue_record["generation_id"],
+                           queued_pass_id=queue_record["pass_id"])
+        raise _Quit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_start", quit_now)
+        with pytest.raises(_Quit):
+            client_queue.dispatch(service, "conversation-a", **dispatch)
+
+
+def _send_each_once(service, fake, texts):
+    """The person sends each waiting message: each is in the chat once and answered once."""
+    for text in texts:
+        item = _waiting(service)[0]
+        assert (item.text, item.state, item.editable, item.removable) == (text, "paused", True, True)
+        sent = execute(service, "conversation.queue.dispatch", f"send-{item.id}", {
+            "submission_id": item.id, "expected_queue_revision": item.revision})
+        assert service.registry.get(sent["execution_id"]).producer_done.wait(10)
+        settle(service)
+        assert _in_chat(item.id) == 1
+        assert [call["submission_id"] for call in fake.calls].count(item.id) == 1
+    assert _waiting(service) == ()
+
+
+@pytest.mark.parametrize("case", ["as sent", "edited", "one behind", "sent by hand", "paused by 5.5.2"])
+def test_a_message_that_never_reached_the_chat_waits_to_be_sent(platform, monkeypatch, case):
+    """Row-Bot stopped after it reserved a waiting message's turn and before the chat had the message. The first
+    start locked it and the second dropped it as read, though nothing had read it (#2132)."""
+    texts = ["First", "Second"] if case == "one behind" else ["First"]
+    fake, ids = _finish_parent_only(platform, monkeypatch, *texts, edit="First, edited" if case == "edited" else "")
+    if case == "edited":
+        texts = ["First, edited"]
+    if case == "sent by hand":  # After an earlier restart nothing goes by itself: the person pressed Send now.
+        platform.registry.server_epoch = "restart-zero"
+        admissions.recover("restart-zero")
+        item, = _waiting(platform)
+        _quit_once_reserved(platform, monkeypatch, submission_id=item.id, expected_revision=item.revision)
+    else:
+        _quit_once_reserved(platform, monkeypatch, automatic=True)
+    if case == "paused by 5.5.2":  # As its first start left it.
+        with admissions.transaction() as conn:
+            conn.execute("UPDATE generation_passes SET state='cancelled',terminal_status='cancelled',"
+                         "queue_state='paused',queue_revision=queue_revision+1,queue_epoch='restart-zero' "
+                         "WHERE submission_id=?", (ids[0],))
+
+    for epoch in ("restart-one", "restart-two", "restart-three"):
+        platform.registry.server_epoch = epoch
+        admissions.recover(epoch)
+        assert [(item.id, item.text, item.state, item.editable) for item in _waiting(platform)] == [
+            (submission_id, text, "paused", True) for submission_id, text in zip(ids, texts, strict=True)]
+        # Row-Bot never sends one by itself after a restart.
+        assert client_queue.dispatch(platform, "conversation-a", automatic=True) is None
+        assert len(fake.calls) == 1 and not any(map(_in_chat, ids))
+
+    _send_each_once(platform, fake, texts)
+
+
+def test_a_message_that_never_reached_the_chat_can_be_edited_or_discarded(platform, monkeypatch):
+    fake, (submission_id,) = _finish_parent_only(platform, monkeypatch, "First")
+    _quit_once_reserved(platform, monkeypatch, automatic=True)
+    admissions.recover("restart-one")
+    item, = _waiting(platform)
+    client_queue.change(platform, "conversation-a", submission_id, item.revision, text="First, edited")
+    admissions.recover("restart-two")
+    item, = _waiting(platform)
+    assert (item.text, item.editable) == ("First, edited", True)
+    client_queue.change(platform, "conversation-a", submission_id, item.revision, remove=True)
+    admissions.recover("restart-three")
+    assert _waiting(platform) == ()
+    assert len(fake.calls) == 1 and not _in_chat(submission_id)
+
+
+@pytest.mark.parametrize("left_by", ["this version", "5.5.2"])
+def test_a_message_the_chat_already_has_is_never_offered_or_sent_again(platform, monkeypatch, left_by):
+    """Row-Bot stopped one step later: the chat has the message, and its turn never began."""
+    from langchain_core.messages import HumanMessage
+    from row_bot import threads
+    fake, (submission_id,) = _finish_parent_only(platform, monkeypatch, "First")
+    _quit_once_reserved(platform, monkeypatch, automatic=True)
+    assert threads.append_checkpoint_messages("conversation-a", [HumanMessage(content="First", id=submission_id)])
+    if left_by == "5.5.2":  # Its first start.
+        with admissions.transaction() as conn:
+            conn.execute("UPDATE generation_passes SET state='interrupted',terminal_status='interrupted',"
+                         "queue_state='paused',queue_epoch='restart-zero' WHERE submission_id=?", (submission_id,))
+    for epoch in ("restart-one", "restart-two", "restart-three"):
+        admissions.recover(epoch)
+        assert not any(item.editable or item.removable for item in _waiting(platform))
+        assert client_queue.dispatch(platform, "conversation-a", automatic=True) is None
+    row = client_queue._row("conversation-a", submission_id)
+    with pytest.raises(admissions.AdmissionError):
+        client_queue.dispatch(platform, "conversation-a", submission_id=submission_id,
+                              expected_revision=str(row["queue_revision"]))
+    assert _in_chat(submission_id) == 1 and len(fake.calls) == 1
+
+
+@pytest.mark.parametrize("then", ["send it", "another message first", "restart"])
+def test_a_message_the_chat_could_not_take_waits_to_be_sent(platform, monkeypatch, then):
+    """No crash: the chat couldn't be written when the message's turn came. It was locked, and a restart, or
+    another message sent meanwhile, kept it from ever being sent."""
+    from row_bot import threads
+    from row_bot.application.client_platform import ClientPlatformError
+    fake, (submission_id,) = _finish_parent_only(platform, monkeypatch, "First")
+    with monkeypatch.context() as patch:
+        patch.setattr(threads, "append_checkpoint_messages", lambda *args, **kwargs: False)
+        with pytest.raises(ClientPlatformError, match="checkpoint_unavailable"):
+            client_queue.dispatch(platform, "conversation-a", automatic=True)
+    assert [(item.id, item.state, item.editable) for item in _waiting(platform)] == [(submission_id, "paused", True)]
+    if then == "another message first":  # Messages keep their order: the waiting one goes, or is discarded, first.
+        with pytest.raises(ClientPlatformError, match="queue_pending"):
+            submit(platform, fake, "sent-meanwhile")
+    if then == "restart":
+        for epoch in ("restart-one", "restart-two"):
+            platform.registry.server_epoch = epoch
+            admissions.recover(epoch)
+    assert len(fake.calls) == 1 and not _in_chat(submission_id)
+    _send_each_once(platform, fake, ["First"])
+
+
+@pytest.mark.parametrize("read", ["has the message", "cannot be read"])
+def test_a_turn_that_failed_to_begin_offers_its_message_again_only_when_the_chat_lacks_it(platform, monkeypatch, read):
+    """The chat took the message and the turn then failed to begin, or the chat can't be read to tell."""
+    from row_bot import threads
+    fake, (submission_id,) = _finish_parent_only(platform, monkeypatch, "First")
+
+    def fail(*args, **kwargs):
+        raise admissions.AdmissionError("admission_conflict")
+
+    with monkeypatch.context() as patch:
+        if read == "has the message":
+            patch.setattr(admissions, "admit", fail)
+        else:
+            def lose(*args, **kwargs):
+                patch.setattr(threads.checkpointer, "get_tuple", unreadable)
+                return False
+
+            real = threads.checkpointer.get_tuple
+
+            def unreadable(config):
+                if config["configurable"].get("checkpoint_ns"):
+                    return real(config)
+                raise sqlite3.OperationalError("disk I/O error")
+
+            patch.setattr(threads, "append_checkpoint_messages", lose)
+        with pytest.raises(Exception):
+            client_queue.dispatch(platform, "conversation-a", automatic=True)
+    item, = _waiting(platform)
+    assert (item.id, item.editable, item.removable) == (submission_id, False, False)
+    assert _in_chat(submission_id) == (read == "has the message") and len(fake.calls) == 1
+    if read == "cannot be read":  # The next start could read it, and settles it.
+        admissions.recover("restart-one")
+        _send_each_once(platform, fake, ["First"])

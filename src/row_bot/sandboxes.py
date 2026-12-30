@@ -242,7 +242,9 @@ def _sign_ins() -> set[str]:
     and a starting point keep them as they are then (X3), so no starting point holds one."""
     from row_bot.profile_restore import SECRET_ENTRIES
 
-    return set(_SIGN_IN) | SECRET_ENTRIES
+    names = set(_SIGN_IN) | SECRET_ENTRIES
+    # And what SQLite keeps beside a database among them: an older one put back beside it would damage it.
+    return names | {name + beside for name in names if name.endswith(".db") for beside in ("-wal", "-shm", "-journal")}
 
 
 # What "Save as starting point" keeps (X3): its data folder and workspace, and what was brought in (X2).

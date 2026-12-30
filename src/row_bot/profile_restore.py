@@ -1,16 +1,29 @@
 """Stage a validated backup and apply it when Row-Bot next starts (decision 21).
 
-Standard library only: the server applies a pending restore at the very top
-of ``row_bot.app``, before anything opens a database. The current profile is
+Plain file moves, nothing that opens the profile: the server applies a pending
+restore at the very top of ``row_bot.app``, before anything opens a database. The current profile is
 kept aside in ``before-restore-<time>`` inside the data folder; what a backup
 never holds (secrets, runtimes, caches and logs) stays where it is, so a
 restore on the same computer keeps working sign-ins and downloaded runtimes.
 What sits in the data folder without being the profile (``outside_profile``)
 stays where it is too. A restore is only ever staged by an explicit,
 confirmed command.
+
+What SQLite keeps beside a database (``-wal``, ``-shm``, ``-journal``) goes where
+the database goes: its last writes are only there, and left behind they would be
+played into the restored database.
+
+Every step is one rename, and the marker says which phase the restore is in, so
+a start after a stop in the middle (power loss, the process ended) goes on from
+there. A file another program holds fails the rename, with nothing copied or
+half deleted, and what was moved goes back. What a program wrote into the data
+folder after such a stop never blocks the way on or back: it is set aside, under
+its own name, in the ``before-restore`` folder's ``IN_BETWEEN`` folder.
 """
 from __future__ import annotations
 
+import contextlib
+import itertools
 import json
 import logging
 import os
@@ -19,6 +32,8 @@ import shutil
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Iterable
+
+from row_bot import file_replace
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +45,8 @@ RESULT_FILE = "restore-result.json"
 ASIDE_PREFIX = "before-restore-"
 # A folder that isn't the profile waits here while a restore swaps the profile.
 PARKED_PREFIX = ".restore-kept-"
+# In the folder of the profile set aside: what a program wrote between a stop in the middle and the next start.
+IN_BETWEEN = "written-in-between"
 
 # Never in a backup: secrets and sign-ins that only work on this computer.
 SECRET_ENTRIES = frozenset({
@@ -71,9 +88,39 @@ SECRET_NAMES = re.compile(
 )
 
 
+# What SQLite keeps beside a database, by the database's name.
+_BESIDE = re.compile(r"(.+)-(?:wal|shm|journal)", re.IGNORECASE)
+_DATABASE_FILES = ("", "-wal", "-shm", "-journal")
+_BESIDE_DATABASE = re.compile(r".+\.(?:db|sqlite3?)-(?:wal|shm|journal)", re.IGNORECASE)
+# The marker's phases: the current profile moves aside, then the staged files move in. Undoing the second is a
+# start of the first, so a stop while undoing is one of these two as well.
+_MOVING_ASIDE = "moving_aside"
+_MOVING_IN = "moving_in"
+_UNFINISHED = ("Row-Bot didn't start: a restore from a backup isn't finished, because a file in its data folder can't be "
+               "moved. Nothing was deleted. Close other programs that use the folder, then start Row-Bot again.")
+
+
 def kept_in_place(name: str) -> bool:
-    """A top-level entry a backup never holds and a restore never touches."""
+    """A top-level entry a backup never holds and a restore never touches, but for the files SQLite keeps beside a
+    database: a backup never holds them, and a restore moves them with their database (``_stays``)."""
     return name in SECRET_ENTRIES or name in LOCAL_ENTRIES or bool(LOCAL_NAMES.fullmatch(name))
+
+
+def beside_a_database(name: str) -> bool:
+    """A file SQLite keeps beside a database. An archive's databases are whole copies, so it needs none."""
+    return bool(_BESIDE_DATABASE.fullmatch(name))
+
+
+def _stays(name: str) -> bool:
+    """Whether a restore leaves this top-level entry where it is; a database's own files do as the database does."""
+    # The launcher may be writing one of its files right now, by way of a .tmp beside it.
+    return name.startswith(PENDING_MARKER) or kept_in_place(_database_of(name.removesuffix(".tmp")))
+
+
+def _database_of(name: str) -> str:
+    """The database a file belongs to by its name; any other name is its own."""
+    beside = _BESIDE.fullmatch(name)
+    return beside[1] if beside else name
 
 
 def claude_code_files() -> list[Path]:
@@ -165,7 +212,9 @@ def pending(data_dir: Path) -> dict | None:
 def cancel(data_dir: Path) -> bool:
     """Drop a staged restore; the current profile is untouched."""
     had = (data_dir / PENDING_MARKER).exists() or (data_dir / PENDING_DIR).exists()
-    (data_dir / PENDING_MARKER).unlink(missing_ok=True)
+    for name in (f"{PENDING_MARKER}.partial", PENDING_MARKER):
+        with contextlib.suppress(FileNotFoundError):
+            file_replace.unlink(data_dir / name)
     shutil.rmtree(data_dir / PENDING_DIR, ignore_errors=True)
     return had
 
@@ -187,95 +236,194 @@ def _write_result(data_dir: Path, value: dict) -> None:
     (data_dir / RESULT_FILE).write_text(json.dumps(value, indent=2), encoding="utf-8")
 
 
+def _record(data_dir: Path, marker: dict) -> dict:
+    """Save the marker whole and on the disk before the moves it speaks of."""
+    partial = data_dir / f"{PENDING_MARKER}.partial"
+    with open(partial, "w", encoding="utf-8") as sink:
+        sink.write(json.dumps(marker, indent=2))
+        sink.flush()
+        os.fsync(sink.fileno())
+    file_replace.replace(partial, data_dir / PENDING_MARKER)
+    return marker
+
+
+def _families(names: Iterable[str]) -> list[list[str]]:
+    """The names by what moves together, a database first and then the files beside it."""
+    found: dict[str, list[str]] = {}
+    for name in sorted(names):
+        found.setdefault(_database_of(name), []).append(name)
+    return [found[key] for key in sorted(found)]
+
+
+def _there(folder: Path, names: Iterable[str]) -> list[str]:
+    return [name for name in names if os.path.lexists(folder / name)]
+
+
+def _set_apart(data_dir: Path, names: list[str], aside: Path) -> None:
+    """Move what a program wrote after a stop in the middle out of the way, together and under its own names."""
+    if not names:
+        return
+    numbered = (aside / (IN_BETWEEN if number == 1 else f"{IN_BETWEEN}-{number}") for number in itertools.count(1))
+    folder = next(place for place in numbered if not _there(place, names))
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        file_replace.rename(data_dir / name, folder / name)
+    logger.warning("Written while a restore was half done, set aside in %s/%s: %s", aside.name, folder.name,
+                   ", ".join(names))
+
+
+def _move_out(data_dir: Path, names: Iterable[str], folder: Path, aside: Path) -> None:
+    """Out of the data folder. A name *folder* has already was moved before a stop, so the one here is newer."""
+    for family in _families(names):
+        database = _database_of(family[0])
+        newer = family if database in family and _there(folder, [database]) else _there(folder, family)
+        _set_apart(data_dir, newer, aside)
+        for name in family:
+            if name not in newer:
+                file_replace.rename(data_dir / name, folder / name)
+
+
+def _move_in(folder: Path, names: Iterable[str], data_dir: Path, aside: Path, *, emptied: bool) -> None:
+    """Into the data folder. What is there by such a name is newer, and so are the files beside such a database, but
+    for one: when the data folder wasn't *emptied* first, a file alone there waits for its database to come back."""
+    for family in _families(names):
+        database = _database_of(family[0])
+        whole = database in family and (emptied or bool(_there(data_dir, [database])))
+        newer = [database + suffix for suffix in _DATABASE_FILES] if whole else family
+        _set_apart(data_dir, _there(data_dir, newer), aside)
+        for name in family:
+            file_replace.rename(folder / name, data_dir / name)
+
+
+def _free_aside(data_dir: Path, now: datetime | None) -> str:
+    name = f"{ASIDE_PREFIX}{(now or datetime.now()).strftime('%Y%m%d-%H%M%S')}"
+    return next(found for found in (name, *(f"{name}-{number}" for number in range(2, 1000)))
+                if not (data_dir / found).exists())
+
+
 def apply_pending(data_dir: Path, *, now: datetime | None = None) -> dict | None:
-    """Apply a staged restore; called once at start, before any database opens.
+    """Apply a staged restore, or finish one that was stopped; called once at start, before any database opens.
 
     Everything a backup can hold is moved aside first, then the staged files
-    move in. Any failure puts the kept-aside profile back and says so.
+    move in. Any failure puts the kept-aside profile back and says so; an
+    ``OSError`` from here means that couldn't be done yet either, and the
+    marker is still there.
     """
     marker = pending(data_dir)
-    staged = data_dir / PENDING_DIR / "files"
     if marker is None:
         return None
-    if not staged.is_dir():
+    staged = data_dir / PENDING_DIR / "files"
+    if "phase" not in marker and not staged.is_dir():
         cancel(data_dir)
         return None
-    stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
-    aside = data_dir / f"{ASIDE_PREFIX}{stamp}"
-    aside.mkdir(parents=True, exist_ok=False)
     outside = _recorded_outside(marker)
-    parked: list[tuple[Path, Path]] = []
-    moved_aside: list[str] = []
-    moved_in: list[str] = []
     try:
-        # The workspace (and anything else that isn't the profile) waits beside
-        # the profile while it is swapped, then goes back where it was.
-        for index, path in enumerate(outside["paths"]):
-            source = data_dir.joinpath(*PurePosixPath(path).parts)
-            if kept_in_place(PurePosixPath(path).parts[0]) or source.is_symlink() or not source.exists():
-                continue
-            holder = data_dir / f"{PARKED_PREFIX}{index}"
-            shutil.move(str(source), str(holder))
-            parked.append((holder, source))
-        for entry in sorted(data_dir.iterdir(), key=lambda item: item.name):
-            if (entry.name == aside.name or entry.name == PENDING_MARKER or kept_in_place(entry.name)
-                    or is_outside((entry.name,), outside)):
-                continue
-            shutil.move(str(entry), str(aside / entry.name))
-            moved_aside.append(entry.name)
-        for entry in sorted(staged.iterdir(), key=lambda item: item.name):
-            if kept_in_place(entry.name) or is_outside((entry.name,), outside):
-                continue  # Never let an archive replace what a backup cannot hold.
-            shutil.move(str(entry), str(data_dir / entry.name))
-            moved_in.append(entry.name)
+        if "phase" not in marker:
+            marker = _record(data_dir, {**marker, "phase": _MOVING_ASIDE, "kept_aside": _free_aside(data_dir, now)})
+        aside = data_dir / marker["kept_aside"]
+        if marker["phase"] == _MOVING_ASIDE:
+            aside.mkdir(exist_ok=True)
+            _park(data_dir, outside, aside)
+            _move_out(data_dir, _profile_names(data_dir, outside), aside, aside)
+            marker = _record(data_dir, {**marker, "phase": _MOVING_IN})
+        # Never let an archive replace what a backup cannot hold.
+        _move_in(staged, _profile_names(staged, outside), data_dir, aside, emptied=True)
     except OSError as exc:
         logger.error("Restore could not be applied; keeping the current profile", exc_info=True)
-        for name in moved_in:
-            target = data_dir / name
-            if target.is_dir():
-                shutil.rmtree(target, ignore_errors=True)
-            else:
-                target.unlink(missing_ok=True)
-        for name in moved_aside:
-            shutil.move(str(aside / name), str(data_dir / name))
-        _unpark(parked)
-        shutil.rmtree(aside, ignore_errors=True)
-        cancel(data_dir)
+        _put_back(data_dir, marker, outside)
         value = {"status": "failed", "reason": type(exc).__name__,
                  "source_created_at": marker.get("created_at", "")}
+    else:
+        _unpark(data_dir, outside, aside)
+        value = {
+            "status": "applied",
+            "applied_at": (now or datetime.now()).isoformat(timespec="seconds"),
+            "source_created_at": marker.get("created_at", ""),
+            "source_name": marker.get("source_name", ""),
+            "kept_aside": aside.name,
+            "sign_in_again": marker.get("sign_in_again", []),
+        }
+        logger.info("Restored the profile from a backup; the previous one is in %s", aside.name)
+    try:
         _write_result(data_dir, value)
-        return value
-    _unpark(parked)
+    except OSError:  # The profile is whole either way.
+        logger.error("What came of the restore couldn't be saved", exc_info=True)
     cancel(data_dir)
-    value = {
-        "status": "applied",
-        "applied_at": (now or datetime.now()).isoformat(timespec="seconds"),
-        "source_created_at": marker.get("created_at", ""),
-        "source_name": marker.get("source_name", ""),
-        "kept_aside": aside.name,
-        "sign_in_again": marker.get("sign_in_again", []),
-    }
-    _write_result(data_dir, value)
-    logger.info("Restored the profile from a backup; the previous one is in %s", aside.name)
     return value
 
 
-def _unpark(parked: list[tuple[Path, Path]]) -> None:
+def _profile_names(folder: Path, outside: dict) -> list[str]:
+    """What a restore moves: every top-level entry of the profile, with the files beside its databases."""
+    return [entry.name for entry in folder.iterdir()
+            if not _stays(entry.name) and not is_outside((entry.name,), outside)]
+
+
+def _put_back(data_dir: Path, marker: dict, outside: dict) -> None:
+    """The kept-aside profile back where it was, whichever phase the restore was in."""
+    if "phase" not in marker:
+        return  # Nothing was moved yet.
+    aside = data_dir / marker["kept_aside"]
+    if marker["phase"] == _MOVING_IN:
+        # Everything of the profile was aside by then, so what is here came from the backup.
+        staged = data_dir / PENDING_DIR / "files"
+        staged.mkdir(parents=True, exist_ok=True)
+        _move_out(data_dir, _profile_names(data_dir, outside), staged, aside)
+        _record(data_dir, {**marker, "phase": _MOVING_ASIDE})
+    if aside.is_dir():
+        _move_in(aside, [entry.name for entry in aside.iterdir() if not entry.name.startswith(IN_BETWEEN)],
+                 data_dir, aside, emptied=False)
+    _unpark(data_dir, outside, aside)
+    with contextlib.suppress(OSError):  # It stays while it holds what was written in between.
+        aside.rmdir()
+
+
+def _parked(data_dir: Path, outside: dict, aside: Path) -> list[tuple[Path, Path]]:
+    """(holder, place) of each folder that isn't the profile and sits in the data folder. The holders are this
+    restore's own: one an earlier restore couldn't put back is never taken for them."""
+    prefix = PARKED_PREFIX + aside.name.removeprefix(ASIDE_PREFIX)
+    return [(data_dir / f"{prefix}-{index}", data_dir.joinpath(*PurePosixPath(path).parts))
+            for index, path in enumerate(outside["paths"]) if not kept_in_place(PurePosixPath(path).parts[0])]
+
+
+def _park(data_dir: Path, outside: dict, aside: Path) -> None:
+    """The workspace (and anything else that isn't the profile) waits beside the profile while it is swapped."""
+    for holder, place in _parked(data_dir, outside, aside):
+        if place.is_symlink() or not place.exists():
+            continue  # Not there, or waiting already since a stop.
+        if holder.exists():
+            _set_apart(place.parent, [place.name], aside)
+        else:
+            file_replace.rename(place, holder)
+
+
+def _unpark(data_dir: Path, outside: dict, aside: Path) -> None:
     """Put each folder that waited during a restore back where it was."""
-    for holder, source in reversed(parked):
+    for holder, place in _parked(data_dir, outside, aside):
+        if not holder.exists():
+            continue
         try:
-            source.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(holder), str(source))
+            place.parent.mkdir(parents=True, exist_ok=True)
+            _set_apart(place.parent, _there(place.parent, [place.name]), aside)
+            file_replace.rename(holder, place)
         except OSError:
             # It stays, whole, in the data folder under its holder's name.
             logger.error("A folder kept out of the restore stays in %s", holder.name, exc_info=True)
 
 
 def apply_on_start() -> None:
-    """The server's first step: apply a staged restore, never raising."""
+    """The server's first step: apply a staged restore.
+
+    A start goes on whatever comes of it, but for one case: with part of the
+    profile moved and no way on or back for now, Row-Bot would make a new, empty
+    profile in its place, so it doesn't start (``SystemExit``) and says why.
+    """
+    data_dir = None
     try:
         from row_bot.data_paths import get_row_bot_data_dir
 
-        apply_pending(get_row_bot_data_dir())
+        data_dir = get_row_bot_data_dir()
+        apply_pending(data_dir)
     except Exception:  # pragma: no cover - start must go on regardless
         logger.error("Pending restore check failed", exc_info=True)
+        if data_dir is not None and "phase" in (pending(data_dir) or {}):
+            raise SystemExit(_UNFINISHED) from None

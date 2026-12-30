@@ -17,14 +17,15 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
   model, agent, approval level and code folder. Chats already in it keep their own settings.
 - **Documents for a project** - add documents from Knowledge or upload new ones on the project's page. Its chats
-  search only those, and **Always include** sends a short one in full with every message.
+  search only those, and **Always include** sends a short one in full with every message. **Upload** offers **Add and
+  read**, so a new document is ready for its chats in one press.
 - **Memory that stays with the project** - what Row-Bot learns from a project's chats and documents is recalled
   there, never in another project's chats. What it knows about you stays general memory, and chats outside projects recall
   everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
   chat. To keep a chat out of memory, make it incognito, in a project or not.
 - **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts the
-  other chats, with a board on the project's page showing each chat's state and time, and the tokens of a chat that
-  keeps going.
+  other chats, with a board on the project's page showing each chat's state and time, which ones were stopped or
+  didn't finish, and the tokens of a chat that keeps going.
 - **Find and organise** - search a project's chats and messages from its page, filter the Library by project, give
   a workflow a project so its runs land there, and use `/project` in a chat app to show or change a conversation's
   project. Archive a project to set it aside; delete it with **Undo**, keeping its chats unless you choose otherwise.
@@ -214,9 +215,16 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   then. A no to one request inside the sandbox is asked again on the next run.
 - **Each answer has its own line in Activity** - when one step asked you two things, Settings › System › Activity kept
   one line for both, and could say **Not answered** after you had said no. Now each question keeps its own answer.
+- **A refused change says so in the chat** - when Block kept Row-Bot from changing a file in a code folder, the chat still
+  showed a green tick and "Wrote a file". What was refused now says so without opening it, and why, such as "Didn't
+  write a file · this chat is on Block" or "Didn't delete a file · you said no". That goes for files, commands, Git and
+  apps alike.
 
 ### Chats, Tools And Answers
 
+- **Chats share a code folder without standing still** - a chat takes its code folder when it first uses it, not when
+  its turn starts, so chats that don't touch the code work side by side. One that has to wait says **Waiting for the
+  code folder**, with **Stop**, and a project's board shows it too.
 - **Keep going until it's done** - press **∞** beside Send, or type `/keepgoing` and what to do, and Row-Bot keeps
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
   **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
@@ -295,6 +303,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   blink, and the docked Buddy shows a turn's progress as it happens.
 - **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
   **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
+- **A waiting message stays until you send it** - if Row-Bot stopped just as it was about to send a message you had
+  waiting, or couldn't save it to the chat, the message locked or disappeared after a restart. It now stays above the
+  message box until you send, edit or discard it. Thanks to @Dripping5384. (#2132)
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
@@ -309,6 +320,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   sign-in also shows at once, and no longer holds up the rest of the window.
 - **No false alarm as you leave a page in Safari** - when you left a page that was still opening, "This page couldn't
   load" could show until the next page came. It now shows only when the page really can't load, about 2 seconds later.
+- **The Library says what a filter hides** - chats you ticked stay ticked when you choose another project or type, and
+  Pin, Move, Export and Delete still act on them. The bar now says how many you can't see, such as "2 selected · 2
+  hidden by the filter". On a phone, **Delete** no longer hangs over the edge of that bar when one chat is ticked.
 - **Pin a chat and keep writing** - after you pinned, unpinned or moved the chat you had open, its next message was
   refused with "This changed somewhere else" until a reload. It now sends. If another window really changed the chat
   first, your message stays in the box to send again.
@@ -335,6 +349,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Unsaved changes to a video are kept** - closing the Video panel or reloading the page dropped them without a word.
   They now stay in the window until you save or discard them, and **Save** stays in sight however far you scroll. If
   Row-Bot makes a newer version meanwhile, you choose which to keep.
+- **A video's card in the chat keeps up** - made or changed in the Video panel, a video's card in the chat still said
+  **Storyboard** until you reloaded the page. It now follows the panel and plays the video once it's made. Pressing
+  **Save** or **Discard** in the panel from the keyboard leaves you at the scene you were changing.
+- **The Video panel says why where you pressed** - when **Make video** couldn't start, such as without ffmpeg, the reason
+  stood at the very foot of the panel, out of sight. It now shows beside the button you pressed, for every button in
+  the panel, until the next press.
 - **The preview shows your pictures** - before a video was made, a scene from a picture or a workspace clip played as a
   black screen for 3 seconds. It now shows that picture, or the clip's first, for as long as the scene lasts.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
@@ -447,6 +467,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   provider** in Settings › Models, instead of the top of the page. A few other links to Settings had the same fault.
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **A chat puts its helpers' work together** - in a chat with a code folder, Row-Bot can change files there again when it
+  goes on after its helpers have finished. Before, it could only say what they had done.
+- **Stop ends the helper a chat waits for** - when Row-Bot waited for a helper, Stop left the helper working. Now both
+  end at once. And Row-Bot no longer waits a minute for a helper that can't start before the reply ends, because both
+  write in the same folder.
 - **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
   that wait too, which could last a minute.
 - **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.
@@ -639,6 +664,14 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 ### On The Computer
 
+- **Restoring a backup gives back that backup** - a restore could mix what you did after the backup into the restored
+  chats, workflows and memories, and damage some of them. Now what you get is the backup as it was made, and the copy
+  set aside beside it has everything up to the restore. If the computer stops in the middle, the next start finishes
+  the restore; if a file is in use, Row-Bot says the restore failed and your profile stays as it was. The same goes
+  for moving Row-Bot to another computer.
+- **When Row-Bot can't start, it says why** - if its data is being compacted, or a restore can't finish because another
+  program holds a file, a message says so and Row-Bot closes. Before, it said **Loading** and then opened a page that
+  didn't answer.
 - **Ask Row-Bot from your code editor** - Claude Code, Cursor, Codex and Zed can ask Row-Bot, search its memory and
   list your chats. Connect one in Settings › Devices & remote access › **Editors**.
 - **Copy diagnostics for a bug report** - Settings › System › Logs has **Copy diagnostics**. It shows the whole text
