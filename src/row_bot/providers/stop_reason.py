@@ -5,6 +5,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from row_bot.providers.tool_protocol import unclosed
+
 # Stop reasons that mean the reply hit the output token limit.
 OUTPUT_LIMIT_STOP_REASONS = frozenset({
     "length",  # Chat Completions, OpenAI-compatible routes, Ollama
@@ -84,27 +86,16 @@ def cut_in_a_call(name: str) -> str:
 
 
 def is_cut_call(arguments: Any, stop_reason: str) -> bool:
-    """Whether a tool call's arguments stop in the middle: inside a text, or with a bracket still open in a reply
-    that didn't finish by its own word. (Some models leave out the last bracket of a call they did finish.)"""
-    if not isinstance(arguments, str) or not arguments.strip():
+    """Whether a tool call's arguments stop in the middle, in a reply that didn't finish by its own word. (In one that
+    did, the model wrote them wrongly: ``tool_protocol.read_arguments``.)"""
+    reason = stop_reason.strip().lower()
+    if not isinstance(arguments, str) or not (reason in {"", "incomplete"} or stopped_at_output_limit(reason)):
         return False
     try:
         json.loads(arguments, strict=False)
         return False
     except json.JSONDecodeError:
-        pass
-    in_text = escaped = False
-    depth = 0
-    for char in arguments:
-        if in_text:
-            in_text = escaped or char != '"'
-            escaped = char == "\\" and not escaped
-        elif char == '"':
-            in_text = True
-        else:
-            depth += (char in "{[") - (char in "}]")
-    reason = stop_reason.strip().lower()
-    return in_text or (depth > 0 and (reason in {"", "incomplete"} or stopped_at_output_limit(reason)))
+        return any(unclosed(arguments))
 
 
 # In a reply's metadata: it reached its output limit in the middle of a tool call, which was left out.

@@ -68,7 +68,7 @@ def _responses(words="", calls=(), stop="stop"):
     events, output = [], []
     for index, arguments in enumerate(calls):
         item = {"type": "function_call", "id": f"fc_{index}", "call_id": f"call_{index}", "name": "write_file"}
-        done = {**item, "arguments": arguments, "status": "completed" if arguments == WHOLE else "incomplete"}
+        done = {**item, "arguments": arguments, "status": "incomplete" if stop == "limit" and arguments == HALF else "completed"}
         output.append(done)
         events += [{"type": "response.output_item.added", "output_index": index, "item": {**item, "arguments": ""}},
                    {"type": "response.function_call_arguments.delta", "output_index": index, "item_id": item["id"],
@@ -192,7 +192,7 @@ def provider(monkeypatch):
 def turn(provider, tmp_path):
     """One turn on Row-Bot's own graph, with a tool that writes a real file: its events, by kind."""
     from langgraph.checkpoint.memory import InMemorySaver
-    from langgraph.prebuilt import create_react_agent
+    from langgraph.prebuilt import ToolNode, create_react_agent
     from langgraph.types import interrupt
 
     file = tmp_path / "notes.md"
@@ -209,7 +209,8 @@ def turn(provider, tmp_path):
 
         provider.answers.extend(answers)
         graph = create_react_agent(
-            model=agent._AgentModelCall(provider.model(route), [write_file]), tools=[write_file],
+            model=agent._AgentModelCall(provider.model(route), [write_file]),
+            tools=ToolNode([write_file], wrap_tool_call=agent._wrap_platform_tool_call),
             state_schema=RowBotAgentState, checkpointer=InMemorySaver(), version="v2",
             pre_model_hook=lambda state: {"llm_input_messages": agent._with_progress_note(
                 agent._normalize_provider_facing_messages(list(state["messages"])), list(state["messages"]))},
@@ -263,6 +264,19 @@ def test_a_complete_call_beside_a_cut_one_doesnt_run_either(turn, route):
 
     assert turn.run(route, stream(calls=[WHOLE, HALF], stop="limit"), stream("Done."))["done"] == ["Done."]
     assert turn.file.read_text(encoding="utf-8") == "As it was"
+
+
+@pytest.mark.parametrize("bad", ['{"path": "notes.md", "content": "a 5" screen"}',
+                                 '{"path": "notes.md", "content": "say "hi" now"}'], ids=["ends-in-a-text", "closes"])
+@pytest.mark.parametrize("route", [route for route in STREAMS if route not in {"gemini", "ollama-cloud"}])
+def test_a_finished_call_written_as_broken_json_goes_back_to_the_model(provider, turn, route, bad):
+    """The library would save "a 5" as the file, or end the turn without a word."""
+    events = turn.run(route, STREAMS[route](calls=[bad], stop="calls"), STREAMS[route]("I'll write it again."))
+
+    assert turn.file.read_text(encoding="utf-8") == "As it was"
+    assert "Invalid tool call for write_file: nothing ran" in provider.requests[1]
+    assert "row_bot_unreadable" not in provider.requests[1]
+    assert events["done"] == ["I'll write it again."] and not events["error"]
 
 
 @pytest.mark.parametrize("route", ["claude", "openai-chat"])

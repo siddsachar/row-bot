@@ -5204,15 +5204,24 @@ class _StreamedCalls(BaseCallbackHandler):
 
     def __init__(self) -> None:
         self._arguments: dict[Any, str] = {}
+        self._ids: dict[Any, str] = {}
 
     def on_llm_new_token(self, token: Any, *, chunk: Any = None, run_id: Any = None, **kwargs: Any) -> None:
         for call in getattr(getattr(chunk, "message", None), "tool_call_chunks", None) or []:
             index = call.get("index")
             key = (run_id, index if index is not None else f"alone-{len(self._arguments)}")
             self._arguments[key] = self._arguments.get(key, "") + str(call.get("args") or "")
+            self._ids[key] = self._ids.get(key) or str(call.get("id") or "")
 
     def cut(self, stop_reason: str) -> bool:
         return any(is_cut_call(arguments, stop_reason) for arguments in self._arguments.values())
+
+    def faults(self) -> dict[str, str]:
+        """What is wrong with each call whose arguments can't be read, by its id."""
+        from row_bot.providers.tool_protocol import read_arguments
+
+        found = {self._ids[key]: read_arguments(arguments)[1] for key, arguments in self._arguments.items()}
+        return {call_id: fault for call_id, fault in found.items() if call_id and fault}
 
 
 def _wrote_no_call(message: Any) -> bool:
@@ -5233,9 +5242,11 @@ def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> 
         said = broken_off(reason, name)
         if said and not _wrote_no_call(message):
             raise RuntimeError(said)
-        if message.tool_calls and streamed.cut(reason):
+        # Responses APIs say that a reply finished in its status.
+        finished = reason or str((message.response_metadata or {}).get("status") or "")
+        if message.tool_calls and streamed.cut(finished):
             raise RuntimeError(cut_in_a_call(name))
-        return message
+        return _with_unreadable_calls_marked(message, streamed.faults())
     if not calls:
         return message
     logger.warning("A tool call was cut off at the reply limit, so none of the reply's %d ran", len(calls))
@@ -5248,6 +5259,23 @@ def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> 
     return _copy_message(message, content=content, tool_calls=[], invalid_tool_calls=[],
                          additional_kwargs={"reasoning_content": thinking} if thinking else {},
                          response_metadata={**(message.response_metadata or {}), CUT_CALL_KEY: True})
+
+
+def _with_unreadable_calls_marked(message: AIMessage, faults: dict[str, str]) -> AIMessage:
+    """The reply with each call its model wrote as broken JSON marked, so it goes back to the model instead of running
+    on what the library could rescue of it, or ending the turn without a word (``_unreadable_call_message``)."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, read_arguments
+
+    broken = [{"name": call["name"], "args": {}, "id": call.get("id") or f"call_{uuid.uuid4().hex}",
+               "type": "tool_call", "fault": read_arguments(call.get("args"))[1] or "not a JSON object"}
+              for call in message.invalid_tool_calls if call.get("name")]
+    faults = {**faults, **{call["id"]: call.pop("fault") for call in broken}}
+    if not faults:
+        return message
+    calls = [{**call, "args": {}} if call.get("id") in faults else call for call in message.tool_calls]
+    extra = dict(message.additional_kwargs or {})
+    extra[UNREADABLE_CALLS_KEY] = {**dict(extra.get(UNREADABLE_CALLS_KEY) or {}), **faults}
+    return _copy_message(message, tool_calls=[*calls, *broken], invalid_tool_calls=[], additional_kwargs=extra)
 
 
 def _provider_name(provider_id: str | None) -> str:
@@ -8829,6 +8857,9 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     state = getattr(request, "state", None)
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
+    unreadable = _unreadable_call_message(request.tool_call or {}, messages)
+    if unreadable is not None:
+        return unreadable
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
@@ -8945,6 +8976,24 @@ def tool_offered(name: str, *, parent: str) -> bool:
     offered = {str(entry.get("function", {}).get("name") or "") for entry in _current_canonical_tools_var.get() or ()}
     offered.update(_current_on_demand_tools_var.get())
     return not offered or (name in offered and _turn_scope_refusal(name, source="core", parent=parent) is None)
+
+
+def _unreadable_call_message(call: Mapping[str, Any], messages: Any) -> ToolMessage | None:
+    """The result of a tool call the model wrote as broken JSON, which doesn't run, else None. The model may write it
+    again; the repeat stop counts the ones in a row, whatever was wrong with each."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, unreadable_call_result
+
+    reply = next((message for message in reversed(messages or ()) if isinstance(message, AIMessage)), None)
+    faults = (getattr(reply, "additional_kwargs", None) or {}).get(UNREADABLE_CALLS_KEY)
+    call_id, name = str(call.get("id") or ""), str(call.get("name") or "")
+    if not isinstance(faults, Mapping) or call_id not in faults:
+        return None
+    logger.warning("A call of %s didn't run: the model wrote its arguments as broken JSON", name)
+    decision = register_exact_tool_request(name, {UNREADABLE_CALLS_KEY: True})
+    return ToolMessage(
+        content=(unreadable_call_result(name, str(faults[call_id])) if decision == "allow"
+                 else exact_repeat_block_payload(terminal=decision == "terminal")),
+        tool_call_id=call_id, name=name, status="error")
 
 
 def _unknown_tool_message(call: dict) -> ToolMessage:
