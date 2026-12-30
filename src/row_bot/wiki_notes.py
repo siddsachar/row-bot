@@ -145,6 +145,25 @@ def list_value(block: str) -> str | None:
     return ", ".join(item for item in value if item)
 
 
+def text_value(block: str) -> str:
+    """One name as its property says it, however it is quoted; "" when it is no single value."""
+    value = _value(block)
+    return value if isinstance(value, str) else ""
+
+
+def header_reads(details: str, ours: str) -> bool:
+    """Whether an article's property lines are the YAML they should be: a lost quote or colon makes them say
+    something nobody wrote. Lines as they stand in *ours*, what Row-Bot writes, count as read: it doesn't quote
+    every value, and nobody changed them."""
+    written = {block for _name, block in detail_blocks(normal(ours))}
+    changed = "\n".join(block for _name, block in detail_blocks(details) if block not in written)
+    try:
+        node = yaml.compose(changed, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return False
+    return node is None or isinstance(node, yaml.MappingNode)
+
+
 def _mark(value: object) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode("utf-8")).hexdigest()[:6]
 

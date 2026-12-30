@@ -153,6 +153,12 @@ NOT_TAKEN = {
     "a status no memory has": (lambda text: text.replace('status: "active"', "status: someday"), "details"),
     "a kind no memory has": (lambda text: text.replace("type: person", "type: sailor"), "details"),
     "no properties": (lambda text: text[text.index("# Ada"):], "unreadable"),
+    "a name without its closing quote": (lambda text: text.replace('subject: "Ada"', 'subject: "Ada'), "unreadable"),
+    "a name without its colon": (lambda text: text.replace('subject: "Ada"', 'subject "Ada"'), "unreadable"),
+    "no name": (lambda text: text.replace('subject: "Ada"', "subject:"), "unreadable"),
+    "a list without its end": (lambda text: text.replace("'records']", "'records'"), "unreadable"),
+    "a property of their own that says nothing": (lambda text: text.replace("\nsource:", '\nmood: "calm\nsource:'),
+                                                 "unreadable"),
 }
 
 
@@ -173,6 +179,28 @@ def test_an_edit_row_bot_cannot_take_leaves_the_article_and_the_memory_alone(ada
     assert ada["path"].read_bytes() == edited
     assert _sync(ada) in {reason, "both_changed"}
     assert ada["path"].read_bytes() == edited
+
+
+def test_lines_row_bot_writes_itself_never_stop_a_sync(ada):
+    """Row-Bot doesn't quote a source, so one with a colon and a space is no YAML; nobody broke that article."""
+    ada["kg"].update_entity(ada["id"], TEXT, source="import: harbour list", aliases="Ada \"H\" O'Neil")
+    assert "\nsource: import: harbour list\n" in _export(ada)
+    _edit(ada, lambda text: text.replace(TEXT, f"{TEXT} And more."))
+
+    assert _sync(ada) is None
+
+    saved = ada["kg"].get_entity(ada["id"])
+    assert (saved["subject"], saved["source"]) == ("Ada", "import: harbour list")
+    assert saved["description"] == f"{TEXT} And more."
+
+
+@pytest.mark.parametrize("written, name", [("'Ada H'", "Ada H"), ("Ada H", "Ada H"), ("1984", "1984"),
+                                           ('"Ada \\u2693 \\ud83d\\ude00"', "Ada \u2693 \U0001f600")])
+def test_a_name_is_read_however_it_is_quoted(ada, written, name):
+    _edit(ada, lambda text: text.replace('subject: "Ada"', f"subject: {written}"))
+
+    assert _sync(ada) is None
+    assert ada["kg"].get_entity(ada["id"])["subject"] == name
 
 
 def test_a_sync_leaves_tags_and_aliases_without_stray_quotes(ada):
