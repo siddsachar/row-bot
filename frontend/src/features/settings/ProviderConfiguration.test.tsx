@@ -159,6 +159,34 @@ it('opens the credential dialog after creating an endpoint that needs a key', as
   );
   expect(vi.mocked(props.apply).mock.calls).toHaveLength(1);
 });
+it('says that nothing was removed when the keychain keeps an endpoint’s key (U146)', async () => {
+  const props = options();
+  props.apply.mockRejectedValueOnce({
+    code: 'provider_key_not_removed',
+    status: 409,
+  });
+  render(<ProviderConfiguration {...props} compact />);
+  const more = await screen.findByRole('button', {
+    name: 'More actions for Synthetic endpoint',
+  });
+  await act(async () => fireEvent.keyDown(more, { key: 'Enter' }));
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: 'Remove Synthetic endpoint' }),
+    ),
+  );
+  expect(
+    screen.getByText(/forgets this endpoint and deletes its saved key/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove endpoint' }));
+  expect(await screen.findByText(/^Nothing was removed:/)).toBeVisible();
+  // Still listed, and free to be removed again.
+  expect(
+    await screen.findByRole('button', {
+      name: 'More actions for Synthetic endpoint',
+    }),
+  ).toBeEnabled();
+});
 it('refreshes endpoint models once after a new API key was saved', async () => {
   const props = options();
   // Saving the key changed the configuration: the refresh is reviewed against it.

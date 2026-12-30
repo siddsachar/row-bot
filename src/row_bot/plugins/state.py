@@ -525,15 +525,18 @@ def get_all_plugin_secrets(plugin_id: str) -> dict[str, str]:
 
 # ── Cleanup ──────────────────────────────────────────────────────────────────
 @_locked_state
-def remove_plugin_state(plugin_id: str) -> None:
-    """Remove all state and secrets for a plugin (on uninstall)."""
+def remove_plugin_state(plugin_id: str, *, keys_must_go: bool = False) -> None:
+    """Remove all state and secrets for a plugin (on uninstall). With *keys_must_go*, when the person was told that its
+    keys go, a keychain that refuses raises first and the plugin's record of them stays, so removing it again
+    finishes."""
     _ensure_loaded()
     plugin_id = str(plugin_id)
     for key in set(get_all_plugin_secrets(plugin_id)) | set(_metadata_secret_keys(plugin_id)):
         try:
             secret_store.delete_secret(_secret_name(plugin_id, key), namespace=_SECRETS_NAMESPACE)
         except secret_store.SecretStoreError:
-            pass
+            if keys_must_go and not _is_legacy_secrets_file(_secrets) and _secret_metadata_entry(plugin_id, key):
+                raise
     _state.pop(plugin_id, None)
     try:
         from row_bot.channels import registry as channel_registry

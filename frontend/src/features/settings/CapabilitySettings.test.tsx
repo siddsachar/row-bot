@@ -225,6 +225,8 @@ it('confirms removing a server, then drops its row once the original command suc
   expect(props.review.mock.calls[0][0].intent).toEqual({
     operation: 'delete',
     server_id: serverId,
+    // Its question says that its keys go: they do (U146).
+    delete_credentials: true,
   });
   await waitFor(() => expect(onRemoved).toHaveBeenCalledWith(serverId));
   expect(
@@ -234,6 +236,31 @@ it('confirms removing a server, then drops its row once the original command suc
   expect(
     screen.getByText('Add a server to give Row-Bot new tools.'),
   ).toBeVisible();
+});
+
+it('says when a removed server’s key or connection stayed, and finishes it with one press (U146)', async () => {
+  const props = options();
+  const answer = props.execute.getMockImplementation();
+  props.execute.mockReset();
+  props.execute.mockImplementationOnce(async (command) => ({
+    command_id: command.command_id,
+    status: 'partial',
+    mcp_configuration: {
+      status: 'partial',
+      code: 'mcp_cleanup_incomplete',
+      revision: 'd'.repeat(64),
+    },
+  }));
+  props.execute.mockImplementation(answer!);
+  render(<CapabilitySettings {...props} />);
+  await chooseRow('Synthetic', 'Remove server…');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove server' }));
+  expect(
+    await screen.findByText(/keychain wouldn’t delete its key/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Finish removing' }));
+  await screen.findByText(/^Server removed\./);
+  expect(props.execute.mock.calls[1]).toEqual(props.execute.mock.calls[0]);
 });
 
 it('opens the same Remove confirmation when the server details ask for it', async () => {
@@ -359,7 +386,10 @@ it('after a new sign-in keeps the typed server without its keys, and never repea
   render(<CapabilitySettings {...props} />);
   await rowMenu('Synthetic');
   const { session } = props;
-  const command = { command_id: 'lost' };
+  const command = {
+    command_id: 'lost',
+    payload: { intent: { operation: 'add' } },
+  };
   act(() =>
     session.update({
       draft: {

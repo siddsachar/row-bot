@@ -411,7 +411,7 @@ def test_a_deleted_sandbox_isnt_listed_when_its_record_is_the_held_file(fake_pro
     box = sandboxes.create("Synthetic").sandbox_id
     with monkeypatch.context() as held:
         _held(held, "sandbox.json")
-        assert sandboxes.delete(box) == ["sandbox.json"]
+        assert sandboxes.delete(box) == (["sandbox.json"], 0)
     assert sandboxes.get(box) is None and sandboxes.list_sandboxes() == []
     assert sandboxes.finish_deletes() == 1 and not (sandboxes.sandboxes_root() / box).exists()
 
@@ -422,7 +422,7 @@ def test_a_sandboxs_file_let_go_in_a_moment_is_deleted_with_the_rest(fake_proces
     with monkeypatch.context() as briefly:
         _held(briefly, "sandbox.json")
         monkeypatch.setattr(sandboxes, "_pause", lambda _seconds: briefly.undo())
-        assert sandboxes.delete(box) == []
+        assert sandboxes.delete(box) == ([], 0)
     assert not folder.exists()
 
 
@@ -432,7 +432,7 @@ def test_a_read_only_file_in_a_sandbox_goes_with_it(fake_process):
     kept = folder / "workspace" / "object"
     kept.write_bytes(b"synthetic")
     kept.chmod(0o444)
-    assert sandboxes.delete(box) == [] and not folder.exists()
+    assert sandboxes.delete(box) == ([], 0) and not folder.exists()
 
 
 def test_settings_list_create_start_and_delete_sandboxes_but_a_sandbox_starts_none(service, fake_process,  # noqa: F811
@@ -1932,6 +1932,31 @@ def test_deleting_a_sandbox_removes_the_keys_it_saved_itself_and_only_its_own(fa
     assert lent.get_password(own, "plugin_secrets:acme:token") is None
     assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") is None, "the copied key goes too"
     assert lent.get_password(host_service, "channels:telegram:TELEGRAM_BOT_TOKEN") == "host-token"
+
+
+def test_a_deleted_sandboxs_keys_the_keychain_wouldnt_delete_are_said_and_go_at_the_next_start(
+        service, fake_process, lent, monkeypatch):
+    """Settings says that copied keys are removed with the sandbox; a refusal was only a line in the log."""
+    from row_bot import secret_store
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        box = sandboxes.create("Demo", "shop", sign_ins=["openrouter"]).sandbox_id
+        note = sandboxes.sandboxes_root() / f"{box}.deleted"
+        with monkeypatch.context() as locked:
+            locked.setattr(lent, "delete_password", lambda *_: (_ for _ in ()).throw(OSError("synthetic locked keychain")))
+            gone = client.delete(f"/api/v1/row-bot-sandboxes/{box}", headers=headers)
+        assert gone.status_code == 200 and gone.json()["items"] == [], gone.text
+        assert gone.json()["stayed"] == (
+            "The sandbox was deleted, but its saved keys are still in your computer's keychain, which refused to delete "
+            "them. Row-Bot tries again when it next starts.")
+    assert _sandbox_key(lent, box, "OPENROUTER_API_KEY") == "sk-or-v1-host"
+    assert "OPENROUTER_API_KEY" in note.read_text(encoding="utf-8") and "sk-or" not in note.read_text(encoding="utf-8")
+    with monkeypatch.context() as asks:
+        asks.setattr(secret_store, "opens_without_asking", lambda: False)
+        assert sandboxes.finish_deletes() == 0
+    assert sandboxes.finish_deletes() == 1
+    assert _sandbox_key(lent, box, "OPENROUTER_API_KEY") is None and not note.exists()
 
 
 def test_settings_save_asks_before_restarting_a_sandbox_whose_chat_is_working(service, talking,  # noqa: F811

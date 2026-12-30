@@ -128,11 +128,12 @@ class KeyNotRemoved(secret_store.SecretStoreError):
     """Secure storage refused to delete a key the person removed. Nothing changed: the key is still saved."""
 
 
-def _remove_every_api_key(provider_id: str, entry: dict) -> Callable[[], None]:
+def remove_every_api_key(provider_id: str, entry: dict) -> Callable[[], None]:
     """Delete every copy of a provider's key: the current one, the one before it, and an older version's.
 
     All or nothing: a refusal puts back what had already gone and raises ``KeyNotRemoved``. Returns how to put them
-    back, for a removal that then can't be written down.
+    back, for a removal that then can't be written down. Without a keychain, an endpoint that has no saved key has
+    nothing to refuse.
     """
     namespace = _namespace(provider_id)
     names = [_chunk_name("api_key", index) for index in range(_chunk_count(provider_id, "api_key"))]
@@ -175,7 +176,8 @@ def _remove_every_api_key(provider_id: str, entry: dict) -> Callable[[], None]:
                     api_keys.set_key(env_var, saved)
     except secret_store.SecretStoreError:
         put_back()
-        raise KeyNotRemoved("secure_storage_delete_failed") from None
+        if env_var or entry.get("configured") or session_value or len(names) > 2:
+            raise KeyNotRemoved("secure_storage_delete_failed") from None
     return put_back
 
 
@@ -205,6 +207,41 @@ def _delete_oauth_bundle_ref(provider_id: str, reference: object) -> None:
     for name, secret_reference in reference["values"].items():
         if name in OAUTH_SECRET_NAMES:
             _delete_immutable_secret_ref(provider_id, secret_reference, f"oauth.{name}")
+
+
+def clear_left_endpoint_keys() -> int:
+    """Delete the keys of custom endpoints removed before 5.6, which kept them: how many endpoints' keys went. Each is
+    named by this data folder's own settings: an entry for an endpoint that is no longer there, or for one that was
+    removed and added again since (its scope differs), whose key that one never had. A keychain that isn't open, or
+    refuses, leaves the entry for the next start."""
+    from row_bot.providers.config import ProviderConfigError
+
+    cleared = 0
+    with provider_config_transaction():
+        cfg = load_provider_config(strict=True)
+        for provider_id, entry in list(cfg.get("providers", {}).items()):
+            if not isinstance(entry, dict) or not re.fullmatch(r"custom_openai_[a-z0-9][a-z0-9_-]{0,63}", provider_id):
+                continue
+            endpoint = _custom_credential_endpoint(provider_id, cfg)
+            scopes = (endpoint or {}).get("credential_scope"), entry.get("credential_scope")
+            if endpoint is not None and (scopes[0] == scopes[1] or not all(isinstance(scope, str) for scope in scopes)):
+                continue
+            if not secret_store.opens_without_asking():
+                break
+            revision = provider_config_revision(cfg)
+            try:
+                put_back = remove_every_api_key(provider_id, entry)
+            except KeyNotRemoved:
+                break
+            del cfg["providers"][provider_id]
+            try:
+                save_provider_config(cfg, expected_revision=revision)
+            except (OSError, ProviderConfigError):
+                put_back()
+                raise
+            cfg = load_provider_config(strict=True)
+            cleared += 1
+    return cleared
 
 
 def _saved_env_key(env_var: str) -> str:
@@ -289,7 +326,7 @@ def replace_provider_api_key(provider_id: str, value: str | None, *,
         if forget:
             if projected and projected == _saved_env_key(env_var):
                 os.environ.pop(env_var, None)
-            put_back = _remove_every_api_key(provider_id, entry)
+            put_back = remove_every_api_key(provider_id, entry)
         if reference == {"legacy": True}:
             entry.pop("credential_ref", None)
         else:

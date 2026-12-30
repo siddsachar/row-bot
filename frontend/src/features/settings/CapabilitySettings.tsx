@@ -68,6 +68,8 @@ export type McpConfigurationIntent = {
   server_id?: string;
   fields?: Record<string, unknown>;
   import_json?: string;
+  /** With `delete`: its saved keys and sign-ins go too. */
+  delete_credentials?: boolean;
 };
 export type McpConfigurationReview = {
   configuration_revision: string;
@@ -818,7 +820,7 @@ export default function CapabilitySettings({
           busy: '',
           page: page ? { ...page, revision: null } : null,
           message:
-            'Server settings were deleted, but connection cleanup is incomplete. Retry the original command.',
+            'The server is off the list, but not everything is gone: its connection didn’t stop, or your computer’s keychain wouldn’t delete its key. Unlock the keychain if it’s locked, then press Finish removing.',
         });
       } else if (result.status === 'rejected')
         session.update({
@@ -864,7 +866,9 @@ export default function CapabilitySettings({
             disabled={Boolean(busy) || !state.active}
             onClick={() => void save(pending)}
           >
-            Check original save
+            {pending.command.payload.intent.operation === 'delete'
+              ? 'Finish removing'
+              : 'Check original save'}
           </Button>
         )}
       </div>
@@ -1373,7 +1377,11 @@ export default function CapabilitySettings({
               if (!target) return;
               session.update({ removing: null });
               void requestReview(
-                { operation: 'delete', server_id: target.server_id },
+                {
+                  operation: 'delete',
+                  server_id: target.server_id,
+                  delete_credentials: true,
+                },
                 'list',
               );
             }}

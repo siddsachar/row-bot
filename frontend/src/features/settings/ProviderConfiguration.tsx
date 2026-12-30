@@ -871,6 +871,16 @@ export default function ProviderConfiguration(
       } else void load();
     } catch (cause) {
       const failure = clientError(cause);
+      if (failure.code === 'provider_key_not_removed') {
+        session.update({
+          pending: null,
+          busy: '',
+          notice:
+            'Nothing was removed: your computer’s keychain wouldn’t delete the saved key. Unlock it, then choose Remove again.',
+        });
+        void load();
+        return;
+      }
       if (ENDPOINT_PROBLEMS.has(failure.code)) {
         session.update({
           pending: null,
@@ -1260,7 +1270,7 @@ export default function ProviderConfiguration(
           <ModalTask
             open
             title={`Remove ${removing.fields.display_name}?`}
-            description="Row-Bot forgets this endpoint and its saved key. Models it served disappear from pickers."
+            description="Row-Bot forgets this endpoint and deletes its saved key. Models it served disappear from pickers. This can’t be undone."
             ariaLabel={`Remove ${removing.fields.display_name}`}
             onOpenChange={(open) => {
               if (!open) setRemoving(null);
@@ -2008,9 +2018,9 @@ export default function ProviderConfiguration(
             )}
             {operation === 'provider.endpoint.delete' && (
               <p>
-                Removes this endpoint and its models from the model lists.
-                Credential recovery bytes and global model selections are
-                retained; unavailable selections require an explicit new choice.
+                Row-Bot forgets this endpoint and deletes its saved key. This
+                can’t be undone. A model of it that you use somewhere needs a
+                new choice there.
               </p>
             )}
             {networkAction && (

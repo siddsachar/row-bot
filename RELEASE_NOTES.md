@@ -805,8 +805,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   a provider's cleared key was still kept in the keychain. If your keychain refuses, Row-Bot says so and shows the key
   as still saved. Removing a running channel's token stops the channel. After **Save**, the form closes and the key you
   typed leaves the page.
+- **Removing a server removes its key** - removing a custom endpoint, or a server of your own under **Apps**, now deletes
+  its saved key as its question says. The key used to stay in your keychain. If your keychain refuses, Row-Bot says so
+  and you can remove it again. Keys left by endpoints you removed earlier are deleted at the next start.
 - **A deleted sandbox leaves nothing unsaid** - if another program is using one of its files, Row-Bot tries again for a
-  moment, then says what stayed and where, and deletes it at its next start.
+  moment, then says what stayed and where, and deletes it at its next start. It says so too when your keychain wouldn't
+  delete the sandbox's keys.
 
 ### Before You Upgrade
 

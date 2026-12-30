@@ -7156,9 +7156,9 @@ def create_router(
         from row_bot import sandboxes
 
         box = _row_bot_sandbox_id(sandbox_id)
-        left = await _sandbox_call(sandboxes.delete, box)
+        left, keys = await _sandbox_call(sandboxes.delete, box)
         return await respond(request, dto.RowBotSandboxPage,
-                             {**await call(_sandbox_page), "stayed": sandboxes.stayed(box, left)})
+                             {**await call(_sandbox_page), "stayed": sandboxes.stayed(box, left, keys)})
 
     @router.get("/appearance")
     async def appearance_route(request: Request) -> JSONResponse:
