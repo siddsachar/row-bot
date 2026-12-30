@@ -113,10 +113,10 @@ def combine(
     if memory == "missing" and memories:
         return answer("needs_rebuild", f"Rebuild {_things(memories, 0)} to search them by meaning.", memory_detail,
                       "rebuild", "Rebuild", _INDEX)
-    if memory == "pending":
+    if memory in {"pending", "updating"}:
         return answer("catching_up",
                       f"{_count(waiting, 'new memory is', 'new memories are')} waiting to be added to search."
-                      if waiting else "Adding new memories to search…", memory_detail)
+                      if waiting and memory == "pending" else "Adding new memories to search…", memory_detail)
     return answer("ready", f"Search ready · {'on this computer' if provider == 'local' else place}")
 
 

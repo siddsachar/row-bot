@@ -124,6 +124,63 @@ def _delete_immutable_secret_ref(provider_id: str, reference: object, slot: str)
             logger.warning("Could not retire superseded provider credential storage for %s", provider_id)
 
 
+class KeyNotRemoved(secret_store.SecretStoreError):
+    """Secure storage refused to delete a key the person removed. Nothing changed: the key is still saved."""
+
+
+def remove_every_api_key(provider_id: str, entry: dict) -> Callable[[], None]:
+    """Delete every copy of a provider's key: the current one, the one before it, and an older version's.
+
+    All or nothing: a refusal puts back what had already gone and raises ``KeyNotRemoved``. Returns how to put them
+    back, for a removal that then can't be written down. Without a keychain, an endpoint that has no saved key has
+    nothing to refuse.
+    """
+    namespace = _namespace(provider_id)
+    names = [_chunk_name("api_key", index) for index in range(_chunk_count(provider_id, "api_key"))]
+    names += [_chunk_marker_name("api_key"), "api_key"]
+    for reference in (entry.get("credential_previous"), entry.get("credential_ref")):
+        generation, count = (reference.get("generation"), reference.get("chunks")) if isinstance(reference, dict) else ("", 0)
+        if isinstance(generation, str) and re.fullmatch(r"[a-f0-9]{32}", generation) and type(count) is int and 1 <= count <= 32:
+            names += [f"api_key.g.{generation}.{index:02d}" for index in range(count)]
+    env_var = PROVIDER_API_KEY_ENV.get(provider_id)
+    session_value = _get_session_provider_secret(provider_id, "api_key")
+    gone: dict[str, str] = {}
+
+    def put_back() -> None:
+        for name, value in gone.items():
+            try:
+                secret_store.set_secret(name, value, namespace=namespace)
+            except secret_store.SecretStoreError:
+                logger.error("Could not put back a key that was only partly removed for %s", provider_id)
+        if session_value:
+            _set_session_provider_secret(provider_id, "api_key", session_value)
+
+    try:
+        for name in names:
+            try:
+                value = secret_store.get_secret(name, namespace=namespace)
+            except secret_store.SecretStoreError:
+                value = None  # Unreadable: still deleted, below.
+            secret_store.remove_secret(name, namespace=namespace)
+            if value:
+                gone[name] = value
+        _delete_session_provider_secret(provider_id, "api_key")
+        if env_var and api_keys.key_status(env_var).get("source") in {"keyring", "session", "legacy_plaintext"}:
+            saved = api_keys._get_stored_key(env_var) or api_keys.get_key(env_var)
+            api_keys.remove_key(env_var)
+            forgotten = put_back
+
+            def put_back() -> None:
+                forgotten()
+                if saved:
+                    api_keys.set_key(env_var, saved)
+    except secret_store.SecretStoreError:
+        put_back()
+        if env_var or entry.get("configured") or session_value or len(names) > 2:
+            raise KeyNotRemoved("secure_storage_delete_failed") from None
+    return put_back
+
+
 def _stage_immutable_secret(provider_id: str, value: str, slot: str, validate: Callable[[], None]) -> dict:
     generation = uuid.uuid4().hex
     chunks = [value[index:index + PROVIDER_SECRET_CHUNK_SIZE] for index in range(0, len(value), PROVIDER_SECRET_CHUNK_SIZE)]
@@ -152,6 +209,45 @@ def _delete_oauth_bundle_ref(provider_id: str, reference: object) -> None:
             _delete_immutable_secret_ref(provider_id, secret_reference, f"oauth.{name}")
 
 
+def clear_left_endpoint_keys() -> int:
+    """Delete the keys of custom endpoints removed before 5.6, which kept them: how many endpoints' keys went. Each is
+    named by this data folder's own settings: an entry for an endpoint that is no longer there, or for one that was
+    removed and added again since (its scope differs), whose key that one never had. A keychain that isn't open, or
+    refuses, leaves the entry for the next start."""
+    from row_bot.providers.config import ProviderConfigError
+
+    cleared = 0
+    with provider_config_transaction():
+        cfg = load_provider_config(strict=True)
+        for provider_id, entry in list(cfg.get("providers", {}).items()):
+            if not isinstance(entry, dict) or not re.fullmatch(r"custom_openai_[a-z0-9][a-z0-9_-]{0,63}", provider_id):
+                continue
+            endpoint = _custom_credential_endpoint(provider_id, cfg)
+            scopes = (endpoint or {}).get("credential_scope"), entry.get("credential_scope")
+            if endpoint is not None and (scopes[0] == scopes[1] or not all(isinstance(scope, str) for scope in scopes)):
+                continue
+            if not secret_store.opens_without_asking():
+                break
+            revision = provider_config_revision(cfg)
+            try:
+                put_back = remove_every_api_key(provider_id, entry)
+            except KeyNotRemoved:
+                break
+            del cfg["providers"][provider_id]
+            try:
+                save_provider_config(cfg, expected_revision=revision)
+            except (OSError, ProviderConfigError):
+                put_back()
+                raise
+            cfg = load_provider_config(strict=True)
+            cleared += 1
+    return cleared
+
+
+def _saved_env_key(env_var: str) -> str:
+    return api_keys._get_stored_key(env_var) or api_keys._legacy_plaintext_keys().get(env_var, "")
+
+
 def _external_api_key(provider_id: str) -> str:
     """Retain file/environment authority; distinguish our legacy env projection."""
     env_var = PROVIDER_API_KEY_ENV.get(provider_id)
@@ -173,13 +269,15 @@ def _external_api_key(provider_id: str) -> str:
 @_serialized_provider_writer
 def replace_provider_api_key(provider_id: str, value: str | None, *,
                              validate: Callable[[], None] = lambda: None, restore: bool = False,
-                             command_proof: dict | None = None,
+                             forget: bool = False, command_proof: dict | None = None,
                              publish: Callable[[dict[str, Any]], None] | None = None,
                              prepare_config: Callable[[dict[str, Any]], None] | None = None) -> dict:
     """Verify a staged secure value before publishing its canonical reference.
 
     Previous bytes remain in their existing secure owner for explicit recovery.
     No provider call, session fallback, or delete-before-write is permitted.
+    *forget* (with no value) is the person's Remove: every copy is deleted, and
+    nothing is left to recover; ``KeyNotRemoved`` when secure storage refuses.
     """
     custom_provider = bool(re.fullmatch(r"custom_openai_[a-z0-9][a-z0-9_-]{0,63}", provider_id))
     if (provider_id not in PROVIDER_API_KEY_ENV and not custom_provider) or (value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 16384)):
@@ -195,11 +293,15 @@ def replace_provider_api_key(provider_id: str, value: str | None, *,
     endpoint = _custom_credential_endpoint(provider_id, cfg) if custom_provider else None
     if custom_provider and endpoint is None and (value is not None or restore):
         raise ValueError("not_found")
+    env_var = PROVIDER_API_KEY_ENV.get(provider_id)
+    projected = os.environ.get(env_var) if env_var else None
     superseded = entry.get("credential_previous")
     previous = entry.get("credential_ref", {"legacy": True})
     reference = {"cleared": True}
     staged_reference: dict | None = None
     storage = ""
+    forget = forget and value is None and not restore
+    put_back: Callable[[], None] | None = None
     if restore:
         reference = entry.get("credential_ref", {"legacy": True}) if custom_provider and not _custom_credential_scope_matches(provider_id, cfg) else entry.get("credential_previous")
         if not isinstance(reference, dict):
@@ -208,7 +310,6 @@ def replace_provider_api_key(provider_id: str, value: str | None, *,
             _read_api_key_ref(provider_id, reference)
         else:
             # The original legacy store is retained, never reconstructed from metadata.
-            env_var = PROVIDER_API_KEY_ENV.get(provider_id)
             if custom_provider and _get_session_provider_secret(provider_id, "api_key"):
                 raise ValueError("provider_recovery_unavailable")
             if not ((api_keys.get_key(env_var) if env_var else "") or _get_provider_secret_value(provider_id, "api_key")):
@@ -222,11 +323,17 @@ def replace_provider_api_key(provider_id: str, value: str | None, *,
         validate()
         if _external_api_key(provider_id):
             raise secret_store.SecretStoreError("externally managed provider secret is read-only")
+        if forget:
+            if projected and projected == _saved_env_key(env_var):
+                os.environ.pop(env_var, None)
+            put_back = remove_every_api_key(provider_id, entry)
         if reference == {"legacy": True}:
             entry.pop("credential_ref", None)
         else:
             entry["credential_ref"] = reference
         entry["credential_previous"] = previous
+        if forget:
+            entry.pop("credential_previous", None)
         entry.update({"provider_id": provider_id, "auth_method": AuthMethod.API_KEY.value,
                       "configured": reference != {"cleared": True}, "source": storage,
                       "secret_storage": storage, "health": ProviderHealth.UNKNOWN.value,
@@ -249,14 +356,14 @@ def replace_provider_api_key(provider_id: str, value: str | None, *,
     except Exception:
         if staged_reference is not None:
             _delete_immutable_secret_ref(provider_id, staged_reference, "api_key")
+        if put_back is not None:
+            put_back()
         raise
-    if superseded not in (reference, previous):
+    if not forget and superseded not in (reference, previous):
         _delete_immutable_secret_ref(provider_id, superseded, "api_key")
     # A saved legacy key may have been copied into os.environ by api_keys.apply_keys.
     # Retire only that exact app projection after publication; retain stored bytes.
-    env_var = PROVIDER_API_KEY_ENV.get(provider_id)
-    projected = os.environ.get(env_var) if env_var else None
-    if projected and projected == (api_keys._get_stored_key(env_var) or api_keys._legacy_plaintext_keys().get(env_var, "")):
+    if projected and projected == _saved_env_key(env_var):
         os.environ.pop(env_var, None)
     return provider_secret_status(provider_id)
 

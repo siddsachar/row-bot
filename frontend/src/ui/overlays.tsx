@@ -17,6 +17,7 @@ import * as Toast from '@radix-ui/react-toast';
 import { PanelLeftClose, X } from 'lucide-react';
 import { Button, Hint, IconButton } from './primitives';
 import { DialogFooterContext, type FooterSlot } from './dialog-footer';
+import { installFieldFocus } from './keep-field-focus';
 import { noticesHeld } from './notice-clearance';
 import {
   installSheetBack,
@@ -211,6 +212,8 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   useEffect(() => installSheetSwipe(), []);
   // Back closes a phone's menus, popovers and other dialogs too.
   useEffect(() => installSheetBack(), []);
+  // A dialog's button stays under the finger while the phone's keyboard is open.
+  useEffect(() => installFieldFocus(), []);
   // Handlers inside an overlay's content were created when it opened; closing
   // and dismissing act on the overlays shown now, not on that render's state.
   // It changes at once, so a close and then an open in one handler see it.

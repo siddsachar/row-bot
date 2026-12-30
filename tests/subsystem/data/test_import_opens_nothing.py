@@ -61,7 +61,8 @@ def test_a_data_folder_that_is_not_there_is_not_made_by_an_import(tmp_path, relo
 
     reload_for_data_dir(data, *_MODULES)
 
-    assert not data.exists()
+    made = sorted(path.relative_to(data).as_posix() for path in data.rglob("*"))
+    assert not data.exists(), f"It holds {made}; running: {sorted(thread.name for thread in threading.enumerate())}"
 
 
 def test_first_use_sets_each_database_up(tmp_path, reload_for_data_dir):

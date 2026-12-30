@@ -77,7 +77,8 @@ def clear_api_key(provider_id: str, *, validate: Callable[[], None] = lambda: No
         status = auth_store.provider_secret_status(provider_id, "api_key")
         if status.get("externally_managed"):
             return status
-        return auth_store.replace_provider_api_key(provider_id, None, validate=validate, command_proof=command_proof)
+        return auth_store.replace_provider_api_key(provider_id, None, forget=True, validate=validate,
+                                                  command_proof=command_proof)
 
 
 def apply_credential_command(provider_id: str, *, owner_id: str, key: str, command: dict,
@@ -125,6 +126,9 @@ def apply_credential_command(provider_id: str, *, owner_id: str, key: str, comma
                 clear_api_key(provider_id, validate=validate, command_proof=proof)
             else:
                 auth_store.replace_provider_api_key(provider_id, None, restore=True, validate=validate, command_proof=proof)
+        except auth_store.KeyNotRemoved:
+            admissions.reject_command(owner_id, key, "provider_key_not_removed")
+            raise CredentialControlError("provider_key_not_removed") from None
         except Exception:
             raise CredentialControlError("provider_credential_unconfirmed") from None
         invalidate()

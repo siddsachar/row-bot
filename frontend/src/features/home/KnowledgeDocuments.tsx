@@ -34,6 +34,12 @@ import { DocumentQueuePanel } from '../knowledge/DocumentQueuePanel';
 import UnfinishedRemovals, {
   type DocumentRemoved,
 } from '../knowledge/DocumentRemovals';
+import { ForgetReviewDetails } from '../knowledge/forget-by-source';
+import {
+  readRemovedMemories,
+  removedMemoriesWords,
+  StayedMemories,
+} from '../knowledge/RemovedDocumentMemories';
 import { DocumentUploadPanel } from '../knowledge/DocumentUploadPanel';
 import DocumentsCatalog, {
   documentState,
@@ -103,6 +109,10 @@ function removedWords({ label, outcome }: DocumentRemoved) {
     return `${label} had nothing to remove: it never reached search.`;
   const memories = outcome.derived_entities_removed;
   const all = outcome.document_id === null;
+  const kept = outcome.derived_entities_kept ?? 0;
+  const stay = !kept
+    ? ''
+    : ` ${plural(kept, 'memory stays', 'memories stay')}: something else may be in ${kept === 1 ? 'it' : 'them'} too.`;
   const aside = !outcome.retained_kinds.includes('unverified_raw_copy')
     ? ''
     : all
@@ -113,9 +123,10 @@ function removedWords({ label, outcome }: DocumentRemoved) {
     : all
       ? " Some wiki vault copies may be another document's, so they stay in the vault's raw folder."
       : " Its wiki vault copy may be another document's, so it stays in the vault's raw folder.";
-  return `Removed ${label}${memories ? ` and ${plural(memories, 'memory', 'memories')} from ${all ? 'them' : 'it'}` : ''}.${aside}${shared}`;
+  return `Removed ${label}${memories ? ` and ${plural(memories, 'memory', 'memories')} from ${all ? 'them' : 'it'}` : ''}.${stay}${aside}${shared}`;
 }
 
+const REMOVE_KEY = 'remove-document';
 const showList = () =>
   document
     .querySelector('[data-documents-list]')
@@ -290,17 +301,52 @@ export default function KnowledgeDocuments({
       void queue.session.load().catch(() => undefined);
   };
 
-  const remove = (id: string, label: string, listOnly: boolean) =>
+  const asking = useRef(false);
+  const remove = async (id: string, label: string, listOnly: boolean) => {
+    if (asking.current) return;
+    asking.current = true;
+    // Its memories go for good, so the question names them, and those that stay. One from before 4.6.0 has no id to ask by.
+    const known = !listOnly && !id.startsWith('legacy:');
+    const review = known ? await readRemovedMemories(controller, id) : null;
+    asking.current = false;
+    if (!mounted.current) return;
+    const words = removedMemoriesWords(review);
     overlay?.open({
+      key: REMOVE_KEY,
       kind: 'alert',
       title: `Remove ${label}?`,
       description: listOnly
         ? 'It never reached search, so it only leaves this list. If Row-Bot has a copy of the file, it keeps it for 30 days, then deletes it.'
         : id.startsWith('legacy:') // The list's id for one from before 4.6.0.
-          ? `It leaves search, and the memories Row-Bot took from it are deleted. If your wiki vault has a copy of the file, Row-Bot moves it to the vault's ${OLD_COPIES} folder, where it stays until you delete it.`
-          : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.',
+          ? `${words} If your wiki vault has a copy of the file, Row-Bot moves it to the vault's ${OLD_COPIES} folder, where it stays until you delete it.`
+          : `${words} Row-Bot keeps a copy of the file for 30 days, then deletes it. Settings › Storage can delete it sooner.`,
+      content: review ? (
+        <ForgetReviewDetails
+          review={review}
+          gone="deleted"
+          onOpen={() => overlay.dismiss(REMOVE_KEY)}
+        />
+      ) : undefined,
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
+    });
+  };
+  const showStayed = (ids: readonly string[], count: number) =>
+    overlay?.open({
+      key: REMOVE_KEY,
+      kind: 'dialog',
+      title:
+        count === 1
+          ? '1 memory stays'
+          : `${count.toLocaleString()} memories stay`,
+      description: `What was in the document may still be in ${count === 1 ? 'it. Open it' : 'them. Open one'} to edit or delete it.`,
+      content: (
+        <StayedMemories
+          ids={ids}
+          count={count}
+          onOpen={() => overlay.dismiss(REMOVE_KEY)}
+        />
+      ),
     });
   const retry = (item: Summary) => {
     if (!queue) return;
@@ -340,13 +386,11 @@ export default function KnowledgeDocuments({
       title: `Remove ${label}?`,
       description: [
         changed && 'Your documents changed, so nothing was removed yet.',
-        count === 1
-          ? 'It leaves search, and the memories Row-Bot took from it are deleted.'
-          : 'They leave search, and the memories Row-Bot took from them are deleted.',
+        removedMemoriesWords(null, count),
         old < count &&
           (count === 1
-            ? 'Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.'
-            : 'Row-Bot keeps copies for 30 days, then deletes them. Settings › Storage can delete them sooner.'),
+            ? 'Row-Bot keeps a copy of the file for 30 days, then deletes it. Settings › Storage can delete it sooner.'
+            : 'Row-Bot keeps copies of the files for 30 days, then deletes them. Settings › Storage can delete them sooner.'),
         old > 0 &&
           `${old === count ? (count === 1 ? 'It is' : 'They are') : old === 1 ? 'One is' : `${old} are`} from before version 4.6.0: ${old === 1 ? 'a copy' : 'copies'} in your wiki vault ${old === 1 ? 'moves' : 'move'} to the vault's ${OLD_COPIES} folder and ${old === 1 ? 'stays' : 'stay'} there until you delete ${old === 1 ? 'it' : 'them'}.`,
       ]
@@ -415,7 +459,19 @@ export default function KnowledgeDocuments({
       owner={removals}
       onRemoveAll={() => void removeAll()}
       onRemoved={(removed) => {
-        notify(removedWords(removed));
+        const { kept_memory_ids: ids = [], derived_entities_kept: kept = 0 } =
+          removed.outcome;
+        notify(
+          removedWords(removed),
+          undefined,
+          ids.length > 0
+            ? {
+                label: 'Show',
+                title: 'Show the memories that stay',
+                onAction: () => showStayed(ids, kept),
+              }
+            : undefined,
+        );
         loadQueue();
         readAgain();
       }}
@@ -433,7 +489,8 @@ export default function KnowledgeDocuments({
           onBack={phone ? undefined : closeDocument}
           onRemove={
             removals
-              ? (item) => remove(item.id, item.name, listOnlyDocument(item))
+              ? (item) =>
+                  void remove(item.id, item.name, listOnlyDocument(item))
               : undefined
           }
           onRetry={queue ? retry : undefined}
@@ -505,7 +562,9 @@ export default function KnowledgeDocuments({
             load={load}
             changes={changes}
             onLoaded={loaded}
-            onRemove={(id, label, { listOnly }) => remove(id, label, listOnly)}
+            onRemove={(id, label, { listOnly }) =>
+              void remove(id, label, listOnly)
+            }
             onRetry={queue ? retry : undefined}
             pageOf={pageOf}
             searchModel={

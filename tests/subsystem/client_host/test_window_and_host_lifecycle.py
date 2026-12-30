@@ -190,6 +190,14 @@ def test_an_install_link_opens_its_page_in_the_browser_for_row_bot_in_the_browse
     assert run.browsed == [8092, (8092, _PAGE)]
 
 
+def test_a_refused_install_link_brings_the_open_window_forward_saying_so(tmp_path, monkeypatch, events) -> None:
+    run = _run_direct_with_a_second_start(tmp_path, monkeypatch, windows=[_Window(2222)], window_answers=True,
+                                          ask="open_link", ask_with=("",))
+
+    assert run.asked == [(18092, "/main/add-app?page=" + quote(launcher.REFUSED_PAGE))]
+    assert run.opened == [18092]
+
+
 def test_a_refused_install_link_opens_add_from_link_saying_so(tmp_path, monkeypatch, events) -> None:
     run = _run_direct_with_a_second_start(tmp_path, monkeypatch, windows=[], native=False,
                                           ask="open_link", ask_with=("row-bot://add-app?url=http%3A%2F%2Fx.example",))

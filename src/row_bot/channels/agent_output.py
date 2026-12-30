@@ -11,6 +11,14 @@ def break_before_tool(parts: list[str]) -> None:
         parts.append("\n\n")
 
 
+def take_back_if_withdrawn(parts: list[str], refusal: object) -> None:
+    """Claude took its reply back (a ``provider_refusal`` event): none of its words go out; the notice follows."""
+    from row_bot.providers.stop_reason import WITHDRAWN
+
+    if isinstance(refusal, dict) and refusal.get("code") == WITHDRAWN:
+        parts.clear()
+
+
 def assemble_agent_answer(
     answer: str,
     tool_reports: Sequence[str],

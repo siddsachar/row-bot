@@ -164,7 +164,7 @@ class ChatOpenAICompatible(BaseChatModel):
         message_payload = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         metadata = _response_metadata(payload)
         stop_reason = str(metadata.get("finish_reason") or "")
-        _raise_if_broken_off(stop_reason, self.endpoint)
+        _raise_if_broken_off(stop_reason, self.endpoint, self.model_name, payload.get("stop_details"))
         content = _choice_content(message_payload, choice)
         known_tool_names = _known_tool_names(kwargs.get("tools") or [])
         content_text_calls: list[dict[str, Any]] = []
@@ -265,6 +265,7 @@ class ChatOpenAICompatible(BaseChatModel):
         )
         stream_usage: dict[str, Any] = {}
         stop_reason = ""
+        stop_details: Any = None
         scope = current_cancellation_scope()
         for payload in self._iter_stream_events(body):
             if scope is not None and scope.is_cancelled():
@@ -275,6 +276,7 @@ class ChatOpenAICompatible(BaseChatModel):
                 event_type = _anthropic_event_type(event_payload)
                 _merge_anthropic_stream_usage(stream_usage, event_payload)
                 stop_reason = _anthropic_stop_reason(event_payload) or stop_reason
+                stop_details = (event_payload.get("delta") or {}).get("stop_details") or stop_details
                 if event_type == "content_block_start":
                     block = event_payload.get("content_block") if isinstance(event_payload.get("content_block"), dict) else {}
                     block_type = str(block.get("type") or "").strip()
@@ -357,7 +359,7 @@ class ChatOpenAICompatible(BaseChatModel):
                 tool_assembler.add(call)
         if scope is not None and scope.is_cancelled():
             return
-        _raise_if_broken_off(stop_reason, self.endpoint)
+        _raise_if_broken_off(stop_reason, self.endpoint, self.model_name, stop_details)
         written_calls = tool_assembler.finalize()
         if atlas_anthropic_route:
             written_calls.extend(anthropic_tool_assembler.finalize())
@@ -1862,11 +1864,11 @@ def _error_detail(error: Any) -> str:
     return str(said)[:300] + _upstream_reason(error)
 
 
-def _raise_if_broken_off(stop_reason: str, endpoint: dict[str, Any]) -> None:
-    """A stop reason that says the reply isn't whole fails the turn; the text already shown stays."""
-    said = broken_off(stop_reason, _endpoint_name(endpoint))
-    if said:
-        raise RuntimeError(said)
+def _raise_if_broken_off(stop_reason: str, endpoint: dict[str, Any], model: str, details: Any = None) -> None:
+    """A stop reason that says the reply isn't whole fails the turn."""
+    stopped = broken_off(stop_reason, _endpoint_name(endpoint), model=model, details=details)
+    if stopped is not None:
+        raise stopped
 
 
 def _carries_reply(payload: dict[str, Any]) -> bool:

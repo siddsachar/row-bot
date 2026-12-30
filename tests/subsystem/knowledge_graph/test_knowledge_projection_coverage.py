@@ -72,7 +72,7 @@ def test_concurrent_recalls_with_touches_both_use_the_vector_index(projection_st
     assert outer["semantic_status"] == "used", outer
 
 
-def test_real_edit_during_coverage_check_still_falls_back(projection_stack, monkeypatch):
+def test_real_edit_during_coverage_check_waits_and_the_rest_is_searched(projection_stack, monkeypatch):
     kg, _embedding, _fingerprint, _config = projection_stack
     entity = add(kg, "Oolong tea")
     kg.rebuild_index()
@@ -80,8 +80,8 @@ def test_real_edit_during_coverage_check_still_falls_back(projection_stack, monk
         entity["id"], "Oolong tea is brewed at a different temperature now."))
     diagnostics: dict = {}
     kg.retrieve_memory_candidates("tea", diagnostics=diagnostics)
-    assert diagnostics["semantic_status"] == "fallback"
-    assert diagnostics["semantic_fallback_code"] == "memory_index_pending"
+    assert diagnostics["semantic_status"] == "no_matches"  # Its old vector isn't used for what it says now.
+    assert diagnostics["semantic_waiting"] == 1
 
 
 def test_relation_change_during_coverage_check_retries_and_uses_the_index(projection_stack, monkeypatch):
@@ -188,8 +188,9 @@ def test_internal_batch_queries_only_unchanged_prior_candidates_without_rebuild(
         assert added["id"] not in [entity["id"] for entity in matches]
         assert not kg.memory_vector_status()["ready"]
         assert embedding.batches == []
-    with pytest.raises(kg.MemorySemanticUnavailable):
-        kg.semantic_search("Normal automatic recall remains strict", for_auto_recall=True)
+    # Automatic recall does the same, and never repairs either.
+    matches = kg.semantic_search("Automatic recall searches what is there", threshold=0, for_auto_recall=True)
+    assert [entity["id"] for entity in matches] == [unchanged["id"]]
     assert embedding.batches == []
 
 

@@ -42,7 +42,8 @@ def delete_file(path: str) -> str:
 def run_command(command: str) -> str:
     """Run a command (asks first)."""
     refusal = approval_gate.gate_action({"tool": "run_command", "label": "Run a command",
-                                         "description": f"Run {command}"})
+                                         "description": f"Run {command}", "args": {"command": command},
+                                         "command_covers": {"kinds": ["run_command"], "folder": "work"}})
     return refusal or "Done."
 
 
@@ -386,7 +387,9 @@ def test_what_you_allowed_in_this_chat_is_its_own_outcome(data, monkeypatch):
     from row_bot.application import approval_grants
 
     turns = _turns(monkeypatch, asks(call("run_command", "g1", command="npm test")), says("Ran."))
-    kinds = approval_grants.approval_kinds({"tool": "run_command", "label": "Run a command"})
+    kinds = approval_grants.approval_kinds({"tool": "run_command", "label": "Run a command",
+                                            "args": {"command": "npm test"},
+                                            "command_covers": {"kinds": ["run_command"], "folder": "work"}})
     approval_grants.grant(turns.thread_id, kinds, "chat")
     try:
         turns.send("Run the tests")

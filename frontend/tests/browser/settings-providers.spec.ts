@@ -164,6 +164,31 @@ test('A provider’s API key is replaced in its sheet', async ({ page }) => {
   );
 });
 
+test('A provider’s API key is removed after one question, asked above its sheet (U135)', async ({
+  page,
+}, info) => {
+  await fixture(page, 'provider-credentials');
+  await page.goto('/app-v2/settings/models');
+  const sheet = await openProvider(page, 'OpenAI API');
+  await sheet.locator('summary', { hasText: 'API key' }).click();
+  await sheet.getByRole('button', { name: 'Remove key' }).click();
+  const question = page.getByRole('dialog', {
+    name: 'Remove the OpenAI API key?',
+  });
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  const layer = (dialog: Locator) =>
+    dialog.evaluate((node) => Number(getComputedStyle(node).zIndex));
+  // Not in reach of the screen reader’s tree while the question is open.
+  const under = page.locator('.settings-provider-sheet');
+  expect(await layer(question)).toBeGreaterThan(await layer(under));
+  await screenshot(page, info, 'remove-key-question');
+  await question.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(sheet).toContainText('API key removed.');
+  await expect(sheet.getByRole('button', { name: 'Remove key' })).toHaveCount(
+    0,
+  );
+});
+
 test('A keyed custom endpoint opens its credential dialog after Save', async ({
   page,
 }, info) => {

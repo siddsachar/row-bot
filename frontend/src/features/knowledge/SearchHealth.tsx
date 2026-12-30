@@ -9,11 +9,11 @@ export type SearchHealthRead = (
   signal: AbortSignal,
 ) => Promise<SearchHealthView | undefined>;
 
-// It changes by itself: a download or a load by the second, memories that wait by the minute.
+// It changes by itself: a download or a load by the second, memories that wait in some seconds.
 const FOLLOW_MS: Partial<Record<SearchHealthView['state'], number>> = {
   downloading: 2000,
   loading: 2000,
-  catching_up: 30_000,
+  catching_up: 10_000,
 };
 
 /**

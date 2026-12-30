@@ -1002,13 +1002,18 @@ export default function ResourceSetup({
       );
     }
   }
-  // A clone waiting for its confirmation: Cancel and Clone take the dialog
-  // footer's place, so Clone is always in view (also on a phone).
+  // The setup form is on screen: not its outcome, nor the documents to ask about.
+  const setting =
+    !receipt && !record.commandId && !(documents && conversationId);
   const confirmingClone =
+    setting &&
     confirmClone &&
     mode === 'create' &&
     kind === 'workspace' &&
     workspaceMode === 'clone_repository';
+  const choosingFolder = browsing && kind === 'workspace' && mode === 'create';
+  const repairing =
+    selected?.origin_status === 'repair_required' && !conversationId;
   const cloneActions = confirmingClone ? (
     <>
       <Button disabled={busy} onClick={() => setConfirmClone(false)}>
@@ -1023,7 +1028,43 @@ export default function ResourceSetup({
       </Button>
     </>
   ) : null;
-  const cloneFooter = useDialogFooter(confirmingClone);
+  const submitting =
+    setting && !confirmingClone && !choosingFolder && !repairing;
+  const submit = (
+    <Button
+      variant="primary"
+      disabled={
+        busy ||
+        (mode === 'existing'
+          ? !selected
+          : kind === 'artifact'
+            ? !currentOptions
+            : (workspaceMode !== 'draft_folder' && !folder) ||
+              (workspaceMode === 'empty_folder' && !name.trim()) ||
+              (workspaceMode === 'clone_repository' && !repoUrl.trim()))
+      }
+      onClick={() => void perform()}
+    >
+      {busy
+        ? 'Setting up…'
+        : mode === 'existing'
+          ? conversationId
+            ? 'Add to this conversation'
+            : 'Open resource'
+          : kind === 'artifact'
+            ? `Create ${artifactLabel}`
+            : workspaceMode === 'draft_folder'
+              ? 'Create draft code folder'
+              : workspaceMode === 'empty_folder'
+                ? 'Create empty workspace'
+                : workspaceMode === 'clone_repository'
+                  ? 'Clone repository'
+                  : 'Register folder'}
+    </Button>
+  );
+  // The step's own actions (Create, or a clone's Cancel and Clone) take the
+  // dialog footer's place: always in view, and never over the fields.
+  const footer = useDialogFooter(submitting || confirmingClone);
   // What went wrong is said at the foot, which can be below what is in view.
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -1559,10 +1600,7 @@ export default function ResourceSetup({
                   )}
                 </div>
               )}
-              {browsing &&
-              kind === 'workspace' &&
-              mode === 'create' ? null : selected?.origin_status ===
-                  'repair_required' && !conversationId ? (
+              {choosingFolder ? null : repairing ? (
                 <Button disabled={busy} onClick={() => void perform('repair')}>
                   Repair missing origin
                 </Button>
@@ -1582,45 +1620,16 @@ export default function ResourceSetup({
                     into {folder?.label ?? 'the folder you chose'}, with{' '}
                     {gitSignIn(place)}.
                   </p>
-                  {cloneFooter ? (
-                    createPortal(cloneActions, cloneFooter)
+                  {footer ? (
+                    createPortal(cloneActions, footer)
                   ) : (
                     <div className="action-cluster">{cloneActions}</div>
                   )}
                 </div>
+              ) : footer ? (
+                createPortal(submit, footer)
               ) : (
-                <Button
-                  variant="primary"
-                  disabled={
-                    busy ||
-                    (mode === 'existing'
-                      ? !selected
-                      : kind === 'artifact'
-                        ? !currentOptions
-                        : (workspaceMode !== 'draft_folder' && !folder) ||
-                          (workspaceMode === 'empty_folder' && !name.trim()) ||
-                          (workspaceMode === 'clone_repository' &&
-                            !repoUrl.trim()))
-                  }
-                  className="setup-submit"
-                  onClick={() => void perform()}
-                >
-                  {busy
-                    ? 'Setting up…'
-                    : mode === 'existing'
-                      ? conversationId
-                        ? 'Add to this conversation'
-                        : 'Open resource'
-                      : kind === 'artifact'
-                        ? `Create ${artifactLabel}`
-                        : workspaceMode === 'draft_folder'
-                          ? 'Create draft code folder'
-                          : workspaceMode === 'empty_folder'
-                            ? 'Create empty workspace'
-                            : workspaceMode === 'clone_repository'
-                              ? 'Clone repository'
-                              : 'Register folder'}
-                </Button>
+                submit
               )}
               {!conversationId &&
                 kind === 'workspace' &&

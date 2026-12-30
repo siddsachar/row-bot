@@ -12,6 +12,7 @@ import type {
   ResourceChoice,
   ResourceChoicePage,
 } from '../../api/types';
+import { DialogFooterContext } from '../../ui/dialog-footer';
 import ResourceSetup, { type ResourceSetupEntry } from './ResourceSetup';
 import { SetupSessions, setupSessions } from './setup-state';
 
@@ -1887,4 +1888,43 @@ it('offers a document beside designs and code folders, in a chat only (H3)', asy
   expect(
     screen.queryByRole('radio', { name: 'Document' }),
   ).not.toBeInTheDocument();
+});
+
+it('puts its action in the dialog’s footer, off the fields, for every kind (U123)', async () => {
+  const host = document.body.appendChild(document.createElement('footer'));
+  onTestFinished(() => host.remove());
+  let claims = 0;
+  const slot = {
+    host,
+    claim: () => {
+      claims += 1;
+      return () => {
+        claims -= 1;
+      };
+    },
+  };
+  const { container } = render(
+    <MemoryRouter>
+      <DialogFooterContext.Provider value={slot}>
+        <ResourceSetup conversationId="conversation-a" onPanel={vi.fn()} />
+      </DialogFooterContext.Provider>
+    </MemoryRouter>,
+  );
+  await act(async () => {});
+  const footerButtons = () =>
+    [...host.querySelectorAll('button')].map((button) => button.textContent);
+  expect(footerButtons()).toEqual(['Create Deck']);
+  expect(container).not.toHaveTextContent('Create Deck');
+  expect(claims).toBe(1);
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Code folder' }));
+  expect(footerButtons()).toEqual(['Create draft code folder']);
+  expect(claims).toBe(1);
+
+  // A document's picker brings its own two.
+  await act(async () =>
+    fireEvent.click(screen.getByRole('radio', { name: 'Document' })),
+  );
+  expect(footerButtons()).toEqual(['Cancel', 'Add']);
+  expect(claims).toBe(1);
 });

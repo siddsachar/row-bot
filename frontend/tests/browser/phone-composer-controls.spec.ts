@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import {
@@ -548,3 +548,195 @@ test.describe('on a computer: the same controls', () => {
       await expect(stop).toHaveCount(0);
     });
 });
+
+/*
+ * U131: while a reply runs, the next message is sent right after picking
+ * another approval level, on a line where every answer takes 300 ms.
+ */
+const NEXT = 'And tidy up after that';
+const queueButton = (page: Page) =>
+  page.getByRole('button', { name: 'Queue message', exact: true });
+const reason = (page: Page) => page.locator('.chat-error');
+
+/** Every answer 300 ms late, and the change held until `save` says how it goes. */
+async function lateAnswers(page: Page) {
+  const messages: { revision: string; status: number }[] = [];
+  let changes = 0;
+  let decide!: (saved: boolean) => void;
+  const decided = new Promise<boolean>((resolve) => (decide = resolve));
+  await page.route('**/api/v1/**', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const body = route.request().postData() ?? '';
+    if (
+      body.includes('"type":"conversation.controls"') &&
+      (changes += 1) === 1 &&
+      !(await decided)
+    ) {
+      // Row-Bot refuses it: no other agent while a reply runs.
+      const refused = JSON.parse(body);
+      refused.payload.profile_id = 'another-agent';
+      await route.fallback({ postData: JSON.stringify(refused) });
+      return;
+    }
+    await route.fallback().catch(() => undefined);
+  });
+  page.on('response', (response) => {
+    const body = response.request().postData() ?? '';
+    if (body.includes('"type":"conversation.steer"'))
+      messages.push({
+        revision: JSON.parse(body).expected_revision,
+        status: response.status(),
+      });
+  });
+  return { messages, save: decide };
+}
+
+/** The one change or message Row-Bot refuses on purpose shows in the browser's console. */
+function expectOneRefusal(info: TestInfo): void {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 1,
+      owner: 'phone-composer-controls',
+      fixture: 'a level or a message Row-Bot refuses',
+    }),
+  });
+}
+
+/** Picks Block, by finger on a phone. */
+async function pickBlock(page: Page, phone: boolean): Promise<void> {
+  if (!phone) {
+    await page.getByRole('button', { name: /^Approvals: / }).click();
+    await page.getByRole('menuitem', { name: /^Block/ }).click();
+    return;
+  }
+  await tapPath(page, [
+    plus(page),
+    settingsRow(page),
+    page.getByRole('menuitem', { name: /^Approvals/ }),
+    page.getByRole('menuitemradio', { name: /^Block/ }),
+  ]);
+  await closeSheet(page);
+}
+
+/** Enter twice, or two taps on Queue message. */
+async function sendTwice(page: Page, phone: boolean): Promise<void> {
+  if (phone) {
+    const box = (await queueButton(page).boundingBox())!;
+    const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    await page.touchscreen.tap(...at);
+    await page.touchscreen.tap(...at);
+    return;
+  }
+  await composer(page).press('Enter');
+  await composer(page).press('Enter');
+}
+
+async function levelIs(page: Page, phone: boolean, level: RegExp) {
+  if (!phone) {
+    await expect(
+      page.getByRole('button', { name: /^Approvals: / }),
+    ).toHaveAccessibleName(level);
+    return;
+  }
+  await tapPath(page, [plus(page), settingsRow(page)]);
+  await expect(
+    page.getByRole('menuitem', { name: /^Approvals/ }),
+  ).toContainText(level);
+  await closeSheet(page);
+}
+
+for (const phone of [false, true])
+  test.describe(`a message right after another level, on a slow line (U131), ${phone ? 'phone' : 'computer'}`, () => {
+    if (phone) onPhone(PHONE);
+
+    test('it waits for the level, then goes once', async ({ page }, info) => {
+      if (phone) await asPairedPhone(page);
+      const stop = await keepsWorking(page);
+      await composer(page).fill(NEXT);
+      const { messages, save } = await lateAnswers(page);
+      await pickBlock(page, phone);
+      await sendTwice(page, phone);
+      await page.waitForTimeout(600);
+      expect(messages).toEqual([]);
+      await expect(composer(page)).toHaveValue(NEXT);
+      await screenshot(page, info, `waits-for-level-${phone}`);
+      save(true);
+      await expect(page.getByText('1 message waiting')).toBeVisible();
+      await expect(composer(page)).toHaveValue('');
+      // Once, and never refused on the way.
+      await page.waitForTimeout(800);
+      expect(messages.map(({ status }) => status)).toEqual([202]);
+      await expect(reason(page)).toHaveCount(0);
+      await levelIs(page, phone, /Block$/);
+      await stop.click();
+    });
+
+    test('a level that is not saved keeps it in the box, with why until the next press', async ({
+      page,
+    }, info) => {
+      expectOneRefusal(info);
+      if (phone) await asPairedPhone(page);
+      const stop = await keepsWorking(page);
+      await composer(page).fill(NEXT);
+      const { messages, save } = await lateAnswers(page);
+      await pickBlock(page, phone);
+      await sendTwice(page, phone);
+      save(false);
+      await expect(reason(page)).toContainText(
+        /^Your message wasn't sent\. The approval level wasn't changed to Block\. This chat is on (?!Block)/,
+      );
+      // The button shows the level that holds.
+      if (!phone) await levelIs(page, phone, /^Approvals: (?!Block)/);
+      await page.waitForTimeout(2_000);
+      await expect(reason(page)).toBeVisible();
+      await expect(composer(page)).toHaveValue(NEXT);
+      expect(messages).toEqual([]);
+      await screenshot(page, info, `level-not-saved-${phone}`);
+      await queueButton(page).click();
+      await expect(page.getByText('1 message waiting')).toBeVisible();
+      await expect(reason(page)).toHaveCount(0);
+      expect(messages).toHaveLength(1);
+      await stop.click();
+    });
+
+    test('a level changed on another device still keeps it, with a reason that stays', async ({
+      page,
+    }, info) => {
+      expectOneRefusal(info);
+      if (phone) await asPairedPhone(page);
+      const stop = await keepsWorking(page);
+      await composer(page).fill(NEXT);
+      const { messages } = await lateAnswers(page);
+      // This window hears of it only as its message is refused.
+      let elsewhere = false;
+      await page.route('**/api/v1/conversations/*/commands', async (route) => {
+        if (!route.request().postData()?.includes('"conversation.steer"'))
+          return route.fallback();
+        elsewhere = true;
+        const other = JSON.parse(route.request().postData()!);
+        await route.fallback({
+          postData: JSON.stringify({ ...other, expected_revision: '999' }),
+        });
+      });
+      await page.route('**/api/v1/conversations/*/workspace', async (route) => {
+        if (!elsewhere) return route.fallback();
+        const response = await route.fetch();
+        const json = await response.json();
+        json.controls.approval_mode = 'full';
+        await route.fulfill({ response, json });
+      });
+      await queueButton(page).click();
+      await expect(reason(page)).toContainText(
+        "Your message wasn't sent, because this chat's approval level or incognito was changed at the same moment, here or on another device.",
+      );
+      await page.waitForTimeout(2_000);
+      await expect(reason(page)).toBeVisible();
+      await expect(composer(page)).toHaveValue(NEXT);
+      expect(messages).toHaveLength(1);
+      await screenshot(page, info, `level-changed-elsewhere-${phone}`);
+      await stop.click();
+    });
+  });

@@ -256,6 +256,30 @@ def delete_key(env_var: str) -> None:
     secret_store.notify_change("api_keys")
 
 
+def remove_key(env_var: str) -> None:
+    """Remove a key because the person asked: from secure storage, an older plain-text file, and this process.
+
+    A store that refuses raises ``SecretStoreError`` and nothing changes: the key stays saved, listed and in use.
+    """
+    env_var = str(env_var)
+    metadata = _read_key_file()
+    legacy = _is_legacy_key_file(metadata)
+    try:
+        secret_store.remove_secret(env_var)
+    except secret_store.SecretStoreError:
+        # Without a keychain a key lives in this process or the old file only: there is nothing else to delete.
+        if _metadata_entry(metadata, env_var) or not (env_var in _session_keys or legacy):
+            raise
+    if legacy:
+        metadata.pop(env_var, None)
+        _write_metadata(metadata or _empty_metadata())
+    else:
+        _remove_metadata_key(env_var)
+    _session_keys.pop(env_var, None)
+    _loaded_keys.pop(env_var, None)
+    secret_store.notify_change("api_keys")
+
+
 def apply_keys():
     """Read all saved keys into this process. Never into its environment, which child programs inherit."""
     _loaded_keys.clear()
@@ -450,7 +474,9 @@ def _get_stored_key(env_var: str) -> str:
     try:
         metadata = _read_key_file()
         service = metadata.get("service") if isinstance(metadata, dict) else ""
-        if isinstance(service, str) and service and service != secret_store.SERVICE_NAME:
+        # A moved data folder's keys stay under its old place's name; one removed since is no longer listed.
+        if isinstance(service, str) and service and service != secret_store.SERVICE_NAME \
+                and _metadata_entry(metadata, env_var):
             value = secret_store.get_secret(env_var, service=service)
             if value:
                 return value

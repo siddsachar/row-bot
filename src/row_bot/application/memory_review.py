@@ -53,6 +53,7 @@ from uuid import uuid4
 
 from row_bot import file_replace, kept_copies, memory_backups, memory_traces
 from row_bot.log_redaction import memory_logger
+from row_bot.memory_origins import AS_SAID
 from row_bot.memory_statements import keeps_all, leaves_out, lost, replaces, without
 
 logger = memory_logger(__name__)
@@ -1247,8 +1248,9 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
                         entity.get("properties"), {"last_reviewed_at": memory_evo.now_iso(), "review_run": run.id},
                         source=entity.get("source", ""), entity_type=entity.get("entity_type", ""), actor="review",
                         source_context={"kind": "review", "run_id": run.id})
+                    # The memory's own words, said shorter; the person's when they wrote the text themselves.
                     if kg.update_entity(entity["id"], choice["text"] or proposal["proposed_text"],
-                                        properties=properties,
+                                        properties=properties, origin=None if choice["text"] else AS_SAID,
                                         expected_updated_at=str(entity.get("updated_at") or "")) is None:
                         raise RuntimeError("changed")
                     receipt["changes"].append(held)
@@ -1270,7 +1272,7 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
                 receipt["failed"] += 1
             for change in receipt["changes"][done:]:
                 # What each memory says after it, so an Undo weeks later can tell what was written since.
-                change["after"] = {held["id"]: now_says["description"] for held in change.get("entities") or []
+                change["after"] = {held["id"]: now_says["description"] for held in change.get("entities") or [change]
                                    if (now_says := kg.get_entity(held["id"])) is not None}
         run.receipt = receipt
         run.proposals = None
@@ -1319,6 +1321,7 @@ def _apply_split(user: dict, proposal: dict, choice: dict, receipt: dict, run_id
         source=user.get("source", ""), entity_type=user.get("entity_type", ""), actor="review",
         source_context={"kind": "review", "run_id": run_id})
     if kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties,
+                        origin=None if choice["text"] else AS_SAID,
                         expected_updated_at=str(user.get("updated_at") or "")) is None:
         raise RuntimeError("changed")  # The person's record stays whole; the memories made of it stay beside it.
     receipt["split"] += 1
@@ -1350,7 +1353,10 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
             if validate is not None:
                 validate()
             if change["kind"] == "created":
-                if kg.get_entity(change["id"]) is not None:
+                made = kg.get_entity(change["id"])
+                # One that says something else now was changed since, by the person or a chat: it stays (U122).
+                after = (change.get("after") or {}).get(change["id"])
+                if made is not None and after in (None, made["description"]):
                     kg.delete_entity(change["id"])
                 continue
             entities = []

@@ -333,7 +333,7 @@ test.describe('at 360, text twice the size', () => {
     await expect(notice).toBeVisible();
   });
 
-  test('Add resource: its button comes after the name, never on it', async ({
+  test('Add resource: its button stands under the fields, never on them', async ({
     page,
   }, info) => {
     await newConversation(page);
@@ -345,12 +345,11 @@ test.describe('at 360, text twice the size', () => {
       exact: true,
     });
     const name = sheet.getByRole('textbox', { name: 'Name (optional)' });
-    await expect(name).toBeVisible();
-    // Also while the form is at its top and both are further down.
+    await name.fill('Allotment plan');
+    await name.scrollIntoViewIfNeeded();
     expect(
       (await box(sheet.getByRole('button', { name: 'Create Deck' }))).y,
     ).toBeGreaterThanOrEqual(await bottom(name));
-    await name.fill('Allotment plan');
     await screenshot(page, info, 'phone-large-text-add-resource');
   });
 

@@ -159,6 +159,48 @@ it('opens the credential dialog after creating an endpoint that needs a key', as
   );
   expect(vi.mocked(props.apply).mock.calls).toHaveLength(1);
 });
+it('warns when a server’s key would go to a plain http:// address elsewhere (U147)', async () => {
+  render(<ProviderConfiguration {...options()} compact />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Add custom endpoint' }),
+  );
+  const warning = () => screen.queryByText(/your key travels unencrypted/);
+  const address = screen.getByLabelText('Server address');
+  fireEvent.change(address, { target: { value: 'http://192.0.2.10/v1' } });
+  expect(warning()).toBeNull(); // It needs no key.
+  fireEvent.click(screen.getByLabelText('API key required'));
+  expect(warning()).toBeVisible();
+  fireEvent.change(address, { target: { value: 'http://localhost:8000/v1' } });
+  expect(warning()).toBeNull();
+});
+it('says that nothing was removed when the keychain keeps an endpoint’s key (U146)', async () => {
+  const props = options();
+  props.apply.mockRejectedValueOnce({
+    code: 'provider_key_not_removed',
+    status: 409,
+  });
+  render(<ProviderConfiguration {...props} compact />);
+  const more = await screen.findByRole('button', {
+    name: 'More actions for Synthetic endpoint',
+  });
+  await act(async () => fireEvent.keyDown(more, { key: 'Enter' }));
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: 'Remove Synthetic endpoint' }),
+    ),
+  );
+  expect(
+    screen.getByText(/forgets this endpoint and deletes its saved key/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove endpoint' }));
+  expect(await screen.findByText(/^Nothing was removed:/)).toBeVisible();
+  // Still listed, and free to be removed again.
+  expect(
+    await screen.findByRole('button', {
+      name: 'More actions for Synthetic endpoint',
+    }),
+  ).toBeEnabled();
+});
 it('refreshes endpoint models once after a new API key was saved', async () => {
   const props = options();
   // Saving the key changed the configuration: the refresh is reviewed against it.

@@ -65,7 +65,7 @@ it.each([false, true])(
     class OpenTransport extends DraftTransport {
       workspace = vi.fn(async (id: string) => ({
         conversation_id: id,
-        revision: '0',
+        revision: '9',
         controls: {},
         profiles: [],
         resources: [],
