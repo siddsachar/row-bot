@@ -410,11 +410,18 @@ for (const viewport of [
         );
         await check(folder, 'Create draft code folder');
         await assertNoOverflow(page);
-        // One tap, though the keyboard is open.
+        // One tap, though the keyboard is open; the field is left first, for
+        // many save when they are.
+        await folder[1].evaluate((field) =>
+          field.addEventListener('blur', () => {
+            document.documentElement.dataset.left = String(field.isConnected);
+          }),
+        );
         await dialog
           .getByRole('button', { name: 'Create draft code folder' })
           .tap();
         await expect(dialog).toBeHidden();
+        await expect(page.locator('html')).toHaveAttribute('data-left', 'true');
       });
   });
 
