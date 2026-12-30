@@ -478,6 +478,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Before, a workflow could wait on a dead connection until someone stopped it.
 - **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
   and each one may be paid for. It now waits up to 10 minutes for the answer.
+- **A model that thinks too long gets another go** - when a model used its whole reply limit on thinking, the same
+  request was sent again, or the reply just ended. Row-Bot now tells the model to think briefly and carry on, once.
+  If that runs out too, the chat says so and what you can change. This also keeps long `row-bot run` tasks going.
 - **Company gateways that speak Anthropic's API** - a custom endpoint in Settings › Models has an **API format**,
   OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**. A new
   endpoint's **Where it runs** follows its address until you choose it.
