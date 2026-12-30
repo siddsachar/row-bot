@@ -204,8 +204,8 @@ HALF = '{"path": "notes.md", "content": "First li'
 
 
 @pytest.mark.parametrize(("arguments", "ending"), [
-    (HALF, []), (HALF, [_finish("tool_calls")]), (HALF, [_finish("stop")]), ('{"path": "notes.md"', []),
-], ids=["no-reason", "tool_calls", "stop", "open-bracket"])
+    (HALF, []), (HALF, ["data: [DONE]"]), ('{"path": "notes.md"', []),
+], ids=["no-reason", "done-only", "open-bracket"])
 def test_half_a_tool_call_never_runs(provider, arguments, ending):
     provider.answers.append([_call(arguments), *ending])
 
@@ -316,6 +316,81 @@ def test_a_turn_never_runs_a_call_cut_at_the_limit_and_says_so(provider, plain_r
         assert "cut short by the model's output token limit" in done
     else:
         assert agent.CUT_CALL_MESSAGE in [payload for kind, payload in events if kind == "error"][0]
+
+
+# A small model that ends its reply by its own word, but writes a quote it didn't escape.
+BAD = '{"path": "screen.md", "content": "a 5" screen"}'
+GOOD = '{"path": "notes.md", "content": "one"}'
+
+
+def _reply(calls: list[str], reason: str, *, stream: bool, turn: int):
+    named = [{"index": index, "id": f"call_{turn}_{index}", "type": "function",
+              "function": {"name": "write_file", "arguments": arguments}} for index, arguments in enumerate(calls)]
+    if not stream:
+        return 200, {"choices": [{"message": {"content": None, "tool_calls": named}, "finish_reason": reason}]}
+    return [*({"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]} for call in named), _finish(reason),
+            "data: [DONE]"]
+
+
+@pytest.fixture(params=[True, False], ids=["stream", "whole"])
+def tool_turn(request, provider, plain_requests):
+    """A turn on Row-Bot's own tool step. A custom server whose tool calls weren't checked to stream answers whole."""
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.prebuilt import ToolNode, create_react_agent
+
+    from row_bot.agent_budget import RowBotAgentState, new_execution_budget
+
+    def run(*replies, reason="tool_calls") -> list[tuple]:
+        ran.clear()
+        provider.answers.extend(_reply(calls, reason, stream=request.param, turn=number)
+                                for number, calls in enumerate(replies))
+        provider.answers.append(WHOLE if request.param else (200, {"choices": [
+            {"message": {"content": "All of it."}, "finish_reason": "stop"}]}))
+        model = provider(provider_id="somewhere" if request.param else "custom_openai_fixture")
+        graph = create_react_agent(
+            model=agent._AgentModelCall(model, [write_file]), checkpointer=InMemorySaver(), version="v2",
+            tools=ToolNode([write_file], wrap_tool_call=agent._wrap_platform_tool_call), state_schema=RowBotAgentState,
+            pre_model_hook=lambda state: {"execution_budget": agent.pre_model_budget_hook(state),
+                                          "llm_input_messages": list(state["messages"])},
+            post_model_hook=agent._post_model_hook)
+        return list(agent._stream_graph(
+            graph, {"messages": [("human", "write it")], "execution_budget": new_execution_budget("bad-json")},
+            {"configurable": {"thread_id": "bad-json", "generation_id": "bad-json:1"}, "recursion_limit": 60}))
+
+    run.told = lambda request: [message["content"] for message in request["messages"] if message["role"] == "tool"]
+    return run
+
+
+@pytest.mark.parametrize("bad", [
+    BAD, '{"path": "screen.md", "content": "say "hi" now"}', '{"path": "a.md", "content": "x" y', '["screen.md"]',
+], ids=["ends-in-a-text", "closes", "open-bracket", "a-list"])
+@pytest.mark.parametrize("reason", ["tool_calls", "stop"])
+def test_a_call_written_as_broken_json_goes_back_to_the_model(provider, tool_turn, bad, reason):
+    events = tool_turn([bad], [GOOD], reason=reason)
+
+    assert ran == [{"path": "notes.md", "content": "one"}]
+    [told] = tool_turn.told(provider.requests[1])
+    assert "Invalid tool call for write_file: nothing ran" in told and "Retry the same tool" in told
+    assert "row_bot_unreadable" not in json.dumps(provider.requests)
+    assert [payload for kind, payload in events if kind == "done"] == ["All of it."]
+    assert not [payload for kind, payload in events if kind == "error"]
+
+
+def test_the_good_calls_beside_a_badly_written_one_run(provider, tool_turn):
+    other = GOOD.replace("notes", "other")
+
+    tool_turn([GOOD, other, BAD])
+
+    assert sorted(call["path"] for call in ran) == ["notes.md", "other.md"]
+    first, second, told = tool_turn.told(provider.requests[1])
+    assert first == second == "written" and "Invalid tool call for write_file" in told
+
+
+def test_a_model_that_keeps_writing_broken_json_is_stopped_like_any_repeat(provider, tool_turn):
+    tool_turn(*([BAD.replace("5", str(size))] for size in range(8)))
+
+    assert ran == [] and len(provider.requests) < 8
+    assert "fourth identical action was blocked" in tool_turn.told(provider.requests[4])[3]
 
 
 def test_a_call_cut_at_the_limit_after_a_tool_result_goes_on_once():

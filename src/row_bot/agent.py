@@ -8737,6 +8737,9 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     state = getattr(request, "state", None)
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
+    unreadable = _unreadable_call_message(request.tool_call or {}, messages)
+    if unreadable is not None:
+        return unreadable
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
@@ -8853,6 +8856,24 @@ def tool_offered(name: str, *, parent: str) -> bool:
     offered = {str(entry.get("function", {}).get("name") or "") for entry in _current_canonical_tools_var.get() or ()}
     offered.update(_current_on_demand_tools_var.get())
     return not offered or (name in offered and _turn_scope_refusal(name, source="core", parent=parent) is None)
+
+
+def _unreadable_call_message(call: Mapping[str, Any], messages: Any) -> ToolMessage | None:
+    """The result of a tool call the model wrote as broken JSON, which doesn't run, else None. The model may write it
+    again; the repeat stop counts the ones in a row, whatever was wrong with each."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, unreadable_call_result
+
+    reply = next((message for message in reversed(messages or ()) if isinstance(message, AIMessage)), None)
+    faults = (getattr(reply, "additional_kwargs", None) or {}).get(UNREADABLE_CALLS_KEY)
+    call_id, name = str(call.get("id") or ""), str(call.get("name") or "")
+    if not isinstance(faults, Mapping) or call_id not in faults:
+        return None
+    logger.warning("A call of %s didn't run: the model wrote its arguments as broken JSON", name)
+    decision = register_exact_tool_request(name, {UNREADABLE_CALLS_KEY: True})
+    return ToolMessage(
+        content=(unreadable_call_result(name, str(faults[call_id])) if decision == "allow"
+                 else exact_repeat_block_payload(terminal=decision == "terminal")),
+        tool_call_id=call_id, name=name, status="error")
 
 
 def _unknown_tool_message(call: dict) -> ToolMessage:

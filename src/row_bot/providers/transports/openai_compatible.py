@@ -23,6 +23,7 @@ from row_bot.providers.capabilities import PROMPT_CACHE_ROUTE_REQUESTY, prompt_c
 from row_bot.providers.model_visibility import is_personal_model_endpoint
 from row_bot.providers.reasoning import built_in_model_thinks, takes_per_chat_thinking
 from row_bot.providers.stop_reason import CUT_CALL_KEY, THINKING_LIMIT_NOTE_KIND, stopped_at_output_limit
+from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, read_arguments, unclosed
 from row_bot.providers.tool_schema import gemini_openai_tool, is_gemini_model
 from row_bot.providers.transports import local_silence
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
@@ -178,8 +179,9 @@ class ChatOpenAICompatible(BaseChatModel):
         if len(whole_calls) < len(raw_calls):
             self._leave_out_cut_call(stop_reason)
             metadata[CUT_CALL_KEY] = True
-        tool_calls = _tool_calls_from_openai(whole_calls)
-        additional_kwargs = {}
+        unreadable: dict[str, str] = {}
+        tool_calls = _tool_calls_from_openai(whole_calls, unreadable)
+        additional_kwargs: dict[str, Any] = {UNREADABLE_CALLS_KEY: unreadable} if unreadable else {}
         reasoning = _reasoning_content(message_payload, choice)
         if reasoning:
             additional_kwargs["reasoning_content"] = reasoning
@@ -381,7 +383,12 @@ class ChatOpenAICompatible(BaseChatModel):
             yield chunk
         for chunk_payload in finalized_tool_calls:
             tool_seen = True
-            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[chunk_payload]))
+            arguments, fault = read_arguments(chunk_payload["args"])
+            if not arguments:
+                chunk_payload["args"] = "{}"
+            yield ChatGenerationChunk(message=AIMessageChunk(
+                content="", tool_call_chunks=[chunk_payload],
+                additional_kwargs={UNREADABLE_CALLS_KEY: {chunk_payload["id"]: fault}} if fault else {}))
         if not finalized_tool_calls:
             recovered_calls = content_text_calls or _recover_text_tool_calls_for_empty_response(
                 content=cleaned_content,
@@ -515,7 +522,10 @@ class ChatOpenAICompatible(BaseChatModel):
         if thinking:
             yield ChatGenerationChunk(message=AIMessageChunk(content="", additional_kwargs=thinking))
         if content or tool_calls:
-            yield ChatGenerationChunk(message=AIMessageChunk(content=content, tool_calls=tool_calls))
+            unreadable = (getattr(message, "additional_kwargs", None) or {}).get(UNREADABLE_CALLS_KEY)
+            yield ChatGenerationChunk(message=AIMessageChunk(
+                content=content, tool_calls=tool_calls,
+                additional_kwargs={UNREADABLE_CALLS_KEY: unreadable} if unreadable else {}))
         if not content and not tool_calls:
             logger.warning(
                 "custom_openai_stream: non-stream fallback returned no content provider=%s model=%s reasoning_seen=%s tool_seen=%s",
@@ -1552,22 +1562,21 @@ def _tool_call_to_openai(call: dict[str, Any], index: int) -> dict[str, Any]:
     }
 
 
-def _tool_calls_from_openai(calls: list[Any]) -> list[dict[str, Any]]:
+def _tool_calls_from_openai(calls: list[Any], unreadable: dict[str, str]) -> list[dict[str, Any]]:
+    """The calls of a whole answer; one whose arguments can't be read is noted in *unreadable*, by its id."""
     result: list[dict[str, Any]] = []
     for index, call in enumerate(calls):
         if not isinstance(call, dict):
             continue
         function = call.get("function") if isinstance(call.get("function"), dict) else {}
-        args = function.get("arguments") or {}
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except json.JSONDecodeError:
-                args = {}
+        args, fault = read_arguments(function.get("arguments"))
+        call_id = str(call.get("id") or f"call_{index}")
+        if fault:
+            unreadable[call_id] = fault
         result.append({
             "name": str(function.get("name") or ""),
-            "args": args if isinstance(args, dict) else {},
-            "id": str(call.get("id") or f"call_{index}"),
+            "args": args,
+            "id": call_id,
             "type": "tool_call",
         })
     return result
@@ -1854,27 +1863,15 @@ def _carries_reply(payload: dict[str, Any]) -> bool:
 
 
 def _is_cut(arguments: Any, stop_reason: str) -> bool:
-    """Whether a tool call's arguments stop in the middle: inside a text, or with a bracket still open in a reply
-    that didn't finish by its own word. (Some models leave out the last bracket of a call they did finish.)"""
-    if not isinstance(arguments, str) or not arguments.strip():
+    """Whether a tool call's arguments stop in the middle, in a reply that didn't finish by its own word."""
+    reason = stop_reason.strip().lower()
+    if not isinstance(arguments, str) or (reason and not stopped_at_output_limit(reason)):
         return False
     try:
         json.loads(arguments, strict=False)
         return False
     except json.JSONDecodeError:
-        pass
-    in_text = escaped = False
-    depth = 0
-    for char in arguments:
-        if in_text:
-            in_text = escaped or char != '"'
-            escaped = char == "\\" and not escaped
-        elif char == '"':
-            in_text = True
-        else:
-            depth += (char in "{[") - (char in "}]")
-    reason = stop_reason.strip().lower()
-    return in_text or (depth > 0 and (not reason or stopped_at_output_limit(reason)))
+        return any(unclosed(arguments))
 
 
 def _upstream_reason(error: dict[str, Any]) -> str:
