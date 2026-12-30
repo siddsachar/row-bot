@@ -295,6 +295,7 @@ export default function ProviderStatus({
   onAddServer,
   noServers = false,
   onDownload,
+  onTraceEngine,
   chatgptAccounts,
 }: {
   load: (
@@ -337,6 +338,8 @@ export default function ProviderStatus({
   onAddServer?: (profile?: string) => void;
   /** Add a provider › Download with Row-Bot: Local's Add, with Row-Bot's download open. */
   onDownload?: () => void;
+  /** Add a provider › Trace Engine: connect its app on this computer. */
+  onTraceEngine?: () => void;
   /** The ChatGPT accounts: the official sign-in's notices and its one-time plan notice (C1). */
   chatgptAccounts?: ChatGptAccountsIO;
 }) {
@@ -534,6 +537,14 @@ export default function ProviderStatus({
   const DOWNLOAD = 'Download with Row-Bot (llama.cpp)';
   const offerDownload = (id: string) =>
     id === 'local' && !hideLocal && !!onDownload && matches(DOWNLOAD);
+  // Approved in its own app, so only where that app's screen is.
+  const TRACE = 'Trace Engine';
+  const offerTrace = (id: string) =>
+    id === 'local' &&
+    !hideLocal &&
+    !!onTraceEngine &&
+    place.kind === 'this_computer' &&
+    matches(TRACE);
   const tabs = galleryTabs.filter((item) =>
     item.id === 'server'
       ? !!onAddServer
@@ -551,7 +562,8 @@ export default function ProviderStatus({
             ((item.id === 'server' && matches(SERVER)) ||
               found(item.id).length > 0 ||
               foundServers(item.id).length > 0 ||
-              offerDownload(item.id)),
+              offerDownload(item.id) ||
+              offerTrace(item.id)),
         )
       : [];
   // Links to a kind with nothing connected lead to Add a provider: its key goes there.
@@ -1021,7 +1033,8 @@ export default function ProviderStatus({
                   </ul>
                 ) : !found(item.id).length &&
                   !foundServers(item.id).length &&
-                  !offerDownload(item.id) ? (
+                  !offerDownload(item.id) &&
+                  !offerTrace(item.id) ? (
                   <div className="settings-provider-empty">
                     <p>No provider here matches “{find.trim()}”.</p>
                     {elsewhere(item.id).map((other) => (
@@ -1086,6 +1099,30 @@ export default function ProviderStatus({
                         </button>
                       </li>
                     ))}
+                    {offerTrace(item.id) && (
+                      <li>
+                        <button
+                          type="button"
+                          className="settings-provider-option"
+                          onClick={() => {
+                            setAdding(false);
+                            setFind('');
+                            onTraceEngine?.();
+                          }}
+                        >
+                          <span className="settings-provider-mark" aria-hidden>
+                            <Network size={16} aria-hidden />
+                          </span>
+                          <span className="settings-provider-copy">
+                            <strong>{TRACE}</strong>
+                            <small>
+                              Its app runs models on your computers, or online
+                            </small>
+                          </span>
+                          <ChevronRight size={16} aria-hidden />
+                        </button>
+                      </li>
+                    )}
                     {found(item.id).map((card) => (
                       <li key={card.provider_id}>
                         <button

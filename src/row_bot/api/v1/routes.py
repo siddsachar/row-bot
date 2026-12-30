@@ -10862,6 +10862,43 @@ def create_router(
         result = await call(openrouter_sign_in.cancel, owner_id=current.id, flow_id=flow_id)
         return await respond(request, dto.OpenRouterSignIn, result)
 
+    @router.post("/settings/providers/trace-engine/sign-in")
+    async def trace_engine_sign_in_start(request: Request) -> JSONResponse:
+        """Connect Trace Engine (trace_engine_sign_in): approved in its app, so only on this computer."""
+        from row_bot import hosting
+        from row_bot.runtime_paths import is_containerized_runtime
+
+        current = await session(request, lane="control")
+        require_this_computer(await _context(request))
+        if is_containerized_runtime() or hosting.hosted_by() is not None:  # 127.0.0.1 there isn't the person's.
+            raise ProtocolError("desktop_only", 409)
+        await _body(request, dto.EmptyPayload, 1024)
+        from row_bot.application import trace_engine_sign_in
+
+        result = await call(trace_engine_sign_in.start, owner_id=current.id)
+        return await respond(request, dto.TraceEngineSignIn, result)
+
+    @router.get("/settings/providers/trace-engine/sign-in/{flow_id}")
+    async def trace_engine_sign_in_read(flow_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        if len(flow_id) != 36:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import trace_engine_sign_in
+
+        result = await call(trace_engine_sign_in.read, owner_id=current.id, flow_id=flow_id)
+        return await respond(request, dto.TraceEngineSignIn, result)
+
+    @router.post("/settings/providers/trace-engine/sign-in/{flow_id}/cancel")
+    async def trace_engine_sign_in_cancel(flow_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        await _body(request, dto.EmptyPayload, 1024)
+        if len(flow_id) != 36:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import trace_engine_sign_in
+
+        result = await call(trace_engine_sign_in.cancel, owner_id=current.id, flow_id=flow_id)
+        return await respond(request, dto.TraceEngineSignIn, result)
+
     @router.post("/settings/providers/subscriptions/starts/{command_id}/cancel")
     async def subscription_cancel_start(
         command_id: UUID, request: Request

@@ -2093,6 +2093,20 @@ export class HttpTransport implements ClientTransport {
   cancelOpenRouterSignIn(flow: string, signal?: AbortSignal) {
     return wire.cancelOpenRouterSignIn(this.base, this.session(), flow, signal);
   }
+  startTraceEngineSignIn(signal?: AbortSignal) {
+    return wire.startTraceEngineSignIn(this.base, this.session(), signal);
+  }
+  traceEngineSignIn(flow: string, signal?: AbortSignal) {
+    return wire.getTraceEngineSignIn(this.base, this.session(), flow, signal);
+  }
+  cancelTraceEngineSignIn(flow: string, signal?: AbortSignal) {
+    return wire.cancelTraceEngineSignIn(
+      this.base,
+      this.session(),
+      flow,
+      signal,
+    );
+  }
   cancelSubscriptionStart(command: string, signal?: AbortSignal) {
     return wire.cancelSubscriptionStart(
       this.base,
