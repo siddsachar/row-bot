@@ -12,12 +12,18 @@ type Waiting = { id: string; name: string; source: ChatSource };
 
 const SETTLED = new Set(['applied', 'verified', 'rejected']);
 
-/** Skills drafted from chats that wait for the person's review (C1), at the top of Skills. */
-export default function SkillDrafts() {
+/**
+ * Skills drafted from chats that wait for the person's review (C1), at the top of Skills. While it is `held`,
+ * what stands above it isn't there yet: shown now, it would be pushed down under a press on Review, which
+ * would then do nothing. Once shown, it stays.
+ */
+export default function SkillDrafts({ held = false }: { held?: boolean }) {
   const { controller } = useRuntime();
   const headingId = useId();
   const [page, setPage] = useState<SkillProposalPage | null>(null);
   const [reviewing, setReviewing] = useState<ChatSource | null>(null);
+  const [placed, setPlaced] = useState(!held);
+  if (!held && !placed) setPlaced(true);
   const read = useCallback(() => {
     Promise.resolve()
       .then(() => controller.skillProposals())
@@ -36,7 +42,7 @@ export default function SkillDrafts() {
         : item.title;
     return [{ id: item.id, name, source }];
   });
-  if (!waiting.length && !reviewing) return null;
+  if (!placed || (!waiting.length && !reviewing)) return null;
   return (
     <section aria-labelledby={headingId} className="skill-drafts">
       <h3 id={headingId}>Waiting for your review</h3>
