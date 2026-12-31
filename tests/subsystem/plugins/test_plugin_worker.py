@@ -63,10 +63,10 @@ def test_real_prepared_worker_round_trip_and_host_import_isolation(worker_fixtur
     assert sys.path == before_path
     assert "_row_bot_plugin" not in set(sys.modules) - before_modules
     api = fixture.loader._registrations["sample-plugin"]
-    process = api._worker._process
-    assert process.pid != os.getpid() and process.poll() is None
+    process, folder = api._worker._process, api._worker.directory
+    assert process.pid != os.getpid() and process.poll() is None and folder.is_dir()
     fixture.loader._cleanup_plugin_runtime("sample-plugin")
-    assert process.poll() is not None
+    assert process.poll() is not None and not folder.exists()
     with pytest.raises(RuntimeError, match="revoked"):
         tool.invoke({"query": "late"})
 
@@ -831,6 +831,7 @@ def test_a_packages_own_mcp_server_starts_with_a_home_of_its_own(worker_fixture,
 
     runs = get_row_bot_data_dir(create=False).absolute() / "plugin_worker_runs"
     assert {Path(places[name]).parent for name in homes} == {runs}
+    assert not Path(places["HOME"]).exists()  # It goes with its program.
     if os.name == "nt":
         assert places["HOMEDRIVE"] + places["HOMEPATH"] == places["HOME"]
     assert {"PYTHONNOUSERSITE", "NETRC"} <= names

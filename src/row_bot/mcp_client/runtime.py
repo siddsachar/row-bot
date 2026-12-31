@@ -799,6 +799,17 @@ def _schema_to_model(tool_info: McpToolInfo) -> type[BaseModel]:
         return _GenericArgs
 
 
+def _leave_run_folder(directory: Path) -> Callable[..., Any]:
+    """For a connection's exit stack, below its program: delete that run's folder once the program has ended. When the
+    end isn't sure (an error closing it), the folder stays for a later start."""
+    async def leave(kind: type[BaseException] | None, *_error: Any) -> bool:
+        if kind is None:
+            from row_bot.plugins import worker_runs
+            await asyncio.to_thread(worker_runs.remove, directory)
+        return False
+    return leave
+
+
 def _own_folder(server_name: str) -> str:
     """Where a server that names no folder starts: one of its own in the data folder, made when first needed. Never
     the install, where what it writes would land, nor the home folder, which a server given "." would then serve.
@@ -1027,7 +1038,9 @@ class McpServerRuntime:
             self._prepared_plugin_launch = launch
             if launch is not None:
                 from row_bot.plugins.worker import _run_directory, _worker_environment
-                env = _worker_environment(_run_directory())
+                directory = _run_directory()
+                self.exit_stack.push_async_exit(_leave_run_folder(directory))
+                env = _worker_environment(directory)
                 env.update(launch.declared_env)
             else:
                 from row_bot import sandbox_places
