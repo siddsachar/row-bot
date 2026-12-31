@@ -13,6 +13,7 @@ from row_bot.application.client_platform import ClientPlatformError
 from tests.fixtures.memory_exports import chatgpt_conversation, chatgpt_simple, zip_bytes
 from tests.helpers.kept_copies import first_days_over
 from tests.helpers.memory_import import settle
+from tests.helpers.memory_search import Search
 
 pytestmark = pytest.mark.subsystem
 
@@ -486,3 +487,18 @@ def test_undoing_an_import_keeps_what_the_persons_record_learned_since(stack, kn
     left = kg.get_entity(user["id"])["description"]
     assert "canal boat" not in left
     assert known in left and "Is allergic to penicillin." in left
+
+
+def test_undo_takes_back_every_memory_while_search_waits(stack, monkeypatch) -> None:
+    kg, service = stack.kg, stack.service
+    kept = kg.save_entity("fact", "Dog", "The dog is called Miso.")
+    batch_id = _scanned(service)
+    preview = _previewed(service, batch_id)
+    assert service.apply(SESSION, batch_id, command_id="c0ffee00-0000-4000-8000-000000000041",
+                         revision=preview["revision"], exclude=[])["added"] > 1
+    search = Search(kg, monkeypatch)
+    kg.rebuild_index()
+    search.stop("disk full")
+
+    assert service.undo(batch_id)["status"] == "undone"
+    assert [entity["id"] for entity in kg.list_entities(limit=50)] == [kept["id"]]
