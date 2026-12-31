@@ -19,6 +19,12 @@ from tests.subsystem.integrations.test_search_quality import listing
 
 @pytest.fixture
 def local(tmp_path, monkeypatch):
+    # First, so that no module a suggestion loads keeps this test's folder for the rest of the worker: plugins' state
+    # did, and a later test's plugin app was left out of the apps that are on.
+    from row_bot import skills, threads, tts, voice  # noqa: F401
+    from row_bot.plugins import state  # noqa: F401
+    from row_bot.providers import saved_model_settings  # noqa: F401
+
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(api, "_SEARCHES", TtlCache(1200, 64))
     monkeypatch.setattr(marketplace, "_fetch_json", lambda *a, **k: pytest.fail("a suggestion fetched"))
