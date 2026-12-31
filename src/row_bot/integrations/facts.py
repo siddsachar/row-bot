@@ -277,7 +277,9 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     if state == "connecting" and runtime.get("checking") is not None:
         found.append(blocker("checking_files", checking(runtime["checking"])))
     problem = START_PROBLEMS.get(runtime.get("start_problem") or "", "")
-    if state == "error" and runtime.get("tools_changed"):
+    if not enabled and setup["catalog_accepted"] and state != "cleanup_incomplete":
+        pass  # Turned off: how its last connection ended is over. Turning it on connects again, and says so if it can't.
+    elif state == "error" and runtime.get("tools_changed"):
         found.append(blocker("tools_changed", _tools_changed(runtime["tools_changed"])))
     elif state in _FAILED and not runtime.get("sign_in_failed"):
         found.append(blocker("cleanup_incomplete") if state == "cleanup_incomplete" else
