@@ -125,7 +125,7 @@ def test_health_is_what_monitor_and_needs_you_show_errors_first_each_with_its_fi
 
     assert lines[0] == "**What needs attention** (3, as Monitor and Needs you show it)"
     assert lines[1] == ("- [error] ChatGPT sign-in needs attention: Your ChatGPT sign-in has expired. Sign in again to "
-                        "use its models. Fix: [Reconnect ChatGPT](/settings/models?provider=codex). "
+                        "use its models. Fix: [Sign in again to ChatGPT](/settings/models?provider=codex). "
                         "(problem 'health:sign-in:codex')")
     assert lines[2].startswith("- [error] Telegram stopped: It is set to start") and "[Restart Telegram]" in lines[2]
     # The channel's own Monitor check is the same problem: listed once.
@@ -144,7 +144,7 @@ def test_a_fix_only_the_person_can_do_comes_back_as_their_link(monkeypatch):
 
     answer = status._row_bot_fix("health:sign-in:codex")
 
-    assert "[Reconnect ChatGPT](/settings/models?provider=codex)" in answer and "the person's to do" in answer
+    assert "[Sign in again to ChatGPT](/settings/models?provider=codex)" in answer and "the person's to do" in answer
     assert state["runs"] == 0  # Nothing contacted for a sign-in.
 
 

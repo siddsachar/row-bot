@@ -138,6 +138,7 @@ def test_materialization_uses_bound_workspace_and_revalidates(monkeypatch, tmp_p
 
     calls = []
     workspace = tmp_path / "bound"
+    workspace.mkdir()  # The person's own folder: one that isn't there is never made.
     source = tmp_path / "source.txt"
     source.write_text("fixture")
     def resolve(kind):

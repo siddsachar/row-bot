@@ -44,6 +44,20 @@ export function splitModelLabel(label: string): {
     : { name: label.trim(), provider: '' };
 }
 
+/** Providers used with the person's own account: their fix says Sign in again, never Reconnect. */
+const ACCOUNT_PROVIDERS = new Set([
+  'codex',
+  'chatgpt_siwc',
+  'claude_subscription',
+  'xai_oauth',
+]);
+/** The fix for a provider that isn't connected any more: an account signs in, a key or a server reconnects. */
+export function reconnectWords(providerId?: string | null): string {
+  return providerId && ACCOUNT_PROVIDERS.has(providerId)
+    ? 'Sign in again'
+    : 'Reconnect';
+}
+
 /** A provider's sheet in Settings › Models (its connection and models), or the page. */
 export function providerSheetPath(providerId?: string | null): string {
   // A server of your own (Run on this computer's among them) has no provider sheet: its Probe is in

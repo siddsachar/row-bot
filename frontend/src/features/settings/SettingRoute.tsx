@@ -50,7 +50,7 @@ import ProviderStatus from './ProviderStatus';
 import ToolCatalog from './ToolCatalog';
 import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
-import { memoryImportIO } from '../knowledge/memory-import-io';
+import { memoriesToCheck, memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 import ProviderConfiguration, { useNoServers } from './ProviderConfiguration';
@@ -170,6 +170,20 @@ export default function SettingRoute() {
   const known = lastKnown(state);
   const session = known?.client_session_id ?? '';
   const lineDown = known !== null && !state.handshake;
+  // What it still has to check, on its row: read again once the dialog closes.
+  const [memoriesWaiting, setMemoriesWaiting] = useState('');
+  useEffect(() => {
+    if (leaf?.id !== 'data' || importingMemories || lineDown) return;
+    const abort = new AbortController();
+    importIO.sources(abort.signal).then(
+      (sources) => {
+        if (!abort.signal.aborted)
+          setMemoriesWaiting(memoriesToCheck(sources.waiting));
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [leaf?.id, importingMemories, importIO, lineDown]);
   const settingsDrafts = useSettingsDrafts(state);
   const [selectedSubscription, setSelectedSubscription] = useState<{
     provider: string;
@@ -594,6 +608,7 @@ export default function SettingRoute() {
                   ? () => setImportingMemories(true)
                   : undefined
               }
+              memoriesWaiting={memoriesWaiting}
             />
             {leaf.id === 'data' && (
               <MemoryImportDialog

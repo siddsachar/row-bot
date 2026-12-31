@@ -119,7 +119,7 @@ def test_codex_token_health_revoked_refresh_requires_reconnect(monkeypatch):
 
     assert health.status == "expired"
     assert not health.runnable
-    assert "Reconnect ChatGPT" in health.detail
+    assert "Sign in again in Settings › Models" in health.detail
 
 
 def test_an_expired_access_token_with_a_refresh_token_stays_usable_without_refreshing_now(monkeypatch):

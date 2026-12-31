@@ -11,6 +11,7 @@ import pytest
 
 from row_bot import document_copies, document_jobs, documents, kept_copies, removed_copies, storage_areas
 from tests.helpers.kept_copies import first_days_over
+from tests.helpers.stored_text import paths_holding
 from tests.subsystem.client_protocol.test_document_processing_api import providers  # noqa: F401
 from tests.subsystem.client_protocol.test_document_queue_api import (  # noqa: F401
     isolated_queue_environment,
@@ -44,20 +45,7 @@ def shelf(library, monkeypatch):
 
 def _with_the_words(owner, name: str) -> list[Path]:
     """Every file under ``document_ingestion`` that holds the document's bytes."""
-    words = f"synthetic contents of {name}".encode()
-
-    def holds_them(path: Path) -> bool:
-        try:
-            return words in path.read_bytes()
-        except FileNotFoundError:
-            if not path.name.endswith(("-wal", "-journal")):
-                raise
-            return False  # SQLite took its side file away with the last connection.
-
-    return sorted(path for path in owner.root.rglob("*")
-                  if path.is_file() and path.name != "supervisor.lock"
-                  and not path.name.endswith("-shm")  # Only an index of the -wal, and Windows refuses it while locked.
-                  and holds_them(path))
+    return sorted(paths_holding(f"synthetic contents of {name}".encode(), owner.root))
 
 
 def _homes(owner, name: str) -> set[Path]:

@@ -746,6 +746,8 @@ button.conversation-waiting-chip:hover {
 }
 .message-user > .transcript-content {
   position: relative;
+  /* As wide as what it holds, so they stand beside a short message too. */
+  width: fit-content;
 }
 /* User actions float beside the bubble so they take no vertical space. */
 .message-user .message-toolbar {

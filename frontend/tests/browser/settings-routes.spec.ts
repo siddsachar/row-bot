@@ -410,11 +410,11 @@ test('Settings shell preserves the exact owner order aliases history and reload'
     await expect(page).toHaveURL(
       ({ pathname, search }) => pathname + search === settingsPath(destination),
     );
-    // On a phone an app's own settings page names itself in the header row.
+    // On a phone an app's own settings page goes by the app in the header row.
     await waitForSettings(
       page,
       destination === GOOGLE_SETUP && page.viewportSize()!.width < 768
-        ? 'Advanced settings'
+        ? 'Google'
         : label,
     );
     if (destination === GOOGLE_SETUP)

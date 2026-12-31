@@ -562,8 +562,8 @@ def test_a_refused_grok_sign_in_says_sign_in_again_and_stays_saved_until_the_per
         cfg = provider_config.load_provider_config()["providers"]["xai_oauth"]
 
         assert (health.status, health.runnable) == ("expired", False)
-        assert "Reconnect xAI Grok" in health.detail
-        # Kept, so Settings shows Reconnect, not a fresh sign-in, and the person's own client stays.
+        assert "Sign in again in Settings › Models" in health.detail
+        # Kept, so Settings shows Sign in again, not a fresh sign-in, and the person's own client stays.
         assert cfg["configured"] is True
         assert cfg["oauth_client_id"] == "client-123"
         assert get_provider_secret("xai_oauth", "refresh_token") == "refresh-secret"

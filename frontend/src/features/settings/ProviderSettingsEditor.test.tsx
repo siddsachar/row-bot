@@ -436,6 +436,23 @@ it('checks a new key with the provider before saving it and keeps errors in the 
   expect(options.onSaved).toHaveBeenCalledOnce();
 });
 
+it('keeps the typed key and saves nothing when the provider couldn’t be asked (U152)', async () => {
+  const options = props();
+  const detail =
+    "Row-Bot couldn't reach OpenAI, so this key wasn't checked or saved. Check your connection and try again.";
+  const check = vi
+    .fn()
+    .mockResolvedValue({ schema_version: 1, state: 'unreachable', detail });
+  render(<ProviderSettingsEditor {...options} check={check} compact />);
+  const input = await screen.findByLabelText('API key');
+  fireEvent.change(input, { target: { value: 'sk-synthetic-offline-key' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Replace key' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+  expect(input).toHaveValue('sk-synthetic-offline-key');
+  expect(options.review).not.toHaveBeenCalled();
+  expect(options.apply).not.toHaveBeenCalled();
+});
+
 it('never checks a custom endpoint key with a public provider', async () => {
   const lab = { ...snapshot, provider_id: 'custom_openai_lab' };
   const options = {

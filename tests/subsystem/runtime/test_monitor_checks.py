@@ -388,6 +388,18 @@ def test_claude_is_checked_once_it_was_used_here(monkeypatch, state, status, det
     assert result.metadata == {"provider_id": "claude_subscription"}
 
 
+@pytest.mark.parametrize(("state", "kind"), [("signed_out", "reconnect_account"), ("too_old", "open")])
+def test_claudes_fix_signs_in_only_when_the_sign_in_is_what_ended(profile, monkeypatch, state, kind):
+    """A Claude Code that needs an update opens Claude's card, where its steps are: signing in again wouldn't help."""
+    _subscriptions(monkeypatch, {}, claude_used=True, claude_state=state)
+    monkeypatch.setattr(status_checks, "LOCAL_CHECKS", (status_checks.check_sign_ins,))
+    client_diagnosis.run_local_checks()
+
+    fix = _by_id(client_diagnosis.read_system_health())["sign-in:claude-subscription"]["fix"]
+
+    assert (fix["kind"], fix["href"]) == (kind, "/settings/models?provider=claude_subscription")
+
+
 def test_a_sign_in_problem_clears_once_the_sign_in_works_again(profile, monkeypatch):
     """W18: "couldn't read your ChatGPT sign-in" stayed in For you after the person signed in again.
     W3: an unreadable sign-in reads as the model check says it, "isn't connected", wherever it shows."""
@@ -396,7 +408,7 @@ def test_a_sign_in_problem_clears_once_the_sign_in_works_again(profile, monkeypa
     monkeypatch.setattr(status_checks, "LOCAL_CHECKS", (status_checks.check_sign_ins,))
     client_diagnosis.run_local_checks()
     kept = _by_id(client_diagnosis.read_system_health())["sign-in:codex"]
-    assert (kept["status"], kept["detail"]) == ("warn", "ChatGPT isn't connected. Reconnect it to use its models.")
+    assert (kept["status"], kept["detail"]) == ("warn", "ChatGPT isn't connected. Sign in again to use its models.")
 
     health["codex"] = "valid"  # Signed in again: the sign-in is saved, which asks for the sign-ins' check now.
     scheduler = FakeScheduler()

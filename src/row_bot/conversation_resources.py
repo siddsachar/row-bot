@@ -16,6 +16,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Iterator, Literal
 
 
@@ -125,7 +126,7 @@ def _leads_to(path: str) -> str | None:
     """
     def run(look: _Look) -> None:
         try:
-            if os.path.isdir(path):
+            if Path(path).is_absolute() and os.path.isdir(path):  # Another system's path is never here.
                 look.found = os.path.realpath(path)
         except (OSError, ValueError):
             pass

@@ -29,8 +29,10 @@ def creation(service, tmp_path, monkeypatch):
     monkeypatch.setattr(designs, "REFERENCES_DIR", tmp_path / "designer" / "references")
     monkeypatch.setattr(registry, "is_enabled", lambda name: name in {"developer", "designer"})
     root = tmp_path / "configured-workspace"
-    filesystem = type("Filesystem", (), {"get_config": lambda self, key, default: str(root)})()
-    monkeypatch.setattr(registry, "get_tool", lambda name: filesystem if name == "filesystem" else None)
+    root.mkdir()
+    settings = registry.get_tool_config
+    monkeypatch.setattr(registry, "get_tool_config", lambda tool, key, default=None: str(root)
+                        if (tool, key) == ("filesystem", "workspace_root") else settings(tool, key, default))
     conversation = threads.create_thread("New conversation")
     return service, conversation, root
 

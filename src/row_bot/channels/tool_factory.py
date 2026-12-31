@@ -34,14 +34,10 @@ def _resolve_file_path(file_path: str) -> str:
         return str(p)
 
     try:
-        from row_bot.tools import registry as _reg
-        fs_tool = _reg.get_tool("filesystem")
-        if fs_tool:
-            ws_root = fs_tool.get_config("workspace_root", "")
-            if ws_root:
-                candidate = Path(ws_root) / p
-                if candidate.is_file():
-                    return str(candidate.resolve())
+        from row_bot.data_paths import workspace_folder
+        candidate = workspace_folder(create=False) / p
+        if candidate.is_file():
+            return str(candidate.resolve())
     except Exception:
         pass
 

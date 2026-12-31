@@ -135,8 +135,20 @@ def read_state() -> dict:
             "source_created_at": str(result.get("source_created_at", "")),
             "kept_aside": result.get("kept_aside"),
             "sign_in_again": _sign_ins(result.get("sign_in_again")),
+            "documents_left_out": result.get("documents_left_out") is True,
+            "workspace_missing": _workspace_missing(),
         },
     }
+
+
+def _workspace_missing() -> dict | None:
+    """The workspace folder the restored settings name, when it isn't on this computer, and the one in use instead;
+    read each time, so it goes once the folder is back or another one is chosen."""
+    from row_bot.application.workspace_notice import folder_words, in_use_words
+    from row_bot.data_paths import workspace_now
+
+    used = workspace_now(for_a_page=True)
+    return {"folder": folder_words(used.missing), "in_use": in_use_words(used)} if used.missing else None
 
 
 def _sign_ins(value) -> list[dict]:
@@ -202,6 +214,7 @@ def inspect_restore(path: Path, *, name: str | None = None, upload_id: str | Non
             _REVIEWS.pop(key, None)
         _REVIEWS[review] = (path, now + _REVIEW_SECONDS, shown, upload_id)
     turns_memory_on = memory_switch.comes_on_with(profile_backup.saved_tool_settings(path))
+    info.pop("documents_left_out")  # Said in the result, once it is restored.
     return {**info, "review_id": review, "source_name": shown, "turns_memory_on": turns_memory_on}
 
 

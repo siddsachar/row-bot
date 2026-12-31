@@ -39,7 +39,7 @@ _CUT_RETRY_SECONDS = 5.0
 def _schedule(delay: float, run: Callable[[], None]) -> None:
     """Run ``run`` once, ``delay`` seconds from now."""
     timer = threading.Timer(delay, run)
-    timer.daemon = True
+    timer.name, timer.daemon = "row-bot-follow-up", True
     timer.start()
 
 
@@ -250,7 +250,7 @@ def _file_roots(conversation_id: str) -> list:
     from pathlib import Path
 
     from row_bot.application.conversation_creation import configured_workspace_root
-    from row_bot.data_paths import default_workspace_root
+    from row_bot.data_paths import default_workspace_root, folder_is_here
 
     roots: list[Path] = []
     for find in (configured_workspace_root, default_workspace_root):
@@ -266,7 +266,7 @@ def _file_roots(conversation_id: str) -> list:
 
         workspace_id = tool_context.infer_workspace_id_from_thread(conversation_id)
         folder = get_workspace(workspace_id) if workspace_id else None
-        if folder is not None and folder.path and Path(folder.path).is_dir():
+        if folder is not None and folder.path and folder_is_here(folder.path):
             roots.append(Path(folder.path).resolve())
             if folder.execution_mode == "docker":  # Until they are imported, changes are in the sandbox's copy.
                 from row_bot.developer.sandbox_runtime import prepared_shadow_workspace

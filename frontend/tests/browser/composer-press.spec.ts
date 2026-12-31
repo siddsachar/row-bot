@@ -65,6 +65,20 @@ async function thenSends(page: Page, sent: number) {
   await expect(page.locator('.message-user')).toHaveCount(sent + 1);
 }
 
+// The fixture holds an answer until it is released, or for 45 seconds: into the next tests, where Buddy says so.
+test.afterEach(async ({ page }) => {
+  await expect
+    .poll(async () => {
+      const going = (await fixtureState(page)).calls.filter(
+        (call) => !call.quiesced,
+      );
+      for (const call of going) await releaseProducer(page, call);
+      // A message just sent has no answer yet, but its Stop is there.
+      return going.length + (await button(page, 'Stop').count());
+    })
+    .toBe(0);
+});
+
 function stopTurnsIntoSend() {
   test('a press begun on Stop never sends the draft', async ({ page }) => {
     const end = await answering(page);

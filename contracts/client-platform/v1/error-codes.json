@@ -859,6 +859,7 @@
     "workspace_import_not_admitted": 404,
     "workspace_import_review_changed": 409,
     "workspace_import_unavailable": 404,
+    "workspace_in_program_folder": 422,
     "workspace_name_invalid": 422,
     "workspace_path_denied": 403,
     "workspace_read_hooks_unavailable": 403,

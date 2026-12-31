@@ -42,14 +42,11 @@ def media_left_out(text: str, enabled: list[str], *, has_design: bool) -> list[s
 
 
 def configured_workspace_root() -> Path:
-    from row_bot.tools import registry
+    """The workspace folder (``data_paths.workspace_folder``) for what Row-Bot itself keeps there (drafts, exports,
+    backups): by its real path, and never behind a link."""
+    from row_bot.data_paths import workspace_folder
 
-    filesystem = registry.get_tool("filesystem")
-    configured = filesystem.get_config("workspace_root", "") if filesystem else ""
-    from row_bot.data_paths import default_workspace_root
-
-    root = Path(configured).expanduser() if configured else default_workspace_root()
-    root.mkdir(parents=True, exist_ok=True)
+    root = workspace_folder()
     if root.is_symlink():
         raise ValueError("workspace_root_unavailable")
     root = root.resolve(strict=True)

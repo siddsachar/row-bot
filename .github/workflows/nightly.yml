@@ -272,7 +272,7 @@ jobs:
     if: github.event.schedule == '23 5 * * 0' || inputs.weekly
     runs-on: ubuntu-24.04
     # The whole set in one job ran past 45 minutes on both engines (cancelled, nothing reported), so
-    # each engine runs it in three shards, as CI does on Chromium.
+    # each engine runs it in three shards; CI runs it in four on Chromium.
     timeout-minutes: 60
     strategy:
       fail-fast: false

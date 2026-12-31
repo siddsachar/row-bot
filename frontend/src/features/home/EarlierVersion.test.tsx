@@ -109,6 +109,41 @@ describe('An earlier version of a memory', () => {
     }
   });
 
+  it('says "Taken out again" only until the memory changes in another way', async () => {
+    const { service } = memory();
+    const at = (revision: string | undefined) => (
+      <EarlierVersion
+        id="user"
+        revision={revision}
+        service={service}
+        onChanged={() => {}}
+      />
+    );
+    const { rerender } = render(at('1'));
+    const read = (revision: string) => {
+      rerender(at(undefined));
+      rerender(at(revision));
+    };
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'See it' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Grows beans.' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Add to this memory' }),
+    );
+    read('2');
+    // Edited meanwhile: what was added can still be taken out.
+    read('3');
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await screen.findByText('Taken out again.');
+    read('4');
+    expect(screen.getByText('Taken out again.')).toBeTruthy();
+
+    read('5');
+    await waitFor(() =>
+      expect(screen.queryByText('Taken out again.')).toBeNull(),
+    );
+  });
+
   it('drops the added sentences at once, before it is compared again', async () => {
     const { service, read } = memory();
     show(service);

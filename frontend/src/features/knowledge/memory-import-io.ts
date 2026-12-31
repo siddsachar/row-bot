@@ -6,6 +6,7 @@ import type {
   MemoryImportPreviewRequest,
   MemoryImportReceipt,
   MemoryImportSources,
+  MemoryImportWaiting,
   UploadCancelled,
 } from '../../api/types';
 
@@ -165,4 +166,11 @@ export function receiptWords(receipt: MemoryImportReceipt) {
   if (receipt.skipped)
     parts.push(`${receipt.skipped.toLocaleString()} already saved`);
   return parts.join(' · ') || 'Nothing new';
+}
+
+/** What imports brought over earlier still wait for, in words; '' for nothing. */
+export function memoriesToCheck(waiting: readonly MemoryImportWaiting[]) {
+  const found = waiting.reduce((sum, item) => sum + item.found, 0);
+  if (found) return `${plural(found, 'memory', 'memories')} waiting for you`;
+  return waiting.length ? 'An import is waiting for you' : '';
 }

@@ -402,7 +402,7 @@ def _normalized_error(status_code: int, detail: str) -> str:
     if status_code in {402, 403} and xai_auth.xai_oauth_refused_for_usage(detail):
         return xai_auth.XAI_OAUTH_USED_UP
     if status_code == 401:
-        return "xAI OAuth login expired. Reconnect xAI Grok in Settings › Models."
+        return "xAI OAuth login expired. Sign in again in Settings › Models."
     if status_code == 403:
         return f"xAI OAuth access denied or subscription not eligible. The separate xAI API key provider remains available in Settings › Models{suffix}"
     if status_code == 429:

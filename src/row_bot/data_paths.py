@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import unicodedata
+from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -95,7 +97,8 @@ def chosen_downloads_dir() -> Path | None:
         chosen = json.loads(record.read_text(encoding="utf-8")).get("path")
     except (OSError, ValueError, AttributeError):
         return None
-    return Path(chosen) if isinstance(chosen, str) and chosen else None
+    # Another system's path isn't absolute here: it would name a folder inside the current one or on its drive.
+    return Path(chosen) if isinstance(chosen, str) and chosen and Path(chosen).is_absolute() else None
 
 
 def downloads_dir() -> Path:
@@ -122,22 +125,132 @@ def default_workspace_root() -> Path:
     return Path(configured).expanduser() if configured else Path.home() / "Documents" / DEFAULT_WORKSPACE_DIR_NAME
 
 
-def workspace_folder(*, create: bool = True) -> Path:
-    """The person's workspace folder, where the file tools work and the shell starts outside a code folder.
+@dataclass(frozen=True)
+class Workspace:
+    """Where Row-Bot works: ``folder``, and the folder saved in Settings when that one isn't here (``missing``)."""
 
-    It's the folder chosen in Settings (``filesystem.workspace_root``) while it exists, else Row-Bot's default
-    workspace, created if need be (``create``), never the home folder. The shell, the turn context, goal checks
-    and watches all resolve it here, so a command runs in the folder the person was told.
+    folder: Path
+    missing: str = ""
+
+
+# The workspace of the turn running here: settled when it starts, so a disk that comes or goes, or another choice in
+# Settings, never splits one turn over two folders. None outside a turn.
+_turn_workspace: ContextVar[Workspace | None] = ContextVar("turn_workspace", default=None)
+
+
+def workspace_now(saved: str | None = None, *, for_a_page: bool = False) -> Workspace:
+    """The folder chosen in Settings (``filesystem.workspace_root``) while it is there, else Row-Bot's default one.
+
+    A chosen folder that isn't there (another computer's, after a restore; on a disk that isn't connected; deleted or
+    renamed) is never made anew and stays saved: once it is back, it counts again. One inside Row-Bot's own program
+    folder never counts: an update replaces what is there. *saved* is the choice when the caller read the settings
+    itself. A page doesn't wait on a drive that doesn't answer (*for_a_page*).
     """
     from row_bot.tools import registry
 
-    configured = str(registry.get_tool_config("filesystem", "workspace_root", "") or "")
-    if configured and Path(configured).expanduser().is_dir():
-        return Path(configured).expanduser()
     default = default_workspace_root()
+    if saved is None:
+        saved = registry.get_tool_config("filesystem", "workspace_root", "")
+    configured = str(saved or "").strip()
+    if not configured:
+        return Workspace(default)
+    try:
+        chosen = Path(configured).expanduser()
+        if chosen == default:  # Saved by a Row-Bot before 5.6 at its first use; made when it isn't there.
+            return Workspace(default)
+        if (_answers(chosen) if for_a_page else folder_is_here(chosen)) and not in_program_folder(chosen):
+            return Workspace(chosen)
+    except (OSError, ValueError, RuntimeError):  # A name this system can't have, or another person's "~name".
+        pass
+    return Workspace(default, missing=configured)
+
+
+def folder_is_here(saved: str | os.PathLike[str]) -> bool:
+    """Whether a folder saved in a setting is on this computer. Another system's path never is: "C:\\Users\\…" would be
+    a folder inside the current one on a Mac or Linux, and "/Users/…" one on the current drive on Windows."""
+    try:
+        return Path(saved).is_absolute() and Path(saved).is_dir()
+    except (OSError, ValueError):
+        return False
+
+
+def _answers(folder: Path) -> bool:
+    from row_bot.conversation_resources import _leads_to
+
+    return folder.is_absolute() and _leads_to(str(folder)) is not None
+
+
+@lru_cache(maxsize=1)
+def program_folders() -> tuple[Path, ...]:
+    """The folders of the installed Row-Bot itself, which an update replaces: every version, and the Mac's app.
+    None when Row-Bot runs from a source checkout."""
+    from row_bot.install_layout import InstallKind, detect
+    from row_bot.runtime_paths import app_root
+
+    layout = detect()
+    folders = [layout.root] if layout.root is not None else []
+    if layout.kind is InstallKind.CONTAINER:
+        folders.append(app_root())
+    if layout.kind is InstallKind.MACOS:
+        from row_bot.computer_use.mac_grants import app_bundle
+
+        folders.append(app_bundle())
+    return tuple(folder.resolve() for folder in folders if folder is not None)
+
+
+def in_program_folder(folder: Path) -> bool:
+    """Whether *folder* is Row-Bot's own program folder or in it."""
+    try:
+        resolved = folder.resolve()
+    except (OSError, ValueError):
+        return False
+    return any(lies_in(resolved, program) for program in program_folders())
+
+
+def workspace_in_use() -> Workspace:
+    """The running turn's workspace, else ``workspace_now``."""
+    return _turn_workspace.get() or workspace_now()
+
+
+def hold_workspace(folder: str = "") -> Workspace:
+    """Settle this turn's workspace: *folder*, the one a turn that goes on began in, else the one of now."""
+    held = workspace_now()
+    if folder and Path(folder) != held.folder:
+        held = Workspace(Path(folder))
+    _turn_workspace.set(held)
+    return held
+
+
+def let_go_of_workspace() -> None:
+    """The turn is over: what runs here next finds the workspace of its own time."""
+    _turn_workspace.set(None)
+
+
+def workspace_folder(*, create: bool = True) -> Path:
+    """The person's workspace folder, where the file tools work and the shell starts outside a code folder.
+
+    The one answer for everything that works in it or names it (the file tools, the shell, the approval rules, the
+    turn context, drafts, exports, backups, goal checks, watches): the running turn's, else the one of now
+    (``workspace_now``). *create* makes the default folder; a chosen one that has gone during the turn raises
+    ``FileNotFoundError``, for a folder of that name made anew wouldn't be the person's.
+    """
+    folder = workspace_in_use().folder
     if create:
-        default.mkdir(parents=True, exist_ok=True)
-    return default
+        if folder == default_workspace_root():
+            folder.mkdir(parents=True, exist_ok=True)
+        elif problem := workspace_gone(folder):
+            raise FileNotFoundError(problem)
+    return folder
+
+
+def workspace_gone(folder: Path | str) -> str:
+    """Why nothing can be done in *folder*, the workspace this turn began in: it isn't there any more. Else ""."""
+    if Path(folder).is_dir() or Path(folder) == default_workspace_root():  # The default one is made again.
+        return ""
+    now = workspace_now().folder
+    instead = "" if now == Path(folder) else f" From the next message on, Row-Bot works in {display_path(now)}."
+    return (f"The workspace folder {display_path(folder)} isn't there any more (deleted, renamed, or its disk was "
+            f"disconnected), so nothing was read or changed. Tell the person.{instead}")
 
 
 def display_path(path: Path | str) -> str:

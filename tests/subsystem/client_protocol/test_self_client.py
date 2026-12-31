@@ -113,7 +113,7 @@ def test_status_is_written_for_the_person_without_ids_or_paths(service, monkeypa
     monkeypatch.setattr(client_monitor, "read_pending_approvals", lambda: {"items": [{}], "total": 1})
     monkeypatch.setattr(client_diagnosis, "read_system_health", lambda: {"checks": [
         {"id": "sign-in:codex", "name": "ChatGPT sign-in", "status": "warn",
-         "detail": "ChatGPT isn't connected. Reconnect it to use its models.", "fix": sign_in},
+         "detail": "ChatGPT isn't connected. Sign in again to use its models.", "fix": sign_in},
         {"id": "model", "name": "Model", "status": "error", "detail": "counted under Needs you", "fix": None},
         {"id": "disk", "name": "Disk", "status": "ok", "detail": "Plenty free", "fix": None}]})
     unready = SimpleNamespace(ready=False, credential_status="missing", errors=["credentials missing"])
@@ -156,8 +156,8 @@ def test_status_is_written_for_the_person_without_ids_or_paths(service, monkeypa
     ]
     assert text.split("- **Monitor:** ", 1)[1].splitlines() == [
         "1 warning",
-        "  - ChatGPT sign-in · ChatGPT isn't connected. Reconnect it to use its models: "
-        "[Reconnect ChatGPT](/settings/models?provider=codex)",
+        "  - ChatGPT sign-in · ChatGPT isn't connected. Sign in again to use its models: "
+        "[Sign in again to ChatGPT](/settings/models?provider=codex)",
     ]
     for model_only in ("Canonical ref", "provider_id", "Task DB", "row_bot_status", "model:codex", "chat-ready"):
         assert model_only not in text

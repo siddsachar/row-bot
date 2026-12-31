@@ -961,8 +961,9 @@ export default function ResourceSetup({
       const result = await controller.receipt(identity);
       setupSessions.confirm(scope, identity, result, generation);
       if (alive.current) {
+        // The outcome above says how it went.
         if (!generation) setConfirmed(true);
-        setError(`Request ${result.status}. Confirmed resources are retained.`);
+        setError('');
       }
     } catch (cause) {
       const free = letGo(scope, identity, cause, generation);
@@ -1064,6 +1065,11 @@ export default function ResourceSetup({
   // The step's own actions (Create, or a clone's Cancel and Clone) take the
   // dialog footer's place: always in view, and never over the fields.
   const footer = useDialogFooter(submitting || confirmingClone);
+  // What went wrong is said at the foot, which can be below what is in view.
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
   const confirmRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (confirmingClone)
@@ -1274,10 +1280,7 @@ export default function ResourceSetup({
             )}
         </section>
       ) : record.commandId ? (
-        <p role="status">
-          An earlier setup request is pending reconciliation. Check its receipt
-          before starting another resource.
-        </p>
+        <p role="status">Row-Bot hasn't confirmed this setup yet.</p>
       ) : (
         <>
           <ResourceTypeTiles
@@ -1653,7 +1656,11 @@ export default function ResourceSetup({
           Discard setup inputs
         </Button>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" ref={errorRef}>
+          {error}
+        </p>
+      )}
       {unknown && (
         <Button disabled={busy} onClick={() => void recover()}>
           Check setup

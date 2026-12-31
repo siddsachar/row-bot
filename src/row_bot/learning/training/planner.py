@@ -91,10 +91,10 @@ def workspace_roots() -> tuple[str, ...]:
     """The workspace folders tools work in (paths in targets are kept relative to them, O33)."""
 
     try:
-        from row_bot.tools import registry
+        from row_bot.data_paths import workspace_now
 
-        root = str(registry.get_tool_config("filesystem", "workspace_root", "") or "")
-        return (root,) if root else ()
+        used = workspace_now()  # And the saved one while it isn't here: earlier work was in it.
+        return tuple(root for root in (used.missing, str(used.folder)) if root)
     except Exception:
         return ()
 

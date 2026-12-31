@@ -186,6 +186,7 @@ _STATUS.update(
         "settings_review_changed": 409,
         "settings_unavailable": 503,
         "settings_save_unconfirmed": 409,
+        "workspace_in_program_folder": 422,
     }
 )
 _STATUS.update(

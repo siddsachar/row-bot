@@ -8,7 +8,7 @@ This registry is completely independent of the core tools/registry.py.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import logging
 from functools import wraps
 from typing import TYPE_CHECKING
@@ -195,8 +195,11 @@ def get_langchain_tools(
     allow_names: Iterable[str] | None = None,
     *,
     refresh_mcp: bool = True,
+    failed: Callable[[str, str, Exception], None] | None = None,
 ) -> list:
-    """Return LangChain tool wrappers for all tools from enabled plugins."""
+    """Return LangChain tool wrappers for all tools from enabled plugins. With *failed*, a plugin tool that can't be
+    built, or can't say which of its actions need approval, is told to it (the plugin, its name, why) and left out;
+    without, it raises."""
     from row_bot.plugins import state
 
     allow = _allow_set(allow_names)
@@ -204,7 +207,15 @@ def get_langchain_tools(
     for tool_name, tool in _plugin_tools.items():
         plugin_id = _tool_to_plugin.get(tool_name)
         if plugin_id and state.is_plugin_enabled(plugin_id):
-            for lc_tool in tool.as_langchain_tools():
+            try:
+                built = list(tool.as_langchain_tools())
+                set(tool.destructive_tool_names)
+            except Exception as exc:
+                if failed is None:
+                    raise
+                failed(plugin_id, str(getattr(_loaded_manifests.get(plugin_id), "name", "") or plugin_id), exc)
+                continue
+            for lc_tool in built:
                 runtime_name = str(getattr(lc_tool, "name", "") or tool_name)
                 if _plugin_runtime_allowed(
                     allow=allow,
@@ -312,10 +323,15 @@ def get_destructive_names(allow_names: Iterable[str] | None = None) -> set[str]:
     for tool_name, tool in _plugin_tools.items():
         plugin_id = _tool_to_plugin.get(tool_name)
         if plugin_id and state.is_plugin_enabled(plugin_id):
+            try:
+                destructive = set(tool.destructive_tool_names)
+            except Exception:  # Its tools are left out for the same reason (get_langchain_tools).
+                logger.warning("Plugin tool %s can't say which actions need approval", tool_name, exc_info=True)
+                continue
             if allow is None or tool_name in allow or plugin_id in allow:
-                names.update(tool.destructive_tool_names)
+                names.update(destructive)
             else:
-                names.update(name for name in tool.destructive_tool_names if name in allow)
+                names.update(name for name in destructive if name in allow)
     try:
         from row_bot.mcp_client import runtime as mcp_runtime
 

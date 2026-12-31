@@ -1569,10 +1569,12 @@ export type DataRestorePending = {
 };
 export type DataRestoreResult = {
   "applied_at"?: string | null;
+  "documents_left_out"?: boolean;
   "kept_aside"?: string | null;
   "sign_in_again": Array<DataBackupSignIn>;
   "source_created_at": string;
   "status": "applied" | "failed";
+  "workspace_missing"?: DataRestoreWorkspace | null;
 };
 export type DataRestoreReview = {
   "app_version": string;
@@ -1584,6 +1586,10 @@ export type DataRestoreReview = {
   "sign_in_again": Array<DataBackupSignIn>;
   "source_name": string;
   "turns_memory_on"?: boolean;
+};
+export type DataRestoreWorkspace = {
+  "folder": string;
+  "in_use": string;
 };
 export type DeckSetupPayload = {
   "aspect_ratio"?: string;
@@ -5880,6 +5886,7 @@ export type SettingsTunnelSnapshot = {
 export type SettingsWorkspaceSnapshot = {
   "configured": boolean;
   "exists": boolean;
+  "in_use": string;
   "label": string;
 };
 export type SetupContinuePayload = {
@@ -14215,10 +14222,12 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "applied_at": {"anyOf":[{"maxLength":40,"type":"string"},{"type":"null"}],"default":null,"title":"Applied At"},
+"documents_left_out": {"default":false,"title":"Documents Left Out","type":"boolean"},
 "kept_aside": {"anyOf":[{"maxLength":120,"type":"string"},{"type":"null"}],"default":null,"title":"Kept Aside"},
 "sign_in_again": {"items":{"$ref":"#/$defs/DataBackupSignIn"},"maxItems":100,"title":"Sign In Again","type":"array"},
 "source_created_at": {"maxLength":40,"title":"Source Created At","type":"string"},
 "status": {"enum":["applied","failed"],"title":"Status","type":"string"},
+"workspace_missing": {"anyOf":[{"$ref":"#/$defs/DataRestoreWorkspace"},{"type":"null"}],"default":null},
 },
 "required": ["sign_in_again","source_created_at","status"],
 "title": "DataRestoreResult",
@@ -14239,6 +14248,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["app_version","bytes","created_at","files","left_out","review_id","sign_in_again","source_name"],
 "title": "DataRestoreReview",
+"type": "object",
+},
+"DataRestoreWorkspace": {
+"additionalProperties": false,
+"description": "The restored settings' workspace folder isn't on this computer (U119).",
+"properties": {
+"folder": {"maxLength":200,"title":"Folder","type":"string"},
+"in_use": {"maxLength":255,"title":"In Use","type":"string"},
+},
+"required": ["folder","in_use"],
+"title": "DataRestoreWorkspace",
 "type": "object",
 },
 "DeckSetupPayload": {
@@ -21944,9 +21964,10 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "configured": {"title":"Configured","type":"boolean"},
 "exists": {"title":"Exists","type":"boolean"},
+"in_use": {"maxLength":255,"title":"In Use","type":"string"},
 "label": {"maxLength":255,"title":"Label","type":"string"},
 },
-"required": ["configured","exists","label"],
+"required": ["configured","exists","in_use","label"],
 "title": "SettingsWorkspaceSnapshot",
 "type": "object",
 },
