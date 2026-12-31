@@ -619,8 +619,10 @@ class EvalWorker:
         if self._job is not None:
             return bool(self._job.close())
         if os.name != "nt":
+            from row_bot.process_cancellation import signal_group
+
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                signal_group(process, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             except OSError:

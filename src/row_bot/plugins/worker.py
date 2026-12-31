@@ -368,7 +368,7 @@ class PluginWorker:
                 self._call_lock.release()
 
     def close(self) -> bool:
-        from row_bot.process_cancellation import request_process_stop
+        from row_bot.process_cancellation import request_process_stop, signal_group
 
         with self._lifecycle_lock:
             self._closed.set()
@@ -395,7 +395,7 @@ class PluginWorker:
                 # start_new_session creates this owned process group. Kill the
                 # group even when the direct child has already exited.
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    signal_group(process, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 except OSError:

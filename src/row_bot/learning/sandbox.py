@@ -391,7 +391,9 @@ def _end(process: subprocess.Popen[bytes], limits: _WindowsLimits | None) -> Non
     try:
         import signal
 
-        os.killpg(process.pid, signal.SIGKILL)  # type: ignore[attr-defined]
+        from row_bot.process_cancellation import signal_group
+
+        signal_group(process, signal.SIGKILL)  # type: ignore[attr-defined]
     except (OSError, AttributeError):
         process.kill()
 

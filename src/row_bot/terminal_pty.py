@@ -377,8 +377,11 @@ class PtySession:
                 self._process.close(force=True)
             else:
                 import signal
+
+                from row_bot.process_cancellation import signal_group
+
                 try:
-                    os.killpg(os.getpgid(self._process.pid), signal.SIGKILL)
+                    signal_group(self._process, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     self._process.kill()
                 try:
@@ -593,8 +596,10 @@ class CommandPty:
             else:
                 import signal
 
+                from row_bot.process_cancellation import signal_group
+
                 try:
-                    os.killpg(os.getpgid(self._process.pid), signal.SIGKILL)
+                    signal_group(self._process, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     self._process.kill()
                 try:
