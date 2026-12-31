@@ -22,8 +22,9 @@ from row_bot.providers.transports.codex_responses import ChatCodexResponses
 from row_bot.providers.transports.xai_oauth_responses import ChatXAIOAuthResponses
 
 PROMPT = [HumanMessage(content="Reply with OK")]
-# Channel conversation ids embed chat ids and phone numbers.
-CONVERSATION = "telegram:12345:15550001111"
+# Channel conversation ids embed chat ids and phone numbers. A chat id of this length is never in a random key by chance.
+CHAT_ID, PHONE = "5550123456", "15550001111"
+CONVERSATION = f"telegram:{CHAT_ID}:{PHONE}"
 OTHER_CONVERSATION = "conversation-b"
 
 
@@ -85,7 +86,7 @@ def _assert_one_shared_key(keys: list[Any]) -> None:
     assert first and first == again == other
     assert outside is None
     assert uuid.UUID(first).version == 4
-    assert "12345" not in first and "15550001111" not in first
+    assert CHAT_ID not in first and PHONE not in first
 
 
 def test_the_key_is_per_conversation_per_provider_and_opaque() -> None:
@@ -121,7 +122,7 @@ def test_interactive_chats_share_one_openai_key_and_back_to_back_work_keeps_its_
     shared = keys("openai", "normal_chat")[0]
     assert shared != keys("codex", "normal_chat")[0]
     assert shared not in own_keys("openai")
-    assert "12345" not in shared
+    assert CHAT_ID not in shared
 
 
 def test_openai_responses_send_the_shared_key_and_store_nothing(sent) -> None:
@@ -216,7 +217,7 @@ def test_codex_chats_share_one_session_and_a_workflow_keeps_its_own(subscription
     chats, workflows = header_keys[:4], header_keys[4:]
     # Every interactive chat starts with the same prefix, so a new chat finds it cached.
     assert chats[0] == chats[1] == chats[2] != chats[3]
-    assert "12345" not in chats[0]
+    assert CHAT_ID not in chats[0]
     # A workflow's back-to-back calls keep a session of their conversation.
     first, again, other, outside = workflows
     assert first == again != other

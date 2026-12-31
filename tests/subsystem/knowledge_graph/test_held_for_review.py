@@ -11,7 +11,8 @@ from tests.fixtures.memory_stack import chat_turn, fresh_memory_stack
 
 pytestmark = pytest.mark.subsystem
 
-NAME, CODE = "Bicycle lock", "4711"
+# No time, id or hash can contain the code: a time stamp once held "4711" (CI, 31 Dec).
+NAME, CODE = "Bicycle lock", "zulu4711"
 TEXT = f"The code of the lock on the red bicycle is {CODE}, and the spare key is with Anna."
 HELD = "held for the person's review"
 
