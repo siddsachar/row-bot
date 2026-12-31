@@ -53,9 +53,9 @@ def _program(folder: Path, name: str, script: Path) -> None:
 
 
 def _server(command: str, args: list[str] | None = None, **fields) -> runtime.McpServerRuntime:
-    """A server with its own variable, a key saved for it, and one name it inherits."""
+    """A server with its own variable, a key saved for it, one name it inherits, and one it never may."""
     cfg = {"transport": "stdio", "command": command, "args": args or [], "env": {"SERVER_OWN": "own"},
-           "inherit_env": [ASKED], "connect_timeout": 30, **fields}
+           "inherit_env": [ASKED, "ROW_BOT_LAUNCH_SECRET"], "connect_timeout": 30, **fields}
     ref = uuid4().hex
     auth.write_credentials(ref, {"binding": auth.binding(NAME, cfg), "values": {"token": "made-up-saved-key"}})
     cfg["auth"] = {"mode": "api_key", "credential_ref": ref, "binding": auth.binding(NAME, cfg),

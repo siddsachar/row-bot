@@ -2604,6 +2604,10 @@ class McpConfigurationReview(WireModel):
         Field(max_length=64)
     )
     saved_disabled: Literal[True]
+    # Variables an import asked for from Row-Bot's own environment, which it doesn't get: names only.
+    asked_for: list[
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
+    ] = Field(default_factory=list, max_length=64)
     nonce: str = Field(min_length=1, max_length=128)
 
 

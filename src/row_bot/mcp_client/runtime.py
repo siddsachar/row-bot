@@ -1032,7 +1032,7 @@ class McpServerRuntime:
             else:
                 from row_bot import sandbox_places
                 from row_bot.api_keys import child_environment
-                # Row-Bot's saved keys and own secrets stay out unless this server names them in inherit_env;
+                # Row-Bot's saved keys stay out unless this server names them in inherit_env, its own secrets always;
                 # a key it needs is normally given explicitly, in its own variables.
                 env = ({**{key: value for key, value in os.environ.items() if key.upper() in
                            {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}},

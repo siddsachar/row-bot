@@ -326,12 +326,12 @@ def child_environment(environ: Mapping[str, str] | None = None, *, keep: Iterabl
     """The environment for a program started for the agent: a shell or Developer Studio command, an MCP server.
 
     This process's environment without the keys Row-Bot saves or reads (an API key set for a self-hosted
-    install, a channel token) or its own secrets, so the program can't read them. ``keep`` names ones to pass
-    on anyway: an MCP server's explicit opt-in.
+    install, a channel token) or its own secrets, so the program can't read them. ``keep`` names keys to pass
+    on anyway: an MCP server's explicit opt-in. It never names Row-Bot's own secrets.
     """
     source = os.environ if environ is None else environ
-    hidden = {name.upper() for name in saved_key_names() | ROW_BOT_PROCESS_SECRETS}
-    hidden -= {str(name).upper() for name in keep}
+    hidden = {name.upper() for name in saved_key_names()} - {str(name).upper() for name in keep}
+    hidden |= ROW_BOT_PROCESS_SECRETS
     env = {name: value for name, value in source.items() if name.upper() not in hidden}
     from row_bot import sandbox_places
 

@@ -9558,6 +9558,7 @@ export type McpConfigurationPage = {
 };
 export type McpConfigurationReview = {
   "action_digest": string;
+  "asked_for"?: Array<string>;
   "configuration_revision": string;
   "nonce": string;
   "operation": "add" | "edit" | "rename" | "import" | "delete";
@@ -28820,6 +28821,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "action_digest": {"maxLength":128,"minLength":1,"title":"Action Digest","type":"string"},
+"asked_for": {"items":{"pattern":"^[A-Za-z_][A-Za-z0-9_]{0,127}$","type":"string"},"maxItems":64,"title":"Asked For","type":"array"},
 "configuration_revision": {"pattern":"^[0-9a-f]{64}$","title":"Configuration Revision","type":"string"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
 "operation": {"enum":["add","delete","edit","import","rename"],"title":"Operation","type":"string"},
