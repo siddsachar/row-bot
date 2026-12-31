@@ -3,6 +3,7 @@ import copy
 import logging
 import sqlite3
 import uuid
+import weakref
 import pathlib
 import json
 import re
@@ -1813,36 +1814,43 @@ def _message_content_for_digest(message) -> object:
     return str(content)
 
 
-# Digests of message prefixes already hashed, by the identity of the message objects (F30). One
-# model call validates its summary several times over the same loaded messages, and a turn's later
-# calls reuse them: each prefix is hashed once while it is loaded, not on every check.
-_DIGEST_MEMO: "OrderedDict[tuple, tuple[str, tuple]]" = OrderedDict()
+# Digests of message prefixes already hashed, by the message objects themselves (F30). One model call
+# validates its summary several times over the same loaded messages, and a turn's later calls reuse them:
+# each prefix is hashed once while it is loaded, not on every check. The memo only points at the messages:
+# every turn loads the chat anew, so keeping them kept one more whole chat in memory per turn.
+_DIGEST_MEMO: "OrderedDict[tuple, tuple[str, tuple, tuple]]" = OrderedDict()
 _DIGEST_MEMO_MAX = 64
 _DIGEST_MEMO_LOCK = threading.Lock()
 
 
-def _digest_memo_key(prefix: tuple, mode: str) -> tuple:
-    def shape(message) -> int:
-        content = getattr(message, "content", "")
-        return len(content) if isinstance(content, (str, list)) else -1
-
-    return (mode, len(prefix), tuple((id(message), shape(message)) for message in prefix))
+def _content_size(message) -> int:
+    content = getattr(message, "content", "")
+    return len(content) if isinstance(content, (str, list)) else -1
 
 
 def context_boundary_digest(messages: list, boundary_message_count: int, mode: str) -> str:
     """Hash the canonical mode-specific raw prefix represented by a summary."""
     count = max(0, min(int(boundary_message_count or 0), len(messages)))
     prefix = tuple(messages[:count])
-    key = _digest_memo_key(prefix, mode)
+    if not prefix:
+        return _context_boundary_digest(prefix, mode)
+    key = (mode, count, id(prefix[0]), id(prefix[-1]))
+    sizes = tuple(map(_content_size, prefix))
     with _DIGEST_MEMO_LOCK:
         known = _DIGEST_MEMO.get(key)
-        if known is not None and all(left is right for left, right in zip(known[1], prefix)):
+        if known is not None and known[2] == sizes and all(
+                seen() is message for seen, message in zip(known[1], prefix)):
             _DIGEST_MEMO.move_to_end(key)
             return known[0]
     digest = _context_boundary_digest(prefix, mode)
+    try:
+        seen = tuple(map(weakref.ref, prefix))
+    except TypeError:  # Not a message object: hashed every time.
+        return digest
     with _DIGEST_MEMO_LOCK:
-        # The entry keeps its messages, so their ids are not reused while it lives.
-        _DIGEST_MEMO[key] = (digest, prefix)
+        for gone in [key for key, entry in _DIGEST_MEMO.items() if entry[1][0]() is None]:
+            del _DIGEST_MEMO[gone]
+        _DIGEST_MEMO[key] = (digest, seen, sizes)
         while len(_DIGEST_MEMO) > _DIGEST_MEMO_MAX:
             _DIGEST_MEMO.popitem(last=False)
     return digest
@@ -1909,7 +1917,7 @@ def _only_grew_toward(before: list, after: list, toward: list) -> bool:
     """Whether *after* holds *before* plus only the messages *toward* has next (by their content)."""
 
     def same_start(left: list, right: list, count: int) -> bool:
-        # Not memoized: the memo would keep these one-off checkpoint copies alive.
+        # Not memoized: these one-off checkpoint copies are hashed once.
         return _context_boundary_digest(tuple(left[:count]), "agent") == _context_boundary_digest(
             tuple(right[:count]), "agent")
 

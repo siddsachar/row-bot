@@ -740,7 +740,11 @@ from datetime import datetime as _datetime  # noqa: E402
 def create_react_agent(*args, **kwargs):
     from langgraph.prebuilt import create_react_agent as _create_react_agent
 
-    return _create_react_agent(*args, **kwargs)
+    from row_bot.tool_tasks import send_calls_only
+
+    graph = _create_react_agent(*args, **kwargs)
+    return send_calls_only(graph, checkpointer=kwargs.get("checkpointer"), store=kwargs.get("store"),
+                           name=kwargs.get("name"))
 
 
 # ── Content normalisation helpers ────────────────────────────────────────────
@@ -8282,10 +8286,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 # Agent without tools is pointless — fall back to plain LLM
                 lc_tools = []
 
-            from langgraph.prebuilt import ToolNode
-
             from row_bot.providers.tool_schema import provider_tool
-            tool_node = ToolNode(lc_tools, wrap_tool_call=_wrap_platform_tool_call) if lc_tools else None
+            from row_bot.tool_tasks import StateReadingToolNode
+
+            tool_node = StateReadingToolNode(lc_tools, wrap_tool_call=_wrap_platform_tool_call) if lc_tools else None
             # The tools as the provider is sent them (WP8: without defaults that only say "not given"); the same ones
             # size the request and key its cache. The tool node runs the tools themselves.
             sent_tools = tuple(provider_tool(tool) for tool in tool_node.tools_by_name.values()) if tool_node else ()

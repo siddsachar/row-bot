@@ -393,13 +393,13 @@ def install_tool_fence(allowed: frozenset[str], withheld: set[str]) -> Callable[
     outside the pinned tools and the bridges, so no ``ask_person``), the discovery bridge's records (what
     ``tool_search`` finds and ``tool_invoke`` can call) and the deferred names a local transport may bind.
     Names left out are added to *withheld*."""
-    import langgraph.prebuilt as prebuilt
+    from row_bot import tool_tasks
     from row_bot.providers import deferred_tools
     from row_bot.tools import discovery
 
     bound_ok = allowed | BENCH_BRIDGE_TOOLS
-    original_node, original_bridge, original_offer = prebuilt.ToolNode, discovery.build_tool_discovery_tools, \
-        deferred_tools.offer
+    original_node = tool_tasks.StateReadingToolNode
+    original_bridge, original_offer = discovery.build_tool_discovery_tools, deferred_tools.offer
 
     class FencedToolNode(original_node):  # type: ignore[misc, valid-type]
         def __init__(self, tools: Any, *args: Any, **kwargs: Any) -> None:
@@ -418,11 +418,12 @@ def install_tool_fence(allowed: frozenset[str], withheld: set[str]) -> Callable[
     def offer(names: Any) -> None:
         original_offer([name for name in names if str(name) in allowed])
 
-    prebuilt.ToolNode, discovery.build_tool_discovery_tools, deferred_tools.offer = FencedToolNode, bridge, offer
+    tool_tasks.StateReadingToolNode = FencedToolNode
+    discovery.build_tool_discovery_tools, deferred_tools.offer = bridge, offer
 
     def undo() -> None:
-        prebuilt.ToolNode, discovery.build_tool_discovery_tools, deferred_tools.offer = \
-            original_node, original_bridge, original_offer
+        tool_tasks.StateReadingToolNode = original_node
+        discovery.build_tool_discovery_tools, deferred_tools.offer = original_bridge, original_offer
 
     return undo
 

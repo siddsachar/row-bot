@@ -74,10 +74,10 @@ class AgentTurns:
                  thread_id: str = "", approval_mode: str = "approve") -> None:
         import row_bot.agent as agent
         from langchain_core.utils.function_calling import convert_to_openai_tool
-        from langgraph.prebuilt import ToolNode
 
         from row_bot import threads
         from row_bot.agent_budget import RowBotAgentState
+        from row_bot.tool_tasks import StateReadingToolNode
         from tests.helpers.agent_requests import MODEL_REF, AgentConversation
 
         self.agent = agent
@@ -86,7 +86,7 @@ class AgentTurns:
         self.thread_id = self.conversation.thread_id
         self.model = model
         self.approval_mode = approval_mode
-        tool_node = ToolNode(tools, wrap_tool_call=agent._wrap_platform_tool_call) if tools else None
+        tool_node = StateReadingToolNode(tools, wrap_tool_call=agent._wrap_platform_tool_call) if tools else None
         bound = list(tool_node.tools_by_name.values()) if tool_node is not None else []
         self.graph = agent.create_react_agent(
             model=agent._AgentModelCall(model, bound), tools=tool_node if tool_node is not None else [],
