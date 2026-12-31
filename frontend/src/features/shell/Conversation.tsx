@@ -1212,6 +1212,19 @@ export default function Conversation({
         ),
     [approvalsFeed.page, id, rows],
   );
+  // This turn's own card counts at once, before the list is read again.
+  const turnCard =
+    generation?.status === 'waiting_approval' ? generation.approval_id : null;
+  const waitingApprovals = useMemo(
+    () =>
+      approvalsFeed.page
+        ? new Set([
+            ...approvalsFeed.page.items.map((item) => item.id),
+            ...(turnCard ? [turnCard] : []),
+          ])
+        : undefined,
+    [approvalsFeed.page, turnCard],
+  );
   const lastAgentActivity =
     state.activity
       .filter((record) => record.event.type === 'agent.activity')
@@ -6161,6 +6174,7 @@ export default function Conversation({
                           voiceExposure.talk
                         }
                         phone={phone}
+                        waiting={waitingApprovals}
                         outputs={madeOutputs?.items}
                         focusComposer={() =>
                           composerRef.current?.focus({ preventScroll: true })

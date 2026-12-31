@@ -153,6 +153,18 @@ const SHARE_LABEL: Record<ShareSource, string> = {
   screen: 'Sharing your screen',
 };
 
+/** Nothing goes while voice reconnects, though the camera or screen stays open: short to see, whole to hear. */
+const SHARE_WAITS: Record<ShareSource, { seen: string; heard: string }> = {
+  camera: {
+    seen: 'Camera on, not sent',
+    heard: 'Camera on, waiting for voice to reconnect',
+  },
+  screen: {
+    seen: 'Screen not sent now',
+    heard: 'Screen sharing waits for voice to reconnect',
+  },
+};
+
 /** The live preview of what is shared: mirrored for a camera that faces the person. */
 function SharePreview({ share }: { share: ShareState }) {
   return (
@@ -254,6 +266,8 @@ export default function VoiceBar(props: {
   label?: string;
   /** Bring the waiting approval's card into view. */
   onShowApproval?(): void;
+  /** The approvals waiting anywhere, once read: a card left by a dropped connection goes with its own. */
+  waiting?: ReadonlySet<string>;
   result?: VoiceResult | null;
 }) {
   const state = useSyncExternalStore(
@@ -266,6 +280,10 @@ export default function VoiceBar(props: {
   // This chat's model can't see images: tapping share says so instead.
   const [blindNotice, setBlindNotice] = useState(false);
   const showCaptions = captions ?? state.captionsDefault;
+  const approval =
+    state.approval?.left && props.waiting?.has(state.approval.id) === false
+      ? null
+      : state.approval;
   const share = state.share;
   const canShare = state.canShare;
   const orb = state.orb;
@@ -325,7 +343,16 @@ export default function VoiceBar(props: {
             <SharePreview share={share} />
             <span className="voice-share-dot" aria-hidden />
             <span className="voice-share-label">
-              {SHARE_LABEL[share.source]}
+              {orb === 'connecting' ? (
+                <>
+                  <span aria-hidden>{SHARE_WAITS[share.source].seen}</span>
+                  <span className="visually-hidden">
+                    {SHARE_WAITS[share.source].heard}
+                  </span>
+                </>
+              ) : (
+                SHARE_LABEL[share.source]
+              )}
             </span>
             {share.canSwitch && (
               <IconButton
@@ -374,10 +401,10 @@ export default function VoiceBar(props: {
             )}
           </div>
         )}
-        {state.approval && (
+        {approval && (
           <div
             className="voice-bar-approval"
-            data-voice={state.approval.voice || undefined}
+            data-voice={approval.voice || undefined}
           >
             <ShieldCheck
               className="voice-bar-approval-icon"
@@ -386,20 +413,20 @@ export default function VoiceBar(props: {
             />
             <p className="voice-bar-approval-text">
               <span className="voice-bar-approval-action">
-                {state.approval.workflow
-                  ? `${state.approval.workflow}: ${state.approval.title || 'an action needs your OK'}`
-                  : state.approval.title || 'An action needs your OK'}
+                {approval.workflow
+                  ? `${approval.workflow}: ${approval.title || 'an action needs your OK'}`
+                  : approval.title || 'An action needs your OK'}
               </span>
               <span className="voice-bar-approval-hint">
-                {state.approval.voice
+                {approval.voice
                   ? 'Say yes or no, or tap the card'
-                  : state.approval.workflow
+                  : approval.workflow
                     ? 'Needs a tap on Approve in its chat'
                     : 'Needs a tap on Approve'}
               </span>
             </p>
             {/* A phrase-started workflow's card is in its own chat: nothing here to scroll to. */}
-            {props.onShowApproval && !state.approval.workflow && (
+            {props.onShowApproval && !approval.workflow && (
               <IconButton
                 size="sm"
                 label="Show the approval"

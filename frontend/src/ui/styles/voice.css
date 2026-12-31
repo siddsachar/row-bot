@@ -383,6 +383,14 @@
   align-items: center;
   gap: 2px;
 }
+/* A menu that waits (voice still connecting): a dimmed glyph like the round buttons beside it, never the disabled box. */
+.voice-bar-actions .button.icon-button:disabled {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-disabled);
+  opacity: 0.55;
+}
 /* Sharing the camera or screen: always in view while it lasts, with a live
    preview, so the person sees exactly what Row-Bot is shown. */
 .voice-share {
@@ -420,11 +428,10 @@
   background: var(--status-danger-border);
   animation: voice-breathe 2s ease-in-out infinite;
 }
+/* Two lines fit beside the preview: on a narrow phone it wraps, never cut. */
 .voice-share-label {
+  position: relative;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .voice-bar-notice {
   display: flex;
@@ -462,7 +469,19 @@
   }
   .voice-bar-actions {
     grid-column: 1 / -1;
+    flex-wrap: wrap;
     justify-content: space-between;
+    gap: 2px 0;
+  }
+  /* Eight touch-size buttons are wider than a phone: they narrow to share the row, so End voice stays on screen. */
+  .voice-bar-actions > .button.icon-button {
+    flex: 1 1 28px;
+    min-width: 28px;
+    max-width: var(--icon-action-size, 44px);
+  }
+  .voice-bar-actions > .voice-hold.button {
+    flex: 1 0 100%;
+    margin-inline-end: 0;
   }
 }
 .voice-bar[data-focus] {
@@ -526,8 +545,12 @@
 }
 .voice-bar[data-focus] .voice-bar-actions {
   grid-column: 1;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
+}
+.voice-bar[data-focus] .voice-bar-actions > .button.icon-button {
+  flex: none;
 }
 
 @keyframes voice-bar-in {
