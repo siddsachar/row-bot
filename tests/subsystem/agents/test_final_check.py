@@ -66,8 +66,15 @@ def turns(monkeypatch, tmp_path, reload_for_data_dir):
         def send_gmail_message(body: str) -> str:
             return tool("send_gmail_message")(body=body)
 
+        def delegate_work(objective: str) -> str:
+            return tool("delegate_work")(objective=objective)
+
+        def task_run_now(task_id: str) -> str:
+            return tool("task_run_now")(task_id=task_id)
+
         tools = [StructuredTool.from_function(func=function, name=function.__name__, description="A tool.")
-                 for function in (write_file, workspace_read_file, run_command, wait_for, send_gmail_message)]
+                 for function in (write_file, workspace_read_file, run_command, wait_for, send_gmail_message, delegate_work,
+                                  task_run_now)]
         model = (Streaming if streams else ScriptedModel)(responses=[*replies, says("unused")])
         return AgentTurns(monkeypatch, model, tools, approval_mode=approval_mode), model
 
@@ -280,6 +287,161 @@ def test_what_was_sent_is_not_sent_again_and_what_was_forgotten_still_goes_out_o
                          says("It is in, and the mail is out."), on_call=note_it)
     chat.send(ASK)
     assert sent == ["See you on Friday."]
+
+
+def _mail(index, body="See you on Friday."):
+    return asks(call("send_gmail_message", f"m{index}", body=body))
+
+
+def _delegates():
+    return asks(call("delegate_work", "d", objective="Send the mail."))
+
+
+def _helper(parent, *steps, status="completed", name="helper", known=True):
+    """A helper of the chat *parent*, as the runner keeps one: its run, and its own chat with *steps*."""
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import agent_runs, threads
+
+    thread = f"{parent}-{name}"
+    agent_runs.create_agent_run(kind="subagent", status=status, parent_thread_id=parent, thread_id=thread)
+    threads.create_thread(name, thread_id=thread)
+    if known:
+        threads.append_checkpoint_messages(thread, [HumanMessage(content="Send the mail."), *steps])
+    return thread
+
+
+def _sent(result="Sent."):
+    from langchain_core.messages import ToolMessage
+
+    return [_mail(1), *([ToolMessage(content=result, tool_call_id="m1")] if result else [])]
+
+
+STARTED = '{"message":"Child Agent completed.","ok":true,"run":{}}'
+
+
+@pytest.fixture
+def job(turns):
+    """job(*replies, helped=...): what the job and its check sent, where a helper *helped* before the closing."""
+
+    def run(*replies, helped=None, mode="full", at="delegate_work", started=STARTED):
+        sent: list[str] = []
+
+        def note_it(name, args):
+            if name == "send_gmail_message":
+                sent.append(args["body"])
+            if name == at and helped is not None:
+                helped(chat.thread_id)
+
+        chat, model = turns(*replies, on_call=note_it, approval_mode=mode, results={"delegate_work": started})
+        events = chat.send(ASK)
+        assert len(_notes(model)) == 1
+        results = [str(message.content) for message in model.seen[-1] if message.type == "tool"]
+        return sent, results, _done(events)
+
+    return run
+
+
+@pytest.mark.parametrize("mode", ["approve", "auto", "full"])
+def test_what_a_helper_sent_is_not_sent_again(job, mode):
+    sent, results, answer = job(_delegates(), *_work(4), says("It is in."), _mail(2), says("It is in, and the mail is out."),
+                                helped=lambda chat: _helper(chat, *_sent()), mode=mode)
+    assert sent == [] and "send_gmail_message already ran" in results[-1]
+    assert answer == "It is in, and the mail is out."
+
+
+@pytest.mark.parametrize("mode", ["approve", "auto", "full"])
+def test_the_check_starts_no_helper_that_could_send_it_again(job, mode):
+    started = []
+    sent, results, _answer = job(_mail(1), *_work(4), says("It is in."), _delegates(), says("The mail is out."),
+                                 helped=started.append, mode=mode)
+    assert sent == ["See you on Friday."] and started == []
+    assert "none of these starts while you check" in results[-1]
+
+
+def test_what_a_helpers_helper_sent_counts_too_also_when_it_ended_during_the_check(job):
+    def helped(chat):
+        if not under:
+            under.append(_helper(chat, says("I looked."), name="first"))
+
+    def ends_late(chat):
+        _helper(under[0], *_sent(), name="second")
+
+    under: list[str] = []
+    late = [asks(call("workspace_read_file", "look", file_path="a.md"))]
+
+    def both(chat):
+        helped(chat)
+        ends_late(chat)
+
+    sent, _results, _answer = job(_delegates(), *_work(4), says("It is in."), _mail(2), says("Done."), helped=both)
+    assert sent == []
+
+    sent, _results, _answer = job(*_work(4), says("It is in."), *late, _mail(2), says("Done."), at="workspace_read_file",
+                                  helped=lambda chat: _helper(chat, *_sent()))
+    assert sent == []
+
+
+@pytest.mark.parametrize("helped", [
+    lambda chat: _helper(chat, says("On it."), status="running"),
+    lambda chat: _helper(chat, says("May I?"), status="waiting_approval"),
+    lambda chat: _helper(chat, known=False),
+    lambda chat: _helper(chat, *_sent(result="")),
+    lambda chat: _helper(chat, *_sent("Error: the connection timed out")),
+    lambda chat: None,
+], ids=["still works", "waits for its card", "its chat can't be read", "stopped while it sent", "may have sent", "deleted"])
+def test_nothing_goes_out_when_what_a_helper_did_is_not_known(job, helped):
+    sent, _results, _answer = job(_delegates(), *_work(4), says("It is in."), _mail(2), says("Done."), helped=helped)
+    assert sent == []
+
+
+def test_nothing_goes_out_after_a_workflow_the_job_started(job):
+    sent, results, _answer = job(asks(call("task_run_now", "t", task_id="1")), *_work(4), says("It is in."), _mail(2),
+                                 says("Done."))
+    assert sent == [] and "can't tell" in results[-1]
+
+
+@pytest.mark.parametrize("helped", [
+    lambda chat: _helper(chat, says("I only looked.")),
+    lambda chat: _helper(chat, *_sent("Error: no such address")),
+], ids=["it only looked", "its mail didn't go out"])
+def test_what_no_helper_sent_still_goes_out_once(job, helped):
+    sent, results, _answer = job(_delegates(), *_work(4), says("It is in."), _mail(2), _mail(3, "And bring cake."), says("Done."),
+                                 helped=helped)
+    assert sent == ["See you on Friday."] and "send_gmail_message already ran" in results[-1]
+
+
+def test_a_helper_of_an_earlier_job_does_not_hold_this_one_back(turns):
+    from row_bot import agent_runs
+
+    sent: list[str] = []
+    chat, _model = turns(*_work(4), says("It is in."), _mail(2), says("Done."),
+                         on_call=lambda name, args: sent.append(name) if name == "send_gmail_message" else None)
+    _helper(chat.thread_id, *_sent())
+    conn = agent_runs._get_conn()
+    conn.execute("UPDATE agent_runs SET created_at = '2020-01-01T00:00:00', updated_at = '2020-01-01T00:00:00'")
+    conn.commit()
+    conn.close()
+    chat.send(ASK)
+    assert sent == ["send_gmail_message"]
+
+
+@pytest.mark.parametrize("name, args, refused", [
+    ("delegate_work", {}, True), ("agent_retry", {}, True), ("agent_message", {}, True), ("conversation_start", {}, True),
+    ("conversation_send", {}, True), ("task_run_now", {}, True), ("wait_for", {}, True),
+    ("task_create", {"delay_minutes": 1, "prompts": ["Send it."]}, True), ("task_create", {"run_at": "2030-01-01T09:00"}, True),
+    ("task_create", {"delay_minutes": 5, "notify_only": True}, False), ("task_create", {"schedule": "daily:09:00"}, False),
+    ("agent_status", {}, False), ("agent_wait", {}, False), ("agent_stop", {}, False), ("workspace_edit_file", {}, False)])
+def test_what_hands_work_on_waits_until_the_check_is_over(name, args, refused):
+    from langchain_core.messages import HumanMessage
+
+    from row_bot import final_check
+
+    before = [HumanMessage(content=ASK), says("It is in.")]
+    during = [before[0], final_check.fold(before[1])]
+    known = {"reaches_out": lambda _name: False, "helpers": lambda _began, _started: []}
+    assert bool(final_check.refusal(during, name, args, **known)) is refused
+    assert not final_check.refusal(before, name, args, **known)
 
 
 def test_a_send_that_may_have_worked_is_not_tried_again():

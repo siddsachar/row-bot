@@ -9399,8 +9399,11 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     name = _tool_call_runtime_name(request.tool_call or {})
     from row_bot.tools.outward import reaches_out
 
-    if final_check.sent_before(_current_turn_messages_var.get() or (), name, current_turn_kind(), reaches_out=reaches_out):
-        return ToolMessage(content=final_check.NOT_AGAIN.format(name=name),
+    if refused_now := final_check.refusal(
+            _current_turn_messages_var.get() or (), *final_check.called(request.tool_call or {}), current_turn_kind(),
+            reaches_out=reaches_out, helpers=lambda began, started: final_check.helpers_ran(
+                get_current_thread_id(), began, started)):
+        return ToolMessage(content=refused_now,
                            tool_call_id=str((request.tool_call or {}).get("id") or ""), name=name)
     if handle is not None:
         generation_registry.check_dispatch(handle)

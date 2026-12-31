@@ -17,7 +17,8 @@ for sent, and end on "I checked it" alone. Later turns are sent the final reply 
 reply follows (Stop, an error, the step limit, Row-Bot closed), the first one becomes the answer again
 (``threads.put_back_first_answer``).
 
-What has left this computer is never done a second time by the check: ``sent_before``.
+What has left this computer is never done a second time by the check, also when a helper of the job did it, and the
+check gives no work to a run of its own, which would know nothing of either (``refusal``).
 
 The person can turn it off (Settings › Preferences › Check larger jobs before answering, ``switch_on``).
 
@@ -26,8 +27,10 @@ Otherwise pure: it reads the turn's messages and imports nothing that starts any
 from __future__ import annotations
 
 import json
+import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import datetime
 from pathlib import PurePath
 from typing import Any
 
@@ -37,6 +40,8 @@ from row_bot.turn_context import (
     CUT_REPLY_KEY, FINAL_CHECK_KEY, FIRST_ANSWER_CONTENT_KEY, MAX_FIRST_ANSWER_BYTES, is_hidden_message,
     is_person_message, reply_content, turn_began,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The person's switch in ``user_config.json``, on unless turned off.
 SAVED_SWITCH = "check_larger_jobs"
@@ -103,6 +108,21 @@ _REFUSED = "- What was refused or stopped stays that way: don't try it again ano
 NOT_AGAIN = ("Not done again: {name} already ran in this job and may reach somebody or change something outside this "
              "computer, so it doesn't run a second time while you check your reply. Look at what it did where you can. If "
              "something is wrong or missing there, tell the person in your reply.")
+A_HELPER_DID = ("Not done again: {name} already ran in this job, in a helper's own chat, and may reach somebody or change "
+                "something outside this computer, so it doesn't run a second time while you check your reply. If something is "
+                "wrong or missing there, tell the person in your reply.")
+NOT_KNOWN = ("Not done: {name} may reach somebody or change something outside this computer, and Row-Bot can't tell whether a "
+             "helper, another chat or a workflow of this job did it already. Look at it where you can, and tell the person "
+             "in your reply what may still be missing.")
+NOT_HANDED_ON = ("Not done: {name} gives work to a helper, another chat or a later run, and none of these starts while you "
+                 "check your reply. Do what is still missing yourself; if you can't, tell the person in your reply.")
+# Tools that give work to a run of its own, which isn't in the check and would send again what this job sent.
+_HANDS_ON = frozenset({"delegate_work", "agent_retry", "agent_message", "conversation_start", "conversation_send",
+                       "task_run_now", "wait_for"})
+_STARTS_HELPERS = frozenset({"delegate_work", "agent_retry"})
+# What these started is no helper of this chat, so what it did isn't looked up.
+_STARTS_OTHERS = frozenset({"conversation_start", "conversation_send", "task_run_now"})
+_STARTED = re.compile(r'"ok":\s*true')
 NOT_CHECKED = "\n\n*Row-Bot: nothing was run or opened after the last change, so this isn't checked.*"
 
 
@@ -200,10 +220,84 @@ def sent_before(messages: Sequence[Any], name: str, turn_kind: str = "", *,
     if first_answer_alone(messages) is None:
         return False
     _asked, job = _job(messages, turn_kind)
-    ran = any(done == name and "did not run" not in result.split("\n", 1)[0]
-              and (not _FAILED.match(result) or _MAY_HAVE_WORKED.search(result))
-              for done, _args, result in _calls(job))
-    return ran and reaches_out(name)
+    return any(done == name and _may_have_run(result) for done, _args, result in _calls(job)) and reaches_out(name)
+
+
+def _may_have_run(result: str) -> bool:
+    return "did not run" not in result.split("\n", 1)[0] and bool(
+        not _FAILED.match(result) or _MAY_HAVE_WORKED.search(result))
+
+
+def refusal(messages: Sequence[Any], name: str, args: Mapping[str, Any], turn_kind: str = "", *,
+            reaches_out: Callable[[str], bool],
+            helpers: Callable[[datetime | None, int], Collection[str] | None]) -> str:
+    """Why the running check may not make this call, "" when it may: no work is given to another run, and what the job
+    or one of its helpers did outside this computer isn't done again (``sent_before``). *helpers* is given when the
+    job began and how many it started, and names the tools they ran; None when that isn't known."""
+    if first_answer_alone(messages) is None:
+        return ""
+    # A workflow that runs once at a time soon is a later run of this work; a reminder or a recurring one isn't.
+    once = name == "task_create" and (args.get("delay_minutes") or args.get("run_at")) and not args.get("notify_only")
+    if name in _HANDS_ON or once:
+        return NOT_HANDED_ON.format(name=name)
+    if sent_before(messages, name, turn_kind, reaches_out=reaches_out):
+        return NOT_AGAIN.format(name=name)
+    if not reaches_out(name):
+        return ""
+    _asked, job = _job(messages, turn_kind)
+    ran = [(done, result) for done, _args, result in _calls(job) if _may_have_run(result)]
+    done_there = None if any(done in _STARTS_OTHERS for done, _result in ran) else helpers(
+        _began(messages, job), sum(done in _STARTS_HELPERS and bool(_STARTED.search(result)) for done, result in ran))
+    if done_there is None:
+        return NOT_KNOWN.format(name=name)
+    return A_HELPER_DID.format(name=name) if name in done_there else ""
+
+
+def _began(messages: Sequence[Any], job: Sequence[Any]) -> datetime | None:
+    """When the job began: the newest turn's time before its first reply; None when no turn there kept one."""
+    first = next((message for message in job if isinstance(message, AIMessage)), None)
+    before = messages[:next((index for index, message in enumerate(messages) if message is first), len(messages))]
+    return next((at for message in reversed(before) if (at := turn_began(message)) is not None), None)
+
+
+def helpers_ran(thread_id: str, began: datetime | None, started: int) -> set[str] | None:
+    """The tools that this chat's helpers at work since *began* ran or may have run, and their helpers in turn, read
+    from their own chats now. None when that isn't known: one still works or waits, its chat can't be read, or fewer
+    are found than the *started* ones."""
+    from row_bot import agent_runs, threads
+
+    since = began.astimezone().replace(tzinfo=None).isoformat() if began is not None else ""
+    found: set[str] = set()
+    seen, waiting = {thread_id}, [(thread_id, "")]
+    try:
+        while waiting:
+            chat, run_id = waiting.pop()
+            runs = {run["id"]: run for run in agent_runs.list_agent_runs(parent_thread_id=chat, limit=100_000)} if chat else {}
+            if run_id:
+                runs |= {run["id"]: run for run in agent_runs.list_child_runs(parent_run_id=run_id)}
+            runs = {key: run for key, run in runs.items() if str(run.get("updated_at") or "") >= since}
+            if not run_id and len(runs) < started:
+                return None
+            for key, run in runs.items():
+                own = str(run.get("thread_id") or "")
+                if key in seen or own == thread_id:
+                    continue
+                seen.add(key)
+                if run.get("status") not in agent_runs.TERMINAL_STATUSES:
+                    return None
+                messages = threads.get_latest_checkpoint_messages(own) if own else []
+                if not messages and (run.get("started_at") or run["status"] not in {"stopped", "cancelled"}):
+                    return None  # Only one that was stopped before it began has done nothing.
+                answered = {str(message.tool_call_id) for message in messages if isinstance(message, ToolMessage)}
+                # A call without a result: it was stopped while it ran, so it may have worked.
+                found |= {done for done, _args, result in _calls(messages) if _may_have_run(result)}
+                found |= {called(call)[0] for message in messages if isinstance(message, AIMessage)
+                          for call in message.tool_calls if str(call.get("id")) not in answered}
+                waiting.append((own, key))
+    except Exception:
+        logger.warning("What the helpers of this job did could not be read", exc_info=True)
+        return None
+    return None if found & _STARTS_OTHERS else found
 
 
 def _own_words(message: Any) -> str:
@@ -241,13 +335,18 @@ def _calls(messages: Sequence[Any]) -> list[tuple[str, dict[str, Any], str]]:
         for call in getattr(message, "tool_calls", None) or [] if isinstance(message, AIMessage) else []:
             if str(call.get("id")) not in results:
                 continue
-            name, args = str(call.get("name") or ""), call.get("args")
-            args = dict(args) if isinstance(args, Mapping) else {}
-            if name == "tool_invoke" and args.get("name"):
-                inner = args.get("arguments") or args.get("args")
-                name, args = str(args["name"]), dict(inner) if isinstance(inner, Mapping) else {}
-            found.append((name, args, results[str(call.get("id"))]))
+            found.append((*called(call), results[str(call.get("id"))]))
     return found
+
+
+def called(call: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """(the tool a call runs, its arguments), also of one called through ``tool_invoke``."""
+    name, args = str(call.get("name") or ""), call.get("args")
+    args = dict(args) if isinstance(args, Mapping) else {}
+    if name == "tool_invoke" and args.get("name"):
+        inner = args.get("arguments") or args.get("args")
+        name, args = str(args["name"]).strip(), dict(inner) if isinstance(inner, Mapping) else {}
+    return name, args
 
 
 def _writes(name: str) -> bool:
@@ -302,8 +401,6 @@ def may_close(messages: Sequence[Any], *, on: bool = True, turn_kind: str = "", 
 
 
 def _seconds_needed(job: Sequence[Any]) -> float:
-    from datetime import datetime
-
     began = next((at for message in job if (at := turn_began(message)) is not None), None)
     taken = (datetime.now(began.tzinfo) - began).total_seconds() if began is not None else 0.0
     return max(SECONDS_LEFT, SHARE_LEFT * taken)
