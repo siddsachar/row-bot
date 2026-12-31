@@ -7,12 +7,13 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OnboardingSnapshot } from '../../api/types';
 import { setPlace } from '../../api/place';
-import { importWaiting } from './first-chat';
+import { importWaiting, openedSetupFrom } from './first-chat';
 import FirstRun from './FirstRun';
 import { SETUP_LATER_KEY } from './setup-later';
+import { WorkspaceActionsContext } from './workspace-actions';
 
 const mock = vi.hoisted(() => ({
   controller: {
@@ -33,6 +34,8 @@ const mock = vi.hoisted(() => ({
     // The client state: only the handshake is read here.
     getSnapshot: vi.fn(),
     subscribe: vi.fn(),
+    getDraft: vi.fn(),
+    refreshWorkspace: vi.fn(),
   },
   platform: { openExternal: vi.fn(async () => null) },
 }));
@@ -99,7 +102,7 @@ function Location() {
   );
 }
 
-function show(extra: Partial<OnboardingSnapshot> = {}) {
+function show(extra: Partial<OnboardingSnapshot> = {}, newChat?: () => void) {
   const actions = {
     choose: vi.fn(async () => ({ ...snapshot, needs_model: false })),
     finish: vi.fn(async () => ({
@@ -110,7 +113,11 @@ function show(extra: Partial<OnboardingSnapshot> = {}) {
   };
   render(
     <MemoryRouter initialEntries={['/setup']}>
-      <FirstRun snapshot={{ ...snapshot, ...extra }} actions={actions} />
+      <WorkspaceActionsContext.Provider
+        value={newChat ? { resetLayout: vi.fn(), newChat } : null}
+      >
+        <FirstRun snapshot={{ ...snapshot, ...extra }} actions={actions} />
+      </WorkspaceActionsContext.Provider>
       <Location />
     </MemoryRouter>,
   );
@@ -335,6 +342,52 @@ it('saves the pick as the default, tests it, then opens Home', async () => {
   expect(mock.controller.testChosenModel).toHaveBeenCalledTimes(1);
   expect(actions.finish).toHaveBeenCalledTimes(1);
   expect(mock.controller.refreshChoices).toHaveBeenCalled();
+});
+
+describe('after Use, with a chat open behind Setup (U173)', () => {
+  async function use(open: string | null, draft = '') {
+    mock.controller.localRuntime.mockResolvedValue(
+      runtime('running', ['qwen3.8:27b']),
+    );
+    mock.controller.getSnapshot.mockReturnValue({
+      selectedConversationId: open,
+    });
+    mock.controller.getDraft.mockReturnValue({ text: draft, attachments: [] });
+    const newChat = vi.fn();
+    show({}, newChat);
+    fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: /qwen3\.8:27b/ }),
+    );
+    return newChat;
+  }
+
+  it('goes back to the chat where the message waits, on the new model', async () => {
+    const newChat = await use('chat-a', 'Hello, who are you?');
+    await vi.waitFor(() => expect(location()).toBe('/conversations/chat-a'));
+    expect(newChat).not.toHaveBeenCalled();
+    expect(mock.controller.getDraft).toHaveBeenCalledWith('chat-a');
+    // It is still open there, so nothing else reads its model again.
+    expect(mock.controller.refreshWorkspace).toHaveBeenCalled();
+  });
+
+  it('goes back to the chat Setup was opened from, with nothing typed in it', async () => {
+    openedSetupFrom('chat-a');
+    const newChat = await use('chat-a');
+    await vi.waitFor(() => expect(location()).toBe('/conversations/chat-a'));
+    expect(newChat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no chat is open', null],
+    ['the open chat is another one, with nothing typed', 'chat-b'],
+  ])('opens the first chat when %s', async (_when, open) => {
+    // The one Setup was opened from was deleted, or left for another.
+    openedSetupFrom('chat-a');
+    const newChat = await use(open);
+    await vi.waitFor(() => expect(newChat).toHaveBeenCalledOnce());
+    expect(location()).toBe('/setup');
+  });
 });
 
 it('keeps the person in Setup with the reason when the quick test fails', async () => {

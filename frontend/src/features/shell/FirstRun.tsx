@@ -63,7 +63,13 @@ import ProviderSettingsPanel from '../settings/ProviderSettingsPanel';
 import { RECOMMENDED_KEY_PROVIDERS } from '../settings/provider-keys';
 import { BillingTag } from './ModelList';
 import { useWorkspaceActions } from './workspace-actions';
-import { importWaiting, keepImportWaiting, markFirstChat } from './first-chat';
+import {
+  importWaiting,
+  keepImportWaiting,
+  markFirstChat,
+  openedSetupFrom,
+  setupOpenedFrom,
+} from './first-chat';
 import { modelUsable } from './model-choices';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
@@ -1516,10 +1522,27 @@ export default function FirstRun({
 
   /**
    * Straight into a chat with one suggested first message (U3; on the desktop
-   * too, First run P2-2): the "it works" moment.
+   * too, First run P2-2): the "it works" moment. The person who was in a chat
+   * goes back to it, where their message waits (U173): it stays the open one
+   * behind Setup, until it is deleted or they open another.
    */
   function openFirstChat() {
     keepImportWaiting(null);
+    const open = controller.getSnapshot?.()?.selectedConversationId;
+    const from = setupOpenedFrom();
+    openedSetupFrom(null);
+    if (open) {
+      const { text, attachments } = controller.getDraft(open);
+      if (open === from || text.trim() || attachments.length) {
+        markFirstChat();
+        // It was read before there was a model.
+        void controller.refreshWorkspace();
+        navigate(`/conversations/${encodeURIComponent(open)}`, {
+          replace: true,
+        });
+        return;
+      }
+    }
     if (workspace?.newChat) {
       markFirstChat();
       workspace.newChat();
