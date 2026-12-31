@@ -360,6 +360,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   it. If the change isn't saved, the message stays in the box and the chat says why until you do something about it.
   An approval level that wasn't saved, after a lost connection for example, is always said now, and the button shows
   the level the chat is on.
+- **A message sent just as an answer ends isn't lost** - pressing Enter or Send in the moment an answer ended could do
+  nothing, and the message stayed in the box. It now goes by itself, once, with the files and model it had, and the box
+  says so if it takes longer than a second. The same counts for something added to an answer as it ends, and while the
+  connection is gone for a moment. After half a minute, or when you press Stop, it stays in the box, which says that it
+  wasn't sent.
 - **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
   somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
   folder as it is. Before, it stayed refused until you discarded it.

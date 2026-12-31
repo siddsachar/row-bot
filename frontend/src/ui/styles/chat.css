@@ -5014,6 +5014,15 @@ a.chat-document-name:hover {
 .composer-status-row {
   display: contents;
 }
+/* A pressed message that waits a moment to go, or didn't. Empty, it takes no room. */
+.composer-held:empty {
+  position: absolute;
+}
+.composer-held {
+  padding: 0 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
 .composer-status-row[data-visible] {
   display: flex;
   flex-wrap: wrap;

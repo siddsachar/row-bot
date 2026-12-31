@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './evidence';
+import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { onPhone, onPhoneWidth, PHONES } from './phone-helpers';
 import {
   composer,
@@ -282,6 +282,27 @@ test.describe('a message sent as an answer ends goes, once (U170)', () => {
         await page.unrouteAll({ behavior: 'ignoreErrors' });
       });
 
+  test('as soon as the reply can be read, before its turn has ended', async ({
+    page,
+  }) => {
+    test.slow();
+    await newConversation(page);
+    await slowReads(page, 700);
+    await composer(page).click();
+    const names: string[] = [];
+    for (const name of ['First', 'Second', 'Third', 'Fourth', 'Fifth']) {
+      if (names.length)
+        await page.waitForFunction(
+          (words) => document.body.innerText.includes(words),
+          `Noted: ${names.at(-1)}.`,
+        );
+      await typeAndSend(page, quick(name), 'Enter');
+      names.push(name);
+    }
+    await wentOnce(page, names);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
   test('around the end of a long answer', async ({ page }) => {
     test.slow();
     await newConversation(page);
@@ -305,6 +326,90 @@ test.describe('a message sent as an answer ends goes, once (U170)', () => {
       names.push(name);
       await wentOnce(page, names);
     }
+  });
+});
+
+test.describe('a message that has to wait a moment says so (U170)', () => {
+  /** One message Row-Bot has, whose own reads after it wait for `finish()`. */
+  async function stillFinishing(page: Page, text: string) {
+    await newConversation(page);
+    let finish = () => {};
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    await page.route(/\/conversations\/[^/]+\/workspace$/, async (route) => {
+      await finished;
+      await route.continue();
+    });
+    await composer(page).fill(text);
+    await button(page, 'Send').click();
+    await expect(page.locator('.message-user')).toHaveCount(1);
+    return finish;
+  }
+  const line = (page: Page) => page.locator('.composer-held');
+  const WAITS = 'Your message goes as soon as Row-Bot is ready for it.';
+  const NOT_SENT =
+    'This message wasn’t sent. Send it again if you still want to.';
+
+  test('then goes by itself', async ({ page }, info) => {
+    test.skip(onPhoneWidth(page), 'Sets its own widths.');
+    const finish = await stillFinishing(page, quick('First'));
+    await ended(page);
+    await typeAndSend(page, quick('Second'), 'Enter');
+    await expect(line(page)).toHaveText(WAITS);
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const [width, height] of [
+        [1280, 800],
+        [390, 844],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await screenshot(page, info, `message-waits-${width}-${colorScheme}`);
+      }
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(line(page)).toBeInViewport({ ratio: 1 });
+    await assertNoOverflow(page);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(composer(page)).toHaveValue(quick('Second'));
+    finish();
+    await wentOnce(page, ['First', 'Second']);
+    await expect(line(page)).toHaveText('');
+  });
+
+  test('and that it wasn’t sent, after Stop', async ({ page }, info) => {
+    test.skip(onPhoneWidth(page), 'Sets its own widths.');
+    const finish = await stillFinishing(page, 'target fixture');
+    await expect(page.getByText('Captured target is active.')).toBeVisible();
+    await composer(page).fill('Too late');
+    await composer(page).press('Enter');
+    await button(page, 'Stop').click();
+    await expect(line(page)).toHaveText(NOT_SENT);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(line(page)).toBeInViewport({ ratio: 1 });
+    await assertNoOverflow(page);
+    await screenshot(page, info, 'message-not-sent-320-light');
+    finish();
+    await notSent(page, 'Too late', 1);
+  });
+
+  test('and stays in the box when the page is reloaded', async ({ page }) => {
+    test.skip(onPhoneWidth(page), 'Return adds a line on a phone.');
+    const finish = await stillFinishing(page, quick('First'));
+    await ended(page);
+    await typeAndSend(page, quick('Second'), 'Enter');
+    await expect(line(page)).toHaveText(WAITS);
+    // Still waiting as the page goes.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.reload();
+    finish();
+    await expect(composer(page)).toHaveValue(quick('Second'));
+    await expect(button(page, 'Send')).toBeEnabled();
+    await page.waitForTimeout(1500);
+    await expect(mine(page, quick('Second'))).toHaveCount(0);
+    await button(page, 'Send').click();
+    await wentOnce(page, ['First', 'Second']);
   });
 });
 
