@@ -704,6 +704,10 @@ def recover(epoch: str) -> None:
         if row["state"] == "started" and _owner_alive(row):
             continue
         try:
+            threads.put_back_first_answer(row["conversation_id"])  # Row-Bot closed while a finished job was checked.
+        except Exception:
+            _LOG.warning("The answer from before a check could not be put back in %s", row["conversation_id"], exc_info=True)
+        try:
             saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
         except Exception:
             # One chat that can't be read keeps neither Row-Bot from starting nor its message from a later look.

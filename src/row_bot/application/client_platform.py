@@ -471,6 +471,7 @@ def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: 
         threads.answer_open_tool_calls(conversation_id, APPROVAL_DENIED)
         message = _denied_reply(conversation_id, model_ref) or message
     message = f"{message} {way_on}" if way_on else message
+    threads.put_back_first_answer(conversation_id)  # Before the line below, which answers only the refusal.
     if threads.answer_open_tool_calls(conversation_id, APPROVAL_DENIED,
                                       then=[AIMessage(id=identity, content=message)]):
         yield ("output_binding", {"native_message_id": identity,
@@ -778,6 +779,8 @@ class ClientPlatformService:
                 # Row-Bot closed while it answered: nobody pressed Stop, so the chat offers to go on, as after a
                 # crash (``admissions.recover``).
                 status = "interrupted"
+            if status not in {"completed", "waiting_approval"}:
+                self._put_back_first_answer(conversation_id)
             if cancelled or status == "interrupted":
                 self._keep_shown_words(handle, cut=status == "interrupted")
             if status not in {"completed", "waiting_approval"}:
@@ -957,6 +960,15 @@ class ClientPlatformService:
             threads.answer_open_tool_calls(conversation_id, reason)
         except Exception:
             _LOG.warning("Unanswered tool calls could not be closed for %s", conversation_id, exc_info=True)
+
+    @staticmethod
+    def _put_back_first_answer(conversation_id: str) -> None:
+        """The check of a finished job ended early: the answer it began from is the answer again."""
+        from row_bot import threads
+        try:
+            threads.put_back_first_answer(conversation_id)
+        except Exception:
+            _LOG.warning("The answer from before the check could not be put back in %s", conversation_id, exc_info=True)
 
     def _metadata(self, conversation_id: str) -> dict:
         from row_bot import threads
@@ -2026,6 +2038,7 @@ class ClientPlatformService:
                     and not self.registry.active(conversation_id)):
                 # The paused call will never run: it gets its result, and
                 # every client drops its card.
+                self._put_back_first_answer(conversation_id)
                 self._answer_open_calls(conversation_id, "stopped")
                 self._refresh_checkpoint(conversation_id)
                 self.projection.publish(conversation_id, "generation.state", {
@@ -2062,6 +2075,7 @@ class ClientPlatformService:
                     continue
                 line = AIMessage(id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:stale-approval:{sorted(gone)[0]}")),
                                  content=_STALE_LINE)
+                threads.put_back_first_answer(conversation_id)
                 threads.answer_open_tool_calls(conversation_id, _STALE_RESULT, then=[line])
                 self._refresh_checkpoint(conversation_id)
                 if waiting and waiting.get("approval_id") in gone:
@@ -2336,6 +2350,9 @@ class ClientPlatformService:
             except pages.PageError as exc:
                 raise ClientPlatformError(exc.code) from None
             shown = {"text": shown_text, "note": "page"}
+        if not resume and self._approval_waiting(conversation_id):
+            # A new message takes the place of a check that waited at its card: the answer it began from stays, above it.
+            self._put_back_first_answer(conversation_id)
         try:
             handle = self.admit_execution(conversation_id, config, text=None if resume else text,
                 queued_pass_id=str(queue_record["pass_id"]) if queue_record else "", queue_context=queue_context,
@@ -2658,6 +2675,11 @@ class ClientPlatformService:
             call_id = str(getter("tool_call_id") or getter("id") or "")
             if call_id and not self.projection.holds_tool_call(conversation_id, call_id):
                 self._read_in_step(conversation_id, handle, call_id, event[0])
+        elif event[0] == "final_check" or (event[0] == "platform_segment" and getattr(handle, "check_unread", False)):
+            # The first answer joins the check's steps at once; the next model call reads it in when its save was
+            # still being written.
+            handle.check_unread = event[0] == "final_check"
+            self._read_in_step(conversation_id, handle, "final_check", event[0])
         with _COMMAND_LOCK:
             self._observe_event_locked(conversation_id, event, handle)
         self._voice_follows(conversation_id, event, handle)
