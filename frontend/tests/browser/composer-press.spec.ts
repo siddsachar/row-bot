@@ -414,6 +414,32 @@ test.describe('a message that has to wait a moment says so (U170)', () => {
     await expect(line(page)).toHaveText('');
   });
 
+  for (const how of ['Enter', 'Send'] as const)
+    test(`pressed before a new chat has opened, by ${how}`, async ({
+      page,
+    }) => {
+      test.skip(onPhoneWidth(page), 'Return adds a line on a phone.');
+      await page.goto('/app-v2/');
+      let open = () => {};
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      await page.route(/\/conversations\/[^/]+\/open$/, async (route) => {
+        await opened;
+        await route.continue();
+      });
+      await page.getByRole('button', { name: 'New chat', exact: true }).click();
+      await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+      await composer(page).click();
+      await typeAndSend(page, quick('First'), how);
+      await expect(line(page)).toHaveText(WAITS);
+      await expect(composer(page)).toHaveValue(quick('First'));
+      open();
+      await wentOnce(page, ['First']);
+      await expect(line(page)).toHaveText('');
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+
   test('and that it wasn’t sent, after Stop', async ({ page }, info) => {
     test.skip(onPhoneWidth(page), 'Sets its own widths.');
     const finish = await stillFinishing(page, 'target fixture');

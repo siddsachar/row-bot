@@ -1117,6 +1117,10 @@ export default function Conversation({
   const sendActionReady = Boolean(
     state.workspace?.actions.find((action) => action.action === 'send')?.ready,
   );
+  // Not read yet, so nothing is known against sending: a press waits for it (U170).
+  const stillOpening =
+    (state.status === 'ready' || state.status === 'loading') &&
+    (!historyReady || state.workspace?.conversation_id !== id);
   // A send on its way has nothing to check yet: only one whose answer never came.
   const unconfirmed = !busy || checking;
   const checkSubmit = unconfirmed && pendingSubmit;
@@ -1173,13 +1177,15 @@ export default function Conversation({
               ? 'Finishing the current conversation action.'
               : running
                 ? 'Row-Bot is answering. Anything you send now waits until it finishes, or stop it.'
-                : state.status !== 'ready'
-                  ? 'Reconnect to send. Your draft remains on this device.'
-                  : !sendActionReady
-                    ? state.workspace?.model_status?.state === 'unavailable'
-                      ? `The model is unavailable: ${state.workspace.model_status.reason || "it isn't ready right now"}. ${state.workspace.model_status.fix === 'reconnect' ? 'Reconnect or choose another model; your' : 'Your'} message stays here.`
-                      : 'Choose a model to send. Your message stays here.'
-                    : '';
+                : stillOpening
+                  ? ''
+                  : state.status !== 'ready'
+                    ? 'Reconnect to send. Your draft remains on this device.'
+                    : !sendActionReady
+                      ? state.workspace?.model_status?.state === 'unavailable'
+                        ? `The model is unavailable: ${state.workspace.model_status.reason || "it isn't ready right now"}. ${state.workspace.model_status.fix === 'reconnect' ? 'Reconnect or choose another model; your' : 'Your'} message stays here.`
+                        : 'Choose a model to send. Your message stays here.'
+                      : '';
   const rows = (state.history ?? state.projection)?.rows ?? EMPTY_ROWS;
   // A helper this chat started waits on an approval: its card shows here
   // even when no notice reached the transcript, so no helper waits on an
@@ -2552,8 +2558,11 @@ export default function Conversation({
       pendingResume ||
       state.status !== 'ready' ||
       !sendActionReady
-    )
+    ) {
+      // One that waited, and can't go after all.
+      if (goingPress.current) unsentPress(goingPress.current);
       return;
+    }
     if (withArgument) {
       void runSlashArgument(withArgument, typed);
       return;
@@ -6252,8 +6261,8 @@ export default function Conversation({
                           ? !generation.can_stop
                           : pressBlocked ||
                             !draft.text.trim() ||
-                            state.status !== 'ready' ||
-                            !sendActionReady
+                            (!stillOpening &&
+                              (state.status !== 'ready' || !sendActionReady))
                       }
                       onClick={
                         running

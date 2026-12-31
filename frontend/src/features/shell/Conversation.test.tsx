@@ -5384,6 +5384,59 @@ describe('a press as an answer ends (U170)', () => {
     },
   );
 
+  it.each(['Enter', 'Send'])(
+    'goes by itself, once, when pressed before a new chat has opened (%s)',
+    async (how) => {
+      idleConversation();
+      acceptSubmits();
+      const opened = mock.state.workspace;
+      mock.state.workspace = null;
+      mock.state.loadingConversation = true;
+      let view!: ReturnType<typeof conversation>;
+      await act(async () => {
+        view = conversation();
+      });
+      await type('Straight away');
+      const send = screen.getByRole('button', { name: 'Send' });
+      if (how === 'Enter') await enter();
+      else await act(async () => fireEvent.click(send));
+      expect(sent()).toEqual([]);
+      expect(box()).toBe('Straight away');
+      // Nothing is amiss with the model: the chat just isn't read yet.
+      expect(screen.queryByText(/choose a model to send/i)).toBeNull();
+      mock.state.workspace = opened;
+      mock.state.loadingConversation = false;
+      await again(view);
+      expect(sent()).toEqual([['conversation.submit', 'Straight away']]);
+      expect(box()).toBe('');
+      await again(view);
+      expect(sent()).toHaveLength(1);
+    },
+  );
+
+  it('says that it wasn’t sent when the chat opens without a model', async () => {
+    idleConversation();
+    const opened = {
+      ...mock.state.workspace!,
+      actions: [{ action: 'send', ready: false }],
+    } as typeof mock.state.workspace;
+    mock.state.workspace = null;
+    mock.state.loadingConversation = true;
+    let view!: ReturnType<typeof conversation>;
+    await act(async () => {
+      view = conversation();
+    });
+    const send = screen.getByRole('button', { name: 'Send' });
+    await act(async () => fireEvent.click(send));
+    mock.state.workspace = opened;
+    mock.state.loadingConversation = false;
+    await again(view);
+    expect(sent()).toEqual([]);
+    expect(box()).toBe('Original queued draft');
+    expect(line()).toHaveTextContent(NOT_SENT);
+    expect(send).toBeDisabled();
+  });
+
   it('counts the half minute from the press when the chat opened without a connection', async () => {
     idleConversation();
     acceptSubmits();
