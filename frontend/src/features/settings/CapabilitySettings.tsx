@@ -541,7 +541,7 @@ function ServerRow({
 /**
  * Settings › MCP › Servers (B262): the saved servers first, each with one
  * action by state and the rest in its ⋯; Add server opens one dialog
- * (Browse, Manual, Paste JSON) that ends by opening the new server's
+ * (Manual, Paste JSON) that ends by opening the new server's
  * details. Every save is the same reviewed configuration command as before.
  */
 export default function CapabilitySettings({
@@ -1181,7 +1181,7 @@ export default function CapabilitySettings({
         description={
           editing
             ? 'Saving leaves it turned off until you connect it again.'
-            : 'Browse a directory, fill in the details, or paste a configuration.'
+            : 'Fill in the details, or paste a configuration.'
         }
         className="settings-mcp-add-dialog"
       >
