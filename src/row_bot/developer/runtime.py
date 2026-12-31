@@ -20,7 +20,7 @@ from row_bot.developer.change_ledger import FileChange
 from row_bot.developer.git_places import folder_prefix, own_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
-from row_bot.process_cancellation import run_cancellable_subprocess
+from row_bot.process_cancellation import run_cancellable_subprocess, signal_group
 
 
 @dataclass(frozen=True)
@@ -229,7 +229,7 @@ def _close_process_containment(state: TrackedProcess) -> bool:
             closed = state.job.close()
         elif os.name != "nt":
             try:
-                os.killpg(state.process.pid, signal.SIGKILL)
+                signal_group(state.process, signal.SIGKILL)
                 closed = True
             except ProcessLookupError:
                 closed = True
@@ -636,7 +636,7 @@ def run_process_control_query(argv: list[str], payload: dict | None = None, *, t
                 overflow.set()
         elif os.name != "nt":
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                signal_group(process, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             except OSError:
