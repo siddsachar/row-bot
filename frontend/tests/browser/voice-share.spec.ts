@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { accessibility, expect, screenshot, test } from './evidence';
+import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
 import {
   blockFixtureServiceWorkers,
   fixtureState,
@@ -276,3 +277,71 @@ for (const viewport of [
       await bar.getByRole('button', { name: 'End voice' }).click();
       await expect(bar).toBeHidden();
     });
+
+/** The bar's buttons that aren't whole inside both the bar and the screen, by name. */
+function buttonsOutside(page: Page) {
+  return page.evaluate(() => {
+    const bar = document.querySelector('.voice-bar')!.getBoundingClientRect();
+    const right = Math.min(bar.right, document.documentElement.clientWidth);
+    return [...document.querySelectorAll('.voice-bar-actions button')]
+      .filter((button) => {
+        const box = button.getBoundingClientRect();
+        return (
+          box.left < bar.left ||
+          box.right > right ||
+          box.bottom > bar.bottom ||
+          box.width < 24
+        );
+      })
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent);
+  });
+}
+
+// A finger's buttons are wider than a mouse's: only a touch phone shows whether the row fits.
+for (const width of [320, 390])
+  test.describe(`a touch phone ${width} wide`, () => {
+    onPhone({
+      ...PHONES[1],
+      use: { ...PHONES[1].use, viewport: { width, height: 760 } },
+    });
+
+    test('every button of the voice bar stays on screen, also to hold to talk and full screen', async ({
+      page,
+    }, info) => {
+      await asPairedPhone(page);
+      const sockets: WebSocketRoute[] = [];
+      await page.routeWebSocket(/\/api\/v1\/voice\/stream$/, (socket) => {
+        sockets.push(socket);
+        socket.onMessage(() => undefined);
+      });
+      await newConversation(page);
+      const bar = await startVoice(page);
+      await expect.poll(() => sockets.length).toBe(1);
+      const listen = (hold: boolean) => {
+        const socket = sockets.at(-1)!;
+        for (const event of [
+          { type: 'ready', sees_images: true, push_to_talk: hold },
+          { type: 'state', state: 'listening', muted: false },
+        ])
+          socket.send(JSON.stringify(event));
+      };
+      listen(false);
+      await expect(bar).toHaveAttribute('data-state', 'listening');
+      expect(await buttonsOutside(page)).toEqual([]);
+      await screenshot(page, info, `voice-row-${width}`);
+
+      listen(true);
+      await expect(
+        bar.getByRole('button', { name: 'Hold to talk' }),
+      ).toBeVisible();
+      expect(await buttonsOutside(page)).toEqual([]);
+      await screenshot(page, info, `voice-row-${width}-hold`);
+
+      await bar.getByRole('button', { name: 'Full screen' }).click();
+      await expect(bar).toHaveAttribute('data-focus', 'true');
+      expect(await buttonsOutside(page)).toEqual([]);
+      await screenshot(page, info, `voice-row-${width}-full`);
+      await bar.getByRole('button', { name: 'End voice' }).click();
+      await expect(bar).toBeHidden();
+    });
+  });

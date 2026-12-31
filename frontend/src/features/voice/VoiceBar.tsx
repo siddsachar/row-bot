@@ -153,10 +153,16 @@ const SHARE_LABEL: Record<ShareSource, string> = {
   screen: 'Sharing your screen',
 };
 
-/** Nothing goes while voice reconnects, though the camera or screen stays open. */
-const SHARE_WAITS: Record<ShareSource, string> = {
-  camera: 'Camera on, waiting for voice to reconnect',
-  screen: 'Screen sharing waits for voice to reconnect',
+/** Nothing goes while voice reconnects, though the camera or screen stays open: short to see, whole to hear. */
+const SHARE_WAITS: Record<ShareSource, { seen: string; heard: string }> = {
+  camera: {
+    seen: 'Camera on, not sent',
+    heard: 'Camera on, waiting for voice to reconnect',
+  },
+  screen: {
+    seen: 'Screen not sent now',
+    heard: 'Screen sharing waits for voice to reconnect',
+  },
 };
 
 /** The live preview of what is shared: mirrored for a camera that faces the person. */
@@ -337,7 +343,16 @@ export default function VoiceBar(props: {
             <SharePreview share={share} />
             <span className="voice-share-dot" aria-hidden />
             <span className="voice-share-label">
-              {(orb === 'connecting' ? SHARE_WAITS : SHARE_LABEL)[share.source]}
+              {orb === 'connecting' ? (
+                <>
+                  <span aria-hidden>{SHARE_WAITS[share.source].seen}</span>
+                  <span className="visually-hidden">
+                    {SHARE_WAITS[share.source].heard}
+                  </span>
+                </>
+              ) : (
+                SHARE_LABEL[share.source]
+              )}
             </span>
             {share.canSwitch && (
               <IconButton

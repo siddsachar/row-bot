@@ -357,6 +357,11 @@ it('never says it shares while voice reconnects', () => {
   const { session, update } = fakeSession({ orb: 'connecting', share });
   bar(session);
   expect(screen.queryByText('Sharing your screen')).toBeNull();
+  // Short to see; a screen reader hears why.
+  expect(screen.getByText('Screen not sent now')).toHaveAttribute(
+    'aria-hidden',
+    'true',
+  );
   expect(
     screen.getByText('Screen sharing waits for voice to reconnect'),
   ).toBeInTheDocument();
