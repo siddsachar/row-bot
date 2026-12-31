@@ -7,8 +7,9 @@ for each one that is busy: seconds on a computer at work. ``import torch`` does 
 lock, and the whole app stops. Called from here the same start leaves the lock free.
 
 The limit, so that Row-Bot does not end. Some rented Windows computers (Azure, with an Intel Xeon 8573C) report
-Intel's matrix unit, AMX, and refuse its instructions. PyTorch's oneDNN library believes them, and a search model
-that computes in bf16 ended the whole app there (https://github.com/actions/runner-images/issues/14483).
+Intel's matrix unit, AMX, with no room to work in, and refuse its instructions. PyTorch's oneDNN library believes
+them, and a search model that computes in bf16 ended the whole app there
+(https://github.com/actions/runner-images/issues/14483).
 """
 
 from __future__ import annotations
