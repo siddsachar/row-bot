@@ -147,6 +147,7 @@
                 "approval",
                 "saving",
                 "asks",
+                "no_model",
                 "other_process"
               ],
               "type": "string"

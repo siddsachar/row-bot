@@ -577,7 +577,8 @@ def _document_problems() -> list[dict[str, Any]]:
     doing = "Reading" if memory_switch.memory_on() else "Making"
     title = f"{waiting[0].name or 'A document'} waits for you" if count == 1 else f"{count} documents wait for you"
     them = ("it" if count == 1 else "them") + ("" if doing == "Reading" else " searchable")
-    return [_problem("documents", title, f"{doing} {them} sends {'its' if count == 1 else 'their'} text to {waiting[0].sends_to}.",
+    sends_to = max((item.sends_to for item in waiting), key=len)  # One read in full names only the search model.
+    return [_problem("documents", title, f"{doing} {them} sends {'its' if count == 1 else 'their'} text to {sends_to}.",
                      "data", _open("/?tab=knowledge&view=documents", "Documents"))]
 
 
