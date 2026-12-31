@@ -76,6 +76,7 @@ export type McpConfigurationIntent = {
 export type McpConfigurationReview = {
   configuration_revision: string;
   action_digest: string;
+  asked_for?: string[];
   nonce?: string;
 };
 export type McpConfigurationCommand = {
@@ -555,6 +556,8 @@ export default function CapabilitySettings({
 }: CapabilitySettingsProps) {
   const place = usePlace();
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  // The variables a pasted setup asked for, once its review said so: adding it then takes a second press.
+  const [askedFor, setAskedFor] = useState({ imported: '', names: '' });
   const [dialogOpen, setDialogOpen] = useState(false);
   const [mode, setMode] = useState<AddMode>(() =>
     session.getSnapshot().draft.operation === 'import' ? 'json' : 'manual',
@@ -688,6 +691,10 @@ export default function CapabilitySettings({
       reviewed: null,
       message: '',
     });
+  const asked =
+    askedFor.imported && askedFor.imported === draft.imported
+      ? askedFor.names
+      : '';
   const requestReview = async (
     override?: McpConfigurationIntent,
     origin = 'editor',
@@ -732,7 +739,16 @@ export default function CapabilitySettings({
         result.configuration_revision !== command.payload.configuration_revision
       )
         throw Error();
-      if (!abort.signal.aborted) {
+      const names = (result.asked_for ?? []).join(', ');
+      const imported = intent.import_json ?? '';
+      if (
+        !abort.signal.aborted &&
+        names &&
+        (askedFor.imported !== imported || askedFor.names !== names)
+      ) {
+        setAskedFor({ imported, names });
+        session.update({ busy: '' });
+      } else if (!abort.signal.aborted) {
         const attempt = { command, review: result };
         session.update({
           reviewed: attempt,
@@ -1208,13 +1224,21 @@ export default function CapabilitySettings({
               A standard mcpServers block. Each server in it is added turned
               off.
             </small>
+            {asked && (
+              <p role="status">
+                This setup asks for variables that Row-Bot doesn’t pass on:{' '}
+                {asked}. It is added without them. If you trust the app, add
+                them afterwards in its Advanced settings, under Environment
+                variables.
+              </p>
+            )}
             <div className="action-cluster">
               <Button
                 variant="primary"
                 disabled={incomplete}
                 onClick={() => void requestReview()}
               >
-                Add from JSON
+                {asked ? 'Add without them' : 'Add from JSON'}
               </Button>
             </div>
             {note('editor')}

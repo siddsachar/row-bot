@@ -38,10 +38,8 @@ def for_this_computers_program(env: Mapping[str, str], *, own: Iterable[str],
 
     *own* names what was set for this server; *inherited* what it asked for by name. A proxy address that carries a
     sign-in is left out unless one of them names it: the password would otherwise reach every server."""
-    from row_bot.api_keys import ROW_BOT_PROCESS_SECRETS
-
     own = set(own)
-    asked = {name.upper() for name in inherited} - ROW_BOT_PROCESS_SECRETS
+    asked = {name.upper() for name in inherited}
     given: dict[str, str] = {}
     left_out = []
     for name, value in env.items():

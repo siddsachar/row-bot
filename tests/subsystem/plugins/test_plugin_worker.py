@@ -63,10 +63,10 @@ def test_real_prepared_worker_round_trip_and_host_import_isolation(worker_fixtur
     assert sys.path == before_path
     assert "_row_bot_plugin" not in set(sys.modules) - before_modules
     api = fixture.loader._registrations["sample-plugin"]
-    process = api._worker._process
-    assert process.pid != os.getpid() and process.poll() is None
+    process, folder = api._worker._process, api._worker.directory
+    assert process.pid != os.getpid() and process.poll() is None and folder.is_dir()
     fixture.loader._cleanup_plugin_runtime("sample-plugin")
-    assert process.poll() is not None
+    assert process.poll() is not None and not folder.exists()
     with pytest.raises(RuntimeError, match="revoked"):
         tool.invoke({"query": "late"})
 
@@ -767,14 +767,15 @@ def test_worker_revocation_cancels_owned_host_channel_turn(worker_fixture, monke
 
 
 
-def _mcp_config(fixture, code, *, register_only=False):
+def _mcp_config(fixture, code, *, register_only=False, **entry):
     import json
     from row_bot.plugins.manifest import parse_manifest
     from row_bot.plugins.mcp import plugin_mcp_servers
     path = fixture.source / "plugin.json"
     value = json.loads(path.read_text())
     value["provides"] = {"native_tools": [], "channels": [], "skills": [], "mcp_servers": [
-        {"id": "fixture", "command": "python", "args": ["-u", "-m", "fixture_mcp", "argument with spaces"]}]}
+        {"id": "fixture", "command": "python", "args": ["-u", "-m", "fixture_mcp", "argument with spaces"],
+         **entry}]}
     path.write_text(json.dumps(value))
     (fixture.source / "fixture_mcp.py").write_text(code)
     if not register_only:
@@ -822,12 +823,15 @@ def test_a_packages_own_mcp_server_starts_with_a_home_of_its_own(worker_fixture,
         monkeypatch.setenv(name, "made-up-value")
     homes = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")
     report = tmp_path / "report.json"
-    config = _mcp_config(worker_fixture, server_that_reports(report, *homes, "HOMEDRIVE", "HOMEPATH"), register_only=True)
+    config = _mcp_config(worker_fixture, server_that_reports(report, *homes, "HOMEDRIVE", "HOMEPATH"), register_only=True,
+                         inherit_env=["OPENAI_API_KEY"])
+    assert "inherit_env" not in config
 
     names, places = start_and_read(runtime.McpServerRuntime("plugin_sample_plugin_fixture", config), report)
 
     runs = get_row_bot_data_dir(create=False).absolute() / "plugin_worker_runs"
     assert {Path(places[name]).parent for name in homes} == {runs}
+    assert not Path(places["HOME"]).exists()  # It goes with its program.
     if os.name == "nt":
         assert places["HOMEDRIVE"] + places["HOMEPATH"] == places["HOME"]
     assert {"PYTHONNOUSERSITE", "NETRC"} <= names

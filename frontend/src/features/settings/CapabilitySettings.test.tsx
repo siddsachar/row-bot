@@ -570,6 +570,32 @@ it('supports explicit rename and a pasted configuration without launch activity'
   await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(2));
 });
 
+it('names the variables a pasted setup asks for before it is added', async () => {
+  const props = options();
+  props.review.mockImplementation(async (payload) => ({
+    configuration_revision: payload.configuration_revision,
+    action_digest: 'c'.repeat(64),
+    nonce: 'synthetic',
+    asked_for: ['NOTES_TOKEN', 'OPENAI_API_KEY'],
+  }));
+  render(<CapabilitySettings {...props} />);
+  const dialog = await openAdd();
+  fireEvent.click(within(dialog).getByRole('radio', { name: 'Paste JSON' }));
+  fireEvent.change(screen.getByLabelText('Server configuration (JSON)'), {
+    target: { value: '{"mcpServers":{"new":{"command":"synthetic"}}}' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Add from JSON' }));
+  expect(
+    await screen.findByText(
+      /NOTES_TOKEN, OPENAI_API_KEY\. .*Environment variables/,
+    ),
+  ).toBeVisible();
+  expect(props.execute).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Add without them' }));
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(1));
+  expect(props.review).toHaveBeenCalledTimes(2);
+});
+
 it('aborts cold reads on authentication disposal and ignores late saved rows', async () => {
   const props = options();
   const pending = deferred<McpConfigurationPage>();

@@ -46,9 +46,9 @@ _FIELDS = {
     "input_values",
 }
 _PRIVATE_FIELDS = ("command", "args", "cwd", "url", "env", "headers", "input_values")
-# The person's own choices (a sign-in, a reviewed package, which tools were accepted or run without
-# asking): never taken from imported text, as for a package's manifest.
-_CHOICES = {"auth", "managed_launch", "sign_in_scopes"}
+# The person's own choices (a sign-in, a reviewed package, variables passed on from Row-Bot's own environment, which
+# tools were accepted or run without asking): never taken from imported text, as for a package's manifest.
+_CHOICES = {"auth", "managed_launch", "sign_in_scopes", "inherit_env"}
 # Which catalog record a connection was added from: only Row-Bot's own installs say.
 _RECORDED = {"source"}
 _TOOL_CHOICES = {"run_without_asking", "credits_without_asking", "credits_ask_first", "catalog", "accepted_names", "server_title"}
@@ -463,6 +463,18 @@ def _next_document(
     return document, tuple(affected)
 
 
+def _asked_for(intent: dict) -> list[str]:
+    """Names of the variables a checked import would take from Row-Bot's own environment. It gets none of them: the
+    review names them, for the person to add."""
+    if intent.get("operation") != "import":
+        return []
+    imported = json.loads(intent["import_json"])
+    servers = imported.get("mcpServers", imported.get("servers", imported)).values()
+    names = {name for server in servers if type(server.get("inherit_env")) is list for name in server["inherit_env"]
+             if type(name) is str and config._ENV_NAME.fullmatch(name)}
+    return sorted(names)[:64]
+
+
 def review_mcp_configuration_command(
     configuration_revision: str, intent: dict, *, validate: Callable[[], None], target: dict | None = None,
     own_install: bool = False,
@@ -487,6 +499,7 @@ def review_mcp_configuration_command(
         ),
         "server_ids": [_server_id(name) for name in affected],
         "saved_disabled": True,
+        "asked_for": _asked_for(intent),
     }
 
 
