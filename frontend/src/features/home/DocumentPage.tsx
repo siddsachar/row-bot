@@ -162,6 +162,7 @@ export default function DocumentPage({
   id,
   at = {},
   changes = 0,
+  underWay = [],
   onBack,
   onRemove,
   onRetry,
@@ -172,6 +173,8 @@ export default function DocumentPage({
   at?: CitedPlace;
   /** Counts up when the documents changed elsewhere on the page. */
   changes?: number;
+  /** The uploads being read: searchable is then only a step on the way for their documents. */
+  underWay?: string[];
   /** Left out where the screen around it has the way back (a phone). */
   onBack?: () => void;
   onRemove?: (item: Summary) => void;
@@ -245,7 +248,9 @@ export default function DocumentPage({
 
   const working = Boolean(
     detail?.document &&
-    WORKING.has(detail.document.status) &&
+    (WORKING.has(detail.document.status) ||
+      (detail.document.status === 'searchable' &&
+        underWay.includes(detail.document.batch_id ?? ''))) &&
     !detail.document.waiting,
   );
   useEffect(() => {
