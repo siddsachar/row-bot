@@ -5,6 +5,7 @@ import {
   composer,
   fixtureState,
   newConversation,
+  nothingNeedsYou,
   releaseProducer,
 } from './unified-helpers';
 
@@ -213,6 +214,7 @@ test('a press in the sidebar counts though a row arrives above it meanwhile', as
   page,
 }) => {
   test.skip(onPhoneWidth(page), 'A phone has no sidebar.');
+  await nothingNeedsYou(page);
   // What needs the person is read after the first screen; here, in the middle of a press.
   let arrive = () => {};
   const pressed = new Promise<void>((resolve) => {
@@ -252,4 +254,6 @@ test('a press in the sidebar counts though a row arrives above it meanwhile', as
   expect((await agents.boundingBox())!.y).toBeGreaterThan(y);
   await page.mouse.up();
   await expect(page.getByRole('dialog', { name: 'Agents' })).toBeVisible();
+  // A read still under way has nobody left to answer it.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

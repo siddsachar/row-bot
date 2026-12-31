@@ -7,7 +7,7 @@ import {
   test,
 } from './evidence';
 import { onPhone, PHONES } from './phone-helpers';
-import { blockFixtureServiceWorkers } from './unified-helpers';
+import { nothingNeedsYou } from './unified-helpers';
 
 // What Buddy brings up on a phone: its strip, the greeting and a notice's tap
 // lead to a list on Home that is there only while something waits, and a
@@ -69,7 +69,8 @@ async function stage(
 ) {
   const reported: object[] = [];
   let open = moments;
-  await blockFixtureServiceWorkers(page.context());
+  // Home says what needs the person before what waits here.
+  await nothingNeedsYou(page);
   await page.route('**/api/v1/proactive/settings', async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const response = await route.fetch();
