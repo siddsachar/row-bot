@@ -869,39 +869,45 @@ class DocumentJobService:
             return
         with self._processing_scope_lock(batch_id):
             proof = self.processing_admission(batch_id)
-            if "earlier" in proof:
-                from row_bot.application.document_processing import EarlierDocumentsPolicy
-                policy = EarlierDocumentsPolicy()
-                try:
-                    proof["policy_digest"] = policy.capture().digest
-                except Exception:
-                    if proof["earlier"] != "finishing":
-                        raise
-                    policy = None  # Everything was read: no model gets any of it now.
-                if policy is None:
-                    yield None
-                    return
-            else:
-                policy = self.processing_policy_resolver(proof)
             def validate_work():
                 current = self.processing_admission(batch_id)
-                if "earlier" not in proof and current != proof:
+                if "earlier" not in proof and "finishing" not in current and current != proof:
                     raise DocumentJobError("Document processing admission changed")
                 batch = self.get_batch(batch_id)
                 # Pause prevents the next claim; an already admitted stage finishes
                 # its durable checkpoint. Only Cancel interrupts that stage.
                 if batch.cancel_requested:
                     raise DocumentCancelled("Document batch stopped")
+            if "finishing" in proof:
+                from row_bot.application.document_processing import finishing_scope
+                with finishing_scope(validate_work) as finishing:
+                    yield finishing
+                return
+            if "earlier" in proof:
+                from row_bot.application.document_processing import EarlierDocumentsPolicy
+                policy = EarlierDocumentsPolicy()
+                proof["policy_digest"] = policy.capture().digest
+            else:
+                policy = self.processing_policy_resolver(proof)
             depth = {"depth": proof["depth"]} if "depth" in proof else {}
             with policy.worker_scope(proof["policy_digest"],validate_work=validate_work,**depth) as captured:
                 yield captured
 
+    def _finishes_here(self, conn, batch_id) -> bool:
+        """Whether a started batch was read in full and its last step, search over what it learned, stays on this
+        computer: nothing is left to ask, whatever happened to the go-ahead it was read with."""
+        from row_bot.embedding_config import get_embedding_config
+        return conn.execute(
+            f"""SELECT 1 FROM document_batch_admissions a WHERE a.batch_id=? AND a.state IN ('authorized','earlier')
+                AND NOT EXISTS (SELECT 1 FROM document_jobs j WHERE j.batch_id=a.batch_id
+                                AND j.status NOT IN ({_TERMINAL}))""", (batch_id,)).fetchone() is not None and (
+            get_embedding_config()["provider"] == "local")
+
     def _processing_admission_in_connection(self, conn, batch_id):
+        if self._finishes_here(conn, batch_id):
+            return {"batch_id": batch_id, "finishing": True}
         row = conn.execute("SELECT * FROM document_batch_admissions WHERE batch_id=?",(batch_id,)).fetchone()
         if row is not None and row["state"] == "earlier":
-            if conn.execute(f"SELECT 1 FROM document_jobs WHERE batch_id=? AND status NOT IN ({_TERMINAL}) LIMIT 1",
-                            (batch_id,)).fetchone() is None:
-                return {"batch_id": batch_id, "earlier": "finishing"}
             from row_bot.application.document_processing import EarlierDocumentsPolicy
             EarlierDocumentsPolicy().capture()
             return {"batch_id": batch_id, "earlier": "here"}
@@ -2298,6 +2304,7 @@ class DocumentJobService:
                 "SELECT id FROM document_batches WHERE id LIKE 'client~_%' ESCAPE '~' "
                 "AND status IN ('queued','running') AND cancel_requested=0 "
                 "AND id NOT IN (SELECT batch_id FROM document_batch_admissions WHERE state='earlier')").fetchall()
+            waiting = [row for row in waiting if not self._finishes_here(conn, row["id"])]
             for row in waiting:
                 self._stop_batch_in_connection(conn, row["id"], "restarted")
             conn.commit()
@@ -2550,6 +2557,13 @@ class DocumentJobService:
             if active is not None:
                 conn.commit()
                 return None
+            # Stopped, though only its last step was left and that needs no yes: it goes on by itself.
+            for row in conn.execute("SELECT b.id FROM document_batches b JOIN document_batch_admissions a ON a.batch_id=b.id "
+                                    "WHERE b.status='paused' AND b.cancel_requested=0 "
+                                    "AND a.stop_reason IN ('asks','changed','restarted')").fetchall():
+                if self._finishes_here(conn, row["id"]):
+                    conn.execute("UPDATE document_batches SET status='queued',pause_requested=0,updated_at=? WHERE id=?",
+                                 (self._now(), row["id"]))
             batches = conn.execute(
                 """
                 SELECT * FROM document_batches

@@ -87,6 +87,7 @@ def _item(row):
     display_name, count = value.pop("display_name", None), value.pop("display_count", None)
     failed = value.pop("failed_count", None)
     reason = value.pop("stop_reason", None)
+    value.pop("unread_count", None)
     job = "batch_id" in value
     if value["status"] not in (JOB_STATUSES if job else BATCH_STATUSES):
         raise ValueError("Unknown document state")
@@ -157,6 +158,8 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
              ORDER BY j.sequence,j.created_at,j.id LIMIT 1) display_name,
             (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id) display_count,
             (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id AND j.status='failed') failed_count,
+            (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id
+             AND j.status NOT IN ('completed','failed','cancelled','skipped_duplicate')) unread_count,
             1 matched FROM document_batches b WHERE {where} ORDER BY b.created_at,b.id"""
 
         def leave_out_removed(conn: Connection, tables: set[str]) -> str:
@@ -181,16 +184,25 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
         where = "batch_id=?" if batch_id else "1"
         required = {"document_jobs":"id status cancel_requested"}
         sql = f"SELECT *,1 matched FROM document_jobs WHERE {where} ORDER BY created_at,id"
+    read_in_full: set[str] = set()
+
+    def shown_item(row) -> QueueItem:
+        item = _item(row)
+        if kind == "batches" and row["unread_count"] == 0:
+            read_in_full.add(item.id)
+        return item
+
     page = knowledge_views._read(_path(),required,leave_out_removed if kind == "batches" else sql,
-        (batch_id,) if batch_id else (),_item,QueuePage,key,offset,expected,limit)
+        (batch_id,) if batch_id else (),shown_item,QueuePage,key,offset,expected,limit)
     if any(item.reason in WAITS_FOR_PERSON for item in page.items):
         from row_bot.application.document_processing import who_gets_documents
         try:
-            name = who_gets_documents() or None
+            name, search = who_gets_documents() or None, who_gets_documents(reading=False) or None
         except Exception:
-            name = None  # Its question still names it.
+            name = search = None  # Its question still names it.
         page = replace(page,items=tuple(
-            replace(item,sends_to=name) if item.reason in WAITS_FOR_PERSON else item for item in page.items))
+            replace(item,sends_to=search if item.id in read_in_full else name)
+            if item.reason in WAITS_FOR_PERSON else item for item in page.items))
     validate()
     return page
 

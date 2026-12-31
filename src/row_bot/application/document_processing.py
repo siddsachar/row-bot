@@ -16,6 +16,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any
 
 from row_bot import memory_switch
@@ -118,14 +119,15 @@ def sent_to(captured: _Capture, depth: str = "read") -> dict[str, str]:
     return found
 
 
-def who_gets_documents() -> str:
-    """Who would be sent the library's waiting documents, by name; '' when they stay on this computer."""
+def who_gets_documents(*, reading: bool = True) -> str:
+    """Who would be sent the library's waiting documents, by name; '' when they stay on this computer. Read in full
+    (*reading* False), only the search model still gets what they taught."""
     from row_bot.embedding_providers import CLOUD_MODELS, get_embedding_config
     from row_bot.providers.resolution import who_reads_it
     from row_bot.providers.selection import provider_display_label
 
     names = []
-    if memory_switch.memory_on():
+    if reading and memory_switch.memory_on():
         reader = who_reads_it(_library_model())
         if reader["execution_location"] != "local":
             names.append(reader["provider"])
@@ -283,6 +285,26 @@ class DocumentProcessingPolicy:
                 return response.content
             yield DocumentWorkerPolicy(deepcopy(captured.embedding.config), embedding, invoke, validate, source_guards.append,
                                        _usable_input_tokens(captured.chat), _read_with(captured.chat), depth)
+
+
+@contextmanager
+def finishing_scope(validate_work: Callable[[], None]) -> Iterator[SimpleNamespace]:
+    """The last step of documents that were all read: no model reads anything any more, and search over what they
+    taught is brought up to date only by a search model on this computer, for as long as it is the chosen one."""
+    from row_bot import embedding_providers as embedding_owner
+
+    captured = embedding_owner.capture_embedding_runtime(embedding_owner.get_embedding_config())
+    if captured.provider != "local":
+        raise common._error("document_reading_asks")
+
+    def validate() -> None:
+        validate_work()
+        if embedding_owner.get_embedding_config() != captured.config:
+            raise common._error("document_processing_policy_changed")
+
+    with (embedding_owner.captured_embedding_provider(captured, validate=validate) as embedding,
+          embedding_owner.use_captured_embeddings(captured.config, embedding, validate)):
+        yield SimpleNamespace(validate=validate)
 
 
 class EarlierDocumentsPolicy(DocumentProcessingPolicy):
