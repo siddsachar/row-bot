@@ -69,10 +69,15 @@ type ExpectedError = {
   upTo?: boolean;
 };
 
+/** What Chromium and WebKit log for an answer that says no, with its status. */
+const REFUSED =
+  /^Failed to load resource: the server responded with a status of (\d{3}) /;
+
 function assertConsoleEvidence(
   evidence: BrowserEvidence,
   testInfo: TestInfo,
 ): void {
+  const firefox = testInfo.project.use.browserName === 'firefox';
   const remaining = evidence.console.filter((entry) => entry.type === 'error');
   for (const annotation of testInfo.annotations.filter(
     (entry) => entry.type === 'expected-console-error',
@@ -95,6 +100,17 @@ function assertConsoleEvidence(
     expect(Number.isSafeInteger(expected?.count) && expected!.count > 0).toBe(
       true,
     );
+    const refused = firefox && REFUSED.exec(expected!.signature);
+    if (refused) {
+      // Firefox logs no line for one, so the answers themselves are counted.
+      const answers = evidence.network.filter(
+        (entry) =>
+          entry.event === 'response' && entry.status === Number(refused[1]),
+      ).length;
+      if (expected!.upTo) expect(answers).toBeLessThanOrEqual(expected!.count);
+      else expect(answers, expected!.signature).toBe(expected!.count);
+      continue;
+    }
     const matched = remaining.filter(
       (entry) => entry.text === expected!.signature,
     );
