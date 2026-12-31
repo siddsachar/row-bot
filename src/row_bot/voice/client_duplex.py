@@ -17,7 +17,7 @@ import logging
 import time
 from typing import Any, Literal, Protocol
 
-from row_bot.voice.closing import close_apart
+from row_bot.voice.closing import OpenSocket, close_apart, end_lost
 from row_bot.voice.client_transport import (
     LEASE_SECONDS,
     ClientDictationTransport,
@@ -112,7 +112,7 @@ class DuplexTalkTransport:
         self._listeners = listeners
         self._clock = clock
         self._tickets = VoiceTickets(lambda: self._clock())
-        self._live: dict[str, Callable[[], None]] = {}
+        self._live: dict[str, OpenSocket] = {}
         # How often a live socket checks its sign-in, lease and idle time.
         self.tick_seconds = 5.0
 
@@ -176,9 +176,9 @@ class DuplexTalkTransport:
         with self.coordinator._dictation_lock:
             lease = self._lease(owner, handle, active=False)
             self._transport._invalidate(lease)
-            end = self._live.get(handle.lease_id)
-        if end is not None:
-            end()
+            held = self._live.get(handle.lease_id)
+        if held is not None:
+            held.end()
         self._tickets.drop(handle)
         with self.coordinator._dictation_lock:
             return self._snapshot(lease)
@@ -191,24 +191,31 @@ class DuplexTalkTransport:
 
     # ── a live socket ───────────────────────────────────────────────────
 
+    def held(self, redeemed: RedeemedTicket) -> OpenSocket | None:
+        """The socket this session has already."""
+        with self.coordinator._dictation_lock:
+            return self._live.get(redeemed.handle.lease_id)
+
     def attach(self, redeemed: RedeemedTicket, end: Callable[[], None]) -> None:
         """Bind a socket to its lease; ``end`` closes it when the lease is stopped."""
         with self.coordinator._dictation_lock:
             lease = self._lease(redeemed.owner, redeemed.handle)
             if redeemed.handle.lease_id in self._live:
                 raise DictationError("voice_session_busy")
-            self._live[redeemed.handle.lease_id] = end
+            self._live[redeemed.handle.lease_id] = OpenSocket(end)
             lease.connected = True
 
     def detach(self, redeemed: RedeemedTicket, *, stop: bool) -> None:
         with self.coordinator._dictation_lock:
-            self._live.pop(redeemed.handle.lease_id, None)
+            held = self._live.pop(redeemed.handle.lease_id, None)
             self._listeners.pop(redeemed.owner.conversation_id, None)
             lease = self.coordinator._dictation_lease
             if lease is not None and lease.handle == redeemed.handle:
                 lease.connected = False
                 if stop:
                     self._transport._invalidate(lease)
+        if held is not None:
+            held.ended.set()
 
     def listen(self, redeemed: RedeemedTicket, session: Any) -> None:
         """Hear every run event of the conversation while the socket is open."""
@@ -433,6 +440,7 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
         loop.call_soon_threadsafe(ended.set)
 
     try:
+        await end_lost(transport.held(redeemed))
         parts = await asyncio.to_thread(transport.engine.build)
         host = transport.host(redeemed, validate)
         session = DuplexSession(parts, link, host, settings=settings)

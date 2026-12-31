@@ -26,6 +26,7 @@ from row_bot.voice.client_transport import (
     ClientDictationTransport, DictationError, DictationHandle, DictationOperation,
     DictationOwner, REALTIME_ALONE_SECONDS, REALTIME_LEASE_SECONDS, REALTIME_QUIET_SECONDS, _CONVERSATION, _uuid,
 )
+from row_bot.voice.closing import OpenSocket
 from row_bot.voice.live_relay import remember
 from row_bot.voice.tickets import RedeemedTicket, VoiceTicket, VoiceTickets
 
@@ -194,7 +195,7 @@ class ClientRealtimeTransport:
         self._listeners = listeners if listeners is not None else {}
         self._following: dict[str, Callable[[tuple, Any], None]] = {}
         self._tickets = VoiceTickets(lambda: self._transport._clock())
-        self._live: dict[str, Callable[[], None]] = {}
+        self._live: dict[str, OpenSocket] = {}
         # How often a live socket checks its sign-in and lease, and reads its run.
         self.tick_seconds = 5.0
         self.poll_seconds = 0.5
@@ -304,6 +305,11 @@ class ClientRealtimeTransport:
             self._lease(item.owner, item.handle)
         return item
 
+    def held(self, redeemed: RedeemedTicket) -> OpenSocket | None:
+        """The socket this session has already."""
+        with self.coordinator._dictation_lock:
+            return self._live.get(redeemed.handle.lease_id)
+
     def attach(self, redeemed: RedeemedTicket, end: Callable[[], None]) -> tuple[str, Any, str]:
         """Bind a socket to its lease (``end`` closes it when the lease stops).
 
@@ -313,7 +319,7 @@ class ClientRealtimeTransport:
             lease = self._lease(redeemed.owner, redeemed.handle)
             if redeemed.handle.lease_id in self._live:
                 raise DictationError("voice_session_busy")
-            self._live[redeemed.handle.lease_id] = end
+            self._live[redeemed.handle.lease_id] = OpenSocket(end)
             lease.connected = True
             state = lease.realtime
             return state.transport, state.provider, state.instructions
@@ -326,7 +332,7 @@ class ClientRealtimeTransport:
 
     def detach(self, redeemed: RedeemedTicket, *, stop: bool) -> None:
         with self.coordinator._dictation_lock:
-            self._live.pop(redeemed.handle.lease_id, None)
+            held = self._live.pop(redeemed.handle.lease_id, None)
             follow = self._following.pop(redeemed.handle.lease_id, None)
             if follow is not None and self._listeners.get(redeemed.owner.conversation_id) is follow:
                 self._listeners.pop(redeemed.owner.conversation_id, None)
@@ -335,6 +341,8 @@ class ClientRealtimeTransport:
                 lease.connected = False
                 if stop:
                     self._transport._invalidate(lease)
+        if held is not None:
+            held.ended.set()
 
     def generation(self, owner: DictationOwner, handle: DictationHandle) -> str:
         """The run the session's events belong to: the active one, else its last."""
@@ -682,9 +690,9 @@ class ClientRealtimeTransport:
                     and self._active(owner) is None):
                 turns, state.front_turns = state.front_turns, []
             self._transport._invalidate(lease)
-            end = self._live.get(handle.lease_id)
-        if end is not None:
-            end()
+            held = self._live.get(handle.lease_id)
+        if held is not None:
+            held.end()
         self._tickets.drop(handle)
         if turns:
             self._save(owner, turns, validate)

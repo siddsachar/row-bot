@@ -269,6 +269,43 @@ def test_a_voice_socket_cut_off_while_it_ends_still_lets_go_of_voice(voice):
     _start(voice.client, reloaded, voice.conversation, {**voice.body, "request_id": str(uuid4())})
 
 
+def _fresh_ticket(voice, started, headers):
+    handle = started["snapshot"]["handle"]
+    return voice.client.post(
+        f"/api/v1/conversations/{voice.conversation}/voice/talk/{handle['lease_id']}/ticket", headers=headers,
+        json={"voice_session_id": handle["voice_session_id"], "server_epoch": handle["server_epoch"]})
+
+
+def test_a_page_takes_its_own_voice_back_before_the_server_notices_its_lost_connection(voice):
+    """U176: a phone goes from Wi-Fi to mobile data. The page's end of the connection is gone and it reconnects at
+    once, while the server still holds the old one: voice goes on, and the old one ends as any dropped one does."""
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    _, other = bootstrap(voice.client)  # The same person's other window.
+    with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as lost:
+        lost.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+        _until(lost, "ready")
+        # Another window can't have it: not by a ticket for this session, nor by a start of its own.
+        assert _fresh_ticket(voice, started, other).status_code == 403
+        busy = voice.client.post(f"/api/v1/conversations/{voice.conversation}/voice/talk", headers=other,
+                                 json={**voice.body, "request_id": str(uuid4())})
+        assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
+
+        ticket = _fresh_ticket(voice, started, voice.headers).json()["ticket"]
+        with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as back:
+            back.send_text(json.dumps({"type": "hello", "ticket": ticket}))
+            _until(back, "ready")
+            deadline = time.monotonic() + EVENT_SECONDS
+            while receive_before(lost, "the lost connection to close", deadline)["type"] != "websocket.close":
+                pass
+            # It is held as before: this chat's turns are spoken, and another window still waits its turn.
+            assert voice.service.voice_live(voice.conversation)
+            busy = voice.client.post(f"/api/v1/conversations/{voice.conversation}/voice/talk", headers=other,
+                                     json={**voice.body, "request_id": str(uuid4())})
+            assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
+            _end(back)
+    _start(voice.client, other, voice.conversation, {**voice.body, "request_id": str(uuid4())})
+
+
 def test_another_devices_voice_session_is_never_taken_over(voice):
     _start(voice.client, voice.headers, voice.conversation, voice.body)
     transport = voice.service.dictation
@@ -537,6 +574,50 @@ def test_a_spoken_yes_after_the_summary_approves_an_undoable_action_through_the_
             _end(socket)
     assert answers == [True]
     assert [text for text, _ in stt.finished] == ["Tidy my files", "Yes, go ahead."]
+    service.close_voice()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("noticed", [True, False], ids=["after-a-drop", "before-the-server-notices"])
+def test_a_card_waits_for_its_tap_when_voice_comes_back(service, noticed):
+    """Only the connection that asked about a card takes a spoken answer to it: a yes said after it was lost answers
+    nothing, whether or not the server had noticed (U176)."""
+    _bind(service, "Tidy my files", "Yes, go ahead.")
+    answers = []
+
+    def stream(_text, _enabled, _config, *, stop_event=None):
+        yield "interrupt", [{"__interrupt_id": "card-1", "tool": "workspace_move_file", "label": "Move / rename file",
+                             "description": "Move / rename file: 'a.md' to 'notes/a.md'",
+                             "args": {"source_path": "a.md", "destination_path": "notes/a.md"}}]
+
+    def resume(_enabled, _config, approved, *, interrupt_ids=None, stop_event=None):
+        answers.append(approved)
+        yield "done", None
+
+    service.stream_factory, service.resume_factory = stream, resume
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation, body = _conversation(client, headers)
+        voice = SimpleNamespace(client=client, conversation=conversation)
+        started = _start(client, headers, conversation, body)
+        with client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as lost:
+            lost.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+            _until(lost, "ready")
+            for frame in [VOICED] * 30 + [SILENT] * 20:
+                lost.send_bytes(frame)
+            assert _until(lost, "approval", limit=2000)["voice"] is True
+            ticket = _fresh_ticket(voice, started, headers).json()["ticket"]
+            if noticed:
+                lost.close()
+            with client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as back:
+                back.send_text(json.dumps({"type": "hello", "ticket": ticket}))
+                _until(back, "ready")
+                for frame in [VOICED] * 30 + [SILENT] * 20:
+                    back.send_bytes(frame)
+                _caption(back, role="user", text="Yes, go ahead.")
+                assert _until(back, "error")["code"] == "voice_run_changed"  # Not taken: the card is the way now.
+                _end(back)
+        assert answers == []
     service.close_voice()
 
 
