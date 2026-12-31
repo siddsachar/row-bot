@@ -73,14 +73,15 @@ def test_a_process_this_run_did_not_start_is_never_ended(somebody_elses, refused
     assert somebody_elses.is_running() and somebody_elses.status() != psutil.STATUS_ZOMBIE
 
 
-@pytest.mark.parametrize("number", [own_processes.NO_PROCESS, 4_000_001])
-def test_a_made_up_number_is_refused_whether_or_not_a_program_has_it(number, refused):
+# Harmless also where the guard doesn't work: no system gives these numbers out, and no program has this name.
+@pytest.mark.parametrize("number", [own_processes.NO_PROCESS, own_processes.NO_PROCESS - 1])
+def test_a_number_this_run_was_never_given_is_refused(number, refused):
     with pytest.raises(own_processes.NotThisRunsProcess):
         os.kill(number, signal.SIGTERM)
     with pytest.raises(own_processes.NotThisRunsProcess):
         subprocess.run(["taskkill", "/PID", str(number)], check=False)
     with pytest.raises(own_processes.NotThisRunsProcess):
-        subprocess.run(["taskkill", "/IM", "python.exe"], check=False)
+        subprocess.run(["taskkill", "/IM", "row-bot-no-such-program.exe"], check=False)
     assert len(refused()) == 3
 
 
