@@ -63,6 +63,35 @@ def test_child_policy_cannot_change_parent_switch_or_immutable_source(child):
     assert not config.CONFIG_PATH.exists()
 
 
+def test_a_plugins_app_turned_on_again_has_not_failed_since(child, plugin_modules, monkeypatch):
+    from row_bot.mcp_client import runtime
+    monkeypatch.setattr(runtime, "_servers", {})
+    monkeypatch.setattr(runtime, "_statuses", {})
+    state = plugin_modules["state"]
+    state.set_plugin_enabled(child["plugin_id"], True)
+    state._state[child["plugin_id"]]["mcp"] = {"notes": {"enabled": True, "tools": {"catalog": {}}}}
+    state._save_state()
+    name = next(iter(config.read_saved_configuration(child).document["servers"]))
+    runtime._update_status(name, status="failed", last_error="refused")
+
+    def switch(on):
+        page = configuration.read_mcp_configuration(target=child)
+        command = {"command_id": str(uuid4()), "type": "mcp.configuration.control", "expected_revision": "0",
+            "payload": {"target": child, "configuration_revision": page.revision, "intent": {
+                "operation": "server_enabled", "server_id": page.items[0].server_id, "enabled": on}}}
+        return policy.execute_mcp_policy_command(owner_id="fixture", key=command["command_id"], command=command,
+            validate=lambda: None, validate_review=lambda _: None)
+
+    def said():
+        return runtime.get_passive_server_statuses((name,))[name]["status"]
+    assert said() == "failed"
+    assert switch(False)["status"] == "completed"
+    assert switch(True)["status"] == "completed"
+    assert said() == "not_started"
+    runtime._update_status(name, status="failed", last_error="refused")
+    assert said() == "failed"
+
+
 def test_parent_disable_or_source_update_invalidates_child_review(child, plugin_modules, tmp_path):
     page = configuration.read_mcp_configuration(target=child)
     plugin_modules["state"].set_plugin_enabled(child["plugin_id"], True)
