@@ -88,7 +88,32 @@ it('shows a spoken sentence’s caption as its audio starts, and reports when it
     { type: 'playback', state: 'playing', segment: 1, delay_ms: 42 },
   ]);
   audio.playback?.idle();
-  expect(socket.json().at(-1)).toEqual({ type: 'playback', state: 'idle' });
+  expect(socket.json().at(-1)).toEqual({
+    type: 'playback',
+    state: 'idle',
+    played: 1,
+  });
+});
+
+it('says with each idle how much of this connection’s audio had come by then', async () => {
+  const { session, sockets, audio } = setup();
+  await session.start();
+  const idle = (socket: FakeSocket) => {
+    audio.playback?.idle();
+    return socket.json().at(-1)?.played;
+  };
+  sockets[0].open();
+  sockets[0].emit({ type: 'state', state: 'listening', muted: false });
+  sockets[0].emit(audioFrame(1));
+  sockets[0].emit(audioFrame(1));
+  expect(idle(sockets[0])).toBe(2);
+  sockets[0].emit(audioFrame(2));
+  expect(idle(sockets[0])).toBe(3);
+  sockets[0].drop();
+  await vi.waitFor(() => expect(sockets).toHaveLength(2));
+  sockets[1].open();
+  sockets[1].emit(audioFrame(1));
+  expect(idle(sockets[1])).toBe(1);
 });
 
 it('ducks and flushes playback on the host’s word', async () => {

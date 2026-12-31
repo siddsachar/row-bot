@@ -306,6 +306,8 @@ export class VoiceSession {
   private reconnected = false;
   /** The host said it is ready on this socket (its models loaded). */
   private ready = false;
+  /** Audio messages this connection brought: with its idle, the host knows whether all it sent has played. */
+  private received = 0;
   private wakeLock: { release(): Promise<void> } | null = null;
   private levelAt = 0;
   private share: VoiceShare;
@@ -371,7 +373,8 @@ export class VoiceSession {
     this.presence.update(this.snapshot);
     this.audio.onPlayback({
       started: (segment, delayMs) => this.played(segment, delayMs),
-      idle: () => this.send({ type: 'playback', state: 'idle' }),
+      idle: () =>
+        this.send({ type: 'playback', state: 'idle', played: this.received }),
       level: (level, shape) => setBuddyVoiceLevel(level, shape),
     });
     this.connect(ticket);
@@ -382,6 +385,7 @@ export class VoiceSession {
     const socket = this.deps.openSocket();
     this.socket = socket;
     this.ready = false;
+    this.received = 0;
     socket.binaryType = 'arraybuffer';
     socket.onopen = () =>
       socket.send(JSON.stringify({ type: 'hello', ticket }));
@@ -410,6 +414,7 @@ export class VoiceSession {
       const view = new DataView(data);
       if (view.getUint8(0) !== 1) return;
       const segment = view.getUint32(1, true);
+      this.received++;
       this.audio.play(segment, new Int16Array(data.slice(5)));
       return;
     }

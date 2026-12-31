@@ -5,11 +5,13 @@ Fake speech, agent and socket; turn taking runs on audio time and timers on a fa
 from __future__ import annotations
 
 import asyncio
+import queue
 
 import pytest
 
 from row_bot.voice.engine.session import TurnOutcome
 from row_bot.voice.engine.spoken import NEEDS_A_TAP, STILL_WORKING, progress_line, spoken_answer, status_line
+from row_bot.voice.streaming_base import SpeechAudio
 from tests.subsystem.voice.test_duplex_engine import Rig, run
 
 pytestmark = pytest.mark.subsystem
@@ -389,6 +391,137 @@ def test_an_unclear_answer_is_ignored_and_the_card_still_waits(words):
         await rig.say()
         assert rig.host.approvals == [] and rig.host.turns == ["Tidy my files"]
         assert rig.link.of("approval")[-1]["approval_id"] == "approval-1"
+        await rig.session.close()
+    run(scenario())
+
+
+class _PieceByPiece:
+    """A streaming voice: each piece of its audio, and the end of its stream, comes when the test says so."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.rig = rig
+        self._steps: queue.SimpleQueue[SpeechAudio | None] = queue.SimpleQueue()
+        rig.tts.stream = self._stream
+
+    def _stream(self, text: str, *, language: str | None = None):
+        self.rig.tts.spoken.append(text)
+        while (piece := self._steps.get(timeout=10)) is not None:
+            yield piece
+
+    async def piece(self) -> None:
+        sent = len(self.rig.link.audio)
+        self._steps.put(SpeechAudio(b"\x01\x00" * 240, 24_000))
+        async with asyncio.timeout(10):
+            while len(self.rig.link.audio) == sent:
+                await asyncio.sleep(0)
+
+    async def end(self) -> None:
+        self._steps.put(None)
+        await self.rig.session.idle()
+
+    async def played(self, pieces: int | None = None) -> None:
+        """The client ran out of audio to play, having had all of it, or only the first *pieces*, by then."""
+        await self.rig.session.control({"type": "playback", "state": "idle",
+                                        "played": len(self.rig.link.audio) if pieces is None else pieces})
+
+
+async def _summary_starts(rig: Rig) -> _PieceByPiece:
+    """A card waits and the first piece of its summary is out."""
+    await _asks(rig, REVERSIBLE, title=False)
+    voice = _PieceByPiece(rig)
+    await rig.session.control({"type": "approval_title", "approval_id": "approval-1", "title": TITLES["approval-1"]})
+    await voice.piece()
+    return voice
+
+
+def test_a_summary_heard_out_before_its_stream_closes_can_be_answered():
+    async def scenario():
+        rig = Rig("Tidy my files", "Yes")
+        voice = await _summary_starts(rig)
+        await voice.played()  # The voice's request is still open: the client was quicker.
+        await voice.end()
+        await rig.say()
+        assert rig.host.approvals == [("approval-1", True)]
+        await rig.session.close()
+    run(scenario())
+
+
+def test_a_pause_between_two_pieces_of_a_summary_is_not_its_end():
+    async def scenario():
+        rig = Rig("Tidy my files", "Yes", "Yes")
+        voice = await _summary_starts(rig)
+        await voice.played()  # Nothing left to play for now ...
+        await voice.piece()  # ... and then the rest.
+        await voice.end()
+        assert rig.session.orb() == "speaking"
+        await rig.say()
+        assert rig.host.approvals == []
+        await voice.played()
+        await rig.say()
+        assert rig.host.approvals == [("approval-1", True)]
+        await rig.session.close()
+    run(scenario())
+
+
+def test_a_pause_the_client_reports_late_does_not_end_a_summary_that_goes_on():
+    async def scenario():
+        rig = Rig("Tidy my files", "Yes", "Yes")
+        voice = await _summary_starts(rig)
+        first = len(rig.link.audio)
+        await voice.piece()
+        await voice.end()
+        await voice.played(first)  # Sent before the second piece reached it.
+        assert rig.session.orb() == "speaking"
+        await rig.say()
+        assert rig.host.approvals == []
+        await voice.played()
+        await rig.say()
+        assert rig.host.approvals == [("approval-1", True)]
+        await rig.session.close()
+    run(scenario())
+
+
+def test_the_end_of_one_cards_summary_never_lets_a_yes_answer_the_next_card():
+    async def scenario():
+        rig = Rig("Tidy my files", "Yes", "Yes")
+        voice = await _summary_starts(rig)
+        rig.session.agent_event("tool_call", {"tool": "workspace_move_file", "id": "call-2"}, "pass-2")  # Tapped.
+        rig.session.agent_event("interrupt", {**REVERSIBLE, "approval_id": "approval-3"}, "pass-2")
+        rig.session.agent_event("finished", "waiting_approval", "pass-2")
+        await rig.session.idle(speech=False)
+        await voice.end()
+        await voice.played()
+        await rig.say()  # The next card's own summary has not been said.
+        assert rig.host.approvals == []
+        await rig.session.control({"type": "approval_title", "approval_id": "approval-3", "title": "Move another?"})
+        await voice.piece()
+        await voice.end()
+        await voice.played()
+        await rig.say()
+        assert rig.host.approvals == [("approval-3", True)]
+        await rig.session.close()
+    run(scenario())
+
+
+def test_stopping_the_answer_before_a_card_leaves_its_summary_to_be_heard_first():
+    async def scenario():
+        rig = Rig("Tidy my files", "Yes", "Yes")
+        await rig.session.start()
+        await rig.say()
+        rig.answer("Let me move that for you. ", done=False)
+        await rig.session.idle()
+        rig.session.agent_event("interrupt", REVERSIBLE, "pass-1")
+        rig.session.agent_event("finished", "waiting_approval", "pass-1")
+        await rig.session.idle()
+        await rig.session.control({"type": "stop_speaking"})
+        await rig.say()  # Its title has not come, so nothing of its summary was said.
+        assert rig.host.approvals == [] and REVERSIBLE_SUMMARY not in rig.tts.spoken
+        await rig.session.control({"type": "approval_title", "approval_id": "approval-1",
+                                   "title": TITLES["approval-1"]})
+        await _heard(rig)
+        await rig.say()
+        assert rig.tts.spoken[-1] == REVERSIBLE_SUMMARY
+        assert rig.host.approvals == [("approval-1", True)]
         await rig.session.close()
     run(scenario())
 

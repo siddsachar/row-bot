@@ -193,8 +193,10 @@ class _Approval:
     # The card's title in the tool's own words, said if the client never sends the title its card shows.
     fallback: str
     titled: bool = False
-    # Its summary went to the client (or could not be spoken), and when it finished, in audio time: a
-    # spoken answer counts only when it starts after that, never while Row-Bot is talking.
+    # Its summary's segment, once queued to be said; that it all went to the client (or could not be spoken); and
+    # when it finished playing, in audio time: a spoken answer counts only when it starts after that, never while
+    # Row-Bot is talking.
+    segment: int = 0
     sent: bool = False
     armed_ms: float | None = None
     # The workflow a Say to run phrase started, when the card is in that run's chat and not this one.
@@ -254,6 +256,9 @@ class DuplexSession:
         self._waiting = False
         self._run_active = False
         self._audible = False
+        # The audio messages sent, and when the client had played them all, in audio time (None: it has not).
+        self._audio_sent = 0
+        self._played_out_ms: float | None = None
         self._current_pass = ""
         self._current_segment = ""
         # A barge-in silences the answer being spoken: its pass, from the segment it was in. Once the
@@ -581,7 +586,7 @@ class DuplexSession:
             self._speech.get_nowait()
             self._speech.task_done()
         self._aggregator.reset()
-        if self._approval is not None and self._approval.armed_ms is None:
+        if self._approval is not None and self._approval.segment and self._approval.armed_ms is None:
             self._approval.armed_ms = self.tracker.now_ms  # Nothing of its summary plays after this.
         if self._current_pass:
             # The rest of this answer stays on screen; it is no longer spoken.
@@ -922,12 +927,14 @@ class DuplexSession:
                 self._marks_segment = self._segment
         self._said_at = self.clock()
         self._said_ms = self.tracker.now_ms
+        if kind == "approval" and self._approval is not None:
+            self._approval.segment = self._segment
         self._speech.put_nowait((self._speech_epoch, self._segment, text, kind))
 
     async def _speak_loop(self) -> None:
         while True:
             epoch, segment, text, kind = await self._speech.get()
-            sent = False
+            sent_before = self._audio_sent
             try:
                 # A progress line whose burst ended (the answer began) is stale: the answer goes first.
                 if epoch != self._speech_epoch or (kind == "progress" and self._burst is None):
@@ -936,8 +943,8 @@ class DuplexSession:
                 stream = getattr(self.parts.tts, "stream", None)
                 if audio is None and stream is not None and kind not in _FIXED_KINDS:
                     # A streaming voice: the sentence's first piece goes out while the rest is made.
-                    sent = await self._speak_streamed(epoch, segment, text, kind,
-                                                      stream(text, language=self._heard_language))
+                    await self._speak_streamed(epoch, segment, text, kind,
+                                               stream(text, language=self._heard_language))
                     continue
                 if audio is None:
                     audio = await asyncio.to_thread(self.parts.tts.synthesize, text,
@@ -959,14 +966,13 @@ class DuplexSession:
                 await self.link.send_event({"type": "caption", "role": "assistant", "text": text,
                                             "segment": segment, "sample_rate": audio.sample_rate,
                                             "kind": kind, "final": True})
-                sent = True
                 step = int(audio.sample_rate * _AUDIO_CHUNK_SECONDS) * 2
                 if self._marks is not None and segment == self._marks_segment:
                     self._marks.mark("first_audio_sent", self.clock())
                 for offset in range(0, len(audio.pcm16), step):
                     if epoch != self._speech_epoch:
                         break
-                    await self.link.send_audio(segment, audio.pcm16[offset:offset + step])
+                    await self._send_audio(segment, audio.pcm16[offset:offset + step])
                 await self._publish_state()
             except VoiceProviderError as exc:  # A cloud voice that failed: on screen, and the bar says so.
                 await self._fault("speak", exc.code)
@@ -974,11 +980,22 @@ class DuplexSession:
                 _LOG.warning("Row-Bot Voice could not speak a sentence: %s", type(exc).__name__)
             finally:
                 approval = self._approval
-                if kind == "approval" and approval is not None and not approval.sent:
+                if approval is not None and approval.segment == segment and not approval.sent:
                     approval.sent = True
-                    if not sent:
+                    if self._audio_sent == sent_before:
                         approval.armed_ms = self.tracker.now_ms  # Unspoken: nothing to wait for.
+                    elif approval.armed_ms is None:
+                        # The client may have played it all before the voice's stream closed; else its idle arms it.
+                        approval.armed_ms = self._played_out_ms
                 self._speech.task_done()
+
+    async def _send_audio(self, segment: int, pcm16: bytes) -> None:
+        self._audio_sent += 1
+        self._played_out_ms = None
+        resumed, self._audible = not self._audible, True  # The client ran dry between two pieces: talking again.
+        await self.link.send_audio(segment, pcm16)
+        if resumed:
+            await self._publish_state()
 
     async def _unspoken(self, segment: int, text: str, kind: SpeechKind, language: str) -> None:
         # A language the voice can't speak: the words stay on screen, and the bar says why.
@@ -987,7 +1004,7 @@ class DuplexSession:
         await self.link.send_event({"type": "unspoken", "language": language})
 
     async def _speak_streamed(self, epoch: int, segment: int, text: str, kind: SpeechKind,
-                              pieces: Iterator[SpeechAudio]) -> bool:
+                              pieces: Iterator[SpeechAudio]) -> None:
         """Speak *pieces* as they arrive; a barge-in (or the session's end) closes the request."""
         def take() -> SpeechAudio | None:
             return next(pieces, None)
@@ -998,14 +1015,16 @@ class DuplexSession:
                 piece = await asyncio.to_thread(take)
                 if piece is None or epoch != self._speech_epoch or self.closed or (
                         kind == "progress" and self._burst is None):
-                    return sent
+                    return
                 if piece.unspoken:
                     await self._unspoken(segment, text, kind, piece.unspoken)
-                    return sent
+                    return
                 if not piece.pcm16:
                     continue
                 if not sent:
                     await self._works("speak")
+                    if epoch != self._speech_epoch:
+                        return
                     self.out_sample_rate = piece.sample_rate
                     self.host.spoke(text)
                     self._audible = True
@@ -1017,7 +1036,9 @@ class DuplexSession:
                     if self._marks is not None and segment == self._marks_segment:
                         self._marks.mark("first_audio_sent", self.clock())
                     await self._publish_state()
-                await self.link.send_audio(segment, piece.pcm16)
+                    if epoch != self._speech_epoch:
+                        return
+                await self._send_audio(segment, piece.pcm16)
         finally:
             close = getattr(pieces, "close", None)
             if close is not None:
@@ -1123,7 +1144,14 @@ class DuplexSession:
                 recent_turns.record(breakdown)
                 await self.link.send_event({"type": "latency", "last": breakdown, "summary": self.log.summary()})
         elif state == "idle":
+            self.host.keepalive()
+            # How many audio messages had reached the client by then (an older page doesn't say). With more on the
+            # way it only ran dry for a moment, and says so again once that has played.
+            played = message.get("played", self._audio_sent)
+            if type(played) is not int or played < self._audio_sent:
+                return
             self._audible = False
+            self._played_out_ms = self.tracker.now_ms
             self._said_at = self.clock()
             self._said_ms = self.tracker.now_ms
             approval = self._approval
@@ -1132,7 +1160,6 @@ class DuplexSession:
             if self._ducked and self._barge is None:
                 self._ducked = False
             self._idle_from_ms = self.tracker.now_ms
-            self.host.keepalive()
 
     async def _pause(self) -> None:
         if self.paused:
