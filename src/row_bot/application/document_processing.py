@@ -94,6 +94,47 @@ def reading_models(captured: _Capture) -> dict:
                          "execution_location":"local" if captured.embedding.provider == "local" else "remote"}}
 
 
+def _library_model() -> str:
+    """The model that reads documents outside a chat: the one picked for them, or the default model."""
+    from row_bot.application.provider_default_model import read_default_model
+    from row_bot.application.settings_snapshot import read_document_processing_model
+
+    return read_document_processing_model() or read_default_model().selection_ref or ""
+
+
+def sent_to(captured: _Capture, depth: str = "read") -> dict[str, str]:
+    """Who gets a document's text and isn't on this computer: a key of the model and its address, for the one that
+    reads it ("read") and the one that makes it searchable ("search"). Empty when it stays here."""
+    from row_bot.providers.resolution import where_it_runs
+
+    found = {}
+    resolved = captured.chat.resolved
+    if depth == "read" and where_it_runs(resolved) != "local":
+        found["read"] = common._digest(["read", resolved.provider_id, resolved.selection_ref, resolved.base_url])
+    embedding = captured.embedding
+    if embedding.provider != "local":
+        found["search"] = common._digest(["search", embedding.provider, str(embedding.config.get("cloud_model") or ""),
+                                          embedding.base_url])
+    return found
+
+
+def who_gets_documents() -> str:
+    """Who would be sent the library's waiting documents, by name; '' when they stay on this computer."""
+    from row_bot.embedding_providers import CLOUD_MODELS, get_embedding_config
+    from row_bot.providers.resolution import who_reads_it
+    from row_bot.providers.selection import provider_display_label
+
+    names = []
+    if memory_switch.memory_on():
+        reader = who_reads_it(_library_model())
+        if reader["execution_location"] != "local":
+            names.append(reader["provider"])
+    config = get_embedding_config()
+    if config.get("provider") == "cloud" and config.get("cloud_model") in CLOUD_MODELS:
+        names.append(provider_display_label(CLOUD_MODELS[config["cloud_model"]]["provider"]))
+    return " and ".join(dict.fromkeys(name for name in names if name))[:256]
+
+
 class DocumentProcessingPolicy:
     """Root-injected current session/profile/review authority; no second registry."""
 
@@ -132,6 +173,9 @@ class DocumentProcessingPolicy:
         if self.capture().digest != proof.get("policy_digest"):
             raise common._error("document_processing_policy_changed")
 
+    def _digest(self, value: dict) -> str:
+        return admissions.keyed_digest(value,read_only=True)
+
     def capture(self) -> _Capture:
         self.validate()
         context = deepcopy(self.read_context())
@@ -165,13 +209,13 @@ class DocumentProcessingPolicy:
         except embedding_owner.SearchModelError:
             raise common._error("document_processing_search_key_missing") from None
         common._id(self.conversation_id)
-        digest = admissions.keyed_digest({"context":context,"chat":asdict(chat),"embedding":asdict(embedding),
-            "processing_owner_id":self.owner_id,"conversation_id":self.conversation_id}, read_only=True)
+        digest = self._digest({"context":context,"chat":asdict(chat),"embedding":asdict(embedding),
+            "processing_owner_id":self.owner_id,"conversation_id":self.conversation_id})
         self.validate()
         return _Capture(context, chat, embedding, digest)
 
     def review(self, batch_id: str, revision: str, depth: str = "read") -> dict:
-        from row_bot.application.document_job_commands import _snapshot
+        from row_bot.application.document_job_commands import _snapshot, all_agreed
         common._id(batch_id)
         snapshot = _snapshot([batch_id])
         if common._digest(snapshot) != revision or not batch_id.startswith("client_"):
@@ -186,7 +230,8 @@ class DocumentProcessingPolicy:
             depth = "search"
         return {"schema_version":1,"action":"document.batch.process","batch_id":batch_id,
             "revision":revision,"policy_digest":captured.digest,"provider_work":True,"conversation_id":self.conversation_id,
-            "knowledge_projection_scope":"saved_knowledge","depth":depth,"memory_off":memory_off,**reading_models(captured)}
+            "knowledge_projection_scope":"saved_knowledge","depth":depth,"memory_off":memory_off,
+            "asks":not all_agreed(batch_id,sent_to(captured,depth),depth),**reading_models(captured)}
 
     @contextmanager
     def worker_scope(self, policy_digest: str, *, validate_work: Callable[[], None],
@@ -238,6 +283,31 @@ class DocumentProcessingPolicy:
                 return response.content
             yield DocumentWorkerPolicy(deepcopy(captured.embedding.config), embedding, invoke, validate, source_guards.append,
                                        _usable_input_tokens(captured.chat), _read_with(captured.chat), depth)
+
+
+class EarlierDocumentsPolicy(DocumentProcessingPolicy):
+    """For documents an earlier Row-Bot queued, when nobody was asked who may read them: they go on by themselves
+    only while every model that gets their text runs on this computer. Otherwise the person is asked first."""
+
+    def __init__(self) -> None:
+        def context() -> dict:
+            from row_bot.application.reasoning_controls import freeze_reasoning
+
+            value = {"thread_id": SETTINGS_PROCESSING_SCOPE, "model_override": _library_model(), "approval_mode": "ask"}
+            freeze_reasoning(value, "")
+            return value
+
+        super().__init__(read_context=context, validate=lambda: None, validate_action=lambda kind: None,
+                         conversation_id=SETTINGS_PROCESSING_SCOPE)
+
+    def _digest(self, value: dict) -> str:
+        return common._digest(json.loads(json.dumps(value, default=str)))  # Never saved: only this run compares it.
+
+    def capture(self) -> _Capture:
+        captured = super().capture()
+        if sent_to(captured):
+            raise common._error("document_reading_asks")
+        return captured
 
 
 def read_document_processing_command(*, command_id: str, policy: DocumentProcessingPolicy) -> dict:
@@ -305,14 +375,17 @@ def execute_document_processing(command: dict, *, service: DocumentJobService | 
     if depth == "search":  # Bound into the durable proof: nothing after this can turn it into a read.
         proof["depth"] = depth
     authority_error = None
+    agreed: dict[str, str] = {}  # What this press said yes to: these documents, to these models.
     def validate() -> None:
-        nonlocal authority_error
+        nonlocal authority_error, agreed
         try:
             policy.validate()
             policy.validate_action("document.batch.process")
             validate_review(command,review)
-            if policy.capture().digest != review["policy_digest"]:
+            captured = policy.capture()
+            if captured.digest != review["policy_digest"]:
                 raise common._error("document_processing_policy_changed")
+            agreed = sent_to(captured,depth)
         except Exception as error:
             authority_error = error
             raise
@@ -327,7 +400,8 @@ def execute_document_processing(command: dict, *, service: DocumentJobService | 
     if prior is not None:
         return receipt()
     try:
-        service.authorize_processing(payload["batch_id"],expected_snapshot=snapshot,proof=proof,validate=validate)
+        service.authorize_processing(payload["batch_id"],expected_snapshot=snapshot,proof=proof,validate=validate,
+                                     agreed=lambda: agreed)
     except Exception:
         if authority_error is not None:
             raise authority_error

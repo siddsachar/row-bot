@@ -195,11 +195,14 @@ def _split_into_windows(
 def _llm_call(prompt: str) -> str:
     policy = _worker_policy.get()
     if policy is None:
-        # A batch from before reviewed processing (no captured policy): a
-        # background call on the default model at its lowest effort (WP C1/C3).
+        # Nobody reviewed this (no captured policy): a background call on the default model at its
+        # lowest effort (WP C1/C3), and only while that model runs on this computer.
         from langchain_core.messages import HumanMessage
-        from row_bot.providers.background import invoke_background
+        from row_bot.providers.background import background_model_ref, invoke_background
+        from row_bot.providers.resolution import where_a_model_runs
 
+        if where_a_model_runs(background_model_ref("document"))[0] != "local":
+            raise PermissionError("document_reading_asks")
         return invoke_background("document", [HumanMessage(content=prompt)])
     policy.validate()
     raw = policy.invoke(prompt) or ""

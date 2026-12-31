@@ -30,8 +30,19 @@ export type DocumentQueueItem = {
   failed_count?: number | null;
   /** Why Row-Bot stopped a batch, or what a queued one waits for. */
   reason?:
-    'restarted' | 'changed' | 'approval' | 'saving' | 'other_process' | null;
+    | 'restarted'
+    | 'changed'
+    | 'approval'
+    | 'saving'
+    | 'asks'
+    | 'other_process'
+    | null;
+  /** Who a waiting batch would be sent to, when that isn't this computer. */
+  sends_to?: string | null;
 };
+/** Whether a batch waits for the person's go-ahead, although they already started or retried it. */
+export const waitsForYou = (item: DocumentQueueItem) =>
+  item.status === 'paused' && !!item.reason && !item.cancel_requested;
 /** How often the queue reads itself again while documents are being added. */
 export const QUEUE_POLL_MS = 3000;
 const BATCH_STATUS: Record<string, string> = {
@@ -64,6 +75,13 @@ function batchStatus(
     : memoryOff
       ? 'Make searchable'
       : 'Start reading';
+  const them = (item.document_count ?? 1) > 1 ? 'them' : 'it';
+  if (item.status === 'paused' && item.reason === 'asks') {
+    if (!item.sends_to) return `Waits for you. ${next} continues it.`;
+    return memoryOff
+      ? `Waits for you: making ${them} searchable sends ${them} to ${item.sends_to}`
+      : `Waits for you: reading sends ${them} to ${item.sends_to}`;
+  }
   if (item.status === 'paused' && item.failed_count) {
     const failed = `${status} · ${item.failed_count} failed`;
     if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
@@ -74,7 +92,7 @@ function batchStatus(
       : `${failed} · ${next} takes the rest`;
   }
   if (item.status === 'paused' && item.reason && STOPPED[item.reason])
-    return `${STOPPED[item.reason]}. ${next} continues it.`;
+    return `${STOPPED[item.reason]}. ${next} ${item.sends_to ? `sends ${them} to ${item.sends_to}` : 'continues it'}.`;
   if (item.status === 'queued' && item.reason === 'other_process')
     return `${status} · waits for another Row-Bot that is still closing`;
   if (item.status === 'queued' && behind)
@@ -221,6 +239,8 @@ export function createDocumentJobsSession(
   };
   let epoch = 0;
   let operation: Promise<unknown> | null = null;
+  // The operation under way only reads the queue: what is asked meanwhile waits for it.
+  let reading = false;
   let payload: Record<string, unknown> | null = null;
   type Attempt = {
     command: DocumentControlCommand;
@@ -246,7 +266,11 @@ export function createDocumentJobsSession(
     authority(ticket);
     return value;
   }
-  async function run<T>(call: () => Promise<T>, recovery = false) {
+  async function run<T>(
+    call: () => Promise<T>,
+    recovery = false,
+    reads = false,
+  ) {
     authority();
     if (operation || (state.pending && !recovery))
       throw new Error('document_control_pending');
@@ -254,6 +278,7 @@ export function createDocumentJobsSession(
     emit({ busy: true, error: '' });
     const promise = Promise.resolve().then(call);
     operation = promise;
+    reading = reads;
     try {
       return await promise;
     } catch (error) {
@@ -268,6 +293,20 @@ export function createDocumentJobsSession(
       if (operation === promise) operation = null;
       if (ticket === epoch) emit({ busy: false });
     }
+  }
+  // Presses waiting or running, so one pressed twice still runs once.
+  const pressed = new Map<string, Promise<void>>();
+  /** Run a press once the queue is free: a read under way never loses it. */
+  function press(key: string, call: () => Promise<void>) {
+    let running = pressed.get(key);
+    if (!running) {
+      running = (async () => {
+        while (operation) await operation.catch(() => undefined);
+        await run(call);
+      })().finally(() => pressed.delete(key));
+      pressed.set(key, running);
+    }
+    return running;
   }
   function page(value: DocumentQueuePage) {
     if (value.availability === 'unavailable')
@@ -310,6 +349,75 @@ export function createDocumentJobsSession(
       : null;
     emit({ batches, batchId, jobs, selected: [] });
   }
+  async function readBatches() {
+    const batches = page(await read(() => transport.batches()));
+    payload = null;
+    emit({ batches, jobs: null, batchId: null, selected: [], review: null });
+  }
+  async function readJobs(id: string) {
+    if (!state.batches?.items.some((item) => item.id === id))
+      throw new Error('invalid_document_target');
+    const jobs = page(await read(() => transport.jobs(id)));
+    payload = null;
+    emit({ jobs, batchId: id, review: null });
+  }
+  async function readReview(action: DocumentJobAction, id?: string) {
+    let draft: Record<string, unknown>;
+    let target: string | null = null;
+    let batches: string[];
+    if (action === 'document.jobs.clear_finished') {
+      const items =
+        state.batches?.items.filter((item) =>
+          state.selected.includes(item.id),
+        ) ?? [];
+      if (!items.length || items.some((item) => !terminal.has(item.status)))
+        throw new Error('invalid_document_target');
+      draft = {
+        targets: items.map((item) => ({
+          id: item.id,
+          revision: item.revision,
+        })),
+      };
+      batches = items.map((item) => item.id);
+    } else {
+      const job = action.startsWith('document.job.');
+      const item = (job ? state.jobs : state.batches)?.items.find(
+        (item) => item.id === id,
+      );
+      if (!item || (job && item.batch_id !== state.batchId))
+        throw new Error('invalid_document_target');
+      target = item.id;
+      batches = [item.batch_id ?? item.id];
+      draft = { target_id: item.id, revision: item.revision };
+    }
+    const review = await read(() =>
+      transport.review(action, structuredClone(draft)),
+    );
+    if (
+      review.action !== action ||
+      !review.review_id ||
+      review.target_id !== target ||
+      JSON.stringify(review.batch_ids) !== JSON.stringify(batches)
+    )
+      throw new Error('document_review_mismatch');
+    payload = draft;
+    emit({ review: structuredClone(review), receipt: null });
+  }
+  async function execute() {
+    if (!state.review || !payload) throw new Error('document_review_required');
+    const command: DocumentControlCommand = {
+      command_id: newId(),
+      type: state.review.action,
+      payload: {
+        ...structuredClone(payload),
+        review_id: state.review.review_id,
+      },
+    };
+    attempt = { command, review: structuredClone(state.review) };
+    emit({ pending: true });
+    accept(await read(() => transport.execute(structuredClone(command))));
+    await showCompleted();
+  }
   const session = {
     getSnapshot: () => state,
     subscribe(listener: () => void) {
@@ -343,55 +451,48 @@ export function createDocumentJobsSession(
       if (ticket !== epoch || !idle()) return;
       emit({ batches, batchId, jobs });
     },
-    load: () =>
-      run(async () => {
-        const batches = page(await read(() => transport.batches()));
-        payload = null;
-        emit({
-          batches,
-          jobs: null,
-          batchId: null,
-          selected: [],
-          review: null,
-        });
-      }),
+    async load() {
+      while (operation && reading) await operation.catch(() => undefined);
+      return run(readBatches, false, true);
+    },
     nextBatches: () =>
-      run(async () => {
-        const cursor = state.batches?.next_cursor;
-        if (!cursor) return;
-        const previous = state.batches?.revision;
-        const batches = page(await read(() => transport.batches(cursor)));
-        if (batches.revision !== previous)
-          throw new Error('document_queue_changed');
-        payload = null;
-        emit({
-          batches,
-          jobs: null,
-          batchId: null,
-          selected: [],
-          review: null,
-        });
-      }),
-    openBatch: (id: string) =>
-      run(async () => {
-        if (!state.batches?.items.some((item) => item.id === id))
-          throw new Error('invalid_document_target');
-        const jobs = page(await read(() => transport.jobs(id)));
-        payload = null;
-        emit({ jobs, batchId: id, review: null });
-      }),
+      run(
+        async () => {
+          const cursor = state.batches?.next_cursor;
+          if (!cursor) return;
+          const previous = state.batches?.revision;
+          const batches = page(await read(() => transport.batches(cursor)));
+          if (batches.revision !== previous)
+            throw new Error('document_queue_changed');
+          payload = null;
+          emit({
+            batches,
+            jobs: null,
+            batchId: null,
+            selected: [],
+            review: null,
+          });
+        },
+        false,
+        true,
+      ),
+    openBatch: (id: string) => run(() => readJobs(id), false, true),
     nextJobs: () =>
-      run(async () => {
-        const id = state.batchId,
-          cursor = state.jobs?.next_cursor;
-        if (!id || !cursor) return;
-        const previous = state.jobs?.revision;
-        const jobs = page(await read(() => transport.jobs(id, cursor)));
-        if (jobs.revision !== previous)
-          throw new Error('document_queue_changed');
-        payload = null;
-        emit({ jobs, review: null });
-      }),
+      run(
+        async () => {
+          const id = state.batchId,
+            cursor = state.jobs?.next_cursor;
+          if (!id || !cursor) return;
+          const previous = state.jobs?.revision;
+          const jobs = page(await read(() => transport.jobs(id, cursor)));
+          if (jobs.revision !== previous)
+            throw new Error('document_queue_changed');
+          payload = null;
+          emit({ jobs, review: null });
+        },
+        false,
+        true,
+      ),
     selectFinished(id: string, selected: boolean) {
       authority();
       if (operation || state.pending)
@@ -408,75 +509,34 @@ export function createDocumentJobsSession(
       });
     },
     review: (action: DocumentJobAction, id?: string) =>
-      run(async () => {
-        let draft: Record<string, unknown>;
-        let target: string | null = null;
-        let batches: string[];
-        if (action === 'document.jobs.clear_finished') {
-          const items =
-            state.batches?.items.filter((item) =>
-              state.selected.includes(item.id),
-            ) ?? [];
-          if (!items.length || items.some((item) => !terminal.has(item.status)))
-            throw new Error('invalid_document_target');
-          draft = {
-            targets: items.map((item) => ({
-              id: item.id,
-              revision: item.revision,
-            })),
-          };
-          batches = items.map((item) => item.id);
-        } else {
-          const job = action.startsWith('document.job.');
-          const item = (job ? state.jobs : state.batches)?.items.find(
-            (item) => item.id === id,
-          );
-          if (!item || (job && item.batch_id !== state.batchId))
-            throw new Error('invalid_document_target');
-          target = item.id;
-          batches = [item.batch_id ?? item.id];
-          draft = { target_id: item.id, revision: item.revision };
-        }
-        const review = await read(() =>
-          transport.review(action, structuredClone(draft)),
-        );
-        if (
-          review.action !== action ||
-          !review.review_id ||
-          review.target_id !== target ||
-          JSON.stringify(review.batch_ids) !== JSON.stringify(batches)
-        )
-          throw new Error('document_review_mismatch');
-        payload = draft;
-        emit({ review: structuredClone(review), receipt: null });
-      }),
+      run(() => readReview(action, id)),
     dismissReview() {
       authority();
       if (operation || state.pending) return;
       payload = null;
       emit({ review: null });
     },
-    confirm: () =>
-      run(async () => {
-        if (!state.review || !payload)
-          throw new Error('document_review_required');
-        const command: DocumentControlCommand = {
-          command_id: newId(),
-          type: state.review.action,
-          payload: {
-            ...structuredClone(payload),
-            review_id: state.review.review_id,
-          },
-        };
-        attempt = { command, review: structuredClone(state.review) };
-        emit({ pending: true });
-        accept(await read(() => transport.execute(structuredClone(command))));
-        await showCompleted();
+    confirm: () => run(execute),
+    /** Pressed: its review and its command go together, once whatever the queue is doing is done. */
+    start: (action: DocumentJobAction, id?: string) =>
+      press(`${action}:${id ?? ''}`, async () => {
+        await readReview(action, id);
+        await execute();
       }),
-    async start(action: DocumentJobAction, id?: string) {
-      await this.review(action, id);
-      await this.confirm();
-    },
+    /**
+     * Read a document again: its upload's files are opened in the queue, where
+     * its progress shows, and its reviewed retry runs. The upload's own row
+     * says what happened.
+     */
+    retry: (id: string, batchId?: string | null) =>
+      press(`document.job.retry:${id}`, async () => {
+        // Pressed in Review, the queue may not have been read, or not since.
+        if (!state.batches?.items.some((item) => item.id === batchId))
+          await readBatches();
+        if (batchId) await readJobs(batchId);
+        await readReview('document.job.retry', id);
+        await execute();
+      }),
     refresh: () =>
       run(async () => {
         if (!attempt) throw new Error('document_command_required');
@@ -550,9 +610,23 @@ export function DocumentJobs({
       !terminal.has(item.status) &&
       !item.cancel_requested,
   );
+  // What still waits for the person after they asked for it gets its question at once.
+  const askIfWaiting = (ids: string[]) => {
+    const waiting = session
+      .getSnapshot()
+      .batches?.items.find(
+        (item) => ids.includes(item.id) && waitsForYou(item),
+      );
+    if (waiting) onProcess?.(waiting);
+  };
   const resumeAll = async () => {
     for (const item of paused)
       await session.start('document.batch.resume', item.id);
+    askIfWaiting(paused.map((item) => item.id));
+  };
+  const retry = async (item: DocumentQueueItem) => {
+    await session.start('document.job.retry', item.id);
+    askIfWaiting([item.batch_id ?? '']);
   };
   // Documents waiting or being read: check on them until they finish.
   const active =
@@ -572,6 +646,13 @@ export function DocumentJobs({
     return () => clearInterval(timer);
   }, [active, session]);
   const ask = state.review && CONFIRM[state.review.action];
+  // Tried again or resumed, but it waits for the person: its row says so, not "Trying again."
+  const receiptWaits =
+    ['retried', 'resumed'].includes(state.receipt?.outcome ?? '') &&
+    items.some(
+      (item) =>
+        state.receipt?.batch_ids?.includes(item.id) && waitsForYou(item),
+    );
   // An empty queue says nothing: the documents list below already does (U39).
   // Neither does one that hasn't loaded yet, so nothing moves the list down.
   if (!items.length && !state.error) return null;
@@ -777,9 +858,7 @@ export function DocumentJobs({
                 <Button
                   variant="ghost"
                   disabled={disabled}
-                  onClick={() =>
-                    invoke(() => session.start('document.job.retry', item.id))
-                  }
+                  onClick={() => invoke(() => retry(item))}
                 >
                   Retry {item.name}
                 </Button>
@@ -851,7 +930,7 @@ export function DocumentJobs({
           </Button>
         </div>
       )}
-      {state.receipt && (
+      {state.receipt && !receiptWaits && (
         <p role="status" className="settings-divided document-queue-note">
           {state.receipt.status === 'completed'
             ? outcomeWords(state.receipt)

@@ -145,6 +145,50 @@ describe('document queue retained controls', () => {
     expect(transport.execute).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['document.job.retry', 'document.batch.resume'] as const)(
+    'runs %s once after the read under way, however often it is pressed meanwhile',
+    async (action) => {
+      const { session, transport } = fixture();
+      const retry = action === 'document.job.retry';
+      const target = retry ? 'job' : 'batch';
+      vi.mocked(transport.execute).mockResolvedValue({
+        command_id: 'original-command',
+        status: 'completed',
+        outcome: retry ? 'retried' : 'resumed',
+        target_id: target,
+        batch_ids: ['batch'],
+      });
+      let answer!: (value: DocumentQueuePage) => void;
+      vi.mocked(transport.batches).mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      const press = () =>
+        retry ? session.retry('job', 'batch') : session.start(action, 'batch');
+      const first = session.load();
+      const presses = [press(), press()];
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(transport.review).not.toHaveBeenCalled();
+      answer(page([batch]));
+      await Promise.all([first, ...presses]);
+      expect(transport.execute).toHaveBeenCalledTimes(1);
+      expect(session.getSnapshot().receipt?.status).toBe('completed');
+    },
+  );
+
+  it('reads the queue again after the read under way, for what was added meanwhile', async () => {
+    const { session, transport } = fixture();
+    let answer!: (value: DocumentQueuePage) => void;
+    vi.mocked(transport.batches).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const first = session.load();
+    const second = session.load();
+    await Promise.resolve();
+    answer(page([]));
+    await Promise.all([first, second]);
+    expect(session.getSnapshot().batches?.items).toHaveLength(1);
+  });
+
   it('purges authority and ignores late queue reads', async () => {
     const { session, transport } = fixture();
     let finish!: (value: DocumentQueuePage) => void;
@@ -525,6 +569,38 @@ it.each([
     screen.getByRole('button', { name: 'Start reading Boiler manual.pdf' }),
   ).toBeEnabled();
 });
+
+it.each([
+  ['asks', 1, 'Waits for you: reading sends it to Far box'],
+  ['asks', 3, 'Waits for you: reading sends them to Far box'],
+  [
+    'restarted',
+    1,
+    'Stopped when Row-Bot closed. Start reading sends it to Far box.',
+  ],
+] as const)(
+  'names who gets an upload that waits: %s, %i',
+  async (reason, document_count, words) => {
+    const { session, transport } = fixture();
+    vi.mocked(transport.batches).mockResolvedValue(
+      page([
+        {
+          ...batch,
+          id: 'client_1',
+          name: 'Boiler manual.pdf',
+          status: 'paused',
+          pause_requested: true,
+          document_count,
+          reason,
+          sends_to: 'Far box',
+        },
+      ]),
+    );
+    await session.load();
+    render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+    expect(screen.getByText(words)).toBeVisible();
+  },
+);
 
 it('says what a queued upload waits for', async () => {
   const { session, transport } = fixture();

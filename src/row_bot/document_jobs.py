@@ -16,6 +16,7 @@ import sqlite3
 import sys
 import threading
 import time
+import traceback
 import unicodedata
 import uuid
 import weakref
@@ -67,6 +68,8 @@ BATCH_STATUSES = {
     "cancelled",
 }
 TERMINAL_JOB_STATUSES = {"completed", "failed", "cancelled", "skipped_duplicate"}
+_TERMINAL = ",".join(f"'{status}'" for status in sorted(TERMINAL_JOB_STATUSES))
+MAX_REVIEWED_DOCUMENTS = 50  # What one go-ahead covers.
 # Finished without ever completing: these never reach search on their own.
 UNFINISHED_TERMINAL_JOB_STATUSES = {"failed", "cancelled", "skipped_duplicate"}
 ACTIVE_JOB_STATUSES = {"indexing", "extracting"}
@@ -322,6 +325,18 @@ def _without_words(snapshot: Any) -> Any:
         return snapshot
     return {**snapshot, "entities": [{"id": entity["id"]} for entity in snapshot["entities"]
                                      if isinstance(entity, dict) and "id" in entity]}
+
+
+def unagreed_documents(conn: sqlite3.Connection, batch_id: str, sent_to: dict[str, str]) -> int:
+    """How many unfinished documents of a batch the person hasn't said yes to sending to these models. The yes was
+    for the document, so it holds for the same file added again; not once the document was removed."""
+    return sum(conn.execute(
+        """SELECT COUNT(*) FROM document_jobs j WHERE j.batch_id=?
+           AND j.status NOT IN ('completed','failed','cancelled','skipped_duplicate') AND NOT EXISTS (
+               SELECT 1 FROM document_reading_agreements a JOIN document_jobs k ON k.id=a.document_id
+               WHERE a.kind=? AND a.reader=? AND k.content_sha256=j.content_sha256
+               AND NOT EXISTS (SELECT 1 FROM document_removals r WHERE r.target=k.id))""",
+        (batch_id, kind, reader)).fetchone()[0] for kind, reader in sent_to.items())
 
 
 def _keep_sections(conn: sqlite3.Connection, batch_id: str) -> None:
@@ -622,6 +637,17 @@ class DocumentJobService:
                     FOREIGN KEY(job_id) REFERENCES document_jobs(id) ON DELETE CASCADE
                 );
 
+                -- The person's yes to sending a document to a model that isn't on this computer: "read" by it or
+                -- made searchable ("search") with it. ``reader`` is a digest of the model and its address.
+                CREATE TABLE IF NOT EXISTS document_reading_agreements (
+                    document_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    reader TEXT NOT NULL,
+                    agreed_at TEXT NOT NULL,
+                    PRIMARY KEY(document_id, kind, reader),
+                    FOREIGN KEY(document_id) REFERENCES document_jobs(id) ON DELETE CASCADE
+                );
+
                 -- The map windows a job started with (WP C3): its map summaries
                 -- are numbered by them, so every resume reuses them.
                 CREATE TABLE IF NOT EXISTS document_map_plans (
@@ -843,10 +869,23 @@ class DocumentJobService:
             return
         with self._processing_scope_lock(batch_id):
             proof = self.processing_admission(batch_id)
-            policy = self.processing_policy_resolver(proof)
+            if "earlier" in proof:
+                from row_bot.application.document_processing import EarlierDocumentsPolicy
+                policy = EarlierDocumentsPolicy()
+                try:
+                    proof["policy_digest"] = policy.capture().digest
+                except Exception:
+                    if proof["earlier"] != "finishing":
+                        raise
+                    policy = None  # Everything was read: no model gets any of it now.
+                if policy is None:
+                    yield None
+                    return
+            else:
+                policy = self.processing_policy_resolver(proof)
             def validate_work():
                 current = self.processing_admission(batch_id)
-                if current != proof:
+                if "earlier" not in proof and current != proof:
                     raise DocumentJobError("Document processing admission changed")
                 batch = self.get_batch(batch_id)
                 # Pause prevents the next claim; an already admitted stage finishes
@@ -859,6 +898,13 @@ class DocumentJobService:
 
     def _processing_admission_in_connection(self, conn, batch_id):
         row = conn.execute("SELECT * FROM document_batch_admissions WHERE batch_id=?",(batch_id,)).fetchone()
+        if row is not None and row["state"] == "earlier":
+            if conn.execute(f"SELECT 1 FROM document_jobs WHERE batch_id=? AND status NOT IN ({_TERMINAL}) LIMIT 1",
+                            (batch_id,)).fetchone() is None:
+                return {"batch_id": batch_id, "earlier": "finishing"}
+            from row_bot.application.document_processing import EarlierDocumentsPolicy
+            EarlierDocumentsPolicy().capture()
+            return {"batch_id": batch_id, "earlier": "here"}
         if row is None or row["state"] != "authorized" or self.processing_policy_resolver is None:
             raise DocumentJobError("Document processing requires current reviewed policy")
         proof = {key: row[key] for key in ("batch_id", "owner_id", "processing_owner_id",
@@ -874,7 +920,8 @@ class DocumentJobService:
         return proof
 
     def authorize_processing(self, batch_id: str, *, expected_snapshot: dict, proof: dict,
-                             validate: Callable[[], None]) -> None:
+                             validate: Callable[[], None],
+                             agreed: Callable[[], dict[str, str]] = dict) -> None:
         with self._processing_scope_lock(batch_id), self._write_lock, contextlib.closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             validate()
@@ -903,6 +950,10 @@ class DocumentJobService:
             validate()
             conn.execute("UPDATE document_batch_admissions SET state='authorized',processing_command_id=?,processing_owner_id=?,conversation_id=?,policy_digest=?,source_digest=?,authority_digest=?,read_depth=?,stop_reason='' WHERE batch_id=?",
                 (proof["processing_command_id"],proof["processing_owner_id"],proof["conversation_id"],proof["policy_digest"],proof["source_digest"],proof["authority_digest"],proof.get("depth",""),batch_id))
+            conn.executemany(
+                "INSERT OR IGNORE INTO document_reading_agreements(document_id,kind,reader,agreed_at) "
+                "SELECT id,?,?,? FROM document_jobs WHERE batch_id=?",
+                [(kind,reader,self._now(),batch_id) for kind,reader in agreed().items()])
             conn.execute("UPDATE document_batches SET status='queued',pause_requested=0,updated_at=? WHERE id=?",(self._now(),batch_id))
             validate()
             conn.commit()
@@ -2080,6 +2131,10 @@ class DocumentJobService:
                         raise DocumentCancelled("Document removal is pending")
                     conn.execute("UPDATE document_batches SET pause_requested=?,status=?,updated_at=? WHERE id=?",
                                  (int(action == "pause"), "paused" if action == "pause" else "queued",now,target))
+                    if action == "resume":
+                        self._stop_unless_approved(conn, target)
+                    else:  # The person's own pause: whatever stopped it earlier isn't why.
+                        conn.execute("UPDATE document_batch_admissions SET stop_reason='' WHERE batch_id=?", (target,))
                 result = _row_batch(conn.execute("SELECT * FROM document_batches WHERE id=?", (target,)).fetchone())
             else:
                 if target not in jobs or len(batches) != 1:
@@ -2113,6 +2168,8 @@ class DocumentJobService:
                         finalized = True
                     validate()
                     conn.execute("UPDATE document_batches SET status='queued',cancel_requested=0,pause_requested=0,updated_at=? WHERE id=?", (now,job.batch_id))
+                    if not finalized:
+                        self._stop_unless_approved(conn, job.batch_id)
                 else:
                     raise DocumentJobError("Invalid document control")
                 result = _row_job(conn.execute("SELECT * FROM document_jobs WHERE id=?", (target,)).fetchone())
@@ -2171,6 +2228,63 @@ class DocumentJobService:
             conn.execute("UPDATE document_batch_admissions SET stop_reason=? WHERE batch_id=?", (reason, batch_id))
             logger.info("Reading documents stopped (%s); it goes on once the person starts it again", reason)
 
+    def put_back_unapproved(self, job_id: str) -> bool:
+        """A document whose go-ahead ended while it was read didn't fail: it waits again, with the rest of its batch and
+        why, and keeps what was read of it. False when the go-ahead still holds."""
+        job = self.get_job(job_id)
+        if (job.status not in ACTIVE_JOB_STATUSES or job.stage == "finalize"  # Read already: nothing is sent any more.
+                or not job.batch_id.startswith("client_")):
+            return False
+        try:
+            self.processing_admission(job.batch_id)
+            return False
+        except Exception as error:
+            reason = stop_reason(error)
+        status, stage = ("queued", "parse") if job.status == "indexing" else ("searchable", "knowledge_map")
+        try:
+            self.transition_job(job_id, status, stage=stage)
+        except InvalidJobTransition:
+            return False  # Cancelled meanwhile.
+        self.stop_batch(job.batch_id, reason)
+        return True
+
+    def _stop_unless_approved(self, conn: sqlite3.Connection, batch_id: str) -> None:
+        """Resumed or tried again, a batch without a go-ahead that still holds waits for one at once, and says so."""
+        if batch_id.startswith("client_"):
+            try:
+                self._processing_admission_in_connection(conn, batch_id)
+            except Exception as error:
+                never = conn.execute("SELECT 1 FROM document_batch_admissions WHERE batch_id=? AND state='staged'",
+                                     (batch_id,)).fetchone()
+                self._stop_batch_in_connection(conn, batch_id, "asks" if never else stop_reason(error))
+
+    def adopt_earlier_batches(self) -> int:
+        """Documents a Row-Bot from before reviewed uploads queued get the same rules as every other: a batch's own
+        go-ahead, asked for before a model that isn't on this computer gets any of their text. Returns how many wait."""
+        waiting = 0
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for batch in conn.execute("SELECT * FROM document_batches WHERE id NOT LIKE 'client~_%' ESCAPE '~'").fetchall():
+                jobs = [row["id"] for row in conn.execute(
+                    "SELECT id FROM document_jobs WHERE batch_id=? ORDER BY sequence,id", (batch["id"],))]
+                # One go-ahead covers at most this many documents.
+                for start in range(0, len(jobs), MAX_REVIEWED_DOCUMENTS):
+                    part = f"client_{uuid.uuid4().hex}"
+                    conn.execute("INSERT INTO document_batches(id,created_at,updated_at,status,pause_requested,cancel_requested) "
+                                 "VALUES (?,?,?,?,?,?)", (part, *(batch[key] for key in (
+                                     "created_at", "updated_at", "status", "pause_requested", "cancel_requested"))))
+                    conn.execute("INSERT INTO document_batch_admissions(batch_id,owner_id,command_id,state) VALUES (?,?,?,?)",
+                                 (part, "earlier", str(uuid.uuid4()), "earlier"))
+                    conn.executemany("UPDATE document_jobs SET batch_id=? WHERE id=?",
+                                     [(part, job_id) for job_id in jobs[start:start + MAX_REVIEWED_DOCUMENTS]])
+                    if batch["status"] in {"queued", "running"} and not batch["cancel_requested"]:
+                        self._stop_unless_approved(conn, part)
+                        waiting += conn.execute("SELECT status FROM document_batches WHERE id=?", (part,)).fetchone()[0] == "paused"
+                if jobs:
+                    conn.execute("DELETE FROM document_batches WHERE id=?", (batch["id"],))
+            conn.commit()
+        return waiting
+
     def begin_alone(self) -> int:
         """What an ended process left, once this one holds the queue's process lock: nobody else works on it.
 
@@ -2182,7 +2296,8 @@ class DocumentJobService:
             conn.execute("DELETE FROM document_worker_leases")
             waiting = [] if self.processing_policy_resolver is not None else conn.execute(
                 "SELECT id FROM document_batches WHERE id LIKE 'client~_%' ESCAPE '~' "
-                "AND status IN ('queued','running') AND cancel_requested=0").fetchall()
+                "AND status IN ('queued','running') AND cancel_requested=0 "
+                "AND id NOT IN (SELECT batch_id FROM document_batch_admissions WHERE state='earlier')").fetchall()
             for row in waiting:
                 self._stop_batch_in_connection(conn, row["id"], "restarted")
             conn.commit()
@@ -2907,6 +3022,8 @@ def stop_reason(error: Exception, *, finishing: bool = False) -> str:
     *finishing* it, search over what was read couldn't be brought up to date."""
     if getattr(error, "code", "") == "document_processing_policy_changed":
         return "changed"
+    if getattr(error, "code", "") == "document_reading_asks":
+        return "asks"
     refused = getattr(error, "code", "") or (
         isinstance(error, DocumentJobError) and not isinstance(error, _KnowledgeNotSaved))
     return "approval" if refused or not finishing else "saving"
@@ -2985,13 +3102,14 @@ class DocumentSupervisor:
         try:
             stopped = self.service.begin_alone()
             recovery = self.service.recover_unfinished()
+            asked = self.service.adopt_earlier_batches()
         except BaseException:
             self._process_lock.release()  # Kept, no later start could ever take it.
             raise
         if any(recovery.values()):
             logger.info("Recovered unfinished document ingestion: %s", recovery)
-        if stopped:
-            _notify_reading_stopped()
+        if stopped or asked:
+            _notify_reading_stopped(asked=not stopped)
         self._thread = threading.Thread(
             target=self._run,
             daemon=True,
@@ -3030,6 +3148,12 @@ class DocumentSupervisor:
                             error_message="Cancelled by the user.",
                         )
                 except Exception as exc:
+                    if self.service.put_back_unapproved(job.id):
+                        # Only its kind and place: the message can name a server or quote the document.
+                        at = traceback.extract_tb(exc.__traceback__)[-1]
+                        logger.info("Reading document %s was put back at %s (%s:%s)", job.id, type(exc).__name__,
+                                    pathlib.Path(at.filename).name, at.lineno)
+                        continue
                     from row_bot.embedding_providers import search_model_failure
 
                     logger.exception("Document ingestion failed for %s", job.original_name)
@@ -3151,14 +3275,19 @@ def _finalize_shared_knowledge_indexes(*, cancelled: Callable[[], bool] | None =
     return None
 
 
-def _notify_reading_stopped() -> None:
+def _notify_reading_stopped(*, asked: bool = False) -> None:
     try:
         from row_bot import memory_switch
         from row_bot.notifications import notify
 
         button = "Start reading" if memory_switch.memory_on() else "Make searchable"  # As the page's own is named.
-        notify("Documents", f"Reading your documents stopped when Row-Bot closed. Press {button} in Knowledge › "
-                            "Documents to continue.",
+        why = "Reading your documents stopped when Row-Bot closed"
+        if asked:
+            from row_bot.application.document_processing import who_gets_documents
+
+            name = who_gets_documents()
+            why = "Your documents wait for you" + (f": going on sends them to {name}" if name else "")
+        notify("Documents", f"{why}. Press {button} in Knowledge › Documents to continue.",
                toast_type="warning", source="documents", requested=True)
     except Exception:
         logger.debug("The notice that reading stopped was skipped", exc_info=True)
