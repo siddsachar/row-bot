@@ -46,12 +46,14 @@ export type VoiceCaption = {
 };
 
 /** The run's waiting approval: its card's title, and `voice` when a spoken yes or no may answer it.
- * `workflow`: the workflow a Say to run phrase started, when the card is in its run's chat, not this one. */
+ * `workflow`: the workflow a Say to run phrase started, when the card is in its run's chat, not this one.
+ * `left`: asked about before a drop. The new host session doesn't know the card, so it never says it is gone. */
 export type VoiceApproval = {
   id: string;
   title: string;
   voice: boolean;
   workflow?: string;
+  left?: boolean;
 };
 
 /** The title the approval card shows ("Move a file?"), from the same fields and the same wording. */
@@ -304,6 +306,12 @@ export class VoiceSession {
   private reported = new Set<number>();
   private ended = false;
   private reconnected = false;
+  /**
+   * The person muted, or voice paused (its microphone let go of). Kept here:
+   * a new host session starts out listening, whatever the last one knew.
+   */
+  private muted = false;
+  private paused = false;
   /** The host said it is ready on this socket (its models loaded). */
   private ready = false;
   /** Audio messages this connection brought: with its idle, the host knows whether all it sent has played. */
@@ -390,8 +398,12 @@ export class VoiceSession {
     this.pendingCaptions.clear();
     this.reported.clear();
     socket.binaryType = 'arraybuffer';
-    socket.onopen = () =>
+    socket.onopen = () => {
       socket.send(JSON.stringify({ type: 'hello', ticket }));
+      // It hears of these before any sound.
+      if (this.muted) this.send({ type: 'mute', muted: true });
+      if (this.snapshot.held) this.send({ type: 'hold', held: true });
+    };
     socket.onmessage = (message) => this.receive(message.data);
     socket.onclose = () => {
       if (this.socket !== socket || this.ended) return;
@@ -400,7 +412,16 @@ export class VoiceSession {
       if (!this.reconnected && this.snapshot.orb !== 'connecting') {
         this.reconnected = true;
         this.audio.flush();
-        this.set({ orb: 'connecting' });
+        const { you, approval } = this.snapshot;
+        this.set({
+          orb: 'connecting',
+          // Half heard: the new host session never gets the rest.
+          you: you?.final ? you : null,
+          // Only the host session that asked about a card takes a spoken answer to it.
+          approval: approval && { ...approval, voice: false, left: true },
+          // The new one says it again if it still holds.
+          error: '',
+        });
         this.deps
           .ticket()
           .then((next) => !this.ended && this.connect(next))
@@ -452,7 +473,11 @@ export class VoiceSession {
         break;
       case 'state': {
         const orb = String(event.state) as VoiceOrb;
-        this.set({ orb, muted: Boolean(event.muted) });
+        if (orb === 'paused') this.paused = true;
+        this.set({
+          orb: this.shown(orb),
+          muted: this.muted || Boolean(event.muted),
+        });
         if (orb === 'paused') this.audio.pauseCapture();
         if (orb !== 'connecting') this.sendBacklog();
         break;
@@ -543,16 +568,28 @@ export class VoiceSession {
     }
   }
 
+  /** The host's state as the bar shows it: a host that listens hears nothing while muted or paused here. */
+  private shown(state: VoiceOrb): VoiceOrb {
+    if (state !== 'listening' && state !== 'muted') return state;
+    return this.paused ? 'paused' : this.muted ? 'muted' : state;
+  }
+
   /** The host needs a still of what is shared, for the turn that just ended. */
   private async look() {
-    const data = await this.share.still();
     const socket = this.socket;
-    if (data && socket?.readyState === OPEN) sendStill(socket, data);
+    const data = await this.share.still();
+    // Only the host session that asked gets it.
+    if (data && socket === this.socket && socket?.readyState === OPEN)
+      sendStill(socket, data);
   }
 
   startShare(source: ShareSource) {
     if (this.ended || this.snapshot.canShare !== 'yes')
       return Promise.resolve();
+    if (this.paused) {
+      this.notices.say('voice_share_paused');
+      return Promise.resolve();
+    }
     return this.share.start(source);
   }
 
@@ -632,6 +669,7 @@ export class VoiceSession {
   }
 
   setMuted(muted: boolean) {
+    this.muted = muted;
     this.audio.setMicEnabled(!muted);
     this.set({
       muted,
@@ -659,7 +697,11 @@ export class VoiceSession {
       this.finish(microphoneError(error));
       return;
     }
+    this.paused = false;
     this.send({ type: 'resume' });
+    // A host session that never paused has no new state to say.
+    if (this.snapshot.orb === 'paused')
+      this.set({ orb: this.shown('listening') });
   }
 
   async end() {

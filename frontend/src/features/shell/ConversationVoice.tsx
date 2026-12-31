@@ -109,6 +109,8 @@ export default function ConversationVoice(props: {
   /** Show and focus the composer ("Type instead"). */
   focusComposer?(): void;
   phone?: boolean;
+  /** The approvals waiting for the person, here or elsewhere, once read. */
+  waiting?: ReadonlySet<string>;
   /** The chat's outputs list (W3), newest first; undefined until it is read. */
   outputs?: OutputView[];
 }) {
@@ -394,6 +396,7 @@ export default function ConversationVoice(props: {
                   }),
               )
             }
+            waiting={props.waiting}
             onShowApproval={() =>
               document
                 .querySelector<HTMLElement>('.approval-card')

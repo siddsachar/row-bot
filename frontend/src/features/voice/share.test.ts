@@ -127,6 +127,42 @@ it('a reconnected socket hears that the camera is still shared', async () => {
   expect(sent(sockets[1])).toEqual([{ type: 'share', source: 'camera' }]);
 });
 
+it('a picture asked for before a drop never goes to the new host session', async () => {
+  const { session, sockets, share } = rowBotVoice();
+  await ready(session, sockets, {});
+  await session.startShare('camera');
+  let taken!: (still: Blob) => void;
+  share.still.mockReturnValueOnce(
+    new Promise((resolve) => {
+      taken = resolve;
+    }),
+  );
+  sockets[0].emit({ type: 'look' });
+  sockets[0].drop();
+  await settle();
+  sockets[1].open();
+  taken(new Blob([share.bytes]));
+  await settle();
+  expect(sent(sockets[1]).some((item) => 'bytes' in item)).toBe(false);
+});
+
+it('paused voice opens no camera, whichever host session it talks to', async () => {
+  const { session, sockets, share } = rowBotVoice();
+  await ready(session, sockets, {});
+  sockets[0].emit({ type: 'state', state: 'paused', muted: false });
+  sockets[0].drop();
+  await settle();
+  sockets[1].open();
+  sockets[1].emit({ type: 'ready', output_sample_rate: 24000 });
+  sockets[1].emit({ type: 'state', state: 'listening', muted: false });
+  await session.startShare('camera');
+  expect(share.started).toEqual([]);
+  expect(session.getSnapshot()).toMatchObject({
+    share: null,
+    notice: 'Voice is paused. Resume it to share.',
+  });
+});
+
 it('a camera that can’t start says why; a cancelled screen picker says nothing', async () => {
   const { session, sockets, share } = rowBotVoice();
   await ready(session, sockets, {});
@@ -187,6 +223,23 @@ it('Gemini Live is shown a still now and then while the person shares, and none 
   expect(stills()).toBe(3);
   expect(sent(socket).at(-1)).toEqual({ type: 'share', source: null });
   expect(share.stop).toHaveBeenCalled();
+});
+
+it('Gemini Live is shown nothing after a drop until the new connection knows of the sharing', async () => {
+  const { session, sockets } = live('gemini_live');
+  await ready(session, sockets, { sees_images: true });
+  vi.useFakeTimers();
+  await session.startShare('camera');
+  sockets[0].drop();
+  await vi.advanceTimersByTimeAsync(0);
+  sockets[1].open();
+  await vi.advanceTimersByTimeAsync(LIVE_STILL_MS * 2);
+  expect(sent(sockets[1])).toEqual([]);
+  sockets[1].emit({ type: 'ready', sees_images: true });
+  await vi.advanceTimersByTimeAsync(LIVE_STILL_MS);
+  expect(sent(sockets[1])[0]).toEqual({ type: 'share', source: 'camera' });
+  expect(sent(sockets[1]).some((item) => 'bytes' in item)).toBe(true);
+  await session.end();
 });
 
 it('a Live voice front that takes no images offers no sharing', async () => {

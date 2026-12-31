@@ -331,6 +331,39 @@ it('a waiting approval says how it may be answered and points at its card', () =
   expect(screen.queryByText('Send an email?')).toBeNull();
 });
 
+it('a card a lost connection left waiting is shown while it waits, and goes once it is answered', () => {
+  const approval = {
+    id: 'approval-1',
+    title: 'Move a file?',
+    voice: false,
+    left: true,
+  };
+  const { session } = fakeSession({ approval });
+  bar(session, { waiting: new Set(['approval-1']) });
+  expect(screen.getByText('Move a file?')).toBeInTheDocument();
+  expect(screen.getByText('Needs a tap on Approve')).toBeInTheDocument();
+  cleanup();
+  bar(session, { waiting: new Set() });
+  expect(screen.queryByText('Move a file?')).toBeNull();
+});
+
+it('never says it shares while voice reconnects', () => {
+  const share = {
+    source: 'screen' as const,
+    stream: {} as MediaStream,
+    facingUser: false,
+    canSwitch: false,
+  };
+  const { session, update } = fakeSession({ orb: 'connecting', share });
+  bar(session);
+  expect(screen.queryByText('Sharing your screen')).toBeNull();
+  expect(
+    screen.getByText('Screen sharing waits for voice to reconnect'),
+  ).toBeInTheDocument();
+  update({ orb: 'listening' });
+  expect(screen.getByText('Sharing your screen')).toBeInTheDocument();
+});
+
 it('a card of a workflow a phrase started names it and has no card here to show', () => {
   const { session, update } = fakeSession({ orb: 'listening' });
   bar(session, { onShowApproval: vi.fn() });

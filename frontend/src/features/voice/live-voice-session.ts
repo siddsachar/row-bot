@@ -184,6 +184,8 @@ export class LiveVoiceSession {
   private generation = '';
   private ended = false;
   private reconnected = false;
+  /** The person muted. Kept here: a new host session starts out listening. */
+  private muted = false;
   /** OpenAI: the call itself is up. Until then nobody hears the microphone. */
   private called = false;
   /** OpenAI: cancels the call's SDP exchange if the session ends while it's under way. */
@@ -396,8 +398,11 @@ export class LiveVoiceSession {
     const socket = this.deps.openSocket();
     this.socket = socket;
     socket.binaryType = 'arraybuffer';
-    socket.onopen = () =>
+    socket.onopen = () => {
       socket.send(JSON.stringify({ type: 'hello', ticket }));
+      // It hears of this before any sound.
+      if (this.muted) this.send({ type: 'mute', muted: true });
+    };
     socket.onmessage = (message) => this.receive(message.data);
     socket.onclose = () => {
       if (this.socket !== socket || this.ended) return;
@@ -437,7 +442,10 @@ export class LiveVoiceSession {
         this.notices.clear(); // A new connection tells the time left again.
         this.audio?.setOutputRate(Number(event.output_sample_rate) || 24000);
         this.set({
-          orb: this.relayed || this.called ? 'listening' : 'connecting',
+          orb:
+            this.relayed || this.called
+              ? this.shown('listening')
+              : 'connecting',
           canShare: event.sees_images === true ? 'yes' : 'no',
         });
         if (event.sees_images !== true) this.share.stop('', false);
@@ -451,9 +459,9 @@ export class LiveVoiceSession {
           // OpenAI's call connects in the browser: until it's up nobody hears the person, whatever the host says.
           orb:
             this.relayed || this.called
-              ? (String(event.state) as VoiceOrb)
+              ? this.shown(String(event.state) as VoiceOrb)
               : 'connecting',
-          muted: Boolean(event.muted),
+          muted: this.muted || Boolean(event.muted),
         });
         break;
       case 'caption':
@@ -584,6 +592,8 @@ export class LiveVoiceSession {
       if (
         data &&
         socket?.readyState === OPEN &&
+        // A new connection is told of the sharing first, once it is ready.
+        this.snapshot.orb !== 'connecting' &&
         socket.bufferedAmount < 64 * 1024
       )
         sendStill(socket, data);
@@ -626,12 +636,18 @@ export class LiveVoiceSession {
     socket.send(pcm);
   }
 
+  /** The host's state as the bar shows it: a host that listens hears nothing while muted here. */
+  private shown(state: VoiceOrb): VoiceOrb {
+    return state === 'listening' && this.muted ? 'muted' : state;
+  }
+
   private send(message: Record<string, unknown>) {
     const socket = this.socket;
     if (socket?.readyState === OPEN) socket.send(JSON.stringify(message));
   }
 
   setMuted(muted: boolean) {
+    this.muted = muted;
     this.audio?.setMicEnabled(!muted);
     const call = this.runtime?.session;
     call?.stream?.getAudioTracks().forEach((track) => (track.enabled = !muted));

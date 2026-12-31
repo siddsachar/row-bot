@@ -166,6 +166,34 @@ it('a relayed front: microphone frames go up the socket, its speech plays and a 
   });
 });
 
+it.each(['openai_realtime', 'gemini_live'] as const)(
+  '%s: stays muted when a dropped connection comes back, and says so before anything else',
+  async (transport) => {
+    const { live, sockets, audio, runtime } = session(transport);
+    const started = live.start();
+    await Promise.resolve();
+    sockets[0].open();
+    sockets[0].emit({ type: 'ready', output_sample_rate: 24000 });
+    await started;
+    if (transport === 'openai_realtime')
+      runtime.options().emit?.({ type: 'connected' });
+    live.setMuted(true);
+    sockets[0].drop();
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    sockets[1].open();
+    expect(sockets[1].json().slice(0, 2)).toEqual([
+      { type: 'hello', ticket: TICKET },
+      { type: 'mute', muted: true },
+    ]);
+    sockets[1].emit({ type: 'ready', output_sample_rate: 24000 });
+    expect(live.getSnapshot()).toMatchObject({ orb: 'muted', muted: true });
+    sockets[1].emit({ type: 'state', state: 'listening', muted: false });
+    expect(live.getSnapshot()).toMatchObject({ orb: 'muted', muted: true });
+    expect(audio.setMicEnabled).not.toHaveBeenCalledWith(true);
+    await live.end();
+  },
+);
+
 it('projects only whitelisted fields and refuses malformed ones', () => {
   expect(projectEvent({ type: 'server_event' })).toBeNull();
   expect(() =>

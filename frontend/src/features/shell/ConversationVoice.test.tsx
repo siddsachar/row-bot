@@ -191,6 +191,31 @@ it('one tap starts Row-Bot Voice with the chat’s exact context and opens the b
   expect(props.onBusy).not.toHaveBeenCalledWith(true);
 });
 
+it('a card voice asked about before a drop is pointed to until the person answers it', async () => {
+  const { props, sockets, view } = setup({ waiting: new Set(['card']) });
+  await tapTalk();
+  await act(async () => {
+    sockets[0].open();
+    sockets[0].emit({ type: 'state', state: 'listening', muted: false });
+    sockets[0].emit({
+      type: 'approval',
+      approval_id: 'card',
+      voice: true,
+      card: { action_label: 'workspace_move_file', question: '' },
+    });
+  });
+  expect(screen.getByText('Say yes or no, or tap the card')).toBeVisible();
+  await act(async () => sockets[0].drop());
+  await act(async () => {
+    sockets[1].open();
+    sockets[1].emit({ type: 'state', state: 'listening', muted: false });
+  });
+  expect(screen.queryByText('Say yes or no, or tap the card')).toBeNull();
+  expect(screen.getByText('Needs a tap on Approve')).toBeVisible();
+  view.rerender(<ConversationVoice {...props} waiting={new Set()} />);
+  expect(screen.queryByText('Needs a tap on Approve')).toBeNull();
+});
+
 it('type instead mutes the microphone and hands over to the composer', async () => {
   const { props, sockets } = setup();
   await tapTalk();

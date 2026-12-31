@@ -84,6 +84,29 @@ def test_a_withdrawn_card_cannot_be_answered(service):
     assert answers == []
 
 
+def test_a_yes_to_a_session_that_never_asked_about_the_card_answers_nothing(service):
+    """After a reconnect the new session knows no card: a yes is a message, which replaces the turn that waited."""
+    from types import SimpleNamespace
+
+    from row_bot.voice.client_duplex import ConversationVoiceHost
+
+    adapter, owner, approval, answers = _waiting(service, MOVE)
+    said: list[str] = []
+
+    def stream(text, _enabled, _config, *, stop_event=None):
+        said.append(text)
+        yield "done", "Yes to what?"
+
+    service.stream_factory = stream
+    transport = SimpleNamespace(_admission=adapter, coordinator=service.dictation.coordinator, _clock=lambda: 0.0,
+                                _lease=lambda *_args: SimpleNamespace(last_activity=0.0))
+    host = ConversationVoiceHost(transport, owner, SimpleNamespace(voice_session_id=1), lambda: None)
+    assert host.take_turn("yes", str(uuid4())).kind == "submitted"
+    _resumed(service, owner)
+    assert said == ["yes"] and answers == []
+    assert _status(service, approval) == "cancelled"
+
+
 @pytest.mark.parametrize("item, voice", [
     (MOVE, True),
     ({"tool": "create_calendar_event", "label": "Create an event"}, True),
