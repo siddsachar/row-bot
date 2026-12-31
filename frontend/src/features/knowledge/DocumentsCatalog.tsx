@@ -156,6 +156,9 @@ export function listOnlyDocument(item: DocumentSummary) {
   );
 }
 
+/** A Retry pressed on a document: under way, or why it didn't happen. */
+export type DocumentRetry = { busy?: boolean; problem?: string };
+
 /**
  * Knowledge › Documents, the list (B258, C1): one row per document with
  * its status as a dot and words, why it stopped when it did, details on
@@ -167,6 +170,7 @@ export default function DocumentsCatalog({
   changes,
   onRemove,
   onRetry,
+  retries,
   pageOf,
   searchModel,
   onLoaded,
@@ -181,6 +185,8 @@ export default function DocumentsCatalog({
   ) => void;
   /** Read a document that couldn't be read again (its job's reviewed retry). */
   onRetry?: (item: DocumentSummary) => void;
+  /** Where a Retry pressed here stands, by document. */
+  retries?: Readonly<Record<string, DocumentRetry>>;
   /** The address of a document's own page (C2): its name links there. */
   pageOf?: (item: DocumentSummary) => string;
   /** Where to get the search model, for documents waiting for it. */
@@ -374,6 +380,11 @@ export default function DocumentsCatalog({
                     <DocumentProjects projects={item.projects} />
                   ) : null}
                   {waitsForModel && searchModel}
+                  {retry && retries?.[item.id]?.problem && (
+                    <span role="alert" className="settings-document-problem">
+                      {retries[item.id]?.problem}
+                    </span>
+                  )}
                 </div>
                 <div className="settings-document-actions">
                   {retry && (
@@ -381,6 +392,8 @@ export default function DocumentsCatalog({
                       variant="ghost"
                       className="settings-link"
                       aria-label={`Retry ${item.name}`}
+                      disabled={retries?.[item.id]?.busy}
+                      aria-busy={retries?.[item.id]?.busy || undefined}
                       onClick={() => onRetry(item)}
                     >
                       Retry

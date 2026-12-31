@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   SETTINGS_PROCESSING_SCOPE,
   type DocumentProcessingOwner,
+  type DocumentProcessingReview,
 } from './DocumentProcessingPanel';
 import type { createDocumentQueueSession } from './DocumentQueuePanel';
 import { batchTitle } from './document-words';
@@ -24,13 +25,32 @@ export function selectBatch(
   );
 }
 
+/** Nothing left to ask: it stays on this computer, or the person already said yes to these models for it. */
+const agreed = (review: DocumentProcessingReview | null) =>
+  review?.asks === false && !review.memory_off; // It won't be read then, so the person is told first.
+
+/**
+ * Go on with a selected upload the person already started, retried or resumed:
+ * at once when there is nothing to ask, else its question shows. True while it does.
+ */
+export async function goOnOrAsk(processing: DocumentProcessingOwner) {
+  try {
+    await processing.review();
+    if (!agreed(processing.getSnapshot().review)) return true;
+    await processing.confirm();
+    return false;
+  } catch {
+    return true; // The panel says why.
+  }
+}
+
 /**
  * "Add and read" (C1): the press is the person's go-ahead, so once the check
- * of the upload it named says everything stays on this computer, reading
- * starts without a second press. A cloud model, or any other upload, still
- * waits for Start reading. Set `.current` to the upload's id to arm it once.
+ * of the upload it named has nothing to ask (`agreed`), reading starts without
+ * a second press. Any other upload still waits for Start reading. Set
+ * `.current` to the upload's id to arm it once.
  */
-export function useStartWhenLocal(
+export function useStartWhenAgreed(
   processing: DocumentProcessingOwner | undefined,
 ) {
   const armed = useRef('');
@@ -48,12 +68,7 @@ export function useStartWhenLocal(
       )
         return;
       armed.current = '';
-      if (
-        !review.memory_off && // It won't be read, so the person is told first.
-        review.chat.execution_location === 'local' &&
-        review.embedding.execution_location === 'local'
-      )
-        void processing.confirm().catch(() => undefined);
+      if (agreed(review)) void processing.confirm().catch(() => undefined);
     };
     return processing.subscribe(check);
   }, [processing]);
@@ -70,7 +85,7 @@ export function useAddAndRead(
   processing: DocumentProcessingOwner | undefined,
   open: (batch: ReadableBatch) => void,
 ) {
-  const startWhenLocal = useStartWhenLocal(processing);
+  const startWhenAgreed = useStartWhenAgreed(processing);
   return (batchId: string, mayRead: boolean) => {
     if (!queue) return;
     // The queue is already being read again for the upload, so wait for that
@@ -104,7 +119,7 @@ export function useAddAndRead(
         return false;
       }
       finish();
-      if (mayRead) startWhenLocal.current = batch.id;
+      if (mayRead) startWhenAgreed.current = batch.id;
       open(batch);
       return true;
     };

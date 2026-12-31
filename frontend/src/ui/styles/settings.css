@@ -5619,6 +5619,14 @@ a.settings-row-open:hover {
   white-space: normal;
 }
 
+/* Why a Retry pressed here didn't happen, in line with the reason above it. */
+.settings-page-content .settings-document-body > .settings-document-problem {
+  display: block;
+  padding: 2px 4px 4px;
+  color: var(--status-danger-text);
+  font-size: var(--type-size-metadata);
+}
+
 /* The row's three columns: its icon, what it is, and its buttons together. */
 .settings-document-body {
   min-width: 0;

@@ -4067,6 +4067,9 @@ class DocumentProcessingReview(DocumentProcessingReviewRequest):
     embedding: DocumentProcessingEmbedding
     # Memory is off, so the depth is "search" whatever was asked.
     memory_off: bool = False
+    # Whether the person has to be asked first: its text goes to a model that isn't on this computer and they haven't
+    # said yes to that for it, or they chose to only make it searchable before.
+    asks: bool = True
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -4182,7 +4185,9 @@ class DocumentQueueItem(WireModel):
     # A batch's failed documents; one failure pauses the rest (B330).
     failed_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
     # Why Row-Bot stopped a batch, or what a queued one waits for.
-    reason: Literal["restarted", "changed", "approval", "saving", "other_process"] | None = None
+    reason: Literal["restarted", "changed", "approval", "saving", "asks", "other_process"] | None = None
+    # Who a waiting upload would be sent to, when that isn't this computer.
+    sends_to: str | None = Field(default=None, max_length=256)
 
 
 class DocumentQueuePage(WireModel):

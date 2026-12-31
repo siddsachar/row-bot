@@ -146,6 +146,7 @@
                 "changed",
                 "approval",
                 "saving",
+                "asks",
                 "other_process"
               ],
               "type": "string"
@@ -161,6 +162,19 @@
           "pattern": "^[0-9a-f]{64}$",
           "title": "Revision",
           "type": "string"
+        },
+        "sends_to": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sends To"
         },
         "stage": {
           "anyOf": [

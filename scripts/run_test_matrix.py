@@ -254,6 +254,8 @@ BROWSER_NIGHTLY_SPECS = (
     "lost-line",
     # What a chat's update of a memory changed unasked: put back in the chat and in Knowledge, also on a phone.
     "unasked-changes",
+    # A document read again with a model on another computer: its question on the row, on Home and before anything is sent.
+    "document-asks",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
@@ -281,7 +283,7 @@ BROWSER_PHONE_SPECS = (
     "settings-claude-plan", "install-count", "hosted-first-run", "place-words", "memory-guidance",
     "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys", "copy-diagnostics",
-    "document-page", "text-files",
+    "document-page", "text-files", "document-asks",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
 BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget",

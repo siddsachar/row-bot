@@ -38,6 +38,8 @@ export type DocumentProcessingReview = {
   embedding: { provider: string; execution_location: string };
   /** Memory is off, so the depth is "search" whatever was asked. */
   memory_off?: boolean;
+  /** False when nothing is left to ask: it stays on this computer, or the person already said yes to these models. */
+  asks?: boolean;
   review_id: string;
 };
 export type DocumentProcessingCommand = {
