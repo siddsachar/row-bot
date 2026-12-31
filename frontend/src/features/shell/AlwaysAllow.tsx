@@ -22,7 +22,10 @@ export type DryRun = (
 export const NEVER_COVERED =
   'Rules never cover sending, posting, deleting, paying, pushing or anything only you can approve.';
 
-/** "Always allow **Notion › Create a page**", "Always allow `npm test` in **row-bot**". */
+/**
+ * "Always allow **Notion › Create a page**", "Always allow `npm test` in **row-bot**", and what the server's
+ * sentence says after that: "…, but it asks now".
+ */
 export function RuleWords({ rule }: { rule: ApprovalRuleDraft }) {
   if (rule.kind === 'app')
     return (
@@ -33,13 +36,18 @@ export function RuleWords({ rule }: { rule: ApprovalRuleDraft }) {
         </strong>
       </>
     );
-  if (rule.kind === 'command')
+  if (rule.kind === 'command') {
+    const plain = `Always allow \`${rule.command}\` in ${rule.folder_name}`;
+    // A sentence too long to keep whole is shown as the server cut it.
+    if (rule.words && !rule.words.startsWith(plain)) return <>{rule.words}</>;
     return (
       <>
         Always allow <code>{rule.command}</code> in{' '}
         <strong>{rule.folder_name}</strong>
+        {rule.words.slice(plain.length)}
       </>
     );
+  }
   return (
     <>
       Always allow moving and renaming files in{' '}

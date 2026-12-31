@@ -797,7 +797,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   rule_exists: ['You already have a rule for exactly that command.', 'none'],
   rule_command_refused: [
-    'A rule can only cover one plain command that doesn’t install, delete, use the network, commit, push or start a server.',
+    'A rule can only cover one plain command that doesn’t change a file, leave its folder, install, delete, use the network, commit, push or start a server.',
     'review',
   ],
   rule_not_editable: ['Only a command rule’s command can be changed.', 'none'],

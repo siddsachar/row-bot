@@ -11,7 +11,8 @@ tool or a model wrote:
 2. **One exact command in one folder** (``run_command``, ``developer_run_command``):
    only an ordinary command (never an install, network use, a delete, a commit,
    a push, a pull request or a server), with no shell operators, no patterns and
-   no prefixes.
+   no prefixes. One that itself changes a file that is there, or leaves the
+   folder, asks each time, whatever the list of rules holds.
 3. **Moving or renaming files inside the workspace folder** (``workspace_move_file``).
 
 A tool that is not named here can never become a rule. Rules apply only under
@@ -167,6 +168,20 @@ def command_ok(command: str, folder: str = "") -> bool:
     return private_data_reach(text, folder or None) is Reach.NO
 
 
+def command_stays(tool: str, command: str, folder: str) -> bool:
+    """Whether *command*, run in *folder* now, only runs a program or reads: it changes no file that is there and
+    stays in the folder, as "Allow in this chat" reads it (``command_effects``). Asked when an action comes, not of
+    a saved rule: a copy is a change only once its target is there."""
+
+    from row_bot.tools.command_effects import covered_kinds
+    from row_bot.tools.reading_commands import SH, shells_here
+
+    # Developer's commands may run in the code folder's container, whose shell is sh.
+    shells = (*shells_here(), SH) if tool == "developer_run_command" else None
+    kinds = covered_kinds(command, folder, folder, shells=shells)
+    return bool(kinds) and _COMMAND_CLASSES.issuperset(kinds)
+
+
 def _folder(value: Any) -> str:
     """A folder that exists, resolved; '' otherwise."""
 
@@ -190,7 +205,7 @@ def _command_scope(tool: str, payload: Mapping[str, Any]) -> Scope | None:
         return None
     command = str(args.get("command") or "")
     folder = _folder(payload.get("folder_path"))
-    if not folder or not command_ok(command, folder):
+    if not folder or not command_ok(command, folder) or not command_stays(tool, command, folder):
         return None
     return Scope("command", tool, folder=folder, command=command)
 
@@ -494,7 +509,7 @@ def narrowed(rule: Rule, command: str) -> Scope:
     if rule.scope.kind != "command":
         raise RuleError("rule_not_editable")
     text = str(command or "").strip()
-    if not command_ok(text, rule.scope.folder):
+    if not command_ok(text, rule.scope.folder) or not command_stays(rule.scope.tool, text, rule.scope.folder):
         raise RuleError("rule_command_refused")
     return Scope("command", rule.scope.tool, folder=rule.scope.folder, command=text)
 

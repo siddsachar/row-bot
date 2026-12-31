@@ -177,7 +177,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   third of the screen is approved in Row-Bot.
 - **Allow in this chat says exactly what it covers** - on a command's card, the line under it now says which later
   commands your yes covers in the chat's folder. Running programs and changing files that are there count apart, and a
-  command that deletes or goes outside the folder asks each time.
+  command that deletes or goes outside the folder asks each time. **Always allow** reads a command the same way,
+  and your list of rules says when a command asks now.
 - **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
   itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
   requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
