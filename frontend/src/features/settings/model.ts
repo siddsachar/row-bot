@@ -76,7 +76,7 @@ export const settingsKeywords: Record<SettingsLeafId, string> = {
     'knowledge memory memories remember documents files upload pdf library embedding index search model wiki graph vault obsidian markdown',
   tracker: 'habits tracking health',
   tools:
-    'utilities built-in search web research custom tools api key tavily you.com wolfram',
+    'utilities built-in search web research custom tools api key tavily you.com searchapi wolfram',
   skills: 'skill library slash commands instructions clawhub create import',
   payments:
     'pay buy purchase checkout card link stripe allowance monthly limit spend pause receipts',
@@ -664,7 +664,8 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'tools',
     anchor: 'search-tools',
     label: 'Search and knowledge tools',
-    keywords: 'web search tavily arxiv duckduckgo you.com youcom wolfram',
+    keywords:
+      'web search tavily arxiv duckduckgo you.com youcom searchapi wolfram',
   },
   {
     leaf: 'tools',
@@ -683,6 +684,12 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'youcom_search.credential',
     label: 'You.com API key',
     keywords: 'web search credential youcom',
+  },
+  {
+    leaf: 'tools',
+    anchor: 'searchapi_search.credential',
+    label: 'SearchApi API key',
+    keywords: 'web search credential google',
   },
   {
     leaf: 'tools',

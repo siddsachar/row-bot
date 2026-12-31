@@ -246,6 +246,7 @@ describe('settings navigation metadata', () => {
       'Tavily API key',
       'Wolfram Alpha App ID',
       'You.com API key',
+      'SearchApi API key',
     ]);
     for (const query of ['camera', 'claude', 'steps', 'blocked'])
       expect(searchSettings(query)).not.toEqual([]);

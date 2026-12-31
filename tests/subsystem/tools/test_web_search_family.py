@@ -20,7 +20,8 @@ OLD = {"duckduckgo", "wikipedia", "arxiv", "youtube_search"}
 @pytest.fixture
 def searched(monkeypatch):
     """Each source's engine replaced by one that records the query and says which engine answered."""
-    from row_bot.tools import arxiv_tool, duckduckgo_tool, web_search_tool, wikipedia_tool, youcom_search_tool, youtube_tool
+    from row_bot.tools import (arxiv_tool, duckduckgo_tool, searchapi_search_tool, web_search_tool, wikipedia_tool,
+                               youcom_search_tool, youtube_tool)
 
     asked: list[tuple[str, str]] = []
 
@@ -36,6 +37,7 @@ def searched(monkeypatch):
     monkeypatch.setattr(youtube_tool, "_search_youtube", engine("youtube"))
     monkeypatch.setattr(web_search_tool.WebSearchTool, "execute", engine("tavily"))
     monkeypatch.setattr(youcom_search_tool.YouComSearchTool, "execute", engine("youcom"))
+    monkeypatch.setattr(searchapi_search_tool.SearchApiSearchTool, "execute", engine("searchapi"))
     return asked
 
 
@@ -92,6 +94,26 @@ def test_tavily_comes_before_youcom_only_while_it_has_a_key(plain_chat, searched
     assert searched == [(engine, "rain in Leeds")]
 
 
+@pytest.mark.parametrize(("on", "keys", "engine"), [
+    ([], {"SEARCHAPI_API_KEY"}, "searchapi"),
+    ([], set(), "searchapi"),  # On without a key, it says so itself: the words go nowhere else.
+    (["youcom_search"], {"SEARCHAPI_API_KEY"}, "youcom"),
+    (["web_search"], {"TAVILY_API_KEY", "SEARCHAPI_API_KEY"}, "tavily"),
+    (["web_search"], {"SEARCHAPI_API_KEY"}, "searchapi"),
+    (["web_search"], set(), "searchapi"),
+])
+def test_searchapi_comes_after_the_services_already_there_and_before_duckduckgo(
+        plain_chat, searched, monkeypatch, on, keys, engine):  # noqa: F811
+    monkeypatch.setattr("row_bot.api_keys.get_key", lambda name: "synthetic" if name in keys else "")
+    before = set(plain_chat.graph()[0])
+    plain_chat.enabled += ["searchapi_search", *on]
+    bound = plain_chat.graph()[0]
+
+    assert set(bound) == before
+    bound["web_search"].invoke({"query": "rain in Leeds"})
+    assert searched == [(engine, "rain in Leeds")]
+
+
 def test_searching_for_youcoms_own_name_finds_web_search_while_it_is_on(plain_chat, searched):  # noqa: F811
     import json
 
@@ -143,7 +165,8 @@ def test_an_old_name_still_runs_its_search(plain_chat, searched, old, engine):  
 
 
 @pytest.mark.parametrize("where", ["a read-only Agent Profile", "Proactive Row-Bot's preparation"])
-@pytest.mark.parametrize(("extra", "engine"), [("", "duckduckgo"), ("web_search", "tavily"), ("youcom_search", "youcom")])
+@pytest.mark.parametrize(("extra", "engine"), [("", "duckduckgo"), ("web_search", "tavily"), ("youcom_search", "youcom"),
+                                               ("searchapi_search", "searchapi")])
 def test_a_search_is_a_read_where_only_reads_may_run(plain_chat, searched, where, extra, engine):  # noqa: F811
     """Security: a read-only Agent Profile, and Proactive Row-Bot's background preparation, run only reviewed reads;
     each search source was one, and every source of the one web_search still is."""

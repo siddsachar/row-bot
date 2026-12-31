@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from row_bot import refused_keys
 from row_bot.tools import youcom_search_tool as yc
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -82,7 +83,7 @@ def http(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setattr(yc, "YOUCOM_SEARCH_URL", state["address"] + "/v1/search")
     monkeypatch.setattr(yc, "YOUCOM_MCP_URL", state["address"] + "/mcp/free")
-    monkeypatch.setattr(yc, "_refused", "")
+    monkeypatch.setattr(refused_keys, "_refused", {})
     monkeypatch.setattr("row_bot.api_keys.get_key", lambda name: state["key"] if name == "YDC_API_KEY" else "")
     monkeypatch.setattr("row_bot.api_keys.key_status", lambda name: {"configured": bool(state["key"] or state["saved"])})
     state["tool"] = yc.YouComSearchTool().as_langchain_tool()
@@ -132,6 +133,20 @@ def test_it_shows_in_settings_with_an_optional_key():
     assert (key["name"], key["optional"], key["refused"]) == ("YDC_API_KEY", True, False)
     tavily = next(row for row in snapshot["items"] if row["tool_id"] == "web_search")
     assert tavily["credentials"][0]["optional"] is False
+
+
+def _said_refused(monkeypatch, saved: str) -> bool:
+    """Whether Settings says the saved key was refused, on You.com's row alone."""
+    from row_bot.application import settings_snapshot
+    from row_bot.secret_store import fingerprint
+
+    with monkeypatch.context() as patch:
+        patch.setattr(settings_snapshot, "_credential_status", lambda _name: {
+            "configured": bool(saved), "source": "keyring", "fingerprint": fingerprint(saved) if saved else ""})
+        rows = settings_snapshot._tools({}, {}, {}, {})["items"]
+    refused = {row["tool_id"] for row in rows for key in row["credentials"] if key["refused"]}
+    assert refused <= {"youcom_search"}
+    return bool(refused)
 
 
 # ── With a key: the Search API ────────────────────────────────────────────────
@@ -206,10 +221,8 @@ def test_a_service_that_cant_be_reached_or_is_too_slow_says_so(http, monkeypatch
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_key_never_turns_into_a_keyless_search(http, status, caplog):
+def test_a_refused_key_never_turns_into_a_keyless_search(http, status, caplog, monkeypatch):
     """Privacy: someone with a key chose You.com's keyed service, so their words never go to the free one instead."""
-    from row_bot.secret_store import fingerprint
-
     caplog.set_level(logging.DEBUG, logger="row_bot")
     http["key"] = KEY
     http["reply"] = reply(status, body={"detail": KEY})
@@ -220,10 +233,11 @@ def test_a_refused_key_never_turns_into_a_keyless_search(http, status, caplog):
     assert [call["path"] for call in http["calls"]] == ["/v1/search"]
     assert KEY not in result and KEY not in caplog.text and "boat race" not in caplog.text
     # Settings says so on the key's row, until a search is answered or another key is saved.
-    assert yc.key_refused(fingerprint(KEY)) and not yc.key_refused(fingerprint("another-ydc-9876")) and not yc.key_refused("")
+    assert _said_refused(monkeypatch, KEY) and not _said_refused(monkeypatch, "another-ydc-9876")
+    assert not _said_refused(monkeypatch, "")
     http["reply"] = reply(body=WEB)
     http["tool"].invoke({"query": "boat race"})
-    assert not yc.key_refused(fingerprint(KEY))
+    assert not _said_refused(monkeypatch, KEY)
 
 
 @pytest.mark.parametrize("key, saved, reason", [("", True, "can't be read"), ("ydc\nsplit", True, "isn't a key"),

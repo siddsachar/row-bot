@@ -35,6 +35,7 @@ const friendlyToolLabels: Record<string, string> = {
   web_search: 'Tavily web search',
   wolfram_alpha: 'Wolfram Alpha',
   youcom_search: 'You.com search',
+  searchapi_search: 'SearchApi search',
 };
 
 function friendlyToolLabel(id: string, label: string, source?: Source) {
