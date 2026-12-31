@@ -1188,6 +1188,8 @@ once.
   made it, Row-Bot no longer takes an extra turn to look for it. (#1570)
 - **Whisper beside a cloud search model** - on a Mac, Row-Bot could close when you used Whisper and searched your
   memories or documents with a cloud search model. It no longer does. Nothing is indexed again. (#1533)
+- **Search on a rented Windows computer** - some Windows computers in the cloud report a processor feature they can't
+  use, and Row-Bot closed there as the Qwen3 search model started. It no longer does, and nothing is indexed again.
 - **A package that can't be read** - one with a damaged `plugin.json` no longer hides every other package in Apps. It's
   listed, says what is wrong, and can be removed there. Home names it once. If a list can't be read, Apps says so.
   (#1573)

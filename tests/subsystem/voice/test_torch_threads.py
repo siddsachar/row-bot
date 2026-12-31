@@ -1,10 +1,12 @@
-"""PyTorch's threads start before PyTorch is imported, so Windows never stops Row-Bot while they do.
+"""PyTorch's threads start before PyTorch is imported, so Windows never stops Row-Bot while they do, and where
+Windows reports Intel's AMX, PyTorch is told to compute without it.
 
 A fake PyTorch on the path and a fake library record the order; the last test uses the real ones.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import types
@@ -27,6 +29,7 @@ def order(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.delitem(sys.modules, "torch", raising=False)
     monkeypatch.setattr(torch_threads.sys, "platform", "win32")
+    monkeypatch.setattr(torch_threads, "_enabled_processor_state", lambda: 0xE7)  # AVX-512, no AMX.
 
     def load(path: str):
         assert path == str(library)
@@ -76,6 +79,53 @@ def test_nothing_is_loaded_where_it_does_not_apply(order, monkeypatch, tmp_path)
     monkeypatch.setattr(torch_threads.sys, "platform", "darwin")
     torch_threads.start()
     assert order == []
+
+
+def test_sensevoice_starts_the_threads_before_its_model(order, monkeypatch, tmp_path):
+    from row_bot.voice import local_provider
+
+    fake = types.ModuleType("funasr")
+    fake.AutoModel = _model_class(order)
+    monkeypatch.setitem(sys.modules, "funasr", fake)
+    provider = local_provider.LocalFunASRProvider()
+    ready = types.SimpleNamespace(ready=True, model_path=tmp_path, reason="")
+    monkeypatch.setattr(provider, "runtime_status", lambda: ready)
+
+    provider.ensure_model()
+
+    assert order == ["threads", "model"]
+
+
+@pytest.fixture
+def limits(monkeypatch):
+    """oneDNN's limits as they stand; whatever a test sets goes again."""
+    for name in ("ONEDNN_MAX_CPU_ISA", "DNNL_MAX_CPU_ISA"):
+        monkeypatch.setenv(name, "")
+    return lambda: (os.environ["ONEDNN_MAX_CPU_ISA"], os.environ["DNNL_MAX_CPU_ISA"])
+
+
+def test_pytorch_computes_without_amx_where_windows_reports_it(order, limits, monkeypatch):
+    torch_threads.start()
+    assert limits() == ("", "")  # No AMX: nothing is taken from the processor.
+
+    monkeypatch.setattr(torch_threads, "_enabled_processor_state", lambda: 0x608E7)
+    monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))  # Imported already, by something else.
+    torch_threads.start()
+    assert limits() == ("AVX512_CORE_FP16", "")
+
+
+@pytest.mark.parametrize("name", ["ONEDNN_MAX_CPU_ISA", "DNNL_MAX_CPU_ISA"])
+def test_a_limit_the_person_set_stays(order, limits, monkeypatch, name):
+    monkeypatch.setattr(torch_threads, "_enabled_processor_state", lambda: 0x608E7)
+    monkeypatch.setenv(name, "AVX2")
+    before = limits()
+    torch_threads.start()
+    assert limits() == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks Windows")
+def test_windows_says_what_the_processor_has_switched_on():
+    assert torch_threads._enabled_processor_state() & 0b11 == 0b11  # x87 and SSE, on every 64-bit Windows.
 
 
 @pytest.mark.slow
