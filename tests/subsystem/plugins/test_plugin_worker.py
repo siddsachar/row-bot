@@ -813,6 +813,27 @@ def test_manifest_only_mcp_uses_prepared_python_and_revokes_stale_launch(worker_
         resolve_prepared_plugin_mcp_launch("plugin_sample_plugin_fixture", config)
 
 
+def test_a_packages_own_mcp_server_starts_with_a_home_of_its_own(worker_fixture, tmp_path, monkeypatch):
+    from pathlib import Path
+    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.mcp_client import runtime
+    from tests.fixtures.mcp import server_that_reports, start_and_read
+    for name in ("OPENAI_API_KEY", "MADE_UP_CLOUD_TOKEN"):
+        monkeypatch.setenv(name, "made-up-value")
+    homes = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")
+    report = tmp_path / "report.json"
+    config = _mcp_config(worker_fixture, server_that_reports(report, *homes, "HOMEDRIVE", "HOMEPATH"), register_only=True)
+
+    names, places = start_and_read(runtime.McpServerRuntime("plugin_sample_plugin_fixture", config), report)
+
+    runs = get_row_bot_data_dir(create=False).absolute() / "plugin_worker_runs"
+    assert {Path(places[name]).parent for name in homes} == {runs}
+    if os.name == "nt":
+        assert places["HOMEDRIVE"] + places["HOMEPATH"] == places["HOME"]
+    assert {"PYTHONNOUSERSITE", "NETRC"} <= names
+    assert not {"OPENAI_API_KEY", "MADE_UP_CLOUD_TOKEN"} & names
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows Job Object verification")
 @pytest.mark.parametrize("exit_mode", ["normal", "blocked"])
 def test_actual_mcp_sdk_cleanup_terminates_prepared_worker_descendant(worker_fixture, exit_mode):

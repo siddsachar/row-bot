@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from tests.fixtures.mcp import FakeCallResult, FakeContentBlock, FakeMcpTool, reviewed_way
@@ -319,7 +321,6 @@ def _stdio_launch(monkeypatch, cfg: dict, name: str = "fixture"):
 
     from row_bot.mcp_client import runtime
 
-    monkeypatch.setattr(runtime, "_resolve_stdio_command", lambda command, _env: command)
     captured = []
 
     @asynccontextmanager
@@ -342,7 +343,7 @@ def _stdio_launch(monkeypatch, cfg: dict, name: str = "fixture"):
 
     monkeypatch.setattr(runtime, "stdio_client", stdio)
     monkeypatch.setattr(runtime, "ClientSession", Session)
-    server = runtime.McpServerRuntime(name, {"command": "fixture-server", **cfg})
+    server = runtime.McpServerRuntime(name, {"command": sys.executable, **cfg})
 
     async def connect():
         await server._connect()
@@ -380,7 +381,8 @@ def test_a_stdio_server_without_a_folder_starts_in_one_of_its_own(monkeypatch, t
 def host_secrets(monkeypatch):
     """Row-Bot's environment on a self-hosted install: provider and channel keys, and its own secret."""
     for name, value in {"OPENAI_API_KEY": "sk-external-synthetic", "TELEGRAM_BOT_TOKEN": "telegram-synthetic",
-                        "ROW_BOT_LAUNCH_SECRET": "launch-secret-synthetic", "WORKSPACE_FLAVOUR": "kept"}.items():
+                        "ROW_BOT_LAUNCH_SECRET": "launch-secret-synthetic", "WORKSPACE_FLAVOUR": "sour",
+                        "HTTPS_PROXY": "http://proxy.example.test:8080"}.items():
         monkeypatch.setenv(name, value)
 
 
@@ -389,14 +391,28 @@ def test_a_stdio_server_starts_without_row_bots_keys_unless_it_is_given_them(mon
 
     assert not {"OPENAI_API_KEY", "TELEGRAM_BOT_TOKEN", "ROW_BOT_LAUNCH_SECRET"} & set(environment)
     assert environment["SERVER_API_KEY"] == "explicit-synthetic"  # Its own variables, given explicitly.
-    assert environment["WORKSPACE_FLAVOUR"] == "kept"
+    assert "WORKSPACE_FLAVOUR" not in environment  # Anything else in the person's environment may be a key too.
+    assert environment["HTTPS_PROXY"] == "http://proxy.example.test:8080" and "PATH" in environment
 
 
 def test_a_stdio_server_inherits_only_the_keys_it_opts_into(monkeypatch, host_secrets) -> None:
-    environment = _stdio_launch_environment(monkeypatch, {"inherit_env": ["OPENAI_API_KEY"]})
+    environment = _stdio_launch_environment(
+        monkeypatch, {"inherit_env": ["OPENAI_API_KEY", "WORKSPACE_FLAVOUR", "ROW_BOT_LAUNCH_SECRET"]})
 
-    assert environment["OPENAI_API_KEY"] == "sk-external-synthetic"
-    assert "TELEGRAM_BOT_TOKEN" not in environment and "ROW_BOT_LAUNCH_SECRET" not in environment
+    assert environment["OPENAI_API_KEY"] == "sk-external-synthetic" and environment["WORKSPACE_FLAVOUR"] == "sour"
+    assert "TELEGRAM_BOT_TOKEN" not in environment
+    assert "ROW_BOT_LAUNCH_SECRET" not in environment  # Row-Bot's own: never, whoever asks.
+
+
+def test_a_proxy_address_with_a_sign_in_reaches_only_a_server_that_names_it(monkeypatch) -> None:
+    signed_in = "http://someone:made-up-password@proxy.example.test:8080"
+    monkeypatch.setenv("HTTPS_PROXY", signed_in)
+    monkeypatch.setenv("NO_PROXY", "localhost")
+
+    environment = _stdio_launch_environment(monkeypatch, {})
+    assert "HTTPS_PROXY" not in environment and environment["NO_PROXY"] == "localhost"
+    for cfg in ({"inherit_env": ["HTTPS_PROXY"]}, {"env": {"HTTPS_PROXY": signed_in}}):
+        assert _stdio_launch_environment(monkeypatch, cfg)["HTTPS_PROXY"] == signed_in
 
 
 def test_a_servers_opt_in_keeps_only_variable_names() -> None:
