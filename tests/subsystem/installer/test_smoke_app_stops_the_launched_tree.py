@@ -8,9 +8,11 @@ smoke sends SIGTERM and the launcher stops its server itself.)
 from __future__ import annotations
 
 import socket
+import subprocess
 import sys
 import textwrap
 import time
+from pathlib import Path
 
 import psutil
 import pytest
@@ -32,9 +34,11 @@ FAKE_LAUNCHER = textwrap.dedent("""
     import subprocess
     import sys
 
+    import psutil
+
     server_child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
     with open(sys.argv[2], "w", encoding="utf-8") as handle:
-        handle.write(str(server_child.pid))
+        handle.write(f"{server_child.pid} {psutil.Process(server_child.pid).create_time()!r}")
 
     class Health(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -57,31 +61,54 @@ def _free_port() -> int:
         return probe.getsockname()[1]
 
 
-def _running(pid: int) -> bool:
+def _server_child(written: Path) -> psutil.Process | None:
+    """The very process the fake launcher started, or None once it is gone (its number may be another's by now)."""
+    pid, started = written.read_text(encoding="utf-8").split()
     try:
-        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+        process = psutil.Process(int(pid))
+        return process if process.create_time() == float(started) else None
     except psutil.NoSuchProcess:
-        return False
+        return None
+
+
+def _smoke_ends_the_server_child(tmp_path: Path) -> None:
+    launcher = tmp_path / "fake_launcher.py"
+    launcher.write_text(FAKE_LAUNCHER, encoding="utf-8")
+    written = tmp_path / "server-child.txt"
+    port = _free_port()
+    result = smoke_app.run_app_smoke(
+        command=[sys.executable, str(launcher), str(port), str(written)],
+        cwd=tmp_path, port=port, timeout=30, check_root=False, public_probes=True,
+        data_dir=tmp_path / "data",
+    )
+    child = _server_child(written) if written.exists() else None
+    try:
+        assert result.ok, result.messages
+        if child is not None:
+            child.wait(timeout=5)
+    except psutil.TimeoutExpired:
+        pytest.fail("the launched command's child outlived the smoke")
+    finally:
+        if child is not None and child.is_running():
+            child.kill()
 
 
 def test_the_launchers_server_child_stops_with_the_smoke(tmp_path) -> None:
-    launcher = tmp_path / "fake_launcher.py"
-    launcher.write_text(FAKE_LAUNCHER, encoding="utf-8")
-    child_pid_file = tmp_path / "server-child.pid"
-    port = _free_port()
-    child_pid = None
-    try:
-        result = smoke_app.run_app_smoke(
-            command=[sys.executable, str(launcher), str(port), str(child_pid_file)],
-            cwd=tmp_path, port=port, timeout=30, check_root=False, public_probes=True,
-            data_dir=tmp_path / "data",
-        )
-        assert result.ok, result.messages
-        child_pid = int(child_pid_file.read_text(encoding="utf-8"))
-        deadline = time.monotonic() + 5
-        while _running(child_pid) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not _running(child_pid), "the launched command's child outlived the smoke"
-    finally:
-        if child_pid is not None and _running(child_pid):
-            psutil.Process(child_pid).kill()
+    _smoke_ends_the_server_child(tmp_path)
+
+
+def test_a_child_started_at_once_stops_with_the_smoke_on_a_slow_computer(tmp_path, monkeypatch) -> None:
+    """The smoke goes on only once the command has started its server, or is held from starting anything."""
+    start = subprocess.Popen
+    written = tmp_path / "server-child.txt"
+
+    def slow_start(*args, **kwargs):
+        process = start(*args, **kwargs)
+        started = psutil.Process(process.pid)
+        deadline = time.monotonic() + 30
+        while not written.exists() and started.status() != psutil.STATUS_STOPPED and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return process
+
+    monkeypatch.setattr(smoke_app.subprocess, "Popen", slow_start)
+    _smoke_ends_the_server_child(tmp_path)

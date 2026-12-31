@@ -83,6 +83,16 @@ jobs:
             tier: python-full
             shard: "2/2"
     steps: &full-suite
+      - name: Print the processor's name (a rare native crash may belong to one processor)
+        continue-on-error: true
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) grep -m1 "model name" /proc/cpuinfo ;;
+            macOS) sysctl -n machdep.cpu.brand_string ;;
+            Windows) powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name" ;;
+          esac
+
       - uses: actions/checkout@v7
 
       - name: Build local client assets

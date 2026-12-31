@@ -102,17 +102,39 @@ def _check_root(result: SmokeResult, port: int) -> bool:
     return True
 
 
+# Creation flags for a process given to _job_owning_tree, which lets it run: on Windows
+# CREATE_SUSPENDED, so it can't start anything before the job holds it.
+HELD_START = getattr(subprocess, "CREATE_NO_WINDOW", 0) | (0x00000004 if os.name == "nt" else 0)
+
+
 def _job_owning_tree(proc: subprocess.Popen) -> int | None:
-    """Windows: a job holding the launched process, so ending the job ends its whole tree.
+    """Windows: a job holding the process started with HELD_START, so ending the job ends its whole tree.
 
     A launcher runs its server as a child. TerminateProcess can't be caught, so a
     launcher ended that way never stops that child (B203); terminating the job
-    does. Children join the job as they start. Elsewhere the smoke sends SIGTERM,
-    which the launcher handles by stopping its server.
+    does. Children join the job as they start, but one that already runs stays
+    outside, with all it starts: a virtual environment's python.exe has its real
+    Python as a child within milliseconds. So the process is held until it is in
+    the job, and only then runs. Elsewhere the smoke sends SIGTERM, which the
+    launcher handles by stopping its server.
     """
     handle = getattr(proc, "_handle", None)
     if os.name != "nt" or handle is None:
         return None
+    import ctypes
+    from ctypes import wintypes
+
+    job = _new_job(int(handle))
+    if ctypes.WinDLL("ntdll").NtResumeProcess(wintypes.HANDLE(int(handle))) < 0:
+        if job is not None:
+            _end_job(job)
+        proc.kill()
+        raise OSError("the launched process could not be let run")
+    return job
+
+
+def _new_job(handle: int) -> int | None:
+    """A new job with the process in it, or None."""
     import ctypes
     from ctypes import wintypes
 
@@ -121,7 +143,7 @@ def _job_owning_tree(proc: subprocess.Popen) -> int | None:
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
         return None
-    if not kernel32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(int(handle))):
+    if not kernel32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(handle)):
         kernel32.CloseHandle(wintypes.HANDLE(job))
         return None
     return job
@@ -193,7 +215,7 @@ def run_app_smoke(
                 cmd,
                 cwd=str(cwd_path),
                 env=env,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                creationflags=HELD_START,
                 stdout=stdout_file,
                 stderr=stderr_file,
             )
