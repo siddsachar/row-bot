@@ -3,12 +3,13 @@ that ends on its own leaves what it deliberately launched while a stop still end
 from pathlib import Path
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from uuid import uuid4
 
+import psutil
 import pytest
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -90,7 +91,5 @@ def test_only_a_released_command_leaves_what_it_launched_running(release):
             with pytest.raises(ProcessLookupError):
                 os.kill(launched, 0)
     finally:
-        try:
-            os.kill(launched, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        with suppress(psutil.NoSuchProcess):
+            psutil.Process(launched).kill()

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import PurePath
 from typing import Any
 
@@ -60,15 +60,15 @@ def is_own(pid: int) -> bool:
         return False
     if pid in _started and _started[pid] in (None, born):
         return True
-    try:
-        if any(parent.pid == os.getpid() for parent in process.parents()):
-            return True
-    except psutil.Error:
-        pass
-    try:
-        return process.environ().get(_MARK) == _RUN
-    except (psutil.Error, OSError):
-        return False
+    own = False
+    with suppress(psutil.Error):
+        own = any(parent.pid == os.getpid() for parent in process.parents())
+    if not own:
+        with suppress(psutil.Error, OSError):
+            own = process.environ().get(_MARK) == _RUN
+    if own:
+        _started[pid] = born  # Still known when it ends between this check and the call.
+    return own
 
 
 def _refuse(what: str) -> NotThisRunsProcess:
@@ -145,15 +145,35 @@ def guard() -> None:
         _guard_psutil(name)
 
 
+def _still_runs(process: psutil.Process) -> bool:
+    try:
+        return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.Error:
+        return True
+
+
+def _remember_children(process: psutil.Process) -> None:
+    """What *process* started is this run's too, also once it has ended and with an environment of its own."""
+    with suppress(psutil.Error):
+        for child in process.children(recursive=True):
+            _started[child.pid] = _birth(child.pid)
+
+
 def _guard_psutil(name: str) -> None:
     real = getattr(psutil.Process, name)
 
     def ends(self: psutil.Process, *args: Any) -> None:
-        # One that has ended is psutil's to refuse: it knows a number that was given out again.
-        if not is_own(self.pid) and self.is_running():
+        if is_own(self.pid):
+            _remember_children(self)
+            return real(self, *args)
+        if _still_runs(self):
             _refuse(f"psutil.Process({self.pid}).{name}()")
             raise psutil.AccessDenied(self.pid, msg="a test ends only processes its own run started")
-        return real(self, *args)
+        if not self.is_running():  # Ended, whoever has its number now: psutil's own answer.
+            raise psutil.NoSuchProcess(self.pid)
+        return None
 
     setattr(psutil.Process, name, ends)
 

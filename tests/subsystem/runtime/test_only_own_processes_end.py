@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+from contextlib import suppress
 
 import psutil
 import pytest
@@ -105,7 +106,40 @@ def test_what_a_test_started_can_be_ended_also_once_its_parent_has_gone(tmp_path
     started = subprocess.run([sys.executable, "-c", keeps_the_mark, str(leave), WAITS], capture_output=True, text=True,
                              timeout=60, check=True)
     left = psutil.Process(int(started.stdout))
-    for process in [*left.children(recursive=True), left]:
-        process.kill()
+    for process in [left, *left.children(recursive=True)]:
+        with suppress(psutil.NoSuchProcess):  # On Windows python.exe of a venv ends with the real one.
+            process.kill()
     psutil.wait_procs([left], timeout=30)
     assert not left.is_running() and refused() == []
+
+
+def test_a_whole_family_can_be_ended_parent_first_with_an_environment_of_its_own(tmp_path, refused):
+    starts_one_and_stays = """
+import os, subprocess, sys
+child = subprocess.Popen([sys.executable, "-c", sys.argv[2], sys.argv[1]], stdout=subprocess.DEVNULL)
+print(child.pid, flush=True)
+child.wait()
+"""
+    bare = {name: value for name, value in os.environ.items() if name != "ROW_BOT_TEST_RUN"}
+    parent = subprocess.Popen([sys.executable, "-c", starts_one_and_stays, str(tmp_path / "leave"), WAITS], env=bare,
+                              stdout=subprocess.PIPE, text=True)
+    child = psutil.Process(int(parent.stdout.readline()))
+    family = [psutil.Process(parent.pid), child, *child.children(recursive=True)]
+    for process in family:
+        with suppress(psutil.NoSuchProcess):
+            process.kill()
+    parent.wait(30)
+    parent.stdout.close()
+    assert psutil.wait_procs(family, timeout=30)[1] == [] and refused() == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no ended process in its parent's name")
+def test_one_that_ended_and_waits_for_its_parent_is_nobody_to_protect(tmp_path, refused, monkeypatch):
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    process = psutil.Process(ended.pid)
+    while process.status() != psutil.STATUS_ZOMBIE:
+        pass
+    monkeypatch.setattr(own_processes, "is_own", lambda _pid: False)
+    process.kill()
+    ended.wait(30)
+    assert refused() == []
