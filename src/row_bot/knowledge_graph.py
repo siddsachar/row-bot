@@ -1930,13 +1930,40 @@ def _upsert_index(entity_id: str) -> None:
         logger.info("Memory search index update deferred: %s", exc)
 
 
-def _remove_from_index(entity_id: str, *, cancelled: Callable[[], bool] | None = None) -> None:
+def _remove_from_index(entity_id: str, *, cancelled: Callable[[], bool] | None = None) -> bool:
+    """Take what was deleted out of search. A memory is deleted once its row is gone, whatever search does: when this
+    can't be done now it stays queued (``memory_index_retry``, the sweep, or the person's Rebuild after another search
+    model was chosen), the other clean-ups go on and nobody is told that the delete failed. Results without a row are
+    never shown meanwhile. False when it waits; it only raises for a Stop, or an approval that ended."""
+    options = {"cancelled": cancelled} if cancelled is not None else {}
     try:
-        _publish_vector_projection(allow_embedding=False, incremental=True,
-                                   **({"cancelled": cancelled} if cancelled is not None else {}))
+        for attempt in range(_UPSERT_ATTEMPTS):
+            try:
+                _publish_vector_projection(allow_embedding=False, incremental=True, **options)
+                return True
+            except KnowledgeProjectionRaced:
+                if attempt + 1 == _UPSERT_ATTEMPTS:
+                    raise
     except Exception as exc:
-        _persist_projection_failure("removal_incomplete", exc)
-        raise
+        logger.info("Taking a deleted memory out of search waits (%s)", type(exc).__name__)
+        try:
+            _persist_projection_failure("removal_incomplete", exc)
+        except Exception:  # The disk is full, say: the deletion itself queued the work.
+            _tell_retry()
+        _cancel_projection(cancelled)
+    return False
+
+
+def retire_deleted_vectors() -> None:
+    """Take memories out of search whose removal still waits. It needs no search model, unlike what the retry adds."""
+    conn = _get_conn()
+    try:
+        waits = conn.execute("""SELECT 1 FROM knowledge_projection_work WHERE semantic_pending=1
+            AND entity_id NOT IN (SELECT id FROM entities) LIMIT 1""").fetchone()
+    finally:
+        conn.close()
+    if waits:
+        _remove_from_index("")
 
 
 def _vector_readiness():
@@ -3385,13 +3412,9 @@ def _cleanup_deleted(captured: list[dict[str, Any]]) -> dict[str, str]:
             _delete_fts_entity(str(entity["id"]))
         except Exception:
             cleanup["lexical_index"] = "failed"
-        try:
-            if not _skip_reindex:
-                _remove_from_index(str(entity["id"]))
-            else:
-                cleanup["vector_index"] = "skipped"
-        except Exception:
-            cleanup["vector_index"] = "failed"
+        # What can't go now is done later by itself, so it is no failure to tell the person about.
+        if _skip_reindex or not _remove_from_index(str(entity["id"])):
+            cleanup["vector_index"] = "skipped"
         try:
             _wiki_delete_entity(entity)
         except Exception:
@@ -3763,28 +3786,39 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     for entity in filter(None, (get_entity(row["id"]) for row in kept)):
         _wiki_export_entity(entity)
 
+    # They are deleted: search catches up by itself, and nothing below waits for it.
     if validate is None:
         _remove_from_index("")
-        rebuild_fts_index()
     else:
         def cancelled():
             validate()
             return False
         _remove_from_index("", cancelled=cancelled)
-        rebuild_fts_index(validate=validate)
-
-    # Wiki vault cleanup
-    for entity in cleanup_entities.values():
-        if validate is not None:
-            validate()
-        if retry_entities is None and validate is None:
-            _wiki_delete_entity(entity)
-        else:
-            wiki_vault.delete_entity_md(entity, only_if_entity_absent=True,
-                                       **({"validate": validate} if validate is not None else {}))
-    if cleanup_entities:
-        wiki_vault.drop_from_indexes(**({"validate": validate} if validate is not None else {}))
-    memory_traces.clean_up()
+    durable = retry_entities is not None or validate is not None  # Its owner tries again.
+    try:
+        try:
+            rebuild_fts_index(**({"validate": validate} if validate is not None else {}))
+        except Exception as exc:  # Their words left that index with their rows.
+            if durable:
+                raise
+            logger.warning("The word index wasn't written anew after a delete (%s)", type(exc).__name__)
+        # Wiki vault cleanup
+        for entity in cleanup_entities.values():
+            if validate is not None:
+                validate()
+            if not durable:
+                _wiki_delete_entity(entity)
+            else:
+                wiki_vault.delete_entity_md(entity, only_if_entity_absent=True,
+                                           **({"validate": validate} if validate is not None else {}))
+        if cleanup_entities:
+            wiki_vault.drop_from_indexes(**({"validate": validate} if validate is not None else {}))
+    except Exception as exc:
+        if durable:
+            raise
+        logger.warning("The wiki articles of deleted memories were not all retired yet (%s)", type(exc).__name__)
+    finally:
+        memory_traces.clean_up()
 
     return len(current_ids)
 

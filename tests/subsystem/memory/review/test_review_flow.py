@@ -16,6 +16,7 @@ import pytest
 
 from row_bot.application.client_platform import ClientPlatformError
 from tests.helpers.memory_review import settle, snapshot
+from tests.helpers.memory_search import Search
 
 pytestmark = pytest.mark.subsystem
 
@@ -537,3 +538,21 @@ def test_two_facts_for_one_saved_memory_never_overwrite_each_other(stack, monkey
     entries = [e for e in found[user["id"]]["split"]["memories"] if "studio" in e["text"].lower()]
     assert [e["action"] for e in entries].count("update") == 1
     assert [e["action"] for e in entries].count("add") == len(entries) - 1
+
+
+def test_what_a_review_removes_is_counted_and_comes_back_while_search_waits(stack, monkeypatch) -> None:
+    kg = stack.kg
+    seeded = _seed(stack)
+    view, found = _review(stack.service)
+    before = snapshot(kg.DB_PATH)
+    search = Search(kg, monkeypatch)
+    kg.rebuild_index()
+    search.stop("disk full")
+
+    receipt = _apply(stack.service, view, [{"proposal_id": found[seeded[name]["id"]]["proposal_id"]}
+                                           for name in ("stale", "weather", "coffee2")])
+
+    assert (receipt["removed"], receipt["merged"], receipt["failed"]) == (2, 1, 0)
+    assert not any(kg.get_entity(seeded[name]["id"]) for name in ("stale", "weather", "coffee2"))
+    assert stack.service.undo(view["run_id"])["status"] == "undone"
+    assert snapshot(kg.DB_PATH) == before

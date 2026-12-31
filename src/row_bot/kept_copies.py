@@ -273,6 +273,10 @@ def sweep() -> int:
     from row_bot import knowledge_graph, memory_traces
 
     memory_traces.clean_up()  # Last: what the copies that just went held is gone now.
+    try:
+        knowledge_graph.retire_deleted_vectors()
+    except Exception as error:
+        logger.warning("Memory search keeps deleted memories' numbers until the next sweep (%s)", type(error).__name__)
     knowledge_graph.compact_once()
     memory_traces.tidy_files()
     return removed
