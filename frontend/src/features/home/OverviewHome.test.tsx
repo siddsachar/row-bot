@@ -29,6 +29,7 @@ import { OverlayProvider } from '../../ui/overlays';
 import OverviewHome, { type OverviewHomeProps } from './OverviewHome';
 import AttentionIndicator from '../shell/AttentionIndicator';
 import { setHomeDraft } from '../shell/new-chat';
+import { takeEarlyPress } from '../shell/typed-ahead';
 import { voiceReasons } from '../shell/voice-reasons';
 import { textRoom } from '../../../tests/text-room';
 
@@ -1188,6 +1189,20 @@ it('keeps the Ask box from starting a second chat while one is being made', asyn
   expect(handlers.onAsk).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Start chat' })).toBeDisabled();
 });
+
+it.each(['Enter', 'Start chat'])(
+  'a press in the Ask box while New chat makes an empty chat goes with the text to it (%s, U170)',
+  async (how) => {
+    const user = userEvent.setup();
+    show({ asking: true, takesTyped: true });
+    const ask = screen.getByRole('textbox', { name: 'Ask Row-Bot' });
+    await user.type(ask, 'Plan my week');
+    if (how === 'Enter') await user.keyboard('{Enter}');
+    else await user.click(screen.getByRole('button', { name: how }));
+    expect(handlers.onAsk).not.toHaveBeenCalled();
+    expect(takeEarlyPress()).toMatchObject({ text: 'Plan my week' });
+  },
+);
 
 it('starts a new design, code folder or workflow from the quick-start icons', () => {
   show();

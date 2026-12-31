@@ -440,6 +440,44 @@ test.describe('a message that has to wait a moment says so (U170)', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     });
 
+  for (const from of ['Home', 'a chat'])
+    test(`pressed right after New chat, before the chat exists, from ${from}`, async ({
+      page,
+    }) => {
+      test.skip(onPhoneWidth(page), 'Return adds a line on a phone.');
+      if (from === 'Home') await page.goto('/app-v2/');
+      else {
+        await newConversation(page);
+        // Used, so that New chat makes another.
+        await composer(page).fill('Stays in the first chat');
+      }
+      await expect(page.locator('.connection-status.connected')).toHaveText(
+        'Connected',
+      );
+      let make = () => {};
+      const made = new Promise<void>((resolve) => {
+        make = resolve;
+      });
+      await page.route('**/api/v1/conversations/commands', async (route) => {
+        await made;
+        await route.continue();
+      });
+      const before = page.url();
+      await page.getByRole('button', { name: 'New chat', exact: true }).click();
+      await page.keyboard.type(quick('First'));
+      await page.keyboard.press('Enter');
+      make();
+      await expect(page).not.toHaveURL(before);
+      await wentOnce(page, ['First']);
+      await expect(page.locator('.message-user')).toHaveCount(1);
+      if (from === 'a chat') {
+        await page.goto(before);
+        await expect(composer(page)).toHaveValue('Stays in the first chat');
+        await expect(page.locator('.message-user')).toHaveCount(0);
+      }
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+
   test('and that it wasn’t sent, after Stop', async ({ page }, info) => {
     test.skip(onPhoneWidth(page), 'Sets its own widths.');
     const finish = await stillFinishing(page, 'target fixture');

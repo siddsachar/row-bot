@@ -145,12 +145,15 @@ const setUp = new WeakMap<object, string>();
 export default function Home({
   onAsk,
   asking = false,
+  takesTyped = false,
   onPanel,
 }: {
   /** Start a new chat from Overview's Ask box (the shell's New chat owner). */
   onAsk?: (text: string, options?: { send: false; voice?: HomeVoice }) => void;
   /** A new chat is being made. */
   asking?: boolean;
+  /** That chat gets what is written here meanwhile, and a press on Send with it. */
+  takesTyped?: boolean;
   /** Show a resource's panel: a new design or code folder opens there. */
   onPanel?: (panel: PanelDescriptor, options?: { wide?: boolean }) => void;
 } = {}) {
@@ -886,6 +889,7 @@ export default function Home({
                   )}
                   onAsk={onAsk}
                   asking={asking}
+                  takesTyped={takesTyped}
                   onNewResource={onPanel && newResource}
                   onNewWorkflow={
                     taskEditSessions
