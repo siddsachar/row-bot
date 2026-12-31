@@ -64,6 +64,7 @@ _MESSAGES = {
     "key_required": "Connect the account for this connection before testing its tools.",
     "inputs_required": "Add the settings this connection needs.",
     "connection_failed": "The connection failed or its cleanup needs attention.",
+    "connection_lost": "Its connection was lost. Row-Bot connects again when it's next used.",
     "cleanup_incomplete": "The connection failed or its cleanup needs attention.",
     "missing_runtime": "Finish the required runtime setup.",
     "package_preparation": "Finish the required runtime setup.",
@@ -281,6 +282,8 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
         pass  # Turned off: how its last connection ended is over. Turning it on connects again, and says so if it can't.
     elif state == "error" and runtime.get("tools_changed"):
         found.append(blocker("tools_changed", _tools_changed(runtime["tools_changed"])))
+    elif state in {"failed", "stopped"} and runtime.get("reconnects"):
+        found.append(blocker("connection_lost"))  # Nothing to act on: chats go on offering it.
     elif state in _FAILED and not runtime.get("sign_in_failed"):
         found.append(blocker("cleanup_incomplete") if state == "cleanup_incomplete" else
                      blocker({"files_changed": "connection_failed", "check_stopped": "start_stopped"}.get(
