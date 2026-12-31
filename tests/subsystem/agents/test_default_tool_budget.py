@@ -278,8 +278,11 @@ def test_tool_invoke_runs_a_bound_tool_through_its_own_gates(plain_chat):
         bound = graph.tools.tools_by_name
         assert {"calculate", "delete_memory"} <= set(bound) and not {"calculate", "delete_memory"} & set(on_demand)
         invoke = bound["tool_invoke"]
+        from row_bot import memory
+
+        saved = memory.save_memory("fact", "Blue teapot", "The blue teapot holds nine cups.")
         return (invoke.invoke({"name": "calculate", "arguments": {"expression": "6 * 7"}}),
-                invoke.invoke({"name": "delete_memory", "arguments": {"memory_id": "missing"}}))
+                invoke.invoke({"name": "delete_memory", "arguments": {"memory_id": saved["id"]}}))
 
     worked, deleted = plain_chat.run(invoke_bound)
 

@@ -7,6 +7,7 @@ import {
   test,
 } from './evidence';
 import { dreams, memoryChanges } from './knowledge-activity-helpers';
+import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
 
 // Home › Knowledge's header and views (5.6 B2), end to end on the fixture
 // app: + Add › Memory saves a memory, Review settles one Row-Bot was unsure
@@ -156,6 +157,113 @@ for (const appearance of ['light', 'dark'] as const) {
     ).toBeChecked();
   });
 }
+
+const EDITED = 'Seed swap on Saturday';
+
+/** Writes *words* as the open memory's description and saves; the window closes. */
+async function correct(page: Page, words: string) {
+  const editor = page.getByRole('dialog', { name: 'Edit memory' });
+  const box = editor.getByRole('textbox', { name: 'Description' });
+  await expect(box).toBeEnabled();
+  // What was said of the save before is not said of this one.
+  await expect(editor.getByText(/^Saved\./)).toHaveCount(0);
+  await box.fill(words);
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+}
+
+/** The memory changed under an open editor: why nothing was saved is read beside Save. */
+async function refused(page: Page, info: TestInfo, name: string) {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 1,
+      owner: 'knowledge-header',
+      fixture: 'The memory is saved anew while its editor is open',
+    }),
+  });
+  const editor = page.getByRole('dialog', { name: 'Edit memory' });
+  const box = editor.getByRole('textbox', { name: 'Description' });
+  await expect(box).toHaveValue('Sow the beans after the last frost.');
+  await box.fill('Sow the beans in May.');
+  await knowledge(page, 'seeded');
+  const save = editor.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  const why = editor.getByRole('alert');
+  await expect(why).toContainText('This memory changed meanwhile');
+  await expect(why).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  const [said, button] = [await why.boundingBox(), await save.boundingBox()];
+  expect(button!.y - (said!.y + said!.height)).toBeGreaterThanOrEqual(0);
+  expect(button!.y - (said!.y + said!.height)).toBeLessThan(40);
+  await expect(box).toHaveValue('Sow the beans in May.');
+  await assertNoOverflow(page);
+  await screenshot(page, info, name);
+}
+
+// A memory just added is corrected without a reload, as often as the person likes (U143).
+test('a memory is added, corrected at once and corrected again', async ({
+  page,
+}, info) => {
+  test.skip(phone(info), 'A phone corrects them below');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await knowledge(page, 'seeded');
+  await page.goto('/app-v2/?tab=knowledge&view=list');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Memory', exact: true }).click();
+  const adding = page.getByRole('dialog', { name: 'Add memory' });
+  await adding.getByRole('textbox', { name: 'Subject' }).fill(EDITED);
+  await adding
+    .getByRole('textbox', { name: 'Description' })
+    .fill('Bring bean seeds.');
+  await adding.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(adding).toHaveCount(0);
+  for (const words of ['Bring pea seeds.', 'Bring pea and bean seeds.']) {
+    const row = rows(page).filter({ hasText: EDITED });
+    const edit = page.getByRole('button', { name: 'Edit memory' });
+    await expect(row).toBeVisible();
+    if (!(await edit.isVisible())) await row.click();
+    await edit.click();
+    await correct(page, words);
+    // The memory's own page beside the list says it.
+    await expect(page.getByText(words, { exact: true })).toBeVisible();
+  }
+  await rows(page).filter({ hasText: 'Spring planting' }).click();
+  await page.getByRole('button', { name: 'Edit memory' }).click();
+  await refused(page, info, 'knowledge-edit-refused');
+});
+
+test.describe('on a phone', () => {
+  onPhone(PHONES[0]);
+  test('a memory is corrected twice in a row, and a refusal is read beside Save', async ({
+    page,
+  }, info) => {
+    await asPairedPhone(page);
+    await knowledge(page, 'seeded');
+    await page.goto('/app-v2/?tab=knowledge');
+    const open = async (subject: string) => {
+      await page
+        .getByRole('list', { name: 'Memories' })
+        .getByRole('button', { name: new RegExp(`^${subject}`) })
+        .tap();
+      await page
+        .getByRole('dialog', { name: subject })
+        .getByRole('button', { name: 'Edit', exact: true })
+        .tap();
+    };
+    for (const words of ['By the south fence.', 'By the south wall.']) {
+      await open('Tomatoes by the fence');
+      await correct(page, words);
+      await expect(
+        page.getByRole('list', { name: 'Memories' }).getByText(words),
+      ).toBeVisible();
+    }
+    await open('Spring planting');
+    await refused(page, info, 'knowledge-edit-refused-phone');
+  });
+});
 
 // The search pill (A2) in that header: + Add and ⋯ keep their place whatever it says, and its action opens the
 // setting that fixes search.

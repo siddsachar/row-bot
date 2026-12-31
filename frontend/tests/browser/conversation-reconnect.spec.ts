@@ -85,3 +85,56 @@ test('a conversation whose server goes away keeps reconnecting, says so, and pic
   ).toBeAttached({ timeout: 40_000 });
   await expect(banner).toHaveCount(0);
 });
+
+test('a page whose first request to Row-Bot is never answered asks again and opens by itself', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  testInfo.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 404 (Not Found)',
+      count: 1,
+      upTo: true,
+      owner: 'conversation-reconnect',
+      fixture: 'Connected again, the page reads the appearance; none is saved',
+    }),
+  });
+  // U138: a restart or a change of network can swallow the handshake. The
+  // page then waited for it until the person reloaded.
+  let hold = true;
+  let asked = 0;
+  await page.route('**/api/v1/handshake', async (route) => {
+    asked += 1;
+    if (!hold) await route.continue();
+  });
+  await page.goto('/app-v2/');
+  await expect.poll(() => asked).toBe(1);
+  await page.waitForTimeout(3_000);
+  await expect(page.locator('.home-view')).toHaveCount(0);
+  hold = false;
+  await expect(page.locator('.home-view')).toBeVisible({ timeout: 25_000 });
+  expect(asked).toBe(2);
+  await shoot(page, testInfo, 'opened-after-a-held-answer');
+
+  // The same for a page left open while Row-Bot restarts.
+  hold = true;
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pagehide', { persisted: true }),
+    );
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  await expect.poll(() => asked).toBe(3);
+  await expect(page.getByText('Connecting to your workspace…')).toBeVisible();
+  hold = false;
+  await expect(page.getByText('Connecting to your workspace…')).toHaveCount(0, {
+    timeout: 25_000,
+  });
+  // Long enough for everything that follows a connection: it never asks twice.
+  await page.waitForTimeout(1_500);
+  expect(asked).toBe(4);
+});

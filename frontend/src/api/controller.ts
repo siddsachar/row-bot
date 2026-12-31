@@ -117,6 +117,20 @@ export function reconnectDelay(failures: number, random: number): number {
  */
 const RECOVERY_DELAYS = [500, 1500, 3000, 5000];
 const SESSION_RECOVERY_ATTEMPTS = 3;
+/**
+ * How long each handshake waits for its answer before it is given up and
+ * asked again (U138): one a restart or a change of network swallowed never
+ * answers. The last goes on. They grow, so a slow start gets its answer in, and
+ * a Mac waiting for its Keychain question isn't asked over and over.
+ */
+export const HANDSHAKE_LIMITS_MS = [12000, 20000, 30000, 60000];
+/** The page opens with what has arrived this long after the handshake; the rest shows when it comes. */
+export const FIRST_READS_LIMIT_MS = 10000;
+/**
+ * A read of the sidebar's list without an answer for this long counts as lost,
+ * and goes again. Each try waits longer, so a slow computer's list gets in.
+ */
+export const LIST_LIMITS_MS = [30000, 60000, 120000, 300000];
 /** The server's largest conversation page (`GET /conversations?limit=`). */
 const LIBRARY_PAGE = 200;
 /** With no conversation stream open, background notices are read this often. */
@@ -1146,6 +1160,36 @@ export class ClientController {
       this.firstScreenWaiters.splice(0).forEach((resolve) => resolve());
     }, ms);
   }
+  /** Give up the handshake under way when it has waited over its time (a device that slept). */
+  private askAgainIfLate: (() => void) | null = null;
+  /** The handshake's answer, asked for again when none comes: one request at a time. */
+  private async connected(
+    signal: AbortSignal,
+  ): Promise<import('./types').HandshakeView> {
+    for (let attempt = 0; ; attempt += 1) {
+      const limit =
+        HANDSHAKE_LIMITS_MS[Math.min(attempt, HANDSHAKE_LIMITS_MS.length - 1)];
+      const asked = Date.now();
+      const request = new AbortController();
+      const stop = () => request.abort();
+      const late = () => {
+        if (Date.now() - asked >= limit) stop();
+      };
+      const timer = setTimeout(stop, limit);
+      this.askAgainIfLate = late;
+      signal.addEventListener('abort', stop);
+      try {
+        signal.throwIfAborted();
+        return await this.transport.connect(request.signal);
+      } catch (error) {
+        if (signal.aborted || !request.signal.aborted) throw error;
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+        if (this.askAgainIfLate === late) this.askAgainIfLate = null;
+      }
+    }
+  }
   private async bootstrap(): Promise<void> {
     const authentication = ++this.authenticationNumber;
     const signal = this.lifetime.signal;
@@ -1158,7 +1202,7 @@ export class ClientController {
       });
       const result = validateWire<import('./types').HandshakeView>(
         'HandshakeView',
-        await this.transport.connect(signal),
+        await this.connected(signal),
       );
       if (this.disposed || authentication !== this.authenticationNumber) return;
       const handshake: NonNullable<ClientState['handshake']> = {
@@ -1227,9 +1271,17 @@ export class ClientController {
       }
       this.startNoticeReads();
       if (!opening) void this.readNotices();
-      await Promise.all([library, opening]);
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all([library, opening]),
+        new Promise((resolve) => {
+          waited = setTimeout(resolve, FIRST_READS_LIMIT_MS);
+        }),
+      ]).finally(() => clearTimeout(waited));
     } catch (error) {
       if (authentication === this.authenticationNumber) this.failed(error);
+      // What the open screens ask for meanwhile is lost: they read again.
+      this.live.away();
       // Nothing waits for a screen that didn't open; its reads say so themselves.
       this.firstScreenIn(FIRST_SCREEN_SETTLE_MS);
     }
@@ -1243,18 +1295,42 @@ export class ClientController {
       this.loadMoreTypedConversations(true),
     ]);
   }
+  /** The list reads given up in a row, by listing. */
+  private unansweredLists = new Map<string, number>();
   /** One listing page, whose cursor must move while more remain. */
   private async conversationPage(
     group: import('./types').ConversationListGroup,
     cursor: string | undefined,
   ): Promise<import('./types').ConversationPage> {
+    const request = new AbortController();
+    const stop = () => request.abort();
+    const { signal } = this.lifetime;
+    const tries = this.unansweredLists.get(group) ?? 0;
+    const timer = setTimeout(
+      stop,
+      LIST_LIMITS_MS[Math.min(tries, LIST_LIMITS_MS.length - 1)],
+    );
+    signal.addEventListener('abort', stop);
+    let answer: unknown;
+    try {
+      signal.throwIfAborted();
+      answer = await this.transport.listConversations(
+        cursor,
+        request.signal,
+        group,
+      );
+    } catch (error) {
+      if (signal.aborted || !request.signal.aborted) throw error;
+      this.unansweredLists.set(group, tries + 1);
+      throw networkFailure();
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+    this.unansweredLists.delete(group);
     const page = validateWire<import('./types').ConversationPage>(
       'ConversationPage',
-      await this.transport.listConversations(
-        cursor,
-        this.lifetime.signal,
-        group,
-      ),
+      answer,
     );
     if (page.has_more && (!page.next_cursor || page.next_cursor === cursor))
       throw new Error('protocol_incompatible');
@@ -1346,9 +1422,16 @@ export class ClientController {
   private modelsSignal: ReturnType<typeof setTimeout> | null = null;
   private modelsAt = '';
   private modelsChanged(): void {
-    // A reconnect tells every topic: read again only when the models moved on.
+    // A reconnect tells every topic: read again only when the models moved on
+    // since they were read, which signing in did too.
     const at = this.live.at('models');
-    if (at === this.modelsAt || this.modelsSignal || this.disposed) return;
+    if (
+      at === this.modelsAt ||
+      at === this.live.signedInAt('models') ||
+      this.modelsSignal ||
+      this.disposed
+    )
+      return;
     this.modelsSignal = setTimeout(() => {
       this.modelsSignal = null;
       this.modelsAt = this.live.at('models');
@@ -7871,6 +7954,7 @@ export class ClientController {
     if (visible === this.visible || this.disposed) return;
     this.visible = visible;
     if (visible) this.scheduleRecovery();
+    if (visible) this.askAgainIfLate?.();
     // A window shown again reads every topic it missed meanwhile.
     if (!visible) this.live.stop();
     else this.startLive();

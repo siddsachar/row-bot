@@ -178,8 +178,18 @@ export function createKnowledgeSessions(
         );
         if (existing) {
           emit({ selected: existing[0], summaryOf, error: '' });
-          // Nothing typed waits in it: show the memory as it is now.
-          if (!retained(existing[1])) void existing[1].load().catch(() => {});
+          const [key, session] = existing;
+          // Nothing typed waits in it: show the memory as it is now, and its connections with it.
+          if (!retained(session))
+            void session
+              .load()
+              .then(() => {
+                const links = relations.get(key);
+                const anchor = links?.getSnapshot().anchor;
+                const now = session.getSnapshot().saved?.entity?.revision;
+                if (anchor && anchor.revision !== now) return links?.load();
+              })
+              .catch(() => {});
           return;
         }
       }

@@ -46,6 +46,32 @@ def test_the_question_before_a_memory_is_deleted_says_which_memory(tmp_path, mon
     assert gone == "Delete memory: 'gone'"
 
 
+def test_an_id_that_is_no_memory_is_refused_before_anyone_is_asked(tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    """A chat gave delete_memory a link's ID, and the card showed only that number (U140)."""
+    stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
+    from row_bot import agent
+
+    asked = []
+    monkeypatch.setattr(agent, "interrupt", lambda payload: asked.append(payload["description"]) or True)
+    monkeypatch.setattr(agent, "get_approval_mode", lambda: "approve")
+    kg = stack["kg"]
+    ada, sea = (stack["memory"].save_memory("fact", name, f"{name} is by the sea all year.")["id"] for name in ("Ada", "Harbour"))
+    link = kg.add_relation(ada, sea, "lives_in")["id"]
+    delete = next(tool for tool in stack["memory_tool"].MemoryTool().as_langchain_tools() if tool.name == "delete_memory")
+    agent._gate_changes([delete], {"delete_memory"}, "approve")
+
+    of_link, of_nothing = (delete.invoke({"memory_id": given}) for given in (link, "f586db8a8b71"))
+
+    assert asked == []
+    assert "link between two memories" in of_link and "search_memory" in of_nothing
+    assert of_link.startswith("Nothing was deleted") and of_nothing.startswith("Nothing was deleted")
+    assert kg.get_entity(ada) and kg.get_entity(sea) and kg.is_relation(link)
+
+    assert "deleted" in delete.invoke({"memory_id": ada})
+    assert len(asked) == 1 and asked[0].startswith("Delete memory: Ada: Ada is by the sea")
+    assert kg.get_entity(ada) is None
+
+
 def test_optional_tool_import_failure_drops_only_what_it_left_broken(monkeypatch, request) -> None:
     """A failed optional tool drops its orphans, never a module another thread imported meanwhile (RM4)."""
     import row_bot.tools as tools_pkg
@@ -96,7 +122,7 @@ def test_memory_tool_save_list_update_delete_uses_isolated_memory_store(tmp_path
     assert stack["memory"].find_by_subject(None, "Launch Atlas")["id"] == memory_id
     assert memory_tool._delete_memory(memory_id) == (
         f"Memory '{memory_id}' deleted. Messages in this chat that mention it stay until you delete the chat.")
-    assert memory_tool._delete_memory(memory_id) == f"Memory '{memory_id}' not found."
+    assert f"no memory has the ID '{memory_id}'" in memory_tool._delete_memory(memory_id)
     assert memory_tool._list_memories("project") == "No memories in category 'project'."
 
 

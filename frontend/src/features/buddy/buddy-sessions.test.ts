@@ -103,6 +103,47 @@ it('follows a new turn at the fast pace, however long Buddy took to move', async
   sessions.dispose();
 });
 
+it('reads a chat’s Buddy again when Row-Bot answers after its first read was lost', async () => {
+  let listener = () => {};
+  let status = 'ready';
+  let lost = true;
+  const sessions = createBuddySessions({
+    getSnapshot: () => ({
+      status,
+      handshake: {
+        instance_id: 'i',
+        server_epoch: 'e',
+        client_session_id: 'c',
+      },
+      selectedConversationId: 'chat',
+      activity: [],
+    }),
+    subscribe: (next: () => void) => {
+      listener = next;
+      return () => undefined;
+    },
+    buddy: async () => {
+      if (lost) throw new Error('lost');
+      return { preferences: { pack_id: 'glyph' }, status: { label: 'Ready' } };
+    },
+    buddyPacks: async () => ({ items: [] }),
+    buddyPack: async () => ({ id: 'glyph' }),
+  } as unknown as ClientController);
+  const session = sessions.get('chat');
+  await session.load().catch(() => undefined);
+  expect(session.getSnapshot().error).not.toBe('');
+
+  status = 'reconnecting';
+  listener();
+  lost = false;
+  status = 'ready';
+  listener();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.getSnapshot().snapshot?.status.label).toBe('Ready');
+  expect(session.getSnapshot().error).toBe('');
+  sessions.dispose();
+});
+
 /** Buddy's sessions over the real paced reads; `known` says that Buddy's view is in. */
 function pacedSessions() {
   const proof: SessionProof = {

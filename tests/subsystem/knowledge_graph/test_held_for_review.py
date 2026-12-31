@@ -112,6 +112,8 @@ def test_a_name_two_held_memories_share_deletes_neither(stack, lock) -> None:
 
     for answer in (stack["memory_tool"]._delete_memory(NAME), stack["memory_tool"]._update_memory(NAME, "New.")):
         assert answer.startswith("Nothing changed: more than one")
+    # Said before a card, which couldn't name which of them goes.
+    assert stack["memory_tool"]._delete_memory.row_bot_refuses_first({"memory_id": NAME}).startswith("Nothing changed")
     assert stack["kg"].get_entity(lock)["description"] == TEXT and stack["kg"].get_entity(other)
 
 

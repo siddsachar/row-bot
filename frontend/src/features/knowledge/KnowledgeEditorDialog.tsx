@@ -20,6 +20,8 @@ const doneWords: Record<KnowledgeAction, string> = {
   'knowledge.make_general': 'moved to general memory',
 };
 
+const never = () => () => {};
+
 function EditorDialogBody({
   owner,
   session,
@@ -68,6 +70,19 @@ function EditorDialogBody({
     );
     owner.close();
   }, [receipt, onMutation, owner, session, summaryOnly, notify]);
+  // Linked or replaced here: the memory above is read again, so it can be changed at once.
+  const linked = useSyncExternalStore(
+    relations?.subscribe ?? never,
+    () => relations?.getSnapshot().receipt ?? null,
+  );
+  const seenLinked = useRef(linked);
+  useEffect(() => {
+    if (linked === seenLinked.current) return;
+    seenLinked.current = linked;
+    if (linked?.status !== 'completed') return;
+    onMutation?.();
+    if (!session.getSnapshot().dirty) void session.load().catch(() => {});
+  }, [linked, onMutation, session]);
   return (
     <div className="stack">
       <KnowledgeEditor
