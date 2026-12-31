@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import sqlite3
 from contextlib import closing
 from datetime import datetime
 from typing import Any
 
 from row_bot import activity_log
+
+logger = logging.getLogger(__name__)
 
 MAX_PAGE = 200
 MAX_EXPORT = 50_000
@@ -90,9 +93,47 @@ def _filters(filters: dict[str, Any]) -> dict[str, Any]:
         "since": filters.get("since") or None}
 
 
+def _helper_answers(run_ids: list[str]) -> dict[str, activity_log.HelperAnswer]:
+    """What became of these helpers' cards: a helper pauses on one card at a time, so its last request says it."""
+
+    from row_bot import agent_runs, tasks
+    from row_bot.questions import stored_question
+
+    requests: dict[str, list[str]] = {}
+    with closing(tasks._get_conn()) as conn:
+        for start in range(0, len(run_ids), 500):
+            part = run_ids[start:start + 500]
+            for run_id, status, payload in conn.execute(
+                    "SELECT agent_run_id, status, approval_payload_json FROM approval_requests WHERE agent_run_id IN "
+                    f"({','.join('?' * len(part))}) ORDER BY requested_at, rowid", part):
+                # An answer to Row-Bot's question (N4) approves or refuses nothing.
+                requests.setdefault(str(run_id), []).append(
+                    str(status) if status == "pending" or stored_question(payload) is None else "")
+    found = {}
+    for run_id in run_ids:
+        run = agent_runs.get_agent_run(run_id) or {}
+        asked = requests.get(run_id, [])
+        # Going on after a yes, it may be about to ask again: only one that has ended waits for nobody for sure.
+        ended = not run or str(run.get("status") or "") in agent_runs.TERMINAL_STATUSES | {"interrupted"}
+        answer = "waiting" if "pending" in asked or not ended else (asked or [""])[-1]
+        found[run_id] = activity_log.HelperAnswer(
+            str(run.get("thread_id") or ""), answer if answer in {"waiting", "approved", "denied"} else "")
+    return found
+
+
+def _settle_helpers() -> None:
+    """Helpers' cards that no longer wait stop saying so (U175); when that can't be told, the log reads as it is."""
+
+    try:
+        activity_log.settle_helpers(_helper_answers)
+    except Exception:
+        logger.debug("Activity could not settle its helpers' rows", exc_info=True)
+
+
 def read_activity(*, before: int = 0, limit: int = 50, **filters: Any) -> dict[str, Any]:
     """One page, newest first; ``next_before`` reads the older page (null at the end)."""
 
+    _settle_helpers()
     rows, next_before = activity_log.query(before=before, limit=max(1, min(int(limit), MAX_PAGE)),
                                            **_filters(filters))
     rows = _watch_checks(rows)
@@ -123,6 +164,7 @@ def _watch_checks(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def read_summary(*, since: float) -> dict[str, Any]:
     """Monitor's line: actions since *since* (the person's midnight), how many asked them, how many they refused."""
 
+    _settle_helpers()
     counts = activity_log.summary(since=since)
     return {"schema_version": 1, **counts}
 
@@ -136,6 +178,7 @@ def _cell(value: Any) -> str:
 def export_csv(**filters: Any) -> bytes:
     """The filtered log as CSV, newest first, at most 50,000 rows."""
 
+    _settle_helpers()
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow(CSV_COLUMNS)

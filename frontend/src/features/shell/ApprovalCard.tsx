@@ -24,6 +24,7 @@ import type {
   ApprovalQuestion,
   ApprovalSetup,
   ApprovalView,
+  CommandReceipt,
   SettingChange,
   XPostEdit,
 } from '../../api/types';
@@ -182,6 +183,9 @@ function PaymentParts({ payment }: { payment: ApprovalPayment }) {
 function browserAction(label: string | undefined) {
   return /^browser[ _]/i.test(label ?? '');
 }
+
+/** Answered elsewhere, or before this page was read: which way isn't known here. */
+const WAS_ANSWERED = 'This request was answered.';
 
 /** A notice's approval that is no longer waiting. */
 const ANSWERED = new Set([
@@ -583,11 +587,15 @@ export default function ApprovalCard({
   /** The conversation a folder card binds the picked folder to. */
   conversationId?: string;
   onAllowInChat?: () => Promise<void>;
-  /** After the decision was accepted (a delegated agent's thread re-reads). */
-  onResolved?: () => void;
+  /**
+   * After the decision was accepted (a delegated agent's thread re-reads);
+   * `counted` when the server says it is the request's answer.
+   */
+  onResolved?: (words: string, counted: boolean) => void;
   /**
    * The card sits on a delegated agent's notice in its parent conversation
-   * (B162): no keyboard shortcut, and one quiet line once it was answered.
+   * (B162): no keyboard shortcut, and one quiet line once it was answered,
+   * here (its words) or elsewhere.
    */
   notice?: boolean;
   /** False where several cards share a page (Home's Review): Ctrl+Enter answers none of them. */
@@ -605,7 +613,8 @@ export default function ApprovalCard({
   const overlay = useOverlay();
   const [view, setView] = useState<ApprovalView | null>(null);
   const [error, setError] = useState('');
-  const [answered, setAnswered] = useState(false);
+  /** What a notice's line says once its request no longer waits. */
+  const [answered, setAnswered] = useState('');
   const [busy, setBusy] = useState(false);
   const [resolution, setResolution] = useState('');
   const [editing, setEditing] = useState(false);
@@ -625,11 +634,37 @@ export default function ApprovalCard({
       .catch((error) => {
         if (abort.signal.aborted) return;
         const failure = clientError(error);
-        if (notice && ANSWERED.has(failure.code)) setAnswered(true);
+        if (notice && ANSWERED.has(failure.code))
+          // The answer given here is known: a later read never takes its words.
+          setAnswered((words) => words || WAS_ANSWERED);
         else setError(failure.message);
       });
     return () => abort.abort();
   }, [controller, id, notice, review, reads]);
+  /**
+   * The answer went in. A helper's notice stays in the chat's history, so
+   * nothing takes its card away: once the server says the answer counted, its
+   * line says which it was (U174). An answer that only waits its turn doesn't.
+   */
+  function sent(
+    receipt: CommandReceipt,
+    words: string,
+    decision?: 'approve' | 'reject',
+  ) {
+    const counted = receipt?.status === 'completed';
+    // A card that asks in its own words (Save, Turn on…) has no "Denied.".
+    const plain =
+      view &&
+      !view.memory_text &&
+      !view.setting_change &&
+      !view.setup &&
+      !view.sandbox_keep;
+    const line = plain && decision ? answeredWords(view, decision) : '';
+    setResolution(words);
+    if (notice && counted) setAnswered(line || WAS_ANSWERED);
+    readPendingApprovalsNow(controller.pendingApprovals);
+    onResolved?.(line || WAS_ANSWERED, counted);
+  }
   async function resolve(
     decision: 'approve' | 'reject',
     allow = false,
@@ -641,22 +676,22 @@ export default function ApprovalCard({
     setError('');
     try {
       if (allow) await onAllowInChat?.();
-      await resolveApproval(
+      const receipt = await resolveApproval(
         controller,
         id,
         view,
         scope === 'chat' ? { decision, scope } : { decision },
       );
-      setResolution(
+      sent(
+        receipt,
         answeredWords(
           view,
           decision,
           'Approval submitted.',
           'Denial submitted.',
         ),
+        decision,
       );
-      readPendingApprovalsNow(controller.pendingApprovals);
-      onResolved?.();
     } catch (cause) {
       setError(clientError(cause).message);
       setBusy(false);
@@ -689,16 +724,14 @@ export default function ApprovalCard({
     overlay.close();
     setBusy(true);
     try {
-      await resolveApproval(
+      const receipt = await resolveApproval(
         controller,
         id,
         seen,
         { decision: 'approve' },
         identity,
       );
-      setResolution('Approved, and saved as a rule.');
-      readPendingApprovalsNow(controller.pendingApprovals);
-      onResolved?.();
+      sent(receipt, 'Approved, and saved as a rule.', 'approve');
     } catch (cause) {
       setError(clientError(cause).message);
       setBusy(false);
@@ -728,11 +761,12 @@ export default function ApprovalCard({
     setBusy(true);
     setError('');
     try {
-      await resolveApproval(controller, id, view, { decision: 'edit', edit });
+      const receipt = await resolveApproval(controller, id, view, {
+        decision: 'edit',
+        edit,
+      });
       setEditing(false);
-      setResolution('Edited. Row-Bot asks again with your version.');
-      readPendingApprovalsNow(controller.pendingApprovals);
-      onResolved?.();
+      sent(receipt, 'Edited. Row-Bot asks again with your version.');
     } catch (cause) {
       setError(clientError(cause).message);
       setBusy(false);
@@ -744,19 +778,18 @@ export default function ApprovalCard({
     setBusy(true);
     setError('');
     try {
-      await resolveApproval(
+      const receipt = await resolveApproval(
         controller,
         id,
         view,
         answers ? { decision: 'approve', answers } : { decision: 'reject' },
       );
-      setResolution(
+      sent(
+        receipt,
         answers
           ? 'Answered. Row-Bot goes on with your answer.'
           : 'Skipped. Row-Bot goes on with its recommendation.',
       );
-      readPendingApprovalsNow(controller.pendingApprovals);
-      onResolved?.();
     } catch (cause) {
       setError(clientError(cause).message);
       setBusy(false);
@@ -785,9 +818,10 @@ export default function ApprovalCard({
             onAllowInChat={onAllowInChat}
             shortcut={false}
             review
-            onResolved={() => {
+            onResolved={(words, counted) => {
               setResolution('Answered.');
-              onResolved?.();
+              if (notice && counted) setAnswered(words);
+              onResolved?.(words, counted);
               closeReview(overlay);
             }}
           />
@@ -1002,9 +1036,13 @@ export default function ApprovalCard({
   const card = resolution ? undefined : noticesWait;
   if (answered)
     return (
-      <p className="approval-card-answered">
+      // Announced when it was answered here, never for each one in the history.
+      <p
+        role={resolution ? 'status' : undefined}
+        className="approval-card-answered"
+      >
         <ShieldCheck aria-hidden />
-        This request was answered.
+        {answered}
       </p>
     );
   if (questions.length)
