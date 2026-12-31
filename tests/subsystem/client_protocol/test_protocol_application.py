@@ -405,6 +405,33 @@ def test_real_durable_approval_resume_and_response_loss_replay(service):
         assert len(fake.calls) == 2
 
 
+def test_a_page_hears_that_a_turn_waits_at_a_card_only_once_the_turn_has_ended(service, monkeypatch):
+    """A message sent at a card goes by that state (U170): never one that waits while its run is still closing."""
+    service.stream_factory = ScriptedAgentStream(
+        (("interrupt", [{"__interrupt_id": "one", "tool": "fixture", "args": {}}]),)).stream
+    closing, finish = [], service.finish_execution
+
+    def finishing(handle, status):
+        closing.append((handle.status, service.snapshot(handle.conversation_id)["generation"]))
+        finish(handle, status)
+
+    monkeypatch.setattr(service, "finish_execution", finishing)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _command(client, headers, "conversation.create", {"title": "Card"}).json()["conversation_id"]
+        submitted = _command(client, headers, "conversation.submit", {"submission_id": str(uuid4()), "text": "Go",
+                    "model_selection": {"provider_id": "fixture", "model_ref": "fixture::model"}}, target=conversation)
+        assert service.registry.get(submitted.json()["execution_id"]).producer_done.wait(5)
+    # The card is made already, and a page that opens then still reads a running turn.
+    [(status, shown)] = closing
+    assert status == "waiting_approval"
+    assert (shown["status"], shown["quiesced"]) == ("running", False)
+    states = [event["payload"] for event in service.projection.events_since(conversation, "0")["events"]
+              if event["type"] == "generation.state"]
+    assert [(state["status"], state["quiesced"]) for state in states] == [
+        ("running", False), ("waiting_approval", True)]
+
+
 def test_the_largest_card_is_streamed_read_in_full_and_answered(service):
     """200 actions of 16,384 emoji: far over what one event may hold, so it streams its start and reads the rest."""
     asked = [{"__interrupt_id": f"run-{number}", "tool": "fixture", "description": f"{number} " + "\U0001f680" * 16_384}

@@ -9,6 +9,7 @@ import {
   useState,
   type DragEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -27,7 +28,7 @@ import type {
   TranscriptRow,
   WriteTarget,
 } from '../../api/types';
-import type { SeenChat } from '../../api/controller';
+import type { ClientController, SeenChat } from '../../api/controller';
 import {
   ChangeNotSavedError,
   clientError,
@@ -385,6 +386,28 @@ const QUEUE_EVENTS = new Set([
 const SINGLE_LINE_COMPOSER = 480;
 // How long a sent message shows as yours before it says it is still sending.
 const SENDING_AFTER_MS = 3000;
+/** How long a press may wait to go before the box says that it does. */
+const HELD_SHOWN_MS = 1000;
+/** How long after its press it may still go by itself; later the person has taken it for not sent. */
+const HELD_GOES_MS = 30_000;
+
+/** A message pressed when it couldn't go yet; it goes by itself as soon as it can. */
+type HeldPress = {
+  conversationId: string;
+  value: ReturnType<ClientController['getDraft']>;
+  at: number;
+  /** Whether Keep going was on. */
+  keepsGoing: boolean;
+  /** The turn that was over by then, or waited at a card: how a later one ends can stop this press. */
+  over?: string;
+  /** The chat as the person saw it: it goes under no other approval level. */
+  seen?: SeenChat;
+  /** The answer it can't be added to any more: it waits until that one is over. */
+  notInto?: string;
+  /** The person's own changes made before it are saved; with the model it was pressed for. */
+  settled?: boolean;
+  model?: string;
+};
 
 /**
  * What the transcript's rows share: card actions, who speaks (B271), the
@@ -446,6 +469,9 @@ const sameDraft = (now: SentDraft, then: SentDraft) =>
   now.text === then.text &&
   now.attachments.map((item) => item.attachment_ref).join() ===
     then.attachments.map((item) => item.attachment_ref).join();
+/** One turn as it stands, to tell whether it went on or ended since. */
+const turnState = (turn: { generation_id: string; status: string }) =>
+  `${turn.generation_id} ${turn.status}`;
 type SentDraft = { text: string; attachments: { attachment_ref: string }[] };
 
 export default function Conversation({
@@ -690,6 +716,18 @@ export default function Conversation({
     claim: PendingCommand;
   } | null>(null);
   const receiptOperation = useRef(false);
+  /** The text a send in progress is taking out of the box. */
+  const going = useRef<ReturnType<typeof controller.getDraft> | null>(null);
+  const [held, setHeld] = useState<HeldPress | null>(null);
+  /** The held press that is going right now: what it becomes keeps its time and choices. */
+  const goingPress = useRef<HeldPress | null>(null);
+  /** A send in progress uses up Keep going: the next press isn't another aim. */
+  const startsGoing = useRef(false);
+  /** A held press that didn't go: the box says so until its text changes. */
+  const [unsent, setUnsent] = useState<{
+    conversationId: string;
+    text: string;
+  } | null>(null);
   const receiptAlive = useRef(true);
   const steeringDraft = useRef<{
     commandId: string;
@@ -1079,6 +1117,10 @@ export default function Conversation({
   const sendActionReady = Boolean(
     state.workspace?.actions.find((action) => action.action === 'send')?.ready,
   );
+  // Not read yet, so nothing is known against sending: a press waits for it (U170).
+  const stillOpening =
+    (state.status === 'ready' || state.status === 'loading') &&
+    (!historyReady || state.workspace?.conversation_id !== id);
   // A send on its way has nothing to check yet: only one whose answer never came.
   const unconfirmed = !busy || checking;
   const checkSubmit = unconfirmed && pendingSubmit;
@@ -1090,7 +1132,7 @@ export default function Conversation({
     ? {
         claim: checkSteering,
         scope: steeringKey,
-        read: queueMessage,
+        read: () => queueMessage(),
         label: 'Check if it’s waiting',
         what: 'your message is waiting',
       }
@@ -1135,13 +1177,15 @@ export default function Conversation({
               ? 'Finishing the current conversation action.'
               : running
                 ? 'Row-Bot is answering. Anything you send now waits until it finishes, or stop it.'
-                : state.status !== 'ready'
-                  ? 'Reconnect to send. Your draft remains on this device.'
-                  : !sendActionReady
-                    ? state.workspace?.model_status?.state === 'unavailable'
-                      ? `The model is unavailable: ${state.workspace.model_status.reason || "it isn't ready right now"}. ${state.workspace.model_status.fix === 'reconnect' ? 'Reconnect or choose another model; your' : 'Your'} message stays here.`
-                      : 'Choose a model to send. Your message stays here.'
-                    : '';
+                : stillOpening
+                  ? ''
+                  : state.status !== 'ready'
+                    ? 'Reconnect to send. Your draft remains on this device.'
+                    : !sendActionReady
+                      ? state.workspace?.model_status?.state === 'unavailable'
+                        ? `The model is unavailable: ${state.workspace.model_status.reason || "it isn't ready right now"}. ${state.workspace.model_status.fix === 'reconnect' ? 'Reconnect or choose another model; your' : 'Your'} message stays here.`
+                        : 'Choose a model to send. Your message stays here.'
+                      : '';
   const rows = (state.history ?? state.projection)?.rows ?? EMPTY_ROWS;
   // A helper this chat started waits on an approval: its card shows here
   // even when no notice reached the transcript, so no helper waits on an
@@ -1566,22 +1610,17 @@ export default function Conversation({
     skillActionRef.current = skillAction;
   });
 
-  async function runSlashArgument({ command, argument }: SlashArgument) {
+  async function runSlashArgument(
+    { command, argument }: SlashArgument,
+    typed = draft,
+  ) {
     if (!id || !state.workspace || !controls || !state.conversation) return;
     const target = id;
     // The files in the message box when it was sent: Keep going takes them.
-    const files =
-      command.handler_kind === 'goal'
-        ? controller.getDraft(target).attachments
-        : [];
-    const clear = (sent: typeof files = []) => {
-      const current = controller.getDraft(target);
-      controller.setDraft(target, {
-        ...current,
-        text: '',
-        attachments: current.attachments.filter((item) => !sent.includes(item)),
-      });
-    };
+    const files = command.handler_kind === 'goal' ? typed.attachments : [];
+    // What was typed since stays in the box.
+    const clear = (sent: typeof files = []) =>
+      leavesBox(target, { text: typed.text, attachments: sent });
     // The chat's own thinking levels, for /reasoning and a helper on its model.
     const chatReasoning =
       state.workspace.reasoning?.model_ref ===
@@ -1608,6 +1647,8 @@ export default function Conversation({
       }
     }
     setBusy(true);
+    going.current = typed;
+    startsGoing.current = command.handler_kind === 'goal';
     try {
       if (command.handler_kind === 'reasoning') {
         const reasoning = chatReasoning;
@@ -1779,6 +1820,8 @@ export default function Conversation({
     } catch (cause) {
       setError(clientError(cause).message);
     } finally {
+      going.current = null;
+      startsGoing.current = false;
       setBusy(false);
     }
   }
@@ -2079,7 +2122,9 @@ export default function Conversation({
       return !now.handshake && now.status !== 'unauthorized';
     };
     receiptOperation.current = true;
+    going.current = capturedDraft ?? null;
     setBusy(true);
+    setUnsent(null);
     setError('');
     const pressedAt = Date.now();
     let claim: PendingCommand | null = null;
@@ -2280,6 +2325,7 @@ export default function Conversation({
       if (claim && commandReceipts.read(scope)?.commandId !== claim.commandId)
         controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
+      going.current = null;
       if (receiptAlive.current) setBusy(false);
     }
     // A send that didn't go through puts its text back, ahead of anything
@@ -2329,25 +2375,81 @@ export default function Conversation({
         overlay.close();
         if (!id) return;
         failed.forEach((item) => uploads.dismiss(item.key));
-        setSendWithout({
-          conversationId: id,
-          text: controller.getDraft(id).text,
-        });
+        hold(pressOf(controller.getDraft(id)));
       },
     });
     return true;
   }
+  /** A press of the box as it is: its text and files, and the chat's choices. */
+  function pressOf(value: typeof draft): HeldPress {
+    if (goingPress.current) return { ...goingPress.current, value };
+    const turn = controller.getSnapshot().projection?.generation;
+    return {
+      conversationId: id!,
+      value,
+      at: Date.now(),
+      keepsGoing: keepGoing && !startsGoing.current,
+      // A card counts as soon as it waits, even while its turn is still closing.
+      over:
+        turn && (turn.quiesced || turn.status === 'waiting_approval')
+          ? turnState(turn)
+          : undefined,
+      seen: controller.chatAsShown?.(id!),
+    };
+  }
+  /** A held press that doesn't go any more: the text is still there, and the box says so. */
+  function staysInBox(press: { conversationId: string; text: string }) {
+    setHeld(null);
+    setOpeningPrompt(null);
+    setUnsent({ conversationId: press.conversationId, text: press.text });
+  }
+  const unsentPress = ({ conversationId, value }: HeldPress) =>
+    staysInBox({ conversationId, text: value.text });
+  function hold(press: HeldPress) {
+    const target = press.conversationId;
+    setUnsent(null);
+    setHeld(press);
+    if (press.settled) return;
+    const mine = (now: HeldPress | null) =>
+      now?.conversationId === target && now.at === press.at;
+    // The model, level or agent chosen just before the press goes with it, or it doesn't go.
+    Promise.resolve(controller.controlsSettled?.(target)).then(
+      () => {
+        const { workspace } = controller.getSnapshot();
+        const model =
+          workspace?.conversation_id === target
+            ? workspace.controls?.model_selection?.model_ref
+            : undefined;
+        setHeld((now) => (mine(now) ? { ...now!, settled: true, model } : now));
+      },
+      (cause: unknown) => {
+        setHeld((now) => (mine(now) ? null : now));
+        if (cause instanceof ChangeNotSavedError) staysUnsent(target, cause);
+        else setUnsent({ conversationId: target, text: press.value.text });
+      },
+    );
+  }
+  /**
+   * A press that can't go this moment goes by itself as soon as it can: the
+   * send before it is still finishing, as when a short answer ends sooner than
+   * the reads after its message, or the line is gone (U170). True when it was
+   * taken; what it says then stays in the box until it goes.
+   */
+  function waitsItsTurn(typed: typeof draft) {
+    const lineGone =
+      state.status === 'reconnecting' || state.status === 'disconnected';
+    if (!id || (!busy && !receiptOperation.current && !lineGone)) return false;
+    // Pressed twice: the first press is taking this very text.
+    if (going.current !== typed) hold(pressOf(typed));
+    return true;
+  }
   /** What was typed while Row-Bot answers waits for it, with the same checks as a send. */
-  function queueTyped() {
-    if (waitsForUpload()) return;
-    if (
-      !pendingSteering &&
-      !pendingSubmit &&
-      !pendingResume &&
-      asksAboutFailedUpload()
-    )
-      return;
-    void queueMessage();
+  function queueTyped(typed = draft) {
+    if (!typed.text.trim() || waitsForUpload() || waitsItsTurn(typed)) return;
+    // Said above the box, with the way to find out.
+    if (pendingSteering || pendingSubmit || pendingResume) return;
+    if (asksAboutFailedUpload()) return;
+    void queueMessage(typed);
   }
 
   function send(
@@ -2357,15 +2459,25 @@ export default function Conversation({
     retry = false,
     questionChecked = false,
     tapped?: Tapped,
-    keepsGoing = false,
+    keepsGoing = keepGoing,
+    typed = draft,
   ) {
-    const outgoing = example ? { text: example, attachments } : draft;
+    const outgoing = example ? { text: example, attachments } : typed;
     // New chat is opening: what was typed goes with it, not into this chat (F17).
     if (!example && newChatOpening) return;
     if (!example && waitsForUpload()) return;
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
+    if (
+      !example &&
+      !waiting &&
+      historyReady &&
+      workspaceOpen &&
+      outgoing.text.trim() &&
+      waitsItsTurn(typed)
+    )
+      return;
     if (
       !example &&
       id &&
@@ -2385,7 +2497,7 @@ export default function Conversation({
       !outgoing.attachments.length &&
       outgoing.text.trim().length <= 500
     ) {
-      void answerOrSend(waiting, outgoing.text.trim(), keepTargets, retry);
+      void answerOrSend(waiting, outgoing, keepTargets, retry);
       return;
     }
     // Enter while the chat is still opening (its controls not read yet) is
@@ -2396,6 +2508,7 @@ export default function Conversation({
       outgoing.text.trim() &&
       (!historyReady || state.workspace?.conversation_id !== id)
     ) {
+      setUnsent(null);
       setOpeningPrompt({
         conversationId: id,
         text: outgoing.text,
@@ -2426,7 +2539,7 @@ export default function Conversation({
       !pendingSubmit &&
       !pendingResume
     ) {
-      void runSlashArgument(withArgument);
+      void runSlashArgument(withArgument, typed);
       return;
     }
     const modelStatus = state.workspace?.model_status;
@@ -2458,10 +2571,13 @@ export default function Conversation({
       pendingResume ||
       state.status !== 'ready' ||
       !sendActionReady
-    )
+    ) {
+      // One that waited, and can't go after all.
+      if (goingPress.current) unsentPress(goingPress.current);
       return;
+    }
     if (withArgument) {
-      void runSlashArgument(withArgument);
+      void runSlashArgument(withArgument, typed);
       return;
     }
     // With ∞ on, the message is what to keep going on (5.6 K1).
@@ -2469,14 +2585,14 @@ export default function Conversation({
       (command) => command.handler_kind === 'goal',
     );
     if (
-      (keepGoing || keepsGoing) &&
+      keepsGoing &&
       keepGoingCommand &&
       !outgoing.text.trim().startsWith('/')
     ) {
-      void runSlashArgument({
-        command: keepGoingCommand,
-        argument: outgoing.text.trim(),
-      });
+      void runSlashArgument(
+        { command: keepGoingCommand, argument: outgoing.text.trim() },
+        typed,
+      );
       return;
     }
     const commandText = outgoing.text.trim().toLocaleLowerCase();
@@ -2529,7 +2645,7 @@ export default function Conversation({
   /** The waiting approval is one question: the message answers it; else it goes as usual. */
   async function answerOrSend(
     approvalId: string,
-    text: string,
+    typed: typeof draft,
     keepTargets: boolean,
     retry: boolean,
   ) {
@@ -2541,9 +2657,8 @@ export default function Conversation({
     try {
       const asked = await readQuestion(controller, approvalId);
       if (asked) {
-        await answerQuestion(controller, asked, { other: text });
-        const current = controller.getDraft(target);
-        controller.setDraft(target, { ...current, text: '' });
+        await answerQuestion(controller, asked, { other: typed.text.trim() });
+        leavesBox(target, typed);
         setError('');
         answered = true;
       }
@@ -2564,30 +2679,56 @@ export default function Conversation({
     }
     if (!answered) send(undefined, keepTargets, [], retry, true);
   }
+  /** What was pressed, without anything typed after it: that stays in the box. */
+  const asPressed = (text: string) =>
+    draft.text === text ? draft : { ...draft, text };
   // A message sent while the chat was opening goes once it has opened, unless
   // it was changed meanwhile or the person left the chat (R2). One sent just
   // after its card was answered goes once the turn has moved on (N59).
   const sendOpeningPrompt = useEffectEvent((questionChecked: boolean) => {
     setOpeningPrompt(null);
-    if (running) queueTyped();
-    else send(undefined, false, [], false, questionChecked);
+    const typed = asPressed(openingPrompt!.text);
+    // If it has to wait on, then from its own press.
+    goingPress.current = { ...pressOf(typed), at: openingPrompt!.at };
+    try {
+      if (running) queueTyped(typed);
+      else
+        send(
+          undefined,
+          false,
+          [],
+          false,
+          questionChecked,
+          undefined,
+          undefined,
+          typed,
+        );
+    } finally {
+      goingPress.current = null;
+    }
   });
+  const openingUnsent = useEffectEvent(staysInBox);
   const waitingId = waitingApproval(state);
   const workspaceOpen = Boolean(id) && state.workspace?.conversation_id === id;
   useEffect(() => {
     if (!openingPrompt) return;
-    if (
-      openingPrompt.conversationId !== id ||
-      draft.text !== openingPrompt.text
-    ) {
+    if (openingPrompt.conversationId !== id) {
+      openingUnsent(openingPrompt);
+      return;
+    }
+    if (!draft.text.startsWith(openingPrompt.text)) {
       setOpeningPrompt(null);
       return;
     }
-    if (!historyReady || !workspaceOpen) return;
+    const left = openingPrompt.at + HELD_GOES_MS - Date.now();
     // Pressed too long ago: it stays in the box.
-    if (!stillGoes(openingPrompt.at)) {
-      setOpeningPrompt(null);
+    if (left <= 0) {
+      openingUnsent(openingPrompt);
       return;
+    }
+    if (!historyReady || !workspaceOpen) {
+      const over = setTimeout(() => openingUnsent(openingPrompt), left);
+      return () => clearTimeout(over);
     }
     if (openingPrompt.answered && openingPrompt.answered === waitingId) {
       // A card that ran out of time leaves its turn waiting: the message takes its place.
@@ -2596,43 +2737,111 @@ export default function Conversation({
     }
     sendOpeningPrompt(false);
   }, [openingPrompt, id, draft.text, historyReady, workspaceOpen, waitingId]);
-  // "Send without it" goes as the chat is by then: the turn it was asked in may
-  // have ended, or another begun. Just after a turn it goes once the chat is
-  // ready, unless the message was changed or the person left the chat.
-  // A message whose turn ended while it waited for the person's own change goes
-  // the same way (U131), if the chat is still as they saw it.
-  const [sendWithout, setSendWithout] = useState<{
-    conversationId: string;
-    text: string;
-    seen?: SeenChat;
-  } | null>(null);
-  const sendWithoutReady =
+  // A press that couldn't go yet goes as the chat is by then: the turn it was
+  // made in may have ended, or another begun. "Send without it" (U59), a
+  // message whose turn ended while it waited for the person's own change
+  // (U131), and one pressed just as an answer ended (U170). Not once its text
+  // was changed or the person left the chat; what was typed after it stays.
+  // Not after Stop either, nor when a card or a turn that broke off came
+  // meanwhile: those have their own way on.
+  const heldOff =
+    Boolean(held && generation) &&
+    (generation!.cancel_requested || generation!.status !== 'running') &&
+    generation!.status !== 'completed' &&
+    turnState(generation!) !== held?.over;
+  const heldReady =
+    Boolean(held?.settled) &&
     state.status === 'ready' &&
+    !(running && held?.notInto === generation.generation_id) &&
+    !pendingSteering &&
+    !pendingSubmit &&
+    !pendingResume &&
     (running
       ? !busy
       : Boolean(waitingId) ||
         (!busy &&
           (sendActionReady ||
             state.workspace?.model_status?.state === 'unavailable')));
-  const sendWithoutFailed = useEffectEvent((seen?: SeenChat) => {
+  const letGo = useEffectEvent(unsentPress);
+  const sendHeld = useEffectEvent((press: HeldPress) => {
+    setHeld(null);
     try {
-      if (seen) controller.stillAsSeen(id!, seen);
+      if (press.seen) controller.stillAsShown?.(id!, press.seen);
     } catch (cause) {
       setError(clientError(cause));
       return;
     }
-    if (running) queueTyped();
-    else send();
+    const typed = sameDraft(draft, press.value) ? draft : press.value;
+    goingPress.current = press;
+    try {
+      if (running) queueTyped(typed);
+      else
+        send(
+          undefined,
+          false,
+          [],
+          false,
+          false,
+          undefined,
+          press.keepsGoing,
+          typed,
+        );
+    } finally {
+      goingPress.current = null;
+    }
+  });
+  const changesHeld = (press: HeldPress) =>
+    !draft.text.startsWith(press.value.text) ||
+    press.value.attachments.some(
+      (file) =>
+        !draft.attachments.some(
+          (now) => now.attachment_ref === file.attachment_ref,
+        ),
+    );
+  const heldModel = controls?.model_selection?.model_ref;
+  const settleHeld = useEffectEvent((press: HeldPress) => {
+    const left = press.at + HELD_GOES_MS - Date.now();
+    if (press.conversationId !== id) letGo(press);
+    else if (changesHeld(press)) setHeld(null);
+    else if (heldOff || left <= 0) letGo(press);
+    else if (heldReady) {
+      // It was meant for the model the chat was on.
+      if (!running && press.model && press.model !== heldModel) letGo(press);
+      else sendHeld(press);
+    }
+    return left;
   });
   useEffect(() => {
-    if (!sendWithout) return;
-    const changed =
-      sendWithout.conversationId !== id || draft.text !== sendWithout.text;
-    if (!changed && !sendWithoutReady) return;
-    setSendWithout(null);
-    if (!changed) sendWithoutFailed(sendWithout.seen);
-  }, [sendWithout, id, draft.text, sendWithoutReady]);
-  const sendFirstPrompt = useEffectEvent(() => send());
+    if (!held) return;
+    const left = settleHeld(held);
+    const timer = window.setTimeout(() => letGo(held), Math.max(0, left));
+    return () => window.clearTimeout(timer);
+  }, [held, id, draft, heldReady, heldOff]);
+  useEffect(() => {
+    if (unsent?.conversationId === id && unsent?.text !== draft.text)
+      setUnsent(null);
+  }, [unsent, id, draft.text]);
+  // Mostly it is gone before anyone could read why it waits.
+  const [heldShown, setHeldShown] = useState(false);
+  const holding = Boolean(held || openingPrompt);
+  useEffect(() => {
+    setHeldShown(false);
+    if (!holding) return;
+    const timer = window.setTimeout(() => setHeldShown(true), HELD_SHOWN_MS);
+    return () => window.clearTimeout(timer);
+  }, [holding]);
+  const sendFirstPrompt = useEffectEvent((text: string) =>
+    send(
+      undefined,
+      false,
+      [],
+      false,
+      false,
+      undefined,
+      undefined,
+      asPressed(text),
+    ),
+  );
   useEffect(() => {
     if (
       !firstPrompt ||
@@ -2647,13 +2856,13 @@ export default function Conversation({
       pendingSubmit ||
       pendingSteering ||
       pendingResume ||
-      draft.text !== firstPrompt.text ||
+      !draft.text.startsWith(firstPrompt.text) ||
       draft.attachments.length
     )
       return;
     firstPromptSent.current = id;
     onFirstPromptConsumed?.(id);
-    if (stillGoes(firstPrompt.at)) sendFirstPrompt();
+    if (stillGoes(firstPrompt.at)) sendFirstPrompt(firstPrompt.text);
   }, [
     firstPrompt,
     id,
@@ -2671,8 +2880,17 @@ export default function Conversation({
   ]);
   // Edit and resend (B5) sends the edited text through the normal send, in
   // the new conversation, with the edited message's files.
-  const sendForkPrompt = useEffectEvent((keepsGoing: boolean) =>
-    send(undefined, false, [], false, false, undefined, keepsGoing),
+  const sendForkPrompt = useEffectEvent((text: string, keepsGoing: boolean) =>
+    send(
+      undefined,
+      false,
+      [],
+      false,
+      false,
+      undefined,
+      keepsGoing || undefined,
+      asPressed(text),
+    ),
   );
   useEffect(() => {
     if (
@@ -2687,11 +2905,12 @@ export default function Conversation({
       pendingSubmit ||
       pendingSteering ||
       pendingResume ||
-      draft.text !== forkPrompt.text
+      !draft.text.startsWith(forkPrompt.text)
     )
       return;
     setForkPrompt(null);
-    if (stillGoes(forkPrompt.at)) sendForkPrompt(Boolean(forkPrompt.keepGoing));
+    if (stillGoes(forkPrompt.at))
+      sendForkPrompt(forkPrompt.text, Boolean(forkPrompt.keepGoing));
     // Too long ago to go by itself: it waits in the box, still to keep going on.
     else if (forkPrompt.keepGoing) setKeepGoing(true);
   }, [
@@ -2748,6 +2967,8 @@ export default function Conversation({
       return;
     }
     if (!id || (busy && type !== 'conversation.stop')) return;
+    if (held) unsentPress(held);
+    else if (openingPrompt) staysInBox(openingPrompt);
     setBusy(true);
     setError('');
     try {
@@ -2755,7 +2976,8 @@ export default function Conversation({
     } catch (cause) {
       setError(clientError(cause).message);
     } finally {
-      setBusy(false);
+      // A send can still be finishing.
+      setBusy(receiptOperation.current);
     }
   }
   async function resume(checkOnly = false) {
@@ -2855,16 +3077,26 @@ export default function Conversation({
     sent: ReturnType<typeof controller.getDraft>,
   ) {
     const now = controller.getDraft(target);
+    // A press that waits behind it says what is left (U170).
+    setHeld((press) =>
+      press?.conversationId === target &&
+      press.value.text.length > sent.text.length &&
+      press.value.text.startsWith(sent.text)
+        ? { ...press, value: without(press.value) }
+        : press,
+    );
     if (now === sent)
       controller.setDraft(target, { text: '', attachments: [] });
-    else if (now.text.startsWith(sent.text)) {
+    else if (now.text.startsWith(sent.text))
+      controller.setDraft(target, without(now));
+    function without(more: typeof sent) {
       const files = new Set(sent.attachments.map((a) => a.attachment_ref));
-      controller.setDraft(target, {
-        text: now.text.slice(sent.text.length).trimStart(),
-        attachments: now.attachments.filter(
+      return {
+        text: more.text.slice(sent.text.length).trimStart(),
+        attachments: more.attachments.filter(
           (a) => !files.has(a.attachment_ref),
         ),
-      });
+      };
     }
   }
   /** The person's own change just before the message failed: it waits in the box, with why (U131). */
@@ -2875,12 +3107,16 @@ export default function Conversation({
     )
       setError(cause.message);
   }
-  async function queueMessage() {
+  async function queueMessage(typed = draft) {
     if (!id || !steeringKey || busy || receiptOperation.current) return;
     receiptOperation.current = true;
+    going.current = typed;
     setBusy(true);
-    const pressedAt = Date.now();
+    const press = pressOf(typed);
+    const pressedAt = press.at;
+    setUnsent(null);
     let seen: SeenChat | undefined;
+    let into = '';
     const target = id,
       scope = steeringKey,
       selection = controller.getSelectionVersion();
@@ -2907,8 +3143,8 @@ export default function Conversation({
           setUnknown({ key: submitKey, claim: submission });
           return;
         }
-        // As it is now: what is typed while it waits is the next one's.
-        const captured = controller.getDraft(target);
+        // As it was pressed: what is typed while it waits is the next one's.
+        const captured = typed;
         // The person's own change goes first (U131).
         seen = await controller.controlsSettled?.(target);
         if (!current() || !stillGoes(pressedAt)) return;
@@ -2916,13 +3152,10 @@ export default function Conversation({
         // Row-Bot finished answering meanwhile: it goes as the next message.
         const turn = controller.getSnapshot().projection?.generation;
         if (!turn || turn.quiesced) {
-          setSendWithout({
-            conversationId: target,
-            text: captured.text,
-            seen,
-          });
+          hold({ ...press, seen });
           return;
         }
+        into = turn.generation_id;
         if (!captured.text.trim() || captured.text.length > 16000) {
           if (current())
             setError(
@@ -2997,7 +3230,7 @@ export default function Conversation({
         const refused = clientError({ code: result.code });
         if (result.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
-          setError(refused);
+          if (!isNextInstead(refused.code)) setError(refused);
         } else setError('');
       }
     } catch (cause) {
@@ -3010,12 +3243,22 @@ export default function Conversation({
           setError(cause.message);
         } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
-          setError(safe);
+          if (!isNextInstead(safe.code)) setError(safe);
         } else setError(claim ? '' : safe);
       }
     } finally {
       receiptOperation.current = false;
+      going.current = null;
       if (receiptAlive.current) setBusy(false);
+    }
+    // The answer had just ended, or was being stopped, and this page didn't
+    // know yet: the message goes after it, as the next one (U170).
+    function isNextInstead(code: string) {
+      const captured = steeringDraft.current;
+      if (code !== 'generation_not_steerable' || !into || !captured)
+        return false;
+      hold({ ...press, value: captured.value, seen, notInto: into });
+      return true;
     }
   }
   /** The server refused before anything ran: forget the request (B107). */
@@ -3109,7 +3352,7 @@ export default function Conversation({
     } catch (cause) {
       setError(clientError(cause).message);
     } finally {
-      setBusy(false);
+      setBusy(receiptOperation.current);
     }
   }
   /**
@@ -4752,12 +4995,36 @@ export default function Conversation({
     // Only the field's own change: the chat's are followed above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composerRows, lastLineEmpty]);
+  const uploadsGoing = pendingUploads.some((item) => !item.error);
   const sendBlocked =
     busy ||
-    pendingUploads.some((item) => !item.error) ||
+    uploadsGoing ||
     Boolean(pendingSteering) ||
     Boolean(pendingSubmit) ||
     Boolean(pendingResume);
+  // A send still finishing holds a press for a moment, never refuses it (U170).
+  const pressBlocked = sendBlocked && (!busy || uploadsGoing);
+  const pressNow = useRef<() => void>(() => undefined);
+  useLayoutEffect(() => {
+    pressNow.current = () => (running ? queueTyped() : send());
+  });
+  /** A press on Queue that ends as the answer does, and its button goes, still counts. */
+  function sendIfItGoes(event: ReactPointerEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
+    const { clientX, clientY } = event;
+    const press = new AbortController();
+    const during = { capture: true, signal: press.signal };
+    window.addEventListener(
+      'pointerup',
+      (up) => {
+        press.abort();
+        const drift = Math.hypot(up.clientX - clientX, up.clientY - clientY);
+        if (!button.isConnected && !(drift > 8)) pressNow.current();
+      },
+      during,
+    );
+    window.addEventListener('pointercancel', () => press.abort(), during);
+  }
   const runAnnouncement = generation
     ? ({
         running: 'Row-Bot is working.',
@@ -5773,14 +6040,8 @@ export default function Conversation({
                     end: field.selectionEnd,
                   };
                   const submit = () => {
-                    if (!isRunning) send();
-                    else if (
-                      draft.text.trim() &&
-                      draft.text.length <= 16000 &&
-                      !waitsForUpload() &&
-                      !sendBlocked
-                    )
-                      queueTyped();
+                    if (isRunning) queueTyped();
+                    else send();
                   };
                   if (e.key === 'Escape') {
                     composerTabReleased.current = true;
@@ -5969,8 +6230,9 @@ export default function Conversation({
                       className="composer-queue-button"
                       aria-label="Queue message"
                       title="Queue this message for the running response (Enter)"
-                      disabled={draft.text.length > 16000 || sendBlocked}
-                      onClick={queueTyped}
+                      disabled={draft.text.length > 16000 || pressBlocked}
+                      onPointerDown={sendIfItGoes}
+                      onClick={() => queueTyped()}
                     >
                       <ListPlus size={16} aria-hidden />
                       <span>Queue</span>
@@ -6011,10 +6273,10 @@ export default function Conversation({
                       disabled={
                         running
                           ? !generation.can_stop
-                          : sendBlocked ||
+                          : pressBlocked ||
                             !draft.text.trim() ||
-                            state.status !== 'ready' ||
-                            !sendActionReady
+                            (!stillOpening &&
+                              (state.status !== 'ready' || !sendActionReady))
                       }
                       onClick={
                         running
@@ -6058,6 +6320,14 @@ export default function Conversation({
                 {composerStateReason}
               </p>
             )}
+            {/* Always there: a screen reader reads out what comes into it. */}
+            <small className="composer-held" role="status">
+              {heldShown
+                ? 'Your message goes as soon as Row-Bot is ready for it.'
+                : unsent?.conversationId === id && unsent.text === draft.text
+                  ? 'This message wasn’t sent. Send it again if you still want to.'
+                  : ''}
+            </small>
             <div
               className="composer-status-row"
               data-visible={
