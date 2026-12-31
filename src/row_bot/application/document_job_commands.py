@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from sqlite3 import Connection
+    from sqlite3 import Connection, Row
     from row_bot.document_jobs import DocumentJobService
 
 import base64
@@ -186,7 +186,7 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
         sql = f"SELECT *,1 matched FROM document_jobs WHERE {where} ORDER BY created_at,id"
     read_in_full: set[str] = set()
 
-    def shown_item(row) -> QueueItem:
+    def shown_item(row: Row) -> QueueItem:
         item = _item(row)
         if kind == "batches" and row["unread_count"] == 0:
             read_in_full.add(item.id)
