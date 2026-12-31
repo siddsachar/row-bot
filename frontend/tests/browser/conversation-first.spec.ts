@@ -4,8 +4,10 @@ import { fixtureHeaders } from './surface-helpers';
 import {
   composer,
   conversationState,
+  finishReplies,
   fixtureState,
   newConversation,
+  replyBegun,
 } from './unified-helpers';
 
 /*
@@ -364,9 +366,8 @@ test('what somebody types right after the New chat shortcut is all in the new ch
 }) => {
   const used = await newConversation(page);
   await send(page, 'Say hello');
-  await expect(
-    page.getByRole('button', { name: 'Stop', exact: true }),
-  ).toHaveCount(0);
+  await replyBegun(page);
+  await finishReplies(page);
   await expect(
     page.getByRole('log', { name: 'Conversation' }).getByText('Say hello'),
   ).toBeVisible();
