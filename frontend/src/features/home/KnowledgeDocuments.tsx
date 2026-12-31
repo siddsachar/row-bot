@@ -441,13 +441,22 @@ export default function KnowledgeDocuments({
   // The library processes on its own, never through whichever chat was open last.
   const processBatch = (
     batch: ReadableBatch & Partial<Pick<DocumentQueueItem, 'reason'>>,
+    pressed = false,
   ) => {
     try {
       if (processing) {
         selectBatch(processing, batch);
         // They asked for this one before: only a question it still has holds it.
-        if (batch.reason)
-          void goOnOrAsk(processing).then((asks) => {
+        // One never started asks in any case.
+        const asked = batch.reason
+          ? goOnOrAsk(processing)
+          : pressed &&
+            processing.review().then(
+              () => true,
+              () => true,
+            );
+        if (asked)
+          void asked.then((asks) => {
             if (asks && mounted.current)
               root.current
                 ?.querySelector('.document-processing')
@@ -575,7 +584,9 @@ export default function KnowledgeDocuments({
         {queue && (
           <DocumentQueuePanel
             owner={queue}
-            onProcess={processing ? processBatch : undefined}
+            onProcess={
+              processing ? (batch) => processBatch(batch, true) : undefined
+            }
             memoryOff={settings.memoryOff}
           />
         )}

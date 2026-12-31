@@ -197,6 +197,38 @@ it('Retry names who gets the document, and nothing starts before the yes', async
   );
 });
 
+it('Start reading brings the question of an upload never started into view', async () => {
+  const { controller, show } = library(true);
+  const read = controller.documentQueue.getMockImplementation()!;
+  controller.documentQueue.mockImplementation(async (query) => {
+    const found = await read(query);
+    return {
+      ...found,
+      items: found.items.map((item) => ({
+        ...item,
+        status: 'paused',
+        pause_requested: true,
+      })),
+    };
+  });
+  const seen: string[] = [];
+  const before = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    seen.push(this.textContent ?? '');
+  };
+  try {
+    show(<KnowledgeDocuments scope="" projectNames={{}} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start reading notes.md' }),
+    );
+    await waitFor(() => expect(seen).toHaveLength(1));
+    expect(seen[0]).toContain('Reading them sends their content to Far box.');
+    expect(controller.executeDocumentProcessing).not.toHaveBeenCalled();
+  } finally {
+    Element.prototype.scrollIntoView = before;
+  }
+});
+
 it('Retry pressed before the queue was read runs once it is', async () => {
   const { controller, show } = library(true);
   const read = controller.documentQueue.getMockImplementation()!;

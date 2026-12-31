@@ -1374,7 +1374,8 @@ export default function OverviewHome({
           and what's at work (below), so it never pushes them below the fold. */}
       {!needsModel && !phone && learningIntro}
 
-      {!needsModel && needRows.length > 0 && (
+      {/* Also while no model is chosen: the sidebar counts these and leads here (U177). */}
+      {needRows.length > 0 && (
         <Section
           id="overview-needs"
           className="overview-card overview-needs"
@@ -1451,7 +1452,7 @@ export default function OverviewHome({
 
       {!needsModel && board}
 
-      {!needsModel && (review.length > 0 || scheduled.length > 0) && (
+      {(review.length > 0 || (!needsModel && scheduled.length > 0)) && (
         <Section
           id="overview-review"
           className="overview-review"

@@ -4189,7 +4189,7 @@ class DocumentQueueItem(WireModel):
     # A batch's failed documents; one failure pauses the rest (B330).
     failed_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
     # Why Row-Bot stopped a batch, or what a queued one waits for.
-    reason: Literal["restarted", "changed", "approval", "saving", "asks", "other_process"] | None = None
+    reason: Literal["restarted", "changed", "approval", "saving", "asks", "no_model", "other_process"] | None = None
     # Who a waiting upload would be sent to, when that isn't this computer.
     sends_to: str | None = Field(default=None, max_length=256)
 
