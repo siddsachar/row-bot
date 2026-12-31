@@ -210,6 +210,124 @@ test.describe('on the phone', () => {
   });
 });
 
+/** Messages that are answered at once, or once released; each says which it is. */
+const quick = (name: string) => `${name} fork fixture`;
+const mine = (page: Page, text: string) =>
+  page.locator('.message-user').filter({ hasText: text });
+
+/** Every message went exactly once, was answered once, and nothing is left in the box. */
+async function wentOnce(page: Page, names: string[]) {
+  for (const name of names) {
+    await expect(mine(page, quick(name))).toHaveCount(1, { timeout: 15_000 });
+    await expect(
+      page.locator('.message-assistant').filter({ hasText: `Noted: ${name}.` }),
+    ).toHaveCount(1, { timeout: 15_000 });
+  }
+  await expect(composer(page)).toHaveValue('');
+  await expect(button(page, 'Stop')).toHaveCount(0);
+  // Nothing goes a second time later either.
+  await page.waitForTimeout(500);
+  for (const name of names)
+    await expect(mine(page, quick(name))).toHaveCount(1);
+}
+
+/** The chat's own reads take a while, as on a busy or slow computer. */
+async function slowReads(page: Page, ms: number) {
+  await page.route(/\/conversations\/[^/]+\/workspace$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await route.continue();
+  });
+}
+
+/** The answer has just ended: its button is Send again. */
+const ended = (page: Page) => appeared(page, '.composer-send');
+
+/** Type and send, with nothing in between that waits for the page. */
+async function typeAndSend(page: Page, text: string, how: 'Enter' | 'Send') {
+  await page.keyboard.insertText(text);
+  if (how === 'Enter') await page.keyboard.press('Enter');
+  else await button(page, 'Send').click();
+}
+
+test.describe('a message sent as an answer ends goes, once (U170)', () => {
+  test.beforeEach(({ page }) => {
+    test.skip(onPhoneWidth(page), 'Return adds a line on a phone.');
+  });
+
+  for (const reads of [0, 700])
+    for (const how of ['Enter', 'Send'] as const)
+      test(`right after a short answer, by ${how}${reads ? ', on a slow computer' : ''}`, async ({
+        page,
+      }) => {
+        test.slow();
+        await newConversation(page);
+        if (reads) await slowReads(page, reads);
+        await composer(page).click();
+        const names: string[] = [];
+        for (const wait of [0, 25, 50, 100, 150, 200, 300, 400, 500]) {
+          const name = `After ${wait} ms`;
+          if (names.length) {
+            await expect(
+              page
+                .locator('.message-assistant')
+                .filter({ hasText: `Noted: ${names.at(-1)}.` }),
+            ).toHaveCount(1, { timeout: 15_000 });
+            await ended(page);
+          }
+          if (wait) await page.waitForTimeout(wait);
+          await typeAndSend(page, quick(name), how);
+          names.push(name);
+        }
+        await wentOnce(page, names);
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+      });
+
+  test('around the end of a long answer', async ({ page }) => {
+    test.slow();
+    await newConversation(page);
+    const names: string[] = [];
+    // Before the end it is added to the answer, after it the next message; between them it is either.
+    for (const early of [40, 20, 0, -20, -40, -80, -160]) {
+      await composer(page).fill('target fixture');
+      await composer(page).press('Enter');
+      await expect(button(page, 'Stop')).toBeEnabled();
+      await expect(
+        page.getByText('Captured target is active.').last(),
+      ).toBeVisible();
+      const name = `Pressed ${early} ms before`;
+      await composer(page).fill(quick(name));
+      const held = (await fixtureState(page)).calls.at(-1)!;
+      const wait = (ms: number) => page.waitForTimeout(Math.max(0, ms));
+      await Promise.all([
+        wait(early).then(() => releaseProducer(page, held)),
+        wait(-early).then(() => page.keyboard.press('Enter')),
+      ]);
+      names.push(name);
+      await wentOnce(page, names);
+    }
+  });
+});
+
+test.describe('a tap on Send right after an answer goes, once (U170)', () => {
+  onPhone(PHONES[0]);
+
+  test('on the phone, with slow reads', async ({ page }) => {
+    test.slow();
+    await newConversation(page);
+    await slowReads(page, 1500);
+    const names: string[] = [];
+    for (const name of ['One', 'Two', 'Three']) {
+      if (names.length) await ended(page);
+      await composer(page).fill(quick(name));
+      await button(page, 'Send').tap();
+      names.push(name);
+      await expect(mine(page, quick(name))).toHaveCount(1, { timeout: 15_000 });
+    }
+    await wentOnce(page, names);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+});
+
 test('a press in the sidebar counts though a row arrives above it meanwhile', async ({
   page,
 }) => {
