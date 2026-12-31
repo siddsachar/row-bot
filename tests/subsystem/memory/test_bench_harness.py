@@ -1037,9 +1037,9 @@ def test_a_turn_declines_what_stops_for_a_person_on_the_pinned_date(tmp_path, mo
 
 
 def test_a_benchmark_turn_reaches_only_the_pinned_tools_and_never_the_web(tmp_path) -> None:
-    import langgraph.prebuilt as prebuilt
     from langchain_core.tools import StructuredTool
 
+    from row_bot import tool_tasks
     from row_bot.providers import deferred_tools
     from row_bot.tools import discovery
     from tests.e2e.bench.runtime import install_tool_fence, network_policy, pinned_tool_names
@@ -1050,10 +1050,11 @@ def test_a_benchmark_turn_reaches_only_the_pinned_tools_and_never_the_web(tmp_pa
     assert {"search_memory", "list_memories", "search_conversations"} <= pinned_tool_names(
         ("memory", "conversation_search"))
     withheld: set[str] = set()
-    original = prebuilt.ToolNode
+    original = tool_tasks.StateReadingToolNode
     undo = install_tool_fence(frozenset({"search_memory", "list_memories"}), withheld)
     try:
-        bound = prebuilt.ToolNode([tool("search_memory"), tool("tool_search"), tool("ask_person"), tool("web_search")])
+        bound = tool_tasks.StateReadingToolNode(
+            [tool("search_memory"), tool("tool_search"), tool("ask_person"), tool("web_search")])
         assert set(bound.tools_by_name) == {"search_memory", "tool_search"}
         records = [discovery.ExternalToolRecord.from_tool(tool(name), source="core", parent="memory")
                    for name in ("list_memories", "shell")]
@@ -1067,7 +1068,7 @@ def test_a_benchmark_turn_reaches_only_the_pinned_tools_and_never_the_web(tmp_pa
     finally:
         undo()
         deferred_tools.offer(())
-    assert prebuilt.ToolNode is original
+    assert tool_tasks.StateReadingToolNode is original
     assert withheld == {"ask_person", "web_search", "shell"}
 
     policy = network_policy(BenchConfig("codex", "gpt-6.1-sol", blocked_hosts=("huggingface.co",)))
