@@ -781,6 +781,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   uncommitted on a computer where Git has no name and email. It now makes that commit as "Row-Bot" with a placeholder
   address, and says so in its answer and in `summary.json`. A name Git already has is always used, and Git's settings
   don't change. Chats and workflows never do this.
+- **A page comes back by itself, complete** - a page left open while Row-Bot restarts, or opened before it is ready, no
+  longer waits for a reload or misses parts of the sidebar.
 
 ### Privacy
 
