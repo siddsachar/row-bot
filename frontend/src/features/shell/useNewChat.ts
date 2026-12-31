@@ -17,7 +17,13 @@ import {
   unusedChat,
   type HomeVoice,
 } from './new-chat';
-import { catchTyping, typedAhead, typedAheadFor } from './typed-ahead';
+import {
+  catchTyping,
+  handPress,
+  takeEarlyPress,
+  typedAhead,
+  typedAheadFor,
+} from './typed-ahead';
 import {
   GOES_BY_ITSELF_MS,
   sendKept,
@@ -62,6 +68,10 @@ export default function useNewChat() {
   const instance = handshake?.instance_id ?? '';
   const key = instance ? commandReceipts.scope(instance) : '';
   const [creatingChat, setCreatingChat] = useState(false);
+  /** The chat being made is an empty one: it gets what is typed meanwhile, and a press with it. */
+  const [takesTyped, setTakesTyped] = useState(false);
+  /** Whether what is typed in the open chat now moves to the one being made. */
+  const moves = useRef<(() => boolean) | null>(null);
   const [error, setError] = useState('');
   const [focusConversationId, setFocusConversationId] = useState<string | null>(
     null,
@@ -353,6 +363,8 @@ export default function useNewChat() {
     // Talk from Home: its playback starts in this tap (Safari and iPhone need one).
     if (voice === 'talk') primeVoicePlayback();
     setFirstPrompt(null);
+    takeEarlyPress();
+    setTakesTyped(!message);
     setCreatingChat(true);
     setError('');
     // Typed in the open chat while this one is on its way: it moves to the new
@@ -383,6 +395,7 @@ export default function useNewChat() {
     const here = () =>
       controller.getSnapshot().selectedConversationId === from &&
       place() === pressedAt;
+    moves.current = message ? null : here;
     const payload = {
       ...(profile
         ? {
@@ -426,16 +439,27 @@ export default function useNewChat() {
         if (send) setFirstPrompt({ conversationId, text: message, at });
         if (home) leaveHome(message);
       }
+      // Enter or Send on what moved goes with it. On a text changed since, it is the person's again.
+      const pressed = takeEarlyPress();
+      if (
+        pressed &&
+        !message &&
+        controller.getDraft(conversationId).text.startsWith(pressed.text)
+      )
+        handPress(conversationId, pressed);
+      // It was on the draft from before, which stays where it is.
+      else if (pressed && from) handPress(from, { ...pressed, at: 0 });
       const kept = takePrivate();
       if (kept)
         controller.setDraft(conversationId, { text: kept, attachments: [] });
-      typedAheadFor(conversationId, (typed) => {
+      typedAheadFor(conversationId, (typed, press) => {
         const draft = controller.getDraft(conversationId);
         const apart = !message && !joinsHome && draft.text.trim() ? '\n' : '';
-        controller.setDraft(conversationId, {
-          ...draft,
-          text: `${draft.text}${apart}${typed}`,
-        });
+        const text = `${draft.text}${apart}${typed}`;
+        controller.setDraft(conversationId, { ...draft, text });
+        // Typed in two places: which of it the press meant is for the person to say.
+        if (press)
+          handPress(conversationId, draft.text ? { text, at: 0 } : press);
       });
       if (controller.getSnapshot().selectedConversationId !== conversationId)
         void controller.selectConversation(conversationId);
@@ -611,6 +635,10 @@ export default function useNewChat() {
       );
     } finally {
       keepTyped();
+      // Its text stayed in the chat it was typed in, whose box says that it wasn't sent.
+      const pressed = takeEarlyPress();
+      if (pressed && from) handPress(from, { ...pressed, at: 0 });
+      moves.current = null;
       operation.current = false;
       if (alive.current) setCreatingChat(false);
     }
@@ -646,6 +674,8 @@ export default function useNewChat() {
   return {
     newChat,
     creatingChat,
+    takesTyped: creatingChat && takesTyped,
+    movesTyped: () => Boolean(moves.current?.()),
     error,
     /** The last press again, with what Home's box says now; it never makes a second chat for the same one. */
     tryAgain: () => {

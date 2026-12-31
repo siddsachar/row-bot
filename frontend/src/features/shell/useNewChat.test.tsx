@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { homeDraft, setHomeDraft } from './new-chat';
+import { homeDraft, setHomeDraft, useHomeDraft } from './new-chat';
+import { pressEarly, useTypedAhead } from './typed-ahead';
 import useNewChat from './useNewChat';
 
 const mock = vi.hoisted(() => ({
@@ -212,4 +213,43 @@ it("keeps a project's empty chat for a message in that project", async () => {
   await press(openPage(), 'In the project', 'project-1');
   expect(creates()).toHaveLength(2);
   expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+});
+
+it('a press in Home’s box while New chat is on its way goes with the text (U170)', async () => {
+  let answer!: () => void;
+  mock.intent.mockImplementationOnce(
+    (...args) =>
+      new Promise((resolve) => {
+        answer = () => resolve(makes(...args));
+      }),
+  );
+  renderHook(() => useHomeDraft());
+  const { result } = openPage();
+  await act(async () => {
+    void result.current.newChat();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.takesTyped).toBe(true);
+  setHomeDraft('Plan my week and rest');
+  pressEarly({ text: 'Plan my week', at: Date.now() });
+  await act(async () => {
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(mock.drafts.get('made-1')?.text).toBe('Plan my week and rest');
+  expect(homeDraft()).toBe('');
+  expect(result.current.takesTyped).toBe(false);
+  const pressed = vi.fn();
+  renderHook(() =>
+    useTypedAhead(
+      'made-1',
+      { current: null },
+      { getDraft: vi.fn() } as never,
+      undefined,
+      pressed,
+    ),
+  );
+  expect(pressed).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ text: 'Plan my week' }),
+  );
 });

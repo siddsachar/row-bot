@@ -2366,7 +2366,8 @@ export default function Workspace() {
                             )
                           }
                           onNewChat={() => void creation.newChat()}
-                          newChatOpening={creation.creatingChat}
+                          movesToNewChat={creation.movesTyped}
+                          newChatTakesTyped={creation.takesTyped}
                           onStartProfileChat={(profile) =>
                             void creation.newChat('', profile)
                           }
@@ -2412,6 +2413,7 @@ export default function Workspace() {
                               })
                             }
                             asking={creation.creatingChat}
+                            takesTyped={creation.takesTyped}
                             onPanel={(panel, options) =>
                               showPanel(panel, undefined, undefined, options)
                             }

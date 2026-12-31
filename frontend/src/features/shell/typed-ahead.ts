@@ -15,11 +15,35 @@ type Catch = {
   origin: HTMLElement | null;
   /** They pressed something else, or moved on with Tab: nothing more is taken from the page. */
   away: boolean;
-  chat: { id: string; keep(text: string): void } | null;
+  /** Enter was pressed in it. */
+  pressed: Press | null;
+  chat: { id: string; keep(text: string, pressed?: Press): void } | null;
   focus(): void;
   stop(): void;
 };
 let current: Catch | null = null;
+
+/** Enter or Send before the chat was there: what was in the box, and when. */
+export type Press = { text: string; at: number; keepsGoing?: boolean };
+/** Pressed in the open chat's box or in Home's while New chat is on its way (F17, U170). */
+let early: Press | null = null;
+export const pressEarly = (press: Press): void => void (early = press);
+export function takeEarlyPress(): Press | null {
+  const press = early;
+  early = null;
+  return press;
+}
+/** The chat a press goes with, until that chat shows. `over` is the one that showed before it. */
+let handed: (Press & { id: string; over: string | null }) | null = null;
+let shown: string | null = null;
+/**
+ * The press goes with its text to this chat, which sends it as one made while
+ * it was opening. Not when the text there isn't what was pressed; `at` 0 says
+ * at once that it wasn't sent.
+ */
+export function handPress(id: string, press: Press): void {
+  handed = { ...press, id, over: shown };
+}
 
 const EDITABLE =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
@@ -56,7 +80,13 @@ function finish(): string {
   caught.field.remove();
   const text = caught.field.value;
   if (!caught.chat) return text;
-  if (text) caught.chat.keep(text);
+  const { pressed } = caught;
+  if (text)
+    caught.chat.keep(
+      text,
+      // Changed since: it is the person's again.
+      pressed && text.startsWith(pressed.text) ? pressed : undefined,
+    );
   return '';
 }
 
@@ -81,6 +111,7 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
     origin:
       active instanceof HTMLElement && active !== document.body ? active : null,
     away: false,
+    pressed: null,
     chat,
     // On the page only while it is of use: a screen reader never comes across it otherwise.
     focus() {
@@ -127,9 +158,12 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
       });
       if (!was.dispatchEvent(copy)) event.preventDefault();
     } else if (at === field) {
-      // As in the open chat while a new one is on its way: Enter waits (F17).
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
+      // It goes once the chat is there, like Enter in a chat that is opening (U170).
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
+        if (field.value.trim())
+          caught.pressed = { text: field.value, at: Date.now() };
+      }
     } else if (
       !caught.away &&
       (writes(event) || (event.key === ' ' && !at?.closest(PRESSABLE))) &&
@@ -171,7 +205,10 @@ export function catchTyping(incognito = false): boolean {
 }
 
 /** The chat it was for is made and opens now. */
-export function typedAheadFor(id: string, keep: (text: string) => void): void {
+export function typedAheadFor(
+  id: string,
+  keep: (text: string, pressed?: Press) => void,
+): void {
   if (!current) return;
   current.chat = { id, keep };
   if (current.away) finish();
@@ -196,6 +233,7 @@ export function useTypedAhead(
   composer: RefObject<HTMLTextAreaElement | null>,
   controller: ClientController,
   onFocused?: () => void,
+  onPressed?: (press: Press) => void,
 ): void {
   // Every drawing: the field may show later than its chat is chosen, as when Home still covers it.
   useLayoutEffect(() => {
@@ -212,6 +250,17 @@ export function useTypedAhead(
     field.value = text;
     field.setSelectionRange(text.length, text.length);
     onFocused?.();
+  });
+  // After the text above, which it is about.
+  useLayoutEffect(() => {
+    shown = id;
+    if (!handed) return;
+    if (handed.id === id) {
+      const press = handed;
+      handed = null;
+      onPressed?.(press);
+    } // They went on to another chat instead: nothing goes later.
+    else if (handed.over !== id) handed.at = 0;
   });
   // The chat pressed last, while nothing else was: it stays through the change of chats.
   const pressed = useRef<Element | null>(null);
@@ -240,9 +289,12 @@ export function useTypedAhead(
       }
       start(null, {
         id: target,
-        keep: (typed) => {
+        keep: (typed, press) => {
           const draft = controller.getDraft(target);
-          controller.setDraft(target, { ...draft, text: draft.text + typed });
+          const text = draft.text + typed;
+          controller.setDraft(target, { ...draft, text });
+          // With a draft before it that they didn't see, it is theirs to send.
+          if (press) handPress(target, draft.text ? { text, at: 0 } : press);
         },
       }).focus();
     };

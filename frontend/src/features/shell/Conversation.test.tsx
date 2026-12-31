@@ -394,7 +394,8 @@ function Conversation(props: Parameters<typeof ConversationView>[0]) {
       )}
       <ConversationView
         {...props}
-        newChatOpening={owner.creatingChat}
+        movesToNewChat={owner.movesTyped}
+        newChatTakesTyped={owner.takesTyped}
         focusConversationId={owner.focusConversationId}
         onComposerFocused={owner.onComposerFocused}
         firstPrompt={owner.firstPrompt}
@@ -3523,7 +3524,7 @@ it('creates a conversation and submits a Home example through one user action', 
   expect(mock.drafts.get('first-chat')?.text).toBe('');
 });
 
-it('keeps what was typed while New chat is on its way out of the open chat and moves it to the new one (F17)', async () => {
+it('keeps what was typed while New chat is on its way out of the open chat and moves it to the new one, with Enter (F17, U170)', async () => {
   idleConversation();
   mock.drafts.set('conversation-a', { text: 'Old draft', attachments: [] });
   let finish!: () => void;
@@ -3540,7 +3541,10 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
           })
         : Promise.resolve({ command_id: commandId, status: 'accepted' }),
   );
-  await act(async () => conversation());
+  let view!: ReturnType<typeof conversation>;
+  await act(async () => {
+    view = conversation();
+  });
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
   );
@@ -3552,8 +3556,24 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
   expect(mock.intent.mock.calls[0][1]).toBe('conversation.create');
   await act(async () => finish());
   expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
-  expect(mock.drafts.get('made-1')?.text).toBe('Book the dentist');
   expect(mock.drafts.get('conversation-a')?.text).toBe('Old draft');
+  expect(mock.drafts.get('made-1')?.text).toBe('Book the dentist');
+  // It goes in the new chat once that has been read.
+  mock.state.workspace = {
+    ...mock.state.workspace!,
+    conversation_id: 'made-1',
+  };
+  await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+  expect(mock.intent.mock.calls.slice(1)).toEqual([
+    [
+      'made-1',
+      'conversation.submit',
+      expect.objectContaining({ text: 'Book the dentist' }),
+      expect.any(String),
+      expect.any(String),
+      expect.anything(),
+    ],
+  ]);
 });
 
 it.each([
@@ -4903,6 +4923,13 @@ describe('a press as an answer ends (U170)', () => {
   const NOT_SENT =
     'This message wasn’t sent. Send it again if you still want to.';
   const line = () => document.querySelector('.composer-held')!;
+  async function shown() {
+    let view!: ReturnType<typeof conversation>;
+    await act(async () => {
+      view = conversation();
+    });
+    return view;
+  }
   const again = (view: ReturnType<typeof conversation>) =>
     act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
   /** Row-Bot can't be reached, or can again. */
@@ -5435,6 +5462,313 @@ describe('a press as an answer ends (U170)', () => {
     expect(box()).toBe('Original queued draft');
     expect(line()).toHaveTextContent(NOT_SENT);
     expect(send).toBeDisabled();
+  });
+
+  describe('in a chat with a kept draft that is still opening', () => {
+    /** What the chat turns out to be doing once it has been read. */
+    const DOES = {
+      'is answering': { status: 'running', quiesced: false, can_stop: true },
+      'waits at a card': { status: 'waiting_approval', quiesced: true },
+      'asks one question': { status: 'waiting_approval', quiesced: true },
+    };
+    const goes = {
+      'is answering': ['conversation.steer', 'Original queued draft'],
+      'waits at a card': ['conversation.submit', 'Original queued draft'],
+      'asks one question': ['approval.resolve', undefined],
+    };
+    it.each(
+      (Object.keys(DOES) as (keyof typeof DOES)[]).flatMap((does) =>
+        (['Enter', 'Send'] as const).map((how) => [does, how] as const),
+      ),
+    )('which %s: %s goes the same way, once', async (does, how) => {
+      idleConversation();
+      acceptSubmits();
+      const opened = mock.state.workspace;
+      mock.state.workspace = null;
+      mock.state.loadingConversation = true;
+      const view = await shown();
+      if (how === 'Enter') await enter();
+      else
+        await act(async () =>
+          fireEvent.click(screen.getByRole('button', { name: 'Send' })),
+        );
+      expect(sent()).toEqual([]);
+      mock.approval.mockResolvedValue({
+        id: 'approval-a',
+        status: 'pending',
+        revision: '0',
+        policy_revision: '1',
+        nonce: 'n'.repeat(32),
+        questions:
+          does === 'asks one question'
+            ? [{ header: 'Folder', question: 'Which folder?', options: [] }]
+            : [],
+      } satisfies ApprovalView);
+      mock.state.projection = {
+        rows: [],
+        generation: {
+          generation_id: 'run-a',
+          approval_id: does === 'is answering' ? null : 'approval-a',
+          ...DOES[does],
+        },
+      } as unknown as Snapshot;
+      mock.state.workspace = opened;
+      mock.state.loadingConversation = false;
+      await again(view);
+      await waitFor(() => expect(box()).toBe(''));
+      await again(view);
+      expect(sent()).toEqual([goes[does]]);
+      // The chat's approval level wasn't known at the press: nothing is amiss with that.
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(line()).toBeEmptyDOMElement();
+    });
+  });
+
+  describe('while New chat is on its way', () => {
+    /** New chat was pressed here; `made` has its answer, and `opened` the chat read. */
+    async function newChatComing(page?: ReturnType<typeof conversation>) {
+      let answer!: (refused?: unknown) => void;
+      const create = new Promise<void>((resolve, reject) => {
+        answer = (refused) => (refused ? reject(refused) : resolve());
+      });
+      mock.intent.mockImplementation(
+        async (conversation, type, payload, _revision, commandId) => {
+          const making = type === 'conversation.create';
+          if (making) await create;
+          return {
+            command_id: commandId,
+            conversation_id: making ? 'made-1' : conversation,
+            submission_id: payload.steering_id ?? payload.submission_id,
+            status: making ? 'completed' : 'accepted',
+          };
+        },
+      );
+      const workspace = mock.state.workspace;
+      mock.selectConversation.mockImplementation(async (id: string) => {
+        mock.state.selectedConversationId = id;
+        mock.state.conversation = null;
+        mock.state.workspace = null;
+        mock.state.projection = null;
+        mock.state.loadingConversation = true;
+      });
+      const view = page ?? (await shown());
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+      );
+      return {
+        view,
+        made: () => act(async () => answer()),
+        refused: () => act(async () => answer({ code: 'network_unavailable' })),
+        async opened(id = 'made-1') {
+          mock.state.conversation = {
+            id,
+            title: id,
+            revision: '1',
+            pinned: false,
+          };
+          const composer = workspace!.composer && {
+            ...workspace!.composer,
+            conversation_id: id,
+          };
+          if (composer) mock.composer.mockResolvedValue(composer);
+          mock.state.workspace = {
+            ...workspace!,
+            conversation_id: id,
+            composer,
+          };
+          mock.state.loadingConversation = false;
+          await again(view);
+        },
+      };
+    }
+    /** Every message Row-Bot got, with its chat. */
+    const messages = () =>
+      mock.intent.mock.calls
+        .filter(([, type]) => type !== 'conversation.create')
+        .map(([chat, type, { text }]) => [chat, type, text]);
+    /** The field that takes what is typed before the new chat's own is there. */
+    const ahead = () =>
+      document.querySelector<HTMLTextAreaElement>(
+        'textarea.visually-hidden[aria-label]',
+      )!;
+    const typeAhead = (text: string) =>
+      act(async () => {
+        ahead().value = text;
+      });
+    const enterAhead = () =>
+      act(async () => void fireEvent.keyDown(ahead(), { key: 'Enter' }));
+    const press = (how: string) =>
+      how === 'Enter'
+        ? enter()
+        : act(async () =>
+            fireEvent.click(screen.getByRole('button', { name: how })),
+          );
+
+    it.each([
+      ['idle', 'Enter'],
+      ['idle', 'Send'],
+      ['answering', 'Enter'],
+      ['answering', 'Queue message'],
+    ])(
+      'a press in the box of an open chat that is %s goes in the new one, once (%s)',
+      async (is, how) => {
+        idleConversation();
+        const { made, opened, view } = await newChatComing();
+        if (is === 'answering') await turn(view, 'running');
+        await type('Book the dentist');
+        await press(how);
+        expect(messages()).toEqual([]);
+        await made();
+        expect(messages()).toEqual([]);
+        await opened();
+        expect(messages()).toEqual([
+          ['made-1', 'conversation.submit', 'Book the dentist'],
+        ]);
+        expect(mock.drafts.get('made-1')?.text).toBe('');
+        expect(box()).toBe('Original queued draft');
+        await again(view);
+        expect(messages()).toHaveLength(1);
+      },
+    );
+
+    it('Enter goes with what was typed before any message field was there', async () => {
+      idleConversation();
+      const { made, opened, view } = await newChatComing();
+      await typeAhead('Book the dentist');
+      await enterAhead();
+      await typeAhead('Book the dentist for Monday');
+      await made();
+      await again(view);
+      await opened();
+      expect(messages()).toEqual([
+        ['made-1', 'conversation.submit', 'Book the dentist'],
+      ]);
+      expect(mock.drafts.get('made-1')?.text).toBe('for Monday');
+    });
+
+    it.each(['the open chat', 'no field yet'])(
+      'text changed after the press waits for the person (typed in %s)',
+      async (where) => {
+        idleConversation();
+        const { made, opened, view } = await newChatComing();
+        const [write, press] =
+          where === 'the open chat' ? [type, enter] : [typeAhead, enterAhead];
+        await write('Book the dentist');
+        await press();
+        await write('Call the dentist');
+        await made();
+        await again(view);
+        await opened();
+        expect(messages()).toEqual([]);
+        expect(mock.drafts.get('made-1')?.text).toBe('Call the dentist');
+      },
+    );
+
+    it.each([
+      [20_000, 1],
+      [31_000, 0],
+    ])(
+      'waits in sight in the new chat, half a minute from the press (%i ms)',
+      async (takes, goes) => {
+        idleConversation();
+        const { made, opened } = await newChatComing();
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        await type('Book the dentist');
+        await enter();
+        await act(async () => vi.advanceTimersByTime(10_000));
+        // Where it was pressed, too, until the new chat is there.
+        expect(line()).toHaveTextContent(WAITS);
+        await made();
+        await act(async () => vi.advanceTimersByTime(1000));
+        expect(line()).toHaveTextContent(WAITS);
+        await act(async () => vi.advanceTimersByTime(takes - 11_000));
+        if (!goes) expect(line()).toHaveTextContent(NOT_SENT);
+        await opened();
+        expect(messages()).toHaveLength(goes);
+        expect(mock.drafts.get('made-1')?.text).toBe(
+          goes ? '' : 'Book the dentist',
+        );
+      },
+    );
+
+    it('says that it wasn’t sent when no new chat could be made', async () => {
+      idleConversation();
+      const { refused } = await newChatComing();
+      await type('Book the dentist');
+      await enter();
+      await refused();
+      expect(messages()).toEqual([]);
+      expect(box()).toBe('Book the dentist');
+      expect(line()).toHaveTextContent(NOT_SENT);
+    });
+
+    it('goes with Keep going as it was pressed', async () => {
+      withKeepGoing();
+      const { made, opened } = await newChatComing();
+      await type('Fix the two failing tests');
+      await press("Keep going until it's done");
+      await enter();
+      await made();
+      await opened();
+      await waitFor(() =>
+        expect(mock.executeGoal).toHaveBeenCalledExactlyOnceWith(
+          'made-1',
+          expect.objectContaining({
+            payload: expect.objectContaining({
+              objective: 'Fix the two failing tests',
+            }),
+          }),
+        ),
+      );
+      expect(messages()).toEqual([]);
+    });
+
+    it('says that a draft from before New chat, which stays, wasn’t sent by Enter', async () => {
+      idleConversation();
+      const { made, opened } = await newChatComing();
+      await enter();
+      await made();
+      await opened();
+      expect(messages()).toEqual([]);
+      expect(mock.drafts.get('made-1')?.text ?? '').toBe('');
+      expect(line()).toBeEmptyDOMElement();
+      mock.state.selectedConversationId = 'conversation-a';
+      await opened('conversation-a');
+      expect(box()).toBe('Original queued draft');
+      expect(line()).toHaveTextContent(NOT_SENT);
+      expect(messages()).toEqual([]);
+    });
+
+    it('a message that already waited in the open chat still goes there', async () => {
+      const { view, settle } = await justSent();
+      await turn(view, 'over');
+      await type('Meant for this chat');
+      await enter();
+      const { made, opened } = await newChatComing(view);
+      await settle();
+      await made();
+      await opened();
+      expect(messages()).toEqual([
+        ['conversation-a', 'conversation.submit', 'Original queued draft'],
+        ['conversation-a', 'conversation.submit', 'Meant for this chat'],
+      ]);
+      expect(mock.drafts.get('made-1')?.text ?? '').toBe('');
+    });
+
+    it('a press in another chat opened meanwhile goes there', async () => {
+      idleConversation();
+      const { made, opened } = await newChatComing();
+      mock.state.selectedConversationId = 'conversation-b';
+      mock.drafts.set('conversation-b', { text: 'And here', attachments: [] });
+      await opened('conversation-b');
+      await enter();
+      expect(messages()).toEqual([
+        ['conversation-b', 'conversation.submit', 'And here'],
+      ]);
+      await made();
+      expect(messages()).toHaveLength(1);
+    });
   });
 
   it('counts the half minute from the press when the chat opened without a connection', async () => {

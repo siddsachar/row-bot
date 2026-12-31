@@ -101,6 +101,7 @@ import { When, greeting, plural } from './home-format';
 import { FOR_YOU_PATH } from '../proactive/moment-actions';
 import { useProactive, useProactiveOn } from '../proactive/proactive-state';
 import { daysAhead, forYouLead } from '../proactive/words';
+import { pressEarly } from '../shell/typed-ahead';
 import { voiceReasons } from '../shell/voice-reasons';
 
 /** How much Knowledge holds; a number not read (yet) is left out. */
@@ -173,6 +174,8 @@ export type OverviewHomeProps = {
   onAsk?: (text: string, options?: { send: false; voice?: HomeVoice }) => void;
   /** A new chat is being made: the Ask box waits. */
   asking?: boolean;
+  /** That chat gets what is written here meanwhile, and a press on Send with it. */
+  takesTyped?: boolean;
   /** Set up a new design or code folder in a new chat. */
   onNewResource?: (kind: 'artifact' | 'workspace') => void;
   onNewWorkflow?: () => void;
@@ -348,11 +351,13 @@ function ApprovalRow({
 function AskBox({
   onAsk,
   asking,
+  takesTyped,
   docked = false,
   voice,
 }: {
   onAsk: NonNullable<OverviewHomeProps['onAsk']>;
   asking: boolean;
+  takesTyped: boolean;
   docked?: boolean;
   voice?: OverviewHomeProps['voice'];
 }) {
@@ -369,7 +374,10 @@ function AskBox({
   function submit(event: SyntheticEvent) {
     event.preventDefault();
     const value = text.trim();
-    if (value && !asking) onAsk(value);
+    if (!value) return;
+    // The new chat on its way gets the text, and sends it once it has opened (U170).
+    if (takesTyped) pressEarly({ text, at: Date.now() });
+    else if (!asking) onAsk(value);
   }
   // As in a chat: on a phone Return adds a line and the button sends.
   const field = (
@@ -427,7 +435,7 @@ function AskBox({
               type="submit"
               variant="primary"
               className="phone-ask-voice"
-              disabled={asking}
+              disabled={asking && !takesTyped}
             >
               <ArrowUp size={20} aria-hidden />
             </IconButton>
@@ -496,7 +504,7 @@ function AskBox({
           type="submit"
           variant="primary"
           className="overview-ask-send"
-          disabled={asking || !text.trim()}
+          disabled={(asking && !takesTyped) || !text.trim()}
         >
           <ArrowUp size={18} aria-hidden />
         </IconButton>
@@ -659,6 +667,7 @@ export default function OverviewHome({
   forYou,
   onAsk,
   asking = false,
+  takesTyped = false,
   onNewResource,
   onNewWorkflow,
   onOpenConversation,
@@ -1347,7 +1356,12 @@ export default function OverviewHome({
         ) : (
           <>
             {onAsk && !phone && (
-              <AskBox onAsk={onAsk} asking={asking} voice={voice} />
+              <AskBox
+                onAsk={onAsk}
+                asking={asking}
+                takesTyped={takesTyped}
+                voice={voice}
+              />
             )}
             {quickStarts.length > 0 && !phone && (
               <div
@@ -1758,7 +1772,13 @@ export default function OverviewHome({
 
       {phone && !needsModel && onAsk && (
         <div ref={noticesAbove} className="phone-home-dock">
-          <AskBox onAsk={onAsk} asking={asking} docked voice={voice} />
+          <AskBox
+            onAsk={onAsk}
+            asking={asking}
+            takesTyped={takesTyped}
+            docked
+            voice={voice}
+          />
         </div>
       )}
     </section>

@@ -37,7 +37,7 @@ import {
 } from '../../api/errors';
 import { networkFailure } from '../../api/network-failure';
 import { usePlace } from '../../api/place';
-import { typingAheadFor, useTypedAhead } from './typed-ahead';
+import { pressEarly, typingAheadFor, useTypedAhead } from './typed-ahead';
 import { unbindWithUndo } from './resource-unbind';
 import {
   NeverSentError,
@@ -480,7 +480,8 @@ export default function Conversation({
   onResourceOpened,
   onResourceRemoved,
   onNewChat = () => undefined,
-  newChatOpening = false,
+  movesToNewChat,
+  newChatTakesTyped = false,
   focusConversationId,
   onComposerFocused,
   firstPrompt,
@@ -499,8 +500,10 @@ export default function Conversation({
   /** A resource is being removed (Undo on its card): close its panels. */
   onResourceRemoved?: (resourceRef: string) => void;
   onNewChat?: () => void;
-  /** New chat is on its way: Enter here waits, and the text moves to it (F17). */
-  newChatOpening?: boolean;
+  /** Whether New chat is on its way and gets what is typed here, with Enter and Send (F17, U170). */
+  movesToNewChat?: () => boolean;
+  /** That New chat is on its way, for as long as it is. */
+  newChatTakesTyped?: boolean;
   focusConversationId?: string | null;
   onComposerFocused?: () => void;
   firstPrompt?: { conversationId: string; text: string; at: number } | null;
@@ -740,12 +743,22 @@ export default function Conversation({
     value: ReturnType<typeof controller.getDraft>;
   } | null>(null);
   const firstPromptSent = useRef<string | null>(null);
+  /** Pressed here for the chat being made: the box says that it waits. */
+  const [pressedForNew, setPressedForNew] = useState<{
+    conversationId: string;
+    text: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!newChatTakesTyped) setPressedForNew(null);
+  }, [newChatTakesTyped]);
   const [openingPrompt, setOpeningPrompt] = useState<{
     conversationId: string;
     text: string;
     at: number;
     /** An approval just answered: the message goes once the turn has moved on from it. */
     answered?: string;
+    /** Pressed with Keep going on, in the chat it was typed in. */
+    keepsGoing?: boolean;
   } | null>(null);
   // Edit and resend (B5): the edited text, sent once the new conversation is open.
   const [forkPrompt, setForkPrompt] = useState<{
@@ -2066,7 +2079,10 @@ export default function Conversation({
         onComposerFocused?.();
     }
   }, [id, state.loadingConversation, focusConversationId, onComposerFocused]);
-  useTypedAhead(id, composerRef, controller, onComposerFocused);
+  useTypedAhead(id, composerRef, controller, onComposerFocused, (press) => {
+    setUnsent(null);
+    setOpeningPrompt({ conversationId: id!, ...press });
+  });
   useEffect(() => {
     if (!state.historyFocus || !state.history) return;
     const row = Array.from(
@@ -2430,6 +2446,22 @@ export default function Conversation({
     if (going.current !== typed) hold(pressOf(typed));
     return true;
   }
+  /** The person's own Enter, Send or Queue. */
+  function press(running = isRunning) {
+    if (movesToNewChat?.()) {
+      // What was typed goes to the chat being made, and the press with it: never into this one (F17).
+      if (!draft.text.trim() || waitsForUpload()) return;
+      pressEarly({
+        text: draft.text,
+        // A file that didn't attach: the person decides.
+        at: pendingUploads.length ? 0 : Date.now(),
+        keepsGoing: keepGoing,
+      });
+      setUnsent(null);
+      setPressedForNew({ conversationId: id!, text: draft.text });
+    } else if (running) queueTyped();
+    else send();
+  }
   /** What was typed while Row-Bot answers waits for it, with the same checks as a send. */
   function queueTyped(typed = draft) {
     if (!typed.text.trim() || waitsForUpload() || waitsItsTurn(typed)) return;
@@ -2450,8 +2482,6 @@ export default function Conversation({
     typed = draft,
   ) {
     const outgoing = example ? { text: example, attachments } : typed;
-    // New chat is opening: what was typed goes with it, not into this chat (F17).
-    if (!example && newChatOpening) return;
     if (!example && waitsForUpload()) return;
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
@@ -2676,7 +2706,12 @@ export default function Conversation({
     setOpeningPrompt(null);
     const typed = asPressed(openingPrompt!.text);
     // If it has to wait on, then from its own press.
-    goingPress.current = { ...pressOf(typed), at: openingPrompt!.at };
+    const keepsGoing = (openingPrompt!.keepsGoing && !incognito) || keepGoing;
+    goingPress.current = {
+      ...pressOf(typed),
+      at: openingPrompt!.at,
+      keepsGoing,
+    };
     try {
       if (running) queueTyped(typed);
       else
@@ -2687,7 +2722,7 @@ export default function Conversation({
           false,
           questionChecked,
           undefined,
-          undefined,
+          keepsGoing,
           typed,
         );
     } finally {
@@ -2810,7 +2845,13 @@ export default function Conversation({
   }, [unsent, id, draft.text]);
   // Mostly it is gone before anyone could read why it waits.
   const [heldShown, setHeldShown] = useState(false);
-  const holding = Boolean(held || openingPrompt);
+  const holding = Boolean(
+    held ||
+    openingPrompt ||
+    (newChatTakesTyped &&
+      pressedForNew?.conversationId === id &&
+      draft.text.startsWith(pressedForNew!.text)),
+  );
   useEffect(() => {
     setHeldShown(false);
     if (!holding) return;
@@ -4993,7 +5034,7 @@ export default function Conversation({
   const pressBlocked = sendBlocked && (!busy || uploadsGoing);
   const pressNow = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
-    pressNow.current = () => (running ? queueTyped() : send());
+    pressNow.current = () => press(Boolean(running));
   });
   /** A press on Queue that ends as the answer does, and its button goes, still counts. */
   function sendIfItGoes(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -5734,7 +5775,7 @@ export default function Conversation({
             aria-busy={busy || talkBusy}
             onSubmit={(e) => {
               e.preventDefault();
-              send();
+              press(false);
             }}
           >
             <KeepGoingRow
@@ -6026,10 +6067,6 @@ export default function Conversation({
                     start: field.selectionStart,
                     end: field.selectionEnd,
                   };
-                  const submit = () => {
-                    if (isRunning) queueTyped();
-                    else send();
-                  };
                   if (e.key === 'Escape') {
                     composerTabReleased.current = true;
                     return;
@@ -6065,7 +6102,7 @@ export default function Conversation({
                     // Ctrl/Cmd+Enter sends from anywhere, a list or code block too.
                     if (e.shiftKey) return;
                     e.preventDefault();
-                    submit();
+                    press();
                     return;
                   }
                   if (e.shiftKey) return;
@@ -6078,7 +6115,7 @@ export default function Conversation({
                   // On a phone or touch tablet, Return adds a line; Send sends.
                   if (touchFirst) return;
                   e.preventDefault();
-                  submit();
+                  press();
                 }}
               />
               {composerSnapshot && (
@@ -6218,7 +6255,7 @@ export default function Conversation({
                       title="Queue this message for the running response (Enter)"
                       disabled={draft.text.length > 16000 || pressBlocked}
                       onPointerDown={sendIfItGoes}
-                      onClick={() => queueTyped()}
+                      onClick={() => press(true)}
                     >
                       <ListPlus size={16} aria-hidden />
                       <span>Queue</span>

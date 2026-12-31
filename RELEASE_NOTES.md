@@ -365,8 +365,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A message sent just as an answer ends isn't lost** - pressing Enter or Send in the moment an answer ended could do
   nothing, and the message stayed in the box. It now goes by itself, once, with the files and model it had, and the box
   says so if it takes longer than a second. The same counts for something added to an answer as it ends, for Send in a
-  chat that is still opening, and while the connection is gone for a moment. After half a minute, or when you press
-  Stop, it stays in the box, which says that it wasn't sent.
+  chat that is still opening, and while the connection is gone for a moment. Enter or Send right after **New chat**,
+  before the new chat is there, goes in the new chat. After half a minute, or when you press Stop, it stays in the box,
+  which says that it wasn't sent.
 - **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
   somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
   folder as it is. Before, it stayed refused until you discarded it.
