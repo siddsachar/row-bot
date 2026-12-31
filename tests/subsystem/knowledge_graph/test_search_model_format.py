@@ -73,7 +73,9 @@ def test_vectors_are_float32s_the_weights_stay_as_saved_and_an_earlier_index_sti
     ("float16", ("avx512_bf16",), True, "float32"),
     ("float16", ("fp16_arith", "bf16"), True, "float32"),
     ("float16", ("avx512_bf16", "avx512_fp16"), True, "float16"),
+    ("float16", ("avx_ne_convert",), True, "float16"),  # Core Ultra 200.
     ("bfloat16", (), True, "float32"),
+    ("bfloat16", ("avx_ne_convert",), True, "bfloat16"),
     ("bfloat16", ("avx512_bf16",), True, "bfloat16"),
     ("bfloat16", ("fp16_arith", "bf16"), True, "bfloat16"),
     ("bfloat16", ("fp16_arith", "bf16"), False, "float32"),  # Every Mac.

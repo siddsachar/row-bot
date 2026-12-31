@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 # What a processor needs for each format, by the names of ``torch.cpu.get_capabilities``. Each was measured: what isn't
 # here, such as fp16 on Arm, was slower than float32 or wasn't measured.
-_QUICK_WITH = {"float16": ("avx512_fp16",), "bfloat16": ("avx512_bf16", "bf16")}
+_QUICK_WITH = {"float16": ("avx512_fp16", "avx_ne_convert"), "bfloat16": ("avx512_bf16", "avx_ne_convert", "bf16")}
 
 # Fewer words than this at once stay in the saved format on Arm: measured, float32 is even from about 20 to 40.
 _SHORT_ON_ARM = 32
