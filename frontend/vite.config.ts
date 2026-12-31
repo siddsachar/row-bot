@@ -68,6 +68,25 @@ export default defineConfig({
       },
     },
     {
+      // A sheet, dialog, menu or note stays in the page it was opened in.
+      // Radix looks that page up through globalThis at every draw. In WebKit
+      // (iPhone, the Mac window) a page being left draws once more after the
+      // next one has taken its place: its open sheet then lay over that one,
+      // and a tap outside no longer closed it.
+      name: 'row-bot-portal-page',
+      enforce: 'pre',
+      transform(code, id) {
+        if (
+          !/\/node_modules\/@radix-ui\/react-portal\/dist\/index\.mjs$/.test(id)
+        )
+          return null;
+        const looked = 'globalThis?.document?.body';
+        if (!code.includes(looked))
+          this.error('Radix finds its page another way now: see here');
+        return code.replace(looked, 'document.body');
+      },
+    },
+    {
       // Dev only: serve the desktop Buddy document at the route the native
       // host opens (/app-v2/buddy-overlay), as the backend does when built.
       name: 'row-bot-buddy-overlay-route',
