@@ -137,6 +137,8 @@ def _accounts(only: str = "") -> list[dict]:
             # With Row-Bot's own GitHub app the one step is GitHub's sign-in, so the page says so (GH1).
             if lifecycle == "available" and github_sign_in.client() is not None:
                 row["next_action"] = {**row["next_action"], "label": "Sign in with GitHub"}
+            if unchecked_cli:
+                row["next_action"] = {**row["next_action"], "label": "Check GitHub"}
             row["account_label"] = signed_in_as[:128]
         found.append(row)
     return found

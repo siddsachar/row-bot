@@ -92,7 +92,11 @@ const runtime = (
 
 function Location() {
   const location = useLocation();
-  return <output aria-label="Current location">{location.pathname}</output>;
+  return (
+    <output aria-label="Current location">
+      {location.pathname + location.hash}
+    </output>
+  );
 }
 
 function show(extra: Partial<OnboardingSnapshot> = {}) {
@@ -393,6 +397,19 @@ it('offers an import only when another assistant was found', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
   expect(location()).toBe('/');
   expect(importWaiting()).toBeNull();
+});
+
+it('leads to the open import from the assistant it found (U137)', async () => {
+  mock.controller.localRuntime.mockResolvedValue(
+    runtime('running', ['qwen3.8:27b']),
+  );
+  show({ import_sources: [{ id: 'hermes', label: 'Hermes Agent' }] });
+  fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /qwen3\.8:27b/ }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Import from Hermes Agent' }),
+  );
+  expect(location()).toBe('/settings/data#import-everything');
 });
 
 it('keeps the import question answered when it is pressed the moment it appears', async () => {

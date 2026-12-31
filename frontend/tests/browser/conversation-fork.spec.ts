@@ -124,6 +124,18 @@ test('Edit and resend continues in a new conversation from before the message; t
   await everywhere(page, info, 'reply-actions', (phone) =>
     action(page, reply(page, 'Noted: First.'), 'Fork from here', phone),
   );
+  // A message's own actions stand beside it, however short it is (U133).
+  await second.hover();
+  const words = (await second.locator('.message-text').boundingBox())!;
+  const edit = (await second
+    .getByRole('button', { name: 'Edit and resend' })
+    .boundingBox())!;
+  const copy = (await second
+    .getByRole('button', { name: 'Copy message' })
+    .boundingBox())!;
+  const apart = words.x - Math.max(edit.x + edit.width, copy.x + copy.width);
+  expect(apart).toBeGreaterThanOrEqual(0);
+  expect(apart).toBeLessThan(24);
 
   // The field, wherever the edited text has taken it (the bubble's own text is hidden meanwhile).
   const field = log(page).getByRole('textbox', { name: 'Edit your message' });

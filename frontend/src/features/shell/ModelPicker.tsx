@@ -23,7 +23,12 @@ import ModelList, {
   type ListedModel,
   type VisibilityAction,
 } from './ModelList';
-import { modelPlaceIcon, modelRefName, splitModelLabel } from './model-choices';
+import {
+  modelPlaceIcon,
+  modelRefName,
+  reconnectWords,
+  splitModelLabel,
+} from './model-choices';
 
 function selectionKey(value: ReasoningSelectionValue) {
   return JSON.stringify(value);
@@ -148,9 +153,6 @@ export default function ModelPicker({
     : '';
   // Its server's check hasn't run or is running: messages go, and wait for it.
   const checking = status?.state === 'checking' ? status.reason : '';
-  const hint = missing
-    ? 'No model chosen yet'
-    : `Model: ${name}${chatOnly ? ' · Chat only' : ''}${reason ? ` · ${reason}` : checking ? ` · ${checking}` : ''}${reasoning?.available ? ` · Thinking: ${thinkingLabel}` : ''}`;
   const Glyph = modelPlaceIcon(where);
   const runs =
     where === 'cloud'
@@ -160,6 +162,10 @@ export default function ModelPicker({
         : place.kind === 'this_computer'
           ? 'Runs on this computer'
           : `Runs on ${place.name}`;
+  // What the icon before the name means, in the tip as in the icon's own words.
+  const hint = missing
+    ? 'No model chosen yet'
+    : `Model: ${name}${Glyph && !unavailable ? ` · ${runs}` : ''}${chatOnly ? ' · Chat only' : ''}${reason ? ` · ${reason}` : checking ? ` · ${checking}` : ''}${reasoning?.available ? ` · Thinking: ${thinkingLabel}` : ''}`;
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       {anchor ? (
@@ -256,7 +262,7 @@ export default function ModelPicker({
                       (onReconnect ?? onConnect)();
                     }}
                   >
-                    Reconnect
+                    {reconnectWords(current?.split(':')[1])}
                   </Button>
                 )}
                 {onChatOnly && selected?.chat_only && !chatOnly && (

@@ -24,6 +24,7 @@ _SMALL = frozenset(
     "a an are at be been by do does did for from had has have he her him his in is it its my of on or our she so that "
     "the their them they this to was we were will you your person user users me now currently still".split())
 _UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")
+_AS_OF = re.compile(r"\bas\s+$", re.IGNORECASE)  # "(as of May 2026)" says when, nothing of its own.
 _SENTENCE = re.compile(r"(?<=[.!?。！？])\s+")
 _GLUED_CHARS = 12  # A word this long may be several run together, which a rewrite takes apart.
 _ONE_THING_WORDS = 12  # A longer statement says more than one thing, whatever joins its parts.
@@ -166,6 +167,8 @@ def unasked(old: str, new: str, asked: str = "", names: str = "") -> list[Change
     for was in _statements(old):
         if all(word.lower() in known for word in was.words) or was.touched(words):
             last = None
+            continue
+        if last is None and re.match(r"of\b", was.text, re.IGNORECASE) and _AS_OF.search(old[:was.start]):
             continue
         anew = next((other for other in now if answers(was, other)), None) if was.exact else None
         if was.kept(whole) and (anew is None or any(was.kept(_Text(other.text)) for other in now)):

@@ -332,9 +332,7 @@ it('leads to Switch when setup of a replaced server never finished, and keeps fi
   expect(change).toHaveClass('primary');
   expect(screen.queryByRole('button', { name: 'Continue setup' })).toBeNull();
   // Nor does the page ask for the old one to be finished.
-  expect(
-    screen.getByText('Setup stopped before it finished.'),
-  ).toBeInTheDocument();
+  expect(screen.getByText('Setup isn’t finished yet.')).toBeInTheDocument();
   fireEvent.pointerDown(screen.getByRole('button', { name: 'More for Acme' }), {
     button: 0,
   });

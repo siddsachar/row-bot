@@ -755,7 +755,7 @@ def check_xai_oauth_token_health(
     if not credentials.access_token:
         return XAIOAuthTokenHealth(
             "missing",
-            "xAI OAuth access token is missing and no refresh was possible. Reconnect xAI Grok in Settings › Models.",
+            "xAI OAuth access token is missing and no refresh was possible. Sign in again in Settings › Models.",
             credentials,
         )
     if _expires_soon(credentials.expires_at, skew_seconds=0):
@@ -763,7 +763,7 @@ def check_xai_oauth_token_health(
             return XAIOAuthTokenHealth("refresh_due", "xAI OAuth token renews when it's next used.", credentials)
         return XAIOAuthTokenHealth(
             "expired",
-            "xAI OAuth token is expired and no refresh token is available. Reconnect xAI Grok in Settings › Models.",
+            "xAI OAuth token is expired and no refresh token is available. Sign in again in Settings › Models.",
             credentials,
         )
     return XAIOAuthTokenHealth("valid", "xAI OAuth token is valid.", credentials)
@@ -779,7 +779,7 @@ def xai_oauth_reconnect_message(detail: str = "") -> str:
 
 
 #: What xAI refusing the saved sign-in says: it stays saved until the person signs in again or disconnects.
-XAI_OAUTH_SIGN_IN_AGAIN = "xAI OAuth sign-in expired or was revoked. Reconnect xAI Grok in Settings › Models."
+XAI_OAUTH_SIGN_IN_AGAIN = "xAI OAuth sign-in expired or was revoked. Sign in again in Settings › Models."
 
 #: What a refused request says when the sign-in is fine and there is nothing left to use.
 XAI_OAUTH_USED_UP = (

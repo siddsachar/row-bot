@@ -494,6 +494,36 @@ it('leaves the runtimes on this computer to Models’ Local section, so Ollama s
   expect(screen.queryByText('On this computer')).toBeNull();
 });
 
+it('without a subscription or key says just that: your servers and this computer’s models are listed around it (U137)', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          unconnected('openai', 'OpenAI API'),
+          {
+            ...card,
+            provider_id: 'ollama',
+            display_name: 'Ollama Local',
+            group: 'local',
+            billing: 'local',
+            source: 'local_daemon',
+          },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      localAbove
+    />,
+  );
+  expect(
+    await screen.findByText(
+      'No subscription or API key yet. Add a provider to choose its models.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/Nothing is connected/)).toBeNull();
+});
+
 it('keeps a runtime that isn’t running in Add a provider when Local lists the rest', async () => {
   render(
     <ProviderStatus
@@ -887,7 +917,7 @@ it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U
   fireEvent.click(within(gallery).getByRole('button', { name: /ChatGPT/ }));
   const sheet = await screen.findByRole('dialog', { name: 'ChatGPT' });
   const row = within(sheet).getByRole('region', { name: 'ChatGPT (Codex)' });
-  expect(row).toHaveTextContent('Not connected');
+  expect(row).toHaveTextContent('Not signed in');
   expect(within(sheet).queryByText(/API key/)).toBeNull();
   fireEvent.click(within(row).getByRole('button', { name: 'Connect' }));
   // Its sign-in has its own dialog: the sheet steps aside.
@@ -907,11 +937,12 @@ it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U
   const connected = within(await openSheet('ChatGPT')).getByRole('region', {
     name: 'ChatGPT (Codex)',
   });
-  expect(connected).toHaveTextContent('Connected');
+  expect(connected).toHaveTextContent('Signed in');
+  expect(connected).not.toHaveTextContent('Connected');
   expect(connected).toHaveTextContent('Pro plan · 9 models');
 });
 
-it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async () => {
+it('a ChatGPT sign-in that expired says so in the words of the other accounts, and offers Sign in again (B342)', async () => {
   const onSubscription = vi.fn();
   render(
     <ProviderStatus
@@ -933,12 +964,12 @@ it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async (
   );
   expect(
     await screen.findByRole('button', { name: /^ChatGPT/ }),
-  ).toHaveTextContent('Reconnect');
+  ).toHaveTextContent('Sign-in expired');
   const sheet = await openSheet('ChatGPT');
   fireEvent.click(
     within(
       within(sheet).getByRole('region', { name: 'ChatGPT (Codex)' }),
-    ).getByRole('button', { name: 'Reconnect' }),
+    ).getByRole('button', { name: 'Sign in again' }),
   );
   expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true, true);
 });

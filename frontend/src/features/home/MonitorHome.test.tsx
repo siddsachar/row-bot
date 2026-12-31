@@ -1782,6 +1782,25 @@ it('renews an expired sign-in from its tile with the Accounts row action', async
   );
 });
 
+it('a subscription whose sign-in expired says the same words as an account', async () => {
+  renderMonitor({
+    loadHealth: vi.fn(async () =>
+      diagnosis({
+        ...check('ChatGPT sign-in', 'warn', 'It has expired', 'Models'),
+        fix: fix({
+          kind: 'reconnect_account',
+          href: '/settings/models?provider=codex',
+          target: 'codex',
+          name: 'ChatGPT',
+        }),
+      }),
+    ),
+  });
+  expect(
+    await screen.findByRole('link', { name: 'Sign in again to ChatGPT' }),
+  ).toHaveAttribute('href', '/settings/models?provider=codex');
+});
+
 const googleExpired = () =>
   vi.fn(async () =>
     diagnosis({

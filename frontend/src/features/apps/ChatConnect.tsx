@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
 import type { IntegrationDetail, TraceAppRef } from '../../api/types';
+import { clientError } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { Button, StatusDot } from '../../ui/primitives';
 import { ConsentSheet, PlanProgress, usePlan } from './SetupFlow';
@@ -84,6 +85,8 @@ function SuggestedApp({
   const [detail, setDetail] = useState<IntegrationDetail | null>(null);
   // Its details couldn't be read (yet): the card still offers a way on, never a name and nothing to press.
   const [unread, setUnread] = useState(false);
+  // Row-Bot has no such app any more (removed): said so, with nothing to try again.
+  const [gone, setGone] = useState(false);
   const [trying, setTrying] = useState(false);
   const [reads, setReads] = useState(0);
   const load = () => setReads((n) => n + 1);
@@ -100,10 +103,12 @@ function SuggestedApp({
             clearTimeout(slow);
             setDetail(value);
             setUnread(false);
+            setGone(false);
             setTrying(false);
           },
-          () => {
+          (reason) => {
             if (abort.signal.aborted) return;
+            setGone(clientError(reason).code === 'not_found');
             setUnread(true);
             setTrying(false);
             if (failed < READ_AGAIN.length)
@@ -196,17 +201,26 @@ function SuggestedApp({
               )
             )}
             {entry && <UpkeepChip entry={entry} />}
-            {lost && <span>Row-Bot couldn’t read this app just now.</span>}
+            {lost && (
+              <span>
+                {gone
+                  ? 'This app isn’t in Row-Bot any more.'
+                  : 'Row-Bot couldn’t read this app just now.'}
+              </span>
+            )}
             {status && (
               <StatusDot tone={status[0]} label={status[1]} showLabel />
             )}
           </span>
         </span>
         <span className="transcript-card-actions">
-          <Link className="button ghost" to={idPath('app', itemId)}>
-            {lost ? 'Open in Apps' : 'Details'}
+          <Link
+            className="button ghost"
+            to={lost && gone ? '/settings/apps' : idPath('app', itemId)}
+          >
+            {lost ? (gone ? 'Open Apps' : 'Open in Apps') : 'Details'}
           </Link>
-          {lost ? (
+          {lost && gone ? null : lost ? (
             <Button
               variant={variant}
               disabled={trying}
