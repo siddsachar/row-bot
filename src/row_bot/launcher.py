@@ -516,6 +516,34 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+# struct proc_bsdinfo (sys/proc_info.h): it ends with the start's seconds and microseconds.
+_PROC_PIDTBSDINFO = 3
+_PROC_BSDINFO_SIZE = 136
+
+
+def _start_macos_keeps(pid: int) -> str | None:
+    """When process *pid* started, as macOS keeps it; None off the Mac or when it is gone.
+
+    The Mac app compares it word for word before it signals a process launcher_state.json names (RowBotStartOf in
+    RowBotTrayHost.m). psutil's ``create_time`` won't do: it moves with the clock on a Mac."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    import struct
+
+    try:
+        info = ctypes.create_string_buffer(_PROC_BSDINFO_SIZE)
+        read = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo(
+            ctypes.c_int(pid), _PROC_PIDTBSDINFO, ctypes.c_uint64(0), info, _PROC_BSDINFO_SIZE)
+        if read != _PROC_BSDINFO_SIZE:
+            return None
+        seconds, microseconds = struct.unpack_from("=QQ", info, _PROC_BSDINFO_SIZE - 16)
+        return f"{seconds}.{microseconds:06d}"
+    except (OSError, AttributeError):
+        logger.debug("Could not read when process %s started", pid, exc_info=True)
+        return None
+
+
 def _write_launcher_state(
     *,
     port: int,
@@ -551,6 +579,9 @@ def _write_launcher_state(
         payload["window_control_port"] = int(window_control_port)
     if window_pid:
         payload["window_pid"] = int(window_pid)
+    for name in ("pid", "window_pid"):
+        if name in payload and (start := _start_macos_keeps(payload[name])):
+            payload[f"{name}_start"] = start
     if launcher_control is not None and launcher_control.port:
         # How a second start of Row-Bot asks this launcher to show itself.
         payload["control_port"] = int(launcher_control.port)
