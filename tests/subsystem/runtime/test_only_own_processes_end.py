@@ -1,0 +1,111 @@
+"""The guard in ``tests/conftest.py`` against ending a process that this test run didn't start."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+
+import psutil
+import pytest
+
+from tests.helpers import own_processes
+
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
+
+STARTS_ANOTHER_AND_ENDS = """
+    import os, subprocess, sys
+    environment = {name: value for name, value in os.environ.items() if name != "ROW_BOT_TEST_RUN"}
+    apart = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    other = subprocess.Popen([sys.executable, "-c", sys.argv[2], sys.argv[1]], env=environment, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **apart)
+    print(other.pid)
+"""
+WAITS = """
+import os, sys, time
+until = time.monotonic() + 60
+while time.monotonic() < until and not os.path.exists(sys.argv[1]):
+    time.sleep(0.05)
+"""
+
+
+@pytest.fixture
+def somebody_elses(tmp_path):
+    """A harmless program that is no child of this run: what started it has ended. It leaves when told, or by itself."""
+    leave = tmp_path / "leave"
+    started = subprocess.run([sys.executable, "-c", textwrap.dedent(STARTS_ANOTHER_AND_ENDS), str(leave), WAITS],
+                             capture_output=True, text=True, timeout=60, check=True)
+    other = psutil.Process(int(started.stdout))
+    # A virtual environment's python.exe runs the real one as its child.
+    family = [other, *other.children(recursive=True)]
+    yield other
+    leave.touch()
+    psutil.wait_procs(family, timeout=30)
+
+
+@pytest.fixture
+def refused():
+    """The attempts this test makes on purpose; taken back so that they don't fail it."""
+    before = len(own_processes.ATTEMPTS)
+    yield lambda: own_processes.ATTEMPTS[before:]
+    del own_processes.ATTEMPTS[before:]
+
+
+def by_command(process: psutil.Process) -> None:
+    command = ["taskkill", "/F", "/T", "/PID", str(process.pid)] if os.name == "nt" else ["kill", "-9", str(process.pid)]
+    subprocess.run(command, capture_output=True, check=False)
+
+
+WAYS = {"os.kill": lambda process: os.kill(process.pid, signal.SIGTERM), "terminate": lambda process: process.terminate(),
+        "kill": lambda process: process.kill(), "a command": by_command}
+if hasattr(os, "killpg"):
+    WAYS["os.killpg"] = lambda process: os.killpg(process.pid, signal.SIGTERM)
+
+
+def test_a_process_this_run_did_not_start_is_never_ended(somebody_elses, refused):
+    for number, (way, end) in enumerate(WAYS.items(), start=1):
+        with pytest.raises((PermissionError, psutil.AccessDenied)):
+            end(somebody_elses)
+        assert len(refused()) == number, way
+    assert somebody_elses.is_running() and somebody_elses.status() != psutil.STATUS_ZOMBIE
+
+
+@pytest.mark.parametrize("number", [own_processes.NO_PROCESS, 4_000_001])
+def test_a_made_up_number_is_refused_whether_or_not_a_program_has_it(number, refused):
+    with pytest.raises(own_processes.NotThisRunsProcess):
+        os.kill(number, signal.SIGTERM)
+    with pytest.raises(own_processes.NotThisRunsProcess):
+        subprocess.run(["taskkill", "/PID", str(number)], check=False)
+    with pytest.raises(own_processes.NotThisRunsProcess):
+        subprocess.run(["taskkill", "/IM", "python.exe"], check=False)
+    assert len(refused()) == 3
+
+
+def test_a_refusal_the_code_swallows_still_fails_its_test(refused):
+    with pytest.raises(pytest.fail.Exception, match="that this run didn't start: os.kill"):
+        with own_processes.only_own_ended():
+            try:
+                os.kill(own_processes.NO_PROCESS, signal.SIGTERM)
+            except OSError:
+                pass
+
+
+def test_what_a_test_started_can_be_ended_also_once_its_parent_has_gone(tmp_path, refused):
+    leave = tmp_path / "leave"
+    child = subprocess.Popen([sys.executable, "-c", WAITS, str(leave)])
+    psutil.Process(child.pid).kill()
+    child.wait(30)
+    if os.name != "nt":
+        with pytest.raises(ProcessLookupError):  # Gone: the system's own answer, not a refusal.
+            os.kill(child.pid, signal.SIGTERM)
+
+    keeps_the_mark = textwrap.dedent(STARTS_ANOTHER_AND_ENDS).replace('if name != "ROW_BOT_TEST_RUN"', "")
+    started = subprocess.run([sys.executable, "-c", keeps_the_mark, str(leave), WAITS], capture_output=True, text=True,
+                             timeout=60, check=True)
+    left = psutil.Process(int(started.stdout))
+    for process in [*left.children(recursive=True), left]:
+        process.kill()
+    psutil.wait_procs([left], timeout=30)
+    assert not left.is_running() and refused() == []

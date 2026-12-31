@@ -51,6 +51,9 @@ uv run python scripts/run_test_matrix.py nightly    # everything, slow tests inc
 - `tests/conftest.py` fails a test that reaches the network, writes live user
   data or leaves a re-imported or reloaded `row_bot` module behind, stops git at
   the checkout's `.tmp`, and gives pytest-xdist workers their own data folders.
+- It also fails a test that signals or ends a process this test run didn't
+  start (`tests/helpers/own_processes.py`): a made-up number may be a real
+  program. Replace the call, or use `own_processes.NO_PROCESS`.
 - Snapshots are committed; record one with `ROW_BOT_UPDATE_SNAPSHOTS=1`.
 - Security-sensitive behaviour keeps a behaviour test in the PR lane.
 
