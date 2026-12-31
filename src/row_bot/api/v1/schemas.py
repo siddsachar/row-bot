@@ -14007,6 +14007,8 @@ class PlanAccess(WireModel):
     note: str = Field(default="", max_length=256)
     # Its sign-in was made to look things up only: allowing changes signs in once more (from its Access).
     limited: bool = False
+    # It has its access already and keeps it: what that is, from its tools as they are, and which are new or changed.
+    keeps: str = Field(default="", max_length=300)
 
 
 class PlanStep(WireModel):
