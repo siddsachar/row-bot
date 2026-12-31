@@ -7,6 +7,8 @@ is scripted.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import time
+from types import SimpleNamespace
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
@@ -128,6 +130,39 @@ def test_agents_still_working_when_the_turn_ends_wake_it_when_they_finish(chat):
     assert not chat.waits()
     chat.helper_ends()
     assert chat.agents() == "terminal"
+
+
+@pytest.fixture
+def buddy_says(platform, monkeypatch):  # noqa: F811
+    """What a page shows beside Buddy, once the word for a moment has gone."""
+    from row_bot.buddy import brain, client_service, events
+
+    ahead, real = [0.0], time.time
+    fresh = brain.BuddyBrain()
+    fresh._last_event_id = getattr(events.get_buddy_event_bus().latest(), "id", 0)
+    monkeypatch.setattr(brain, "_brain", fresh)
+    monkeypatch.setattr(brain, "time", SimpleNamespace(time=lambda: real() + ahead[0]))
+
+    def says() -> str:
+        client_service.read_buddy(validate=lambda: None)
+        ahead[0] += 6
+        return client_service.read_buddy(validate=lambda: None).status.label
+
+    return says
+
+
+def test_buddy_says_the_agents_work_after_a_message_the_waiting_turn_takes_up(buddy_says, chat):
+    """That message's own turn ends without a reply: Buddy went on "Thinking", even after everything had ended."""
+    chat.answer("approve")
+    chat.answer("approve")
+    assert not chat.waits()
+    chat.send("Add titles too", "second")
+    chat.waits()
+    assert chat.agents() == "active" and chat.woken[0][0] == "Add titles too"
+    assert buddy_says() == "Agents working"
+    chat.helper_ends()
+    assert chat.agents() == "terminal"
+    assert buddy_says() == "Idle"
 
 
 def test_a_no_stays_a_no_when_a_helper_ends_later(chat):

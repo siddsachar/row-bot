@@ -321,6 +321,12 @@ def _buddy_follows(conversation_id: str, event: tuple, handle: Any = None) -> No
         _buddy(conversation_id, "generation.done", "Done")
     elif kind == "error":
         _buddy(conversation_id, "generation.error", "Error")
+    elif kind == "orchestration_waiting" and payload.get("output_kind") == "steering":
+        # Written while the reply before it waits for its agents: that one takes it up, and this turn ends with no
+        # "done". Or Buddy goes on "Thinking" while only the agents work, and for minutes after.
+        _buddy(conversation_id, "generation.done", "Done")
+        from row_bot.agent_orchestrator import tell_buddy
+        tell_buddy(str(payload.get("orchestration_id") or ""), conversation_id)
 
 
 def _question_answer(asked: dict | None, payload: dict) -> dict | None:
