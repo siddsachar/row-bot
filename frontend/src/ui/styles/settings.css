@@ -6027,6 +6027,27 @@ button.settings-mcp-server-name:hover {
 .settings-mcp-form > small {
   margin: 0;
 }
+/* What a pasted setup asks for: as many names as it likes, with the button below still in reach. */
+.settings-mcp-asked {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-mcp-asked > p {
+  margin: 0;
+}
+.settings-mcp-asked > pre {
+  max-height: 104px;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  font-size: var(--text-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .settings-mcp-preview > summary {
   width: fit-content;
   color: var(--text-muted);

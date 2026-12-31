@@ -1000,6 +1000,14 @@ async def _run_startup_sequence():
         logger.warning("Model catalog refresh scheduler failed to start (non-fatal): %s", exc)
 
     # ── Load Plugins ────────────────────────────────────────────────────────
+    # The folders that package runs of a crashed Row-Bot left go before any package runs again.
+    try:
+        from row_bot.plugins import worker_runs
+        left = await asyncio.to_thread(worker_runs.set_aside)
+        if left:
+            _schedule_background_task(asyncio.to_thread(worker_runs.delete, left), name="row-bot-package-run-folders")
+    except Exception as exc:
+        logger.warning("Folders of earlier package runs were not cleared (%s)", type(exc).__name__)
     _set("🔌 Loading plugins…")
     try:
         from row_bot.plugins.loader import refresh_plugin_runtime
