@@ -2291,7 +2291,12 @@ def get_status_summary() -> dict[str, Any]:
     cfg = _get_effective_config()
     _sync_catalog_from_config(cfg)
     with _runtime_lock:
-        statuses = {name: status.__dict__.copy() for name, status in _statuses.items()}
+        # A status outlives its app being turned off or removed. Whether an app is on is what's saved now, and one
+        # that was removed is listed only while it still runs.
+        configured = cfg.get("servers", {})
+        statuses = {name: {**status.__dict__, "enabled": bool(configured.get(name, {}).get("enabled"))}
+                    for name, status in _statuses.items()
+                    if name in configured or name in _servers or name in _catalog}
         catalog = {
             server: [info.__dict__.copy() for info in tools.values()]
             for server, tools in _catalog.items()
