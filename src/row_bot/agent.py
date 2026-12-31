@@ -9397,7 +9397,9 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         if repaired != call.get("args"):
             request = request.override(tool_call={**call, "args": repaired})
     name = _tool_call_runtime_name(request.tool_call or {})
-    if final_check.sent_before(_current_turn_messages_var.get() or (), name, current_turn_kind()):
+    from row_bot.tools.outward import reaches_out
+
+    if final_check.sent_before(_current_turn_messages_var.get() or (), name, current_turn_kind(), reaches_out=reaches_out):
         return ToolMessage(content=final_check.NOT_AGAIN.format(name=name),
                            tool_call_id=str((request.tool_call or {}).get("id") or ""), name=name)
     if handle is not None:

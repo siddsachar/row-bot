@@ -2124,6 +2124,12 @@ def servers_for_tool(name: str) -> set[str]:
     return {server for server, _ in _candidates(name)}
 
 
+def tools_named(name: str) -> list[tuple[McpToolInfo | None, dict[str, Any]]]:
+    """Every tool a chat tool's name could be, each with its server's settings; None in place of a tool for the resource
+    and prompt helpers this runtime adds. Never connects."""
+    return [(tool_info(server, tool), _get_effective_server_config(server)) for server, tool in sorted(_candidates(name))]
+
+
 def tool_names(server_name: str) -> list[str]:
     """The tools one server has, as discovered; never connects."""
     with _runtime_lock:

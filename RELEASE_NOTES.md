@@ -254,8 +254,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Larger jobs are checked before the answer** - when Row-Bot finishes a longer piece of work, it goes back once to
   what you asked and looks at the result before it answers. Meanwhile the chat shows **Checking it against your
   request**: open it to read the answer so far. It takes some more time and tokens, and how much it helps isn't
-  measured yet. Small jobs and questions are answered at once, as before; what was sent, posted or bought isn't done
-  again; and what the check runs asks by your approval level like anything else. Turn it off in Settings ›
+  measured yet. Small jobs and questions are answered at once, as before; an app that already sent or changed
+  something in the job isn't run again by the check; and what the check runs asks by your approval level like
+  anything else. Turn it off in Settings ›
   Preferences › Check larger jobs before answering.
 - **Local models say why you're waiting** - before a model on this computer gives its first word, the chat says
   **Loading the model…** or **Reading your message…** instead of Waiting for the model….

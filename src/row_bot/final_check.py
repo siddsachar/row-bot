@@ -72,9 +72,9 @@ _ALSO_LOOKING = re.compile(r"^(?:browser_\w+|watch_video|transcribe|present|spea
                            r"agent_profiles|feature_cards|hero_callout|pricing_cards|stats_band|testimonial_quote|"
                            r"timeline_steps)$")
 _WRITING = re.compile(r"(?:^|_)(?:write|edit|copy|move|delete|patch|update|insert|replace|create|add)(?:_|$)")
-# What goes out to somebody else. The check does none of these a second time in one job (``sent_before``).
-_SENDING = re.compile(r"(?:^|_)(?:send|post|reply|forward|tweet|comment|pay|buy|order|book|invite)(?:_|$)")
 _FAILED = re.compile(r"^(?:Error\b|Failed\b|Cancelled: |BLOCKED:|Could(?: not|n['\u2019]t)\b)", re.IGNORECASE)
+_MAY_HAVE_WORKED = re.compile(r"\btim(?:ed|e) ?out|\bmay (?:have|still)\b|\bnot sure\b|\bcouldn['\u2019]t tell\b",
+                              re.IGNORECASE)
 _COMMANDS = frozenset({"run_command", "developer_run_command", "developer_run_detected_test", "start_process"})
 _PATHS = ("file_path", "path", "destination_path")
 _EXIT_CODE = re.compile(r"\[Exit code: (-?\d+) \|")
@@ -100,8 +100,9 @@ CHECK_NOTE = (
 _ASKS_LESS = ("- Prefer checks that don't need the person's OK, such as reading and opening. Name what you left "
               "unchecked instead of asking for a row of approvals.\n")
 _REFUSED = "- What was refused or stopped stays that way: don't try it again another way.\n"
-NOT_AGAIN = ("Not done again: {name} already ran in this job, and what it sent isn't repeated or followed up while you check "
-             "your reply. If something is wrong with it or missing, tell the person in your reply.")
+NOT_AGAIN = ("Not done again: {name} already ran in this job and may reach somebody or change something outside this "
+             "computer, so it doesn't run a second time while you check your reply. Look at what it did where you can. If "
+             "something is wrong or missing there, tell the person in your reply.")
 NOT_CHECKED = "\n\n*Row-Bot: nothing was run or opened after the last change, so this isn't checked.*"
 
 
@@ -192,14 +193,17 @@ def put_back(message: AIMessage) -> AIMessage:
                                       "additional_kwargs": {**marks, FINAL_CHECK_KEY: True}})
 
 
-def sent_before(messages: Sequence[Any], name: str, turn_kind: str = "") -> bool:
-    """While the check runs: whether *name* sends something and already did in this job. What the job forgot to send at
-    all may still go out once, by the same approvals as ever."""
-    if not _SENDING.search(name) or _LOOKING.search(name) or first_answer_alone(messages) is None:
+def sent_before(messages: Sequence[Any], name: str, turn_kind: str = "", *,
+                reaches_out: Callable[[str], bool]) -> bool:
+    """While the check runs: whether *name* already ran in this job and *reaches_out* (``tools.outward``). What the job
+    forgot to send at all may still go out once, by the same approvals as ever."""
+    if first_answer_alone(messages) is None:
         return False
     _asked, job = _job(messages, turn_kind)
-    return any(done == name and not _FAILED.match(result) and "did not run" not in result.split("\n", 1)[0]
-               for done, _args, result in _calls(job))
+    ran = any(done == name and "did not run" not in result.split("\n", 1)[0]
+              and (not _FAILED.match(result) or _MAY_HAVE_WORKED.search(result))
+              for done, _args, result in _calls(job))
+    return ran and reaches_out(name)
 
 
 def _own_words(message: Any) -> str:

@@ -63,6 +63,13 @@ def _way(cfg: Mapping[str, Any]) -> tuple[apps.App, apps.Way] | None:
     return apps.way_of(facts._in_use(dict(cfg)))
 
 
+def app_id(cfg: Mapping[str, Any]) -> str:
+    """The catalog's app a connection really is, by the address it reaches or the package it runs, never by the name or
+    the catalog record saved with it; "" for any other."""
+    found = apps.match(apps.recipe_refs(facts._in_use(dict(cfg))))
+    return found.id if found else ""
+
+
 def declared(cfg: Mapping[str, Any]) -> dict[str, Any]:
     """The scopes the connection's own reviewed way describes (name, label, reads), by name."""
     found = _way(cfg)  # The app and its way.

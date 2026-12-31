@@ -282,6 +282,20 @@ def test_what_was_sent_is_not_sent_again_and_what_was_forgotten_still_goes_out_o
     assert sent == ["See you on Friday."]
 
 
+def test_a_send_that_may_have_worked_is_not_tried_again():
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    from row_bot import final_check
+
+    def again(result, out=True):
+        job = [HumanMessage(content=ASK), asks(call("mcp_acme_sendEmail", "m1")),
+               ToolMessage(content=result, tool_call_id="m1"), final_check.fold(says("It is out."))]
+        return final_check.sent_before(job, "mcp_acme_sendEmail", reaches_out=lambda _name: out)
+
+    assert again("Sent.") and again("Error: the connection timed out") and again("It said nothing.")
+    assert not again("Error: no such address") and not again("Cancelled: the person said no") and not again("Sent.", out=False)
+
+
 def test_a_job_whose_agents_still_work_is_not_over(turns, monkeypatch):
     from row_bot import agent_orchestrator
 
