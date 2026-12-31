@@ -17,10 +17,12 @@ import logging
 import os
 import pathlib
 import stat
+import sys
 from datetime import datetime, timezone
 from typing import Any
 
 import row_bot.secret_store as secret_store
+from row_bot.application.live_updates import publishes as _publishes_live
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -326,9 +328,11 @@ def get_cached_plugin_enablement() -> dict[str, bool | None] | None:
     }
 
 
+@_publishes_live("monitor")  # What its apps need from the person goes, or comes back, with it.
 @_locked_state
 def set_plugin_enabled(plugin_id: str, enabled: bool) -> None:
     _ensure_loaded()
+    was_on = is_plugin_enabled(plugin_id)
     from row_bot.plugins.hermes_catalog import activation_block
     if enabled and activation_block(_state.get(plugin_id, {})):
         raise ValueError("package_source_removed")
@@ -337,7 +341,6 @@ def set_plugin_enabled(plugin_id: str, enabled: bool) -> None:
     if not enabled:
         # Disabling invalidates in-flight registration, even if a later enable
         # occurs before its old register() callback returns.
-        import sys
         loaded_loader = sys.modules.get("row_bot.plugins.loader")
         if loaded_loader is not None:
             loaded_loader.revoke_registration(str(plugin_id))
@@ -350,6 +353,8 @@ def set_plugin_enabled(plugin_id: str, enabled: bool) -> None:
             unregister_plugin_webhooks(str(plugin_id))
         except Exception:
             logger.debug("Plugin runtime unregister skipped for %s", plugin_id, exc_info=True)
+    elif not was_on and (mcp_runtime := sys.modules.get("row_bot.mcp_client.runtime")) is not None:
+        mcp_runtime.turned_on(plugin_id=str(plugin_id))
     _invalidate_agent_cache()
     logger.info("Plugin '%s' %s", plugin_id, "enabled" if enabled else "disabled")
 
@@ -524,6 +529,7 @@ def get_all_plugin_secrets(plugin_id: str) -> dict[str, str]:
 
 
 # ── Cleanup ──────────────────────────────────────────────────────────────────
+@_publishes_live("monitor")
 @_locked_state
 def remove_plugin_state(plugin_id: str, *, keys_must_go: bool = False) -> None:
     """Remove all state and secrets for a plugin (on uninstall). With *keys_must_go*, when the person was told that its

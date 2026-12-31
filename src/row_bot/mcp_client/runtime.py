@@ -126,6 +126,7 @@ class McpServerStatus:
     tools_more: int = 0
     title: str = ""  # What the server calls itself, cleaned; only ever a name to show.
     start_problem: str = ""  # Why its last start ended, when Row-Bot knows (START_PROBLEMS).
+    untried: bool = False  # Turned on since this was written, and not started again yet: an old failure says nothing.
 
 
 # Its files aren't as reviewed; one couldn't be read; checking them took too long; the person stopped it; it
@@ -510,7 +511,28 @@ def _future_result_with_generation_cancellation(
 
 def _problem(status: McpServerStatus) -> tuple:
     """What an app's Monitor and Apps problems are read from: on, its state, why it failed, changed tools."""
-    return status.enabled, status.status, status.last_error, dict(status.tools_changed)
+    return status.enabled, status.status, status.last_error, status.untried, dict(status.tools_changed)
+
+
+_FAILURES = {"failed", "error", "sdk_missing", "dependency_missing"}
+
+
+def _told(status: McpServerStatus, *, on: bool = True) -> dict[str, Any]:
+    """An app's last status as it is told now: one that failed before it was turned off, or on again, hasn't failed
+    since. What it left running (``cleanup_incomplete``) is still said."""
+    told = status.__dict__.copy()
+    if (told.get("untried") or not on) and str(told.get("status")) in _FAILURES:
+        told.update(status="not_started" if on else "disabled", last_error="", start_problem="")
+    return told
+
+
+def turned_on(names: Iterable[str] = (), *, plugin_id: str = "") -> None:
+    """The person turned these apps (or this package's) on: how they failed before no longer counts. This takes no
+    lock: the one saving holds the settings' or the packages' lock, and the runtime's comes before those."""
+    wanted = set(names)
+    for name, status in list(_statuses.items()):
+        if name in wanted or (plugin_id and status.source.get("plugin_id") == plugin_id):
+            status.untried = True
 
 
 # A list (tools, resources, prompts) a server pages with nextCursor is read to its end, within these bounds: the
@@ -567,6 +589,8 @@ def _update_status(name: str, **updates: Any) -> None:
                 source=dict(server.get("source") or {}),
             )
             _statuses[name] = status
+        if "status" in updates:
+            status.untried = False
         for key, value in updates.items():
             if hasattr(status, key):
                 setattr(status, key, value)
@@ -1419,7 +1443,7 @@ def discover_enabled_servers() -> None:
         with _runtime_lock:
             running = name in _servers
             status = _statuses.get(name)
-            failed_until_refresh = status is not None and status.status == "failed"
+            failed_until_refresh = status is not None and status.status == "failed" and not status.untried
             if failed_until_refresh or running:
                 continue
             runtime = McpServerRuntime(name, server_cfg)
@@ -2270,19 +2294,20 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
             if status is None:
                 continue
             count, changed = status.tool_count, getattr(status, "tools_changed", None)
+            told = _told(status)
             result[name] = {
-                "status": status.status if type(status.status) is str and status.status in states else "unknown",
+                "status": told["status"] if type(told["status"]) is str and told["status"] in states else "unknown",
                 "tool_count": count if type(count) is int and 0 <= count <= 10000 else None,
                 "connection_present": name in _servers,
                 # A refused or expired account; the error text itself never leaves.
-                "sign_in_failed": any(code in str(getattr(status, "last_error", "")) for code in _SIGN_IN_FAILURES),
+                "sign_in_failed": any(code in str(told.get("last_error", "")) for code in _SIGN_IN_FAILURES),
                 "tools_changed": {key: min(value, 10000) for key, value in changed.items()
                                   if key in {"added", "removed", "changed"} and type(value) is int and value > 0}
                                  if type(changed) is dict else {},
                 "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
                 "title": server_title(getattr(status, "title", "")),
                 "checking": getattr(_servers.get(name), "checking", None),
-                "start_problem": problem if (problem := getattr(status, "start_problem", "")) in START_PROBLEMS else "",
+                "start_problem": problem if (problem := told.get("start_problem", "")) in START_PROBLEMS else "",
             }
         return result
 
@@ -2294,7 +2319,8 @@ def get_status_summary() -> dict[str, Any]:
         # A status outlives its app being turned off or removed. Whether an app is on is what's saved now, and one
         # that was removed is listed only while it still runs.
         configured = cfg.get("servers", {})
-        statuses = {name: {**status.__dict__, "enabled": bool(configured.get(name, {}).get("enabled"))}
+        on = {name for name, server in configured.items() if server.get("enabled")}
+        statuses = {name: {**_told(status, on=name in on), "enabled": name in on}
                     for name, status in _statuses.items()
                     if name in configured or name in _servers or name in _catalog}
         catalog = {
