@@ -150,7 +150,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   finished without asking while search runs on this computer, and **Resume all** says how many uploads go on and how
   many wait for you. With no model chosen, the document says that reading needs one.
 - **Retry always answers** - pressed while the page was still loading, **Retry** on a document could do nothing. It now
-  runs as soon as it can, and the document says so when it can't.
+  runs as soon as it can, and the document says so when it can't. A document's own page follows its reading to the end.
 - **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new
   documents are finished all the same.
 - **No second copies left behind** - with the wiki vault on, documents that were only made searchable kept their

@@ -596,6 +596,37 @@ function batchTone(item: DocumentQueueItem) {
   return undefined;
 }
 
+const nothing = () => () => {};
+
+/** The uploads waiting to be read or being read: the queue is read again by itself until they finish. */
+export function useUploadsUnderWay(
+  session: DocumentJobsSession | undefined,
+): string[] {
+  const state = useSyncExternalStore(session?.subscribe ?? nothing, () =>
+    session?.getSnapshot(),
+  );
+  const underWay = (
+    !state?.revoked && state?.batches?.items ? state.batches.items : []
+  )
+    .filter(
+      (item) =>
+        item.status === 'queued' ||
+        item.status === 'running' ||
+        (item.cancel_requested && !terminal.has(item.status)),
+    )
+    .map((item) => item.id);
+  const active = underWay.length > 0;
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(
+      () => void session?.poll().catch(() => undefined),
+      QUEUE_POLL_MS,
+    );
+    return () => clearInterval(timer);
+  }, [active, session]);
+  return underWay;
+}
+
 /**
  * The documents being added, as rows at the top of "Your documents" (B258):
  * each batch shows its state and its next step (Process, Resume or Pause)
@@ -665,23 +696,7 @@ export function DocumentJobs({
     await session.start('document.job.retry', item.id);
     askIfWaiting([item.batch_id ?? '']);
   };
-  // Documents waiting or being read: check on them until they finish.
-  const active =
-    !state.revoked &&
-    items.some(
-      (item) =>
-        item.status === 'queued' ||
-        item.status === 'running' ||
-        (item.cancel_requested && !terminal.has(item.status)),
-    );
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(
-      () => void session.poll().catch(() => undefined),
-      QUEUE_POLL_MS,
-    );
-    return () => clearInterval(timer);
-  }, [active, session]);
+  useUploadsUnderWay(session);
   const ask = state.review && CONFIRM[state.review.action];
   // Tried again or resumed, but it waits for the person: its row says so, not "Trying again."
   const receiptWaits =
