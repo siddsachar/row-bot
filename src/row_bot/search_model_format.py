@@ -8,6 +8,9 @@ The weights stay as they are saved, so nothing more is kept in memory. Each laye
 it computes, and the copy is gone when it is done. Nothing is remembered between two layers, so a look-up that runs
 between them (``_let_lookups_in``) never meets a half-changed model. The vectors are exactly those of the whole model in
 float32, and so close to the saved format's that no index has to be made again.
+
+On Arm, Macs among them, the copies cost more than a very short text gains, so a short question stays in the saved
+format there: the first layer, the table of words, decides, and every layer after it computes in what it is given.
 """
 
 from __future__ import annotations
@@ -22,23 +25,31 @@ logger = logging.getLogger(__name__)
 # here, such as fp16 on Arm, was slower than float32 or wasn't measured.
 _QUICK_WITH = {"float16": ("avx512_fp16",), "bfloat16": ("avx512_bf16", "bf16")}
 
+# Fewer words than this at once stay in the saved format on Arm: measured, float32 is even from about 20 to 40.
+_SHORT_ON_ARM = 32
+
 # Parts of a model that come out in float32 by themselves when they are given it.
 _FOLLOWS = ("Qwen3RMSNorm",)
 
 
-def _table(part: Any, *args: Any) -> Any:
-    return type(part).forward(part, *args).float()  # Only the words looked up, not the whole table.
+def _table(part: Any, given: Any, short: int) -> Any:
+    found = type(part).forward(part, given)  # Only the words looked up, not the whole table.
+    return found if given.numel() < short else found.float()
 
 
 def _linear(part: Any, given: Any) -> Any:
     from torch.nn import functional
 
+    if given.dtype == part.weight.dtype:
+        return type(part).forward(part, given)
     return functional.linear(given.float(), part.weight.float(), _wide(part.bias))
 
 
 def _norm(part: Any, given: Any) -> Any:
     from torch.nn import functional
 
+    if given.dtype == part.weight.dtype:
+        return type(part).forward(part, given)
     return functional.layer_norm(given.float(), part.normalized_shape, _wide(part.weight), _wide(part.bias), part.eps)
 
 
@@ -67,7 +78,9 @@ def compute_quickly(model: Any, name: str) -> None:
     if not halves:
         return
     saved = set().union(*halves.values())
-    ways = {torch.nn.Embedding: _table, torch.nn.Linear: _linear, torch.nn.LayerNorm: _norm}
+    short = _SHORT_ON_ARM if torch.cpu.get_capabilities().get("architecture") == "arm64" else 0
+    ways = {torch.nn.Embedding: functools.partial(_table, short=short), torch.nn.Linear: _linear,
+            torch.nn.LayerNorm: _norm}
     unknown = sorted({type(part).__name__ for part in halves if type(part) not in ways} - set(_FOLLOWS))
     if _is_quick(saved) or unknown:
         logger.info("Search model %s computes in %s, as it is saved%s", name, "/".join(sorted(saved)),
@@ -76,5 +89,5 @@ def compute_quickly(model: Any, name: str) -> None:
     for part in halves:
         if type(part) in ways:
             part.forward = functools.partial(ways[type(part)], part)
-    logger.info("Search model %s computes in float32: %s, as it is saved, is slow on this computer", name,
-                "/".join(sorted(saved)))
+    logger.info("Search model %s computes in float32%s: %s, as it is saved, is slow on this computer", name,
+                f" from {short} words at once" if short else "", "/".join(sorted(saved)))

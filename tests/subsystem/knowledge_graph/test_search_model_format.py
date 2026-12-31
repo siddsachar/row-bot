@@ -16,10 +16,11 @@ pytestmark = pytest.mark.subsystem
 SAVED = {"mxbai-large-v1": "float16", "qwen3-0.6b": "bfloat16"}
 
 
-def processor(monkeypatch, *able, onednn=True):
+def processor(monkeypatch, *able, onednn=True, architecture="x86_64"):
     import torch
 
-    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: dict.fromkeys(able, True))
+    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: {**dict.fromkeys(able, True),
+                                                                "architecture": architecture})
     monkeypatch.setattr(torch.backends.mkldnn, "is_available", lambda: onednn)
 
 
@@ -92,6 +93,21 @@ def test_the_saved_format_stays_only_where_the_processor_is_quick_with_it(monkey
     assert [record.getMessage().split(":")[0] for record in caplog.records] == (
         [] if saved == "float32" else [f"Search model made-up computes in {computes}" + (
             ", as it is saved" if computes == saved else "")])
+
+
+def test_on_arm_a_short_question_is_as_it_was_and_a_longer_text_is_float32s(monkeypatch, tmp_path):
+    offered_model(tmp_path, "qwen3-0.6b")
+    before, now, elsewhere = {}, {}, {}
+    for found, setting in ((before, {"able": ["avx512_bf16"]}), (now, {"architecture": "arm64", "onednn": False}),
+                           (elsewhere, {})):
+        setting = dict(setting)
+        processor(monkeypatch, *setting.pop("able", ()), **setting)
+        search = load(monkeypatch, tmp_path, "qwen3-0.6b")
+        found.update({count: search.embed_query(words(5, count)) for count in (4, 31, 32, 90)})
+        found["eight"] = search.embed_documents([words(number, 6) for number in range(8)])
+
+    assert before != elsewhere and all(before[some] != elsewhere[some] for some in before)
+    assert now == {4: before[4], 31: before[31], 32: elsewhere[32], 90: elsewhere[90], "eight": elsewhere["eight"]}
 
 
 def test_a_model_with_a_layer_it_does_not_know_stays_as_it_is_saved(monkeypatch, caplog):
