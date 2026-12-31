@@ -6013,6 +6013,8 @@ button.settings-mcp-server-name:hover {
 }
 .settings-mcp-add-dialog .dialog-body {
   display: grid;
+  /* On a phone the dialog fills the screen: the room left over stays below, not inside the rows. */
+  align-content: start;
   gap: 14px;
 }
 .settings-mcp-add-dialog .segmented {
