@@ -75,10 +75,12 @@ function GlobalBuddy() {
   const reconnecting = useClientSelector(
     (state) => state.status === 'reconnecting',
   );
-  // Buddy's reads wait until the first screen is up (B29).
+  // Buddy's reads wait until the first screen is up (B29), and for Row-Bot
+  // to answer: back after a restart, it is read at once.
   const ready = useBackgroundReady();
+  const connected = useClientSelector((state) => state.status === 'ready');
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !connected) return;
     const request = new AbortController();
     let timer = 0;
     const load = async () => {
@@ -106,7 +108,7 @@ function GlobalBuddy() {
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [attempt, controller, ready]);
+  }, [attempt, connected, controller, ready]);
   if (snapshot && !snapshot.preferences.visible) return null;
   if (buddyPlacement.placement === 'desktop' && buddyPlacement.visible)
     return <BuddyDockButton dock={buddyPlacement.dock} />;
@@ -173,8 +175,9 @@ function GlobalPortrait() {
     pack: BuddyPack | null;
   } | null>(null);
   const ready = useBackgroundReady();
+  const connected = useClientState('status').status === 'ready';
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !connected) return;
     const request = new AbortController();
     void (async () => {
       try {
@@ -190,7 +193,7 @@ function GlobalPortrait() {
       }
     })();
     return () => request.abort();
-  }, [controller, ready]);
+  }, [connected, controller, ready]);
   if (!view) return <PortraitGlyph />;
   if (!view.snapshot.preferences.visible) return null;
   return (

@@ -6,6 +6,9 @@
  * already signed in leaves the invitation unused (it expires in two minutes).
  */
 const SIGN_IN = /(^|[#&])sign-in=([^&]*)/;
+/** How long each try to sign in may take; the invitation outlasts them all. */
+export const SIGN_IN_LIMIT_MS = 12000;
+const SIGN_IN_TRIES = 3;
 
 export async function claimLauncherSignIn(
   target: Window = window,
@@ -31,32 +34,53 @@ export async function claimLauncherSignIn(
     return;
   }
   if (!invitation) return;
-  try {
-    const current = await request('/api/access/session', {
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-    });
-    const session = (await current.json()) as { may_act?: unknown };
-    if (session.may_act === true) return;
-    const answer = await request('/api/access/invitations/claim', {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        invitation,
-        display_name:
-          'pywebview' in target ? 'Row-Bot window' : 'Browser on this computer',
-      }),
-    });
-    await answer.text().catch(() => '');
-  } catch {
-    // The page still opens; it says it is view-only and how to sign in.
+  // A try whose answer never comes is given up and made again: the page waits for it. Row-Bot may have taken the
+  // invitation all the same, so each begins by asking whether this browser is signed in.
+  for (let left = SIGN_IN_TRIES; left > 0; left -= 1) {
+    const unanswered = new AbortController();
+    const timer = setTimeout(() => unanswered.abort(), SIGN_IN_LIMIT_MS);
+    try {
+      await claim(target, request, invitation, unanswered.signal);
+      return;
+    } catch {
+      // The page still opens; it says it is view-only and how to sign in.
+      if (!unanswered.signal.aborted) return;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+}
+
+async function claim(
+  target: Window,
+  request: typeof fetch,
+  invitation: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const current = await request('/api/access/session', {
+    signal,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+  });
+  const session = (await current.json()) as { may_act?: unknown };
+  if (session.may_act === true) return;
+  const answer = await request('/api/access/invitations/claim', {
+    signal,
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      invitation,
+      display_name:
+        'pywebview' in target ? 'Row-Bot window' : 'Browser on this computer',
+    }),
+  });
+  await answer.text().catch(() => '');
 }
 
 const SETUP_CODE = /(^|[#&])code=[^&]*/;

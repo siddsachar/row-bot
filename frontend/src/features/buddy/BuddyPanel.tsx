@@ -353,6 +353,11 @@ export function createBuddyPanelSession(
       held = running;
       if (running) session.nudge();
     },
+    /** Row-Bot answers again: a first read that was lost goes once more. */
+    again() {
+      if (!state.snapshot && state.error && !state.busy && !state.revoked)
+        void session.load().catch(() => undefined);
+    },
     /** The chat moved on: read the saved view soon, not after an idle wait. */
     nudge() {
       if (observers === 0 || delay === POLL_FAST_MS) return;
