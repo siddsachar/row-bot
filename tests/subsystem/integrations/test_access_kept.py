@@ -165,6 +165,15 @@ def test_a_choice_that_comes_is_followed_and_never_gives_more_than_it_had(
     assert (now["update_record"], now["tag_record"], now["get_record"]) == (update, tag, "use")
 
 
+def test_an_app_with_very_many_actions_keeps_its_access(app, owner):  # noqa: F811
+    owner.tools += [{"name": f"update_part_{n}", "description": "Change one part", "inputSchema": {}} for n in range(600)]
+    item_id = app("full")
+
+    run(item_id, "fix", preset="read_only")
+
+    assert {name for name, state in gate(owner.tools).items() if state != "off"} == {"get_record"}
+
+
 def test_a_choice_for_one_new_tool_is_followed(app, owner):  # noqa: F811
     item_id = app("ask")
     owner.tools.append(dict(NEW))

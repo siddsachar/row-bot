@@ -1968,7 +1968,8 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             return min(had, most, key=_STRICTEST.index)
         if ticked(tool):
             return "ask"
-        return presets.tool_state(record["preset"], tool)
+        new = presets.tool_state(record["preset"], tool)
+        return "ask" if keeps and new in {"use", "first"} and not _looks_up(tool) else new
 
     def ticked(tool: dict) -> bool:
         """Looking things up, with this use of credits ticked (now, or for the sign-in it has): it asks, every time
