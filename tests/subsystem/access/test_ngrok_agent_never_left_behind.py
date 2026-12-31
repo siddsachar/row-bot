@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.platform, pytest.mark.slow]
 
 # pyngrok runs "ngrok start --none ...": with Python named ngrok, that is this file, in the folder it runs in.
 AGENT = """
-import http.server, json, os, sys, time
+import http.server, json, os, socketserver, sys, time
 
 def say(words):
     print("t=2026-01-01T00:00:00+0000 " + words, flush=True)
@@ -58,8 +58,8 @@ if MODE == "refuses the token":
     sys.exit(1)
 if MODE == "never connects":
     time.sleep(300)
-server = http.server.HTTPServer(("127.0.0.1", 0), Api)
-say(f'lvl=info msg="starting web service" addr=127.0.0.1:{server.server_port}')
+server = socketserver.TCPServer(("127.0.0.1", 0), Api)  # HTTPServer looks up this computer's name first
+say(f'lvl=info msg="starting web service" addr=127.0.0.1:{server.server_address[1]}')
 say('lvl=info msg="tunnel session started"')
 say('lvl=info msg="client session established"')
 server.serve_forever()
@@ -120,8 +120,16 @@ def _outcome(folder: Path, mode: str) -> dict:
     try:
         out, _ = process.communicate(timeout=60)
     finally:
+        started = psutil.Process(process.pid).children(recursive=True) if process.poll() is None else []
         process.kill()
+        _end(started)
     return json.loads(out)
+
+
+def _end(processes: list[psutil.Process]) -> None:
+    for process in processes:
+        if process.is_running():
+            process.kill()
 
 
 @pytest.fixture
@@ -152,6 +160,10 @@ def test_row_bot_ends_while_its_agent_still_connects(folder, someone_elses_agent
 
         row_bot.kill()
         row_bot.wait(10)
+        # On Windows the environment's python.exe starts the real one, which ends a moment after it.
+        while owned_processes.same_process(entry["owner_pid"], entry["owner_created"]):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
 
         if sys.platform == "win32":
             agent.wait(10)  # tied to its Row-Bot
@@ -165,9 +177,7 @@ def test_row_bot_ends_while_its_agent_still_connects(folder, someone_elses_agent
         assert someone_elses_agent.is_running()
     finally:
         row_bot.kill()
-        for process in started:
-            if process.is_running():
-                process.kill()
+        _end(started)
 
 
 @pytest.mark.parametrize(("mode", "words"), [

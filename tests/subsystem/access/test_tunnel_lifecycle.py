@@ -282,8 +282,15 @@ def test_quit_while_the_agent_starts_stops_it(ngrok, owned, monkeypatch):
     assert not owned.exists()
 
 
-def test_exit_closes_tunnels_even_while_running_work_has_not_stopped(ngrok, owned, monkeypatch):
-    import row_bot.app as app
+@pytest.fixture
+def app() -> types.ModuleType:
+    """The app, imported before a fake process table is in place: its import starts a program on Linux."""
+    import row_bot.app
+
+    return row_bot.app
+
+
+def test_exit_closes_tunnels_even_while_running_work_has_not_stopped(app, ngrok, owned, monkeypatch):
     from row_bot.application.lifecycle import application_lifecycle
 
     manager = _manager()
