@@ -5198,6 +5198,102 @@ describe('a press as an answer ends (U170)', () => {
     },
   );
 
+  describe('at a card that was there before the press', () => {
+    /** The chat waits at a card that isn't a question; its turn may still be closing. */
+    async function atCard(quiesced: boolean) {
+      withKeepGoing();
+      const card = (closed: boolean) => {
+        mock.state.projection = {
+          rows: [],
+          generation: {
+            generation_id: 'run-a',
+            status: 'waiting_approval',
+            approval_id: 'approval-a',
+            quiesced: closed,
+            can_stop: !closed,
+          },
+        } as unknown as Snapshot;
+      };
+      card(quiesced);
+      mock.approval.mockResolvedValue({
+        id: 'approval-a',
+        status: 'pending',
+        revision: '0',
+        policy_revision: '1',
+        nonce: 'n'.repeat(32),
+      } satisfies ApprovalView);
+      acceptSubmits();
+      mock.drafts.set('conversation-a', {
+        text: 'Use the other folder',
+        attachments: [],
+      });
+      let view!: ReturnType<typeof conversation>;
+      await act(async () => {
+        view = conversation();
+      });
+      return { view, card };
+    }
+
+    it('goes once Row-Bot can be reached again', async () => {
+      const { view } = await atCard(true);
+      await lineIs(view, 'reconnecting');
+      await enter();
+      await lineIs(view, 'ready');
+      await waitFor(() =>
+        expect(sent()).toEqual([
+          ['conversation.submit', 'Use the other folder'],
+        ]),
+      );
+      expect(line()).toBeEmptyDOMElement();
+    });
+
+    it('goes after the turn has closed when it can’t be added to it any more', async () => {
+      const { view, card } = await atCard(false);
+      mock.intent.mockRejectedValueOnce({
+        code: 'generation_not_steerable',
+        status: 409,
+      });
+      await enter();
+      expect(sent()).toEqual([['conversation.steer', 'Use the other folder']]);
+      expect(line()).toBeEmptyDOMElement();
+      expect(box()).toBe('Use the other folder');
+      card(true);
+      await again(view);
+      await waitFor(() =>
+        expect(sent().slice(1)).toEqual([
+          ['conversation.submit', 'Use the other folder'],
+        ]),
+      );
+      expect(line()).toBeEmptyDOMElement();
+    });
+
+    it.each([true, false])(
+      'goes without a file that didn’t attach, once that is chosen (U59, turn closed: %s)',
+      async (closed) => {
+        mock.upload.mockRejectedValueOnce({ code: 'network_unavailable' });
+        const { view } = await atCard(closed);
+        await act(async () =>
+          fireEvent.drop(view.container.querySelector('.composer-field')!, {
+            dataTransfer: {
+              types: ['Files'],
+              files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })],
+            },
+          }),
+        );
+        await enter();
+        const asked = mock.open.mock.calls.at(-1)![0];
+        expect(asked).toMatchObject({ confirmLabel: 'Send without it' });
+        expect(sent()).toEqual([]);
+        await act(async () => asked.onConfirm());
+        await waitFor(() => expect(sent()).toHaveLength(1));
+        expect(sent()[0][0]).toBe(
+          closed ? 'conversation.submit' : 'conversation.steer',
+        );
+        expect(line()).toBeEmptyDOMElement();
+      },
+    );
+  });
+
   it('stays in the box when the person presses Stop while it waits', async () => {
     const { view, settle } = await justSent();
     await turn(view, 'running');

@@ -398,7 +398,7 @@ type HeldPress = {
   at: number;
   /** Whether Keep going was on. */
   keepsGoing: boolean;
-  /** The turn that was over by then, and how: how a later one ends can stop this press. */
+  /** The turn that was over by then, or waited at a card: how a later one ends can stop this press. */
   over?: string;
   /** The chat as the person saw it: it goes under no other approval level. */
   seen?: SeenChat;
@@ -2370,7 +2370,11 @@ export default function Conversation({
       value,
       at: Date.now(),
       keepsGoing: keepGoing && !startsGoing.current,
-      over: turn?.quiesced ? turnState(turn) : undefined,
+      // A card counts as soon as it waits, even while its turn is still closing.
+      over:
+        turn && (turn.quiesced || turn.status === 'waiting_approval')
+          ? turnState(turn)
+          : undefined,
       seen: controller.chatAsShown?.(id!),
     };
   }
