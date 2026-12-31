@@ -179,7 +179,11 @@ import {
 import ChatEmpty from './ChatEmpty';
 import { useFreshPress } from './fresh-press';
 import PhoneCard from './PhoneCard';
-import { clearFirstChat, firstChatPending } from './first-chat';
+import {
+  clearFirstChat,
+  firstChatPending,
+  openedSetupFrom,
+} from './first-chat';
 import { FIRST_MESSAGE } from './welcome-prompts';
 import { DelegatedRunsContext, type DelegatedRuns } from './AgentStubs';
 import { ProcessIoContext, type ProcessIo } from './background-processes';
@@ -4893,13 +4897,14 @@ export default function Conversation({
       className="composer-setup-model"
       aria-label={setupShort === setupWords ? undefined : setupWords}
       aria-description={unavailableHint || undefined}
-      onClick={() =>
-        reconnect
-          ? navigate(providerSheetPath(chatProvider))
-          : anyModel
-            ? setModelPickerOpen(true)
-            : navigate('/setup')
-      }
+      onClick={() => {
+        if (reconnect) navigate(providerSheetPath(chatProvider));
+        else if (anyModel) setModelPickerOpen(true);
+        else {
+          openedSetupFrom(id ?? null);
+          navigate('/setup');
+        }
+      }}
     >
       {setupShort}
     </Button>

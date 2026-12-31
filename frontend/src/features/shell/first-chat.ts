@@ -54,3 +54,23 @@ export function importWaiting(): ImportSources | null {
     return null;
   }
 }
+
+/** The chat whose "Set up a model" opened Setup: picking one goes back there (U173). */
+const FROM_KEY = 'row-bot:setup-from:v1';
+
+export function openedSetupFrom(conversation: string | null): void {
+  try {
+    if (conversation) sessionStorage.setItem(FROM_KEY, conversation);
+    else sessionStorage.removeItem(FROM_KEY);
+  } catch {
+    /* Without storage only a chat with unsent words is gone back to. */
+  }
+}
+
+export function setupOpenedFrom(): string | null {
+  try {
+    return sessionStorage.getItem(FROM_KEY);
+  } catch {
+    return null;
+  }
+}
