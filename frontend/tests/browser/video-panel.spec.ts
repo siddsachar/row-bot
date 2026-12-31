@@ -381,20 +381,17 @@ test('Save and Discard from the keyboard leave it at the scene, and the chat’s
 
 test('why Make video did nothing stands beside the button, in view, on a computer and a phone', async ({
   page,
-  browserName,
 }, info) => {
-  // Firefox logs no line for an answer that says no.
-  if (browserName !== 'firefox')
-    info.annotations.push({
-      type: 'expected-console-error',
-      description: JSON.stringify({
-        signature:
-          'Failed to load resource: the server responded with a status of 409 (Conflict)',
-        count: 2,
-        owner: 'video panel',
-        fixture: 'no ffmpeg',
-      }),
-    });
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 2,
+      owner: 'video panel',
+      fixture: 'no ffmpeg',
+    }),
+  });
   const panel = await openStoryboard(page);
   // Without the shot Row-Bot would make first, the panel makes it itself; the fixture has no ffmpeg.
   await panel.getByRole('button', { name: 'Remove scene 2' }).click();
