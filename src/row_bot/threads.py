@@ -1806,7 +1806,10 @@ CONTEXT_COMPACTION_FAILED_COPY = (
 
 
 def _message_content_for_digest(message) -> object:
-    content = getattr(message, "content", "")
+    # A reply folded while it is checked is the same reply before, during and after: a summary of it stays good.
+    from row_bot.turn_context import reply_content
+
+    content = reply_content(message)
     if isinstance(content, (str, int, float, bool)) or content is None:
         return content
     if isinstance(content, (list, dict)):
@@ -2963,7 +2966,8 @@ def replace_admitted_human_content(thread_id: str, message_id: str, content: str
 
 def put_back_first_answer(thread_id: str) -> tuple[str, str]:
     """A check of a finished job ended without a reply (Stop, an error, Row-Bot closed): the answer it began from is
-    the answer again (``final_check``). Returns its message id and its words, ("", "") when there is none to put back.
+    the answer again (``final_check``). Returns its message id and its words, ("", "") when there is none to put back:
+    also when the person has written since, as that turn's answer isn't this one's. So put it back before a new turn.
 
     What the last step's tools had already returned stays readable for ``answer_open_tool_calls``."""
     from langgraph.checkpoint.base import empty_checkpoint

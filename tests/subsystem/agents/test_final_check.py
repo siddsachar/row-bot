@@ -61,8 +61,11 @@ def turns(monkeypatch, tmp_path, reload_for_data_dir):
         def wait_for(what: str) -> str:
             return tool("wait_for")(what=what)
 
+        def send_gmail_message(body: str) -> str:
+            return tool("send_gmail_message")(body=body)
+
         tools = [StructuredTool.from_function(func=function, name=function.__name__, description="A tool.")
-                 for function in (write_file, workspace_read_file, run_command, wait_for)]
+                 for function in (write_file, workspace_read_file, run_command, wait_for, send_gmail_message)]
         model = (Streaming if streams else ScriptedModel)(responses=[*replies, says("unused")])
         return AgentTurns(monkeypatch, model, tools, approval_mode=approval_mode), model
 
@@ -83,9 +86,29 @@ def _done(events) -> str:
     return next(payload for kind, payload in events if kind == "done")
 
 
+def _is_note(message) -> bool:
+    return (getattr(message, "additional_kwargs", None) or {}).get("row_bot_note") == "final_check"
+
+
 def _notes(model) -> list[str]:
-    return [request[-1].content for request in model.seen
-            if (getattr(request[-1], "additional_kwargs", None) or {}).get("row_bot_note") == "final_check"]
+    """Each check's note, once: it stays in every request of its check."""
+    return list(dict.fromkeys(message.content for request in model.seen for message in request if _is_note(message)))
+
+
+def _fails_at(monkeypatch, model, request: int, error: Exception, *, after: str = "") -> None:
+    """The model's *request*-th call (from 0) breaks off, after it has written *after*."""
+    stream = type(model)._stream
+    broke: list[bool] = []
+
+    def writes(self, messages, *args, **kwargs):
+        if len(self.seen) == request and not broke:
+            broke.append(True)
+            if after:
+                yield ChatGenerationChunk(message=AIMessageChunk(content=after, id="broken"))
+            raise error
+        yield from stream(self, messages, *args, **kwargs)
+
+    monkeypatch.setattr(type(model), "_stream", writes)
 
 
 def test_a_larger_job_is_checked_once_and_the_person_sees_one_ending(turns):
@@ -196,6 +219,83 @@ def test_only_the_persons_own_work_is_checked(turns, kind, checked):
     assert len(_notes(model)) == checked
 
 
+@pytest.mark.parametrize("mode, checked", [("approve", 0), ("auto", 1), ("full", 1)])
+@pytest.mark.parametrize("elsewhere", [{"turn_kind": "workflow"}, {"runtime_surface": "channel"}], ids=["workflow", "chat app"])
+def test_no_card_of_the_check_holds_up_a_workflow_or_a_chat_app(turns, elsewhere, mode, checked):
+    chat, model = turns(*_work(5), says("Done."), says("Done."), approval_mode=mode)
+    chat.send(ASK, **elsewhere)
+    assert len(_notes(model)) == checked
+
+
+def test_the_person_can_turn_it_off(turns):
+    from row_bot import data_paths
+
+    chat, model = turns(*_work(5), says("Done."), says("unused"))
+    settings = data_paths.get_row_bot_data_dir() / "user_config.json"
+    settings.write_text(json.dumps({"check_larger_jobs": False}), encoding="utf-8")
+    events = chat.send(ASK)
+    assert _notes(model) == [] and _words(events) == _done(events) == "Done."
+
+
+def test_the_note_stays_after_the_reply_it_is_about_until_the_check_ends(turns):
+    """Without it the model would take its reply for sent and end on "I checked it", all the person then gets."""
+    chat, model = turns(*_work(5), says("All of it is in."), asks(call("workspace_read_file", "a", file_path="a.md")),
+                        asks(call("workspace_read_file", "b", file_path="b.md")), says("All of it is in, and read."),
+                        says("You're welcome."))
+    chat.send(ASK)
+    chat.send("Thank you!")
+
+    checks, later = model.seen[6:9], model.seen[9]
+    places = [next(index for index, message in enumerate(request) if _is_note(message)) for request in checks]
+    assert len(set(places)) == 1 and len({request[places[0]].content for request in checks}) == 1
+    assert all(request[places[0] - 1].content == "All of it is in." for request in checks)
+    # A later turn is sent what the person got: the final reply alone, and no note.
+    assert not any(_is_note(message) for message in later)
+    assert [message.content for message in later if message.type == "ai" and message.content] == ["All of it is in, and read."]
+
+
+def test_what_was_sent_is_not_sent_again_and_what_was_forgotten_still_goes_out_once(turns):
+    sent: list[str] = []
+
+    def note_it(name, args):
+        if name == "send_gmail_message":
+            sent.append(args["body"])
+
+    def mail(index, body):
+        return asks(call("send_gmail_message", f"m{index}", body=body))
+
+    chat, model = turns(*_work(4), mail(1, "See you on Friday."), says("It is in, and the mail is out."),
+                        mail(2, "A correction: see you on Friday."), says("It is in. The mail says Friday, not Saturday."),
+                        on_call=note_it)
+    events = chat.send(ASK)
+    assert sent == ["See you on Friday."]
+    assert any("send_gmail_message already ran" in str(message.content) for message in model.seen[-1])
+    assert "isn't repeated or followed up" in " ".join(_notes(model)[0].split())
+    assert _done(events) == "It is in. The mail says Friday, not Saturday."
+
+    sent.clear()
+    chat, _model = turns(*_work(5), says("It is in."), mail(1, "See you on Friday."), mail(2, "And bring cake."),
+                         says("It is in, and the mail is out."), on_call=note_it)
+    chat.send(ASK)
+    assert sent == ["See you on Friday."]
+
+
+def test_a_job_whose_agents_still_work_is_not_over(turns, monkeypatch):
+    from row_bot import agent_orchestrator
+
+    asked: list[tuple[str, str]] = []
+
+    def working(thread_id, generation_id):
+        asked.append((thread_id, generation_id))
+        return len(asked) <= 2  # They finish while the closing is written: too late to hold it back.
+
+    monkeypatch.setattr(agent_orchestrator, "waits_for_agents", working)
+    chat, model = turns(*_work(5), says("My agents are on it."))
+    events = chat.send(ASK)
+    assert _notes(model) == [] and _words(events) == "My agents are on it."
+    assert asked[0] == (chat.thread_id, f"{chat.thread_id}-turn-1")
+
+
 @pytest.mark.parametrize("surface", ["agent_child", "live_voice"])
 def test_a_helper_and_a_spoken_turn_are_not_checked(turns, surface):
     chat, model = turns(*_work(5), says("Done."))
@@ -273,18 +373,48 @@ def test_a_check_that_said_something_but_never_got_to_a_reply_leaves_the_first_c
     assert words.startswith("Let me look.") and words.count("All of it is in.") == 1
 
 
-def test_an_error_during_the_check_leaves_the_first_closing(turns, monkeypatch):
+@pytest.mark.parametrize("after", ["", "All of it is in, and I also"])
+def test_a_check_that_broke_off_ends_the_turn_with_the_first_closing(turns, monkeypatch, after):
+    """Done, not failed: a workflow sends a failed message again and would do the whole job twice. What the check had
+    begun to write was never shown, so nothing vanishes."""
     chat, model = turns(*_work(5), says("All of it is in."), says("unused"))
+    _fails_at(monkeypatch, model, 6, RuntimeError("the connection was closed"), after=after)
+
+    events = chat.send(ASK)
+
+    assert _words(events) == _done(events) == "All of it is in." and events[-1][0] == "done"
+    assert "error" not in [kind for kind, _payload in events]
+
+
+@pytest.mark.parametrize("ends", ["error", "stop", "no words", "well"])
+def test_a_turn_that_is_not_streamed_has_the_same_answer(turns, monkeypatch, ends):
+    from row_bot import agent, threads
+
+    stop = threading.Event()
+    look = asks(call("workspace_read_file", "r", file_path="a.md"))
+    last = [says(""), says("")] if ends == "no words" else [says("All of it is in, and read.")]
+    chat, model = turns(*_work(5), says("All of it is in."), look, *last, streams=False,
+                        on_call=lambda name, _args: stop.set() if ends == "stop" and name.endswith("read_file") else None)
     generate = type(model)._generate
 
-    def fails(self, messages, *args, **kwargs):
-        if len(self.seen) == 6:
+    def answer(self, messages, *args, **kwargs):
+        if ends == "error" and len(self.seen) == 7:
             raise RuntimeError("the connection was closed")
         return generate(self, messages, *args, **kwargs)
 
-    monkeypatch.setattr(type(model), "_generate", fails)
-    events = chat.send(ASK)
-    assert _words(events) == "All of it is in." and events[-1][0] == "error"
+    monkeypatch.setattr(type(model), "_generate", answer)
+    config = {"configurable": {
+        "thread_id": chat.thread_id, "generation_id": "invoked", "runtime_surface": "normal_chat",
+        "runtime_mode": "agent", "approval_mode": "full", "model_override": chat.model_ref}}
+    if ends == "stop":
+        with pytest.raises(agent.TaskStoppedError):
+            agent.invoke_agent(ASK, [], config, stop_event=stop)
+    else:
+        expected = "All of it is in, and read." if ends == "well" else "All of it is in."
+        assert agent.invoke_agent(ASK, [], config, stop_event=stop) == expected
+    words = [message.content for message in threads.get_latest_checkpoint_messages(chat.thread_id)
+             if message.type == "ai" and message.content]
+    assert words == ["All of it is in, and read." if ends == "well" else "All of it is in."]
 
 
 def test_a_check_the_model_could_not_finish_brings_in_no_backup_model(turns, monkeypatch, tmp_path):
@@ -314,10 +444,82 @@ def test_a_check_the_model_could_not_finish_brings_in_no_backup_model(turns, mon
         return events
 
     events = chat_that_fails_at(6)
-    assert _words(events) == "All of it is in." and events[-1][0] == "error"
+    assert _words(events) == "All of it is in." and events[-1][0] == "done"
     assert backup.EVENT not in [kind for kind, _ in events]
     # Before the job is answered the backup takes over as ever.
     assert backup.EVENT in [kind for kind, _ in chat_that_fails_at(3)]
+
+
+_REPLIES = {
+    "words": "The page is up to date.\n",
+    "claude": [
+        {"type": "thinking", "thinking": "The times first.", "signature": "c2lnbmVkLW9uZQ=="},
+        {"type": "text", "text": "The times are in."},
+        {"type": "thinking", "thinking": "And the number.", "signature": "c2lnbmVkLXR3bw=="},
+        {"type": "text", "text": " The number is right.", "citations": [
+            {"type": "web_search_result_location", "url": "https://example.com", "title": "Club", "cited_text": "12",
+             "encrypted_index": "aW5kZXg="}]}],
+    "responses": [
+        {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "c2VjcmV0"},
+        {"type": "text", "text": "The page is up to date.", "id": "msg_1", "annotations": []}],
+    "gemini": [
+        {"type": "thinking", "thinking": "Reading it.", "signature": "c2lnbmVk"},
+        {"type": "text", "text": "The page is up to date.", "extras": {"signature": "dGV4dC1zaWduZWQ="}}],
+}
+
+
+def _as_sent(kind: str, messages: list):
+    """*messages* as the transport of *kind* puts them into its request."""
+    if kind == "claude":
+        from langchain_anthropic.chat_models import _format_messages
+        return _format_messages(messages)
+    if kind == "responses":
+        from langchain_openai.chat_models.base import _construct_responses_api_input
+        return _construct_responses_api_input(messages)
+    if kind == "gemini":
+        from langchain_google_genai.chat_models import _parse_chat_history
+        return _parse_chat_history(messages, model="gemini-3-flash")
+    from langchain_openai.chat_models.base import _convert_message_to_dict
+    return [_convert_message_to_dict(message) for message in messages]
+
+
+@pytest.mark.parametrize("kind", sorted(_REPLIES))
+def test_the_model_reads_its_own_reply_back_exactly_as_it_wrote_it(kind):
+    """A changed thinking block, or one without its signature or place, is a request the provider refuses."""
+    from langchain_core.messages import AIMessage, HumanMessage
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    from row_bot import final_check
+    from row_bot.threads import context_boundary_digest
+
+    content = _REPLIES[kind]
+    wrote = AIMessage(id="closing", content=content, response_metadata={"id": "resp_1", "model_provider": {
+        "claude": "anthropic", "responses": "openai", "gemini": "google_genai"}.get(kind, "openai")})
+    ask = HumanMessage(id="ask", content=ASK)
+    serde = JsonPlusSerializer()
+    folded = serde.loads_typed(serde.dumps_typed(final_check.fold(wrote)))
+    assert not final_check._text_of(folded), "whatever reads the chat's replies finds no words in it"
+
+    during = final_check.during_the_check([ask, folded])
+    note = final_check.with_note(during, [ask, folded])[2]
+    assert during[1].content == content
+    assert _as_sent(kind, [*during, note]) == _as_sent(kind, [ask, wrote, note])
+
+    back = final_check.put_back(folded)
+    assert back.content == content and _as_sent(kind, [ask, back]) == _as_sent(kind, [ask, wrote])
+    # A summary that took the reply in is good for it in every one of these states.
+    assert len({context_boundary_digest([ask, each], 2, "agent") for each in (wrote, folded, during[1], back)}) == 1
+
+
+def test_a_check_ends_where_the_person_writes_again():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from row_bot import final_check
+
+    folded = final_check.fold(AIMessage(id="closing", content="All in."))
+    sent_meanwhile = HumanMessage(content="And the poster.", additional_kwargs={"mid_turn": True})
+    assert final_check.first_answer_alone([HumanMessage(content=ASK), folded, sent_meanwhile]) == 1
+    assert final_check.first_answer_alone([HumanMessage(content=ASK), folded, HumanMessage(content="Something else.")]) is None
 
 
 def test_a_check_that_ran_nothing_says_so(turns):

@@ -2038,6 +2038,7 @@ class ClientPlatformService:
                     and not self.registry.active(conversation_id)):
                 # The paused call will never run: it gets its result, and
                 # every client drops its card.
+                self._put_back_first_answer(conversation_id)
                 self._answer_open_calls(conversation_id, "stopped")
                 self._refresh_checkpoint(conversation_id)
                 self.projection.publish(conversation_id, "generation.state", {
@@ -2349,6 +2350,9 @@ class ClientPlatformService:
             except pages.PageError as exc:
                 raise ClientPlatformError(exc.code) from None
             shown = {"text": shown_text, "note": "page"}
+        if not resume and self._approval_waiting(conversation_id):
+            # A new message takes the place of a check that waited at its card: the answer it began from stays, above it.
+            self._put_back_first_answer(conversation_id)
         try:
             handle = self.admit_execution(conversation_id, config, text=None if resume else text,
                 queued_pass_id=str(queue_record["pass_id"]) if queue_record else "", queue_context=queue_context,

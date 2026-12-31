@@ -7875,6 +7875,15 @@ function PreferencesPage({
       </SettingsGroup>
       <NotificationsGroup snapshot={snapshot} mutation={mutation} />
       <KeepGoingGroup snapshot={snapshot} mutation={mutation} />
+      <SettingsGroup title="Larger jobs" anchor="larger-jobs">
+        <SwitchSetting
+          mutation={mutation}
+          field="check_larger_jobs"
+          label="Check larger jobs before answering"
+          hint="Row-Bot goes back to your request once and checks the result. Takes some more time and tokens."
+          value={snapshot.check_larger_jobs !== false}
+        />
+      </SettingsGroup>
       <SettingsGroup title="Overnight tidy-up" anchor="dream-cycle">
         <NotificationsLink
           icon={<MoonStar size={16} aria-hidden />}

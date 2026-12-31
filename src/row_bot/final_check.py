@@ -11,23 +11,35 @@ carries. Small jobs, questions and refusals end as before.
 The person never sees two endings. The closing the check may replace is held back while it is written (``may_close``,
 ``agent._stream_graph``). When the check starts, its words move from the message's text into the message's mark
 (``fold``): the chat shows them with the check's steps, and everything that reads replies (exports, search, chat
-apps, memory) finds the final one only. The model still reads them in place (``unfold``). When no reply follows (Stop,
-an error, the step limit, Row-Bot closed), they become the answer again (``threads.put_back_first_answer``).
+apps, memory) finds the final one only. While the check runs the model reads its reply exactly as it wrote it, and the
+note right after it, in every request (``during_the_check``, ``with_note``): without the note it would take its reply
+for sent, and end on "I checked it" alone. Later turns are sent the final reply only, as the person got it. When no
+reply follows (Stop, an error, the step limit, Row-Bot closed), the first one becomes the answer again
+(``threads.put_back_first_answer``).
 
-Pure: it reads the turn's messages and imports nothing that starts anything.
+What has left this computer is never done a second time by the check: ``sent_before``.
+
+The person can turn it off (Settings › Preferences › Check larger jobs before answering, ``switch_on``).
+
+Otherwise pure: it reads the turn's messages and imports nothing that starts anything.
 """
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import PurePath
 from typing import Any
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from row_bot.turn_context import (
-    CUT_REPLY_KEY, FINAL_CHECK_KEY, MAX_FIRST_ANSWER_BYTES, is_hidden_message, is_person_message, turn_began,
+    CUT_REPLY_KEY, FINAL_CHECK_KEY, FIRST_ANSWER_CONTENT_KEY, MAX_FIRST_ANSWER_BYTES, is_hidden_message,
+    is_person_message, reply_content, turn_began,
 )
+
+#: The person's switch in ``user_config.json``, on unless turned off.
+SAVED_SWITCH = "check_larger_jobs"
 
 # The marks of a reply the turn went on from (``agent._post_model_hook``): it ended nothing.
 _WENT_ON = frozenset({FINAL_CHECK_KEY, CUT_REPLY_KEY, "row_bot_progress_line", "row_bot_empty_reply", "row_bot_open_items"})
@@ -49,6 +61,7 @@ MAX_REQUEST_CHARS = 4000
 # message isn't the person's.
 _KINDS = frozenset({"", "workflow", "carry_on", "resource"})
 _OTHER_SURFACES = frozenset({"agent_child", "goal", "proactive", "live_voice"})
+_CHAT_APPS = frozenset({"channel", "approval"})  # A chat app's turn, and the same one after its card was answered.
 _ROW_BOTS_PROMPT = "This is Row-Bot, not the person:"
 
 _LOOKING = re.compile(
@@ -59,6 +72,9 @@ _ALSO_LOOKING = re.compile(r"^(?:browser_\w+|watch_video|transcribe|present|spea
                            r"agent_profiles|feature_cards|hero_callout|pricing_cards|stats_band|testimonial_quote|"
                            r"timeline_steps)$")
 _WRITING = re.compile(r"(?:^|_)(?:write|edit|copy|move|delete|patch|update|insert|replace|create|add)(?:_|$)")
+# What goes out to somebody else. The check does none of these a second time in one job (``sent_before``).
+_SENDING = re.compile(r"(?:^|_)(?:send|post|reply|forward|tweet|comment|pay|buy|order|book|invite)(?:_|$)")
+_FAILED = re.compile(r"^(?:Error\b|Failed\b|Cancelled: |BLOCKED:|Could(?: not|n['\u2019]t)\b)", re.IGNORECASE)
 _COMMANDS = frozenset({"run_command", "developer_run_command", "developer_run_detected_test", "start_process"})
 _PATHS = ("file_path", "path", "destination_path")
 _EXIT_CODE = re.compile(r"\[Exit code: (-?\d+) \|")
@@ -74,6 +90,8 @@ CHECK_NOTE = (
     "way they would use it. What you ran since your last change counts; your memory of the work doesn't.\n"
     "- Settle anything that surprised you on the way. Put right what is missing or wrong, and nothing they didn't "
     "ask for.\n"
+    "- What has left this computer or can't be undone (sent, posted, bought, booked, deleted, pushed) isn't repeated "
+    "or followed up. Look at it where you can; if something is wrong with it, tell them.\n"
     "{facts}"
     "- Write nothing to them until then. Then write your whole reply, without mentioning this note. If this put "
     "something right, or you couldn't check something, say so in one short sentence; otherwise say nothing about "
@@ -82,7 +100,20 @@ CHECK_NOTE = (
 _ASKS_LESS = ("- Prefer checks that don't need the person's OK, such as reading and opening. Name what you left "
               "unchecked instead of asking for a row of approvals.\n")
 _REFUSED = "- What was refused or stopped stays that way: don't try it again another way.\n"
+NOT_AGAIN = ("Not done again: {name} already ran in this job, and what it sent isn't repeated or followed up while you check "
+             "your reply. If something is wrong with it or missing, tell the person in your reply.")
 NOT_CHECKED = "\n\n*Row-Bot: nothing was run or opened after the last change, so this isn't checked.*"
+
+
+def switch_on() -> bool:
+    """The person's switch (read on every call): on unless they turned it off."""
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    try:
+        saved = json.loads((get_row_bot_data_dir(create=False) / "user_config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return not isinstance(saved, dict) or saved.get(SAVED_SWITCH) is not False
 
 
 def _text_of(message: Any) -> str:
@@ -105,41 +136,70 @@ def _is_closing(message: Any) -> bool:
 
 def fold(message: AIMessage) -> AIMessage:
     """The closing as it is kept while the check runs and after it: its words in its mark, none in its text."""
-    content = message.content
+    content, words = message.content, _text_of(message)
     rest = "" if isinstance(content, str) else [block for block in content if not (
         isinstance(block, str) or (isinstance(block, Mapping) and block.get("type") == "text"))]
+    kept = {} if content == words else {FIRST_ANSWER_CONTENT_KEY: content}
     return message.model_copy(update={"content": rest, "additional_kwargs": {
-        **(message.additional_kwargs or {}), FINAL_CHECK_KEY: _text_of(message)}})
-
-
-def _with_its_words(message: Any) -> Any:
-    words = _mark(message)
-    if not isinstance(words, str):
-        return message
-    rest = message.content
-    return message.model_copy(update={
-        "content": words if isinstance(rest, str) else [*rest, {"type": "text", "text": words}]})
-
-
-def unfold(messages: Sequence[Any]) -> list[Any]:
-    """The conversation as the model wrote it: every folded closing with its words in place."""
-    return [_with_its_words(message) for message in messages]
+        **(message.additional_kwargs or {}), FINAL_CHECK_KEY: words, **kept}})
 
 
 def first_answer_alone(messages: Sequence[Any]) -> int | None:
-    """Where the last folded closing is, when no reply to the person came after it; None otherwise."""
+    """Where the folded closing of the running check is; None when a reply to the person came after it, or a message
+    that began another turn (one they sent while this one worked begins none)."""
     for index in range(len(messages) - 1, -1, -1):
-        if isinstance(_mark(messages[index]), str):
+        message = messages[index]
+        if isinstance(_mark(message), str):
             return index
-        if _is_closing(messages[index]):
+        if _is_closing(message) or (is_person_message(message)
+                                    and (getattr(message, "additional_kwargs", None) or {}).get("mid_turn") is not True):
             return None
     return None
 
 
+def during_the_check(messages: Sequence[Any]) -> list[Any]:
+    """The conversation for a request: the running check's own closing as the model wrote it, block for block. Any
+    earlier one stays folded, and an empty reply is in no request: the reply after it took its place."""
+    index = first_answer_alone(messages)
+    if index is None:
+        return list(messages)
+    closing = messages[index].model_copy(update={"content": reply_content(messages[index])})
+    return [*messages[:index], closing, *messages[index + 1:]]
+
+
+def with_note(request: Sequence[Any], conversation: Sequence[Any], *, turn_kind: str = "", approval_mode: str = "approve",
+              refused: bool = False) -> list[Any]:
+    """*request* with the check's note right after the closing it is about, in every request of the running check. It
+    is written from what came before it, so it stays the same and a provider's cache of the request holds."""
+    index = first_answer_alone(conversation)
+    if index is None:
+        return list(request)
+    text = note(conversation[:index + 1], turn_kind=turn_kind, approval_mode=approval_mode, refused=refused)
+    entry = HumanMessage(content=text, additional_kwargs={"ephemeral": True, "row_bot_note": "final_check"})
+    places = {getattr(message, "id", None): place for place, message in enumerate(request)}
+    at = places.get(conversation[index].id)
+    if conversation[index].id is None or at is None:
+        # A summary took the closing in: the note goes before the first step of the check that is still there.
+        at = next((places[message.id] for message in conversation[index + 1:]
+                   if message.id is not None and message.id in places), len(request)) - 1
+    return [*request[:at + 1], entry, *request[at + 1:]]
+
+
 def put_back(message: AIMessage) -> AIMessage:
     """The folded closing as the answer again. Its mark stays, so the job isn't checked a second time."""
-    whole = _with_its_words(message)
-    return whole.model_copy(update={"additional_kwargs": {**whole.additional_kwargs, FINAL_CHECK_KEY: True}})
+    marks = {key: value for key, value in message.additional_kwargs.items() if key != FIRST_ANSWER_CONTENT_KEY}
+    return message.model_copy(update={"content": reply_content(message),
+                                      "additional_kwargs": {**marks, FINAL_CHECK_KEY: True}})
+
+
+def sent_before(messages: Sequence[Any], name: str, turn_kind: str = "") -> bool:
+    """While the check runs: whether *name* sends something and already did in this job. What the job forgot to send at
+    all may still go out once, by the same approvals as ever."""
+    if not _SENDING.search(name) or _LOOKING.search(name) or first_answer_alone(messages) is None:
+        return False
+    _asked, job = _job(messages, turn_kind)
+    return any(done == name and not _FAILED.match(result) and "did not run" not in result.split("\n", 1)[0]
+               for done, _args, result in _calls(job))
 
 
 def _own_words(message: Any) -> str:
@@ -210,13 +270,16 @@ def _several_points(asked: Sequence[str]) -> bool:
     return len(text.split()) >= SEVERAL_POINTS_WORDS or len(_POINT.findall(text)) >= 3
 
 
-def may_close(messages: Sequence[Any], *, turn_kind: str = "", surface: str = "", approval_mode: str = "approve",
-              rounds_left: int | None = None, seconds_left: float | None = None) -> bool:
-    """Whether a closing written now would be checked first. Everything but the closing itself is judged here, so
-    the same answer holds before the model writes it (its words are held back) and after."""
-    if (turn_kind not in _KINDS or surface in _OTHER_SURFACES or approval_mode == "block"
+def may_close(messages: Sequence[Any], *, on: bool = True, turn_kind: str = "", surface: str = "",
+              approval_mode: str = "approve", rounds_left: int | None = None, seconds_left: float | None = None,
+              agents_working: Callable[[], bool] = lambda: False) -> bool:
+    """Whether a closing written now would be checked first: judged before the model writes it, so that its words are
+    held back from the start (``agent._pre_model_trim``)."""
+    if (not on or turn_kind not in _KINDS or surface in _OTHER_SURFACES or approval_mode == "block"
             or (rounds_left is not None and rounds_left < ROUNDS_LEFT)):
         return False
+    if approval_mode == "approve" and (turn_kind == "workflow" or surface in _CHAT_APPS):
+        return False  # A card would hold up a result that is ready, with the person elsewhere.
     asked, job = _job(messages, turn_kind)
     if not asked or any(_mark(message) for message in job):
         return False  # Once in a job.
@@ -229,9 +292,9 @@ def may_close(messages: Sequence[Any], *, turn_kind: str = "", surface: str = ""
     calls = _calls(job)
     if any(name == "wait_for" for name, _args, _result in calls):
         return False  # What it waits for brings the conversation back: the job isn't over.
-    if any(_changes(name, args) for name, args, _result in calls):
-        return True
-    return several and rounds >= ROUNDS_ONLY_LOOKING
+    if not any(_changes(name, args) for name, args, _result in calls) and not (several and rounds >= ROUNDS_ONLY_LOOKING):
+        return False
+    return not agents_working()  # The turn goes on once they are done, and its closing then is the one to check.
 
 
 def _seconds_needed(job: Sequence[Any]) -> float:

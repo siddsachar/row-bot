@@ -354,6 +354,12 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'keep going sleep awake power plugged in goal',
   },
   {
+    leaf: 'preferences',
+    anchor: 'check_larger_jobs',
+    label: 'Check larger jobs before answering',
+    keywords: 'check verify review double-check request answer tokens slower',
+  },
+  {
     leaf: 'knowledge',
     anchor: 'dream-cycle',
     label: 'Dream Cycle',

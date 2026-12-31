@@ -1945,6 +1945,14 @@ def _checkpoint_output_metadata(parent_thread_id: str, text: str) -> dict[str, s
         return {"checkpoint_message_id": "", "checkpoint_revision": ""}
 
 
+def waits_for_agents(parent_thread_id: str, parent_generation_id: str) -> bool:
+    """Whether a reply written now would end nothing: agents this turn started, and goes on after, still work."""
+    if not parent_thread_id or not parent_generation_id:
+        return False
+    orchestration = get_generation_orchestration(parent_thread_id, parent_generation_id)
+    return _is_unified_parent(orchestration) and _joined_work_pending(str(orchestration["id"]))
+
+
 def complete_parent_pass(
     orchestration_id: str,
     output: str | Mapping[str, Any],

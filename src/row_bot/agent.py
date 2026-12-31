@@ -12,7 +12,7 @@ import re
 import uuid
 from collections import OrderedDict
 from contextlib import AbstractContextManager, contextmanager
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Iterator
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -5058,7 +5058,7 @@ def _prepare_agent_request(
     # This turn's context: built on the turn's first call, persisted through the hook's
     # ``messages`` update (LangGraph's add_messages reducer appends it after the turn's message),
     # and found in the checkpoint by every later call of the turn.
-    state = {**state, "messages": final_check.unfold(state.get("messages") or [])}
+    state = {**state, "messages": final_check.during_the_check(state.get("messages") or [])}
     budget = state.get("execution_budget")
     _current_voice_mode_var.set(bool(((config or {}).get("configurable") or {}).get("voice_mode")))
     messages, created = _with_turn_context(list(state.get("messages") or []), budget)
@@ -5466,15 +5466,46 @@ def _open_items_note(items: list[str]) -> str:
             "Carry on with them now, or say in a line what stops you.")
 
 
+# The turns whose next reply is held back, as its closing would be checked first. Decided before the model writes it and
+# kept until it has: whatever changes meanwhile (a helper agent finishes, the level or the switch changes), a reply the
+# person already sees is never folded away.
+_CLOSINGS_HELD: dict[str, bool] = {}
+
+
+def _hold_closing(config: dict | None, held: bool) -> None:
+    if key := _preparation_carrier_key(config):
+        with _PREPARATION_CARRIER_LOCK:
+            _CLOSINGS_HELD.pop(key, None)
+            if held:
+                _CLOSINGS_HELD[key] = True
+            while len(_CLOSINGS_HELD) > 128:
+                _CLOSINGS_HELD.pop(next(iter(_CLOSINGS_HELD)))
+
+
+def _closing_is_held(config: dict | None) -> bool:
+    with _PREPARATION_CARRIER_LOCK:
+        return _CLOSINGS_HELD.get(_preparation_carrier_key(config), False)
+
+
 def _final_check_facts(state: Mapping[str, Any]) -> dict[str, Any]:
     """What decides whether a larger job's closing is checked first (``final_check.may_close``)."""
     from row_bot.tools.shell_tool import run_seconds_left
 
+    def agents_working() -> bool:
+        from row_bot.agent_orchestrator import waits_for_agents
+
+        try:
+            return waits_for_agents(_current_thread_id_var.get("") or "", _current_generation_id_var.get("") or "")
+        except Exception:
+            logger.warning("Whether the turn waits for its agents could not be read", exc_info=True)
+            return True  # No check, rather than one of half the work.
+
     budget = state.get("execution_budget") or {}
     left = (int(budget["max_iterations"]) - int(budget["used_iterations"])
             if {"max_iterations", "used_iterations"} <= budget.keys() else None)
-    return {"turn_kind": current_turn_kind(), "surface": _current_runtime_surface_var.get(""),
-            "approval_mode": get_approval_mode(), "rounds_left": left, "seconds_left": run_seconds_left()}
+    return {"on": final_check.switch_on(), "turn_kind": current_turn_kind(),
+            "surface": _current_runtime_surface_var.get(""), "approval_mode": get_approval_mode(), "rounds_left": left,
+            "seconds_left": run_seconds_left(), "agents_working": agents_working}
 
 
 def _latest_results(messages: list) -> list:
@@ -5487,7 +5518,7 @@ def _latest_results(messages: list) -> list:
     return latest
 
 
-def _continues_with_final_check(state: Mapping[str, Any]) -> AIMessage | None:
+def _continues_with_final_check(state: Mapping[str, Any], config: dict | None = None) -> AIMessage | None:
     """The model's closing, folded, when the turn should go on once to check a larger job, else None."""
     messages = list(state.get("messages") or [])
     last = messages[-1] if messages else None
@@ -5495,7 +5526,7 @@ def _continues_with_final_check(state: Mapping[str, Any]) -> AIMessage | None:
             or stopped_at_output_limit(provider_stop_reason(getattr(last, "response_metadata", None)))
             or not final_check.is_finish(_text_of(last))
             or any(_refused_or_stopped(message) for message in _latest_results(messages[:-1]))
-            or not final_check.may_close(messages[:-1], **_final_check_facts(state))):
+            or not _closing_is_held(config)):
         return None
     return final_check.fold(last)
 
@@ -5520,7 +5551,7 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     update = post_model_budget_hook(state, config)
     line = (_continues_after_cut_call(state) or _continues_after_progress_line(state)
             or _continues_after_empty_reply(state, config)
-            or _continues_with_open_items(state) or _continues_with_final_check(state))
+            or _continues_with_open_items(state) or _continues_with_final_check(state, config))
     if line is None:
         last = (state.get("messages") or [None])[-1]
         if _wrote_no_call(last):
@@ -5555,7 +5586,16 @@ def _thinking_limit_note() -> HumanMessage:
 
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one, or with the carry-on note after a progress line, an empty reply or a cut one the turn went on from."""
+    one, or with the carry-on note after a progress line, an empty reply or a cut one the turn went on from. While a
+    larger job is checked, the check's note stays where it began."""
+    checked = final_check.first_answer_alone(conversation)
+    if checked is not None:
+        refused = any(_refused_or_stopped(message) for message in conversation[:checked]
+                      if isinstance(message, ToolMessage))
+        messages = final_check.with_note(messages, conversation, turn_kind=current_turn_kind(),
+                                         approval_mode=get_approval_mode(), refused=refused)
+        if checked == len(conversation) - 1:
+            return messages
     marks = (conversation[-1].additional_kwargs or {}) if conversation and isinstance(conversation[-1], AIMessage) else {}
     if turn_context.CUT_REPLY_KEY in marks:
         return [*messages, HumanMessage(content=CUT_REPLY_NOTE,
@@ -5566,12 +5606,6 @@ def _with_progress_note(messages: list, conversation: list) -> list:
     if marks.get(OPEN_ITEMS_KEY):
         return [*messages, HumanMessage(content=_open_items_note(list(marks[OPEN_ITEMS_KEY])),
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "open_items"})]
-    if final_check.FINAL_CHECK_KEY in marks:
-        refused = any(_refused_or_stopped(message) for message in conversation if isinstance(message, ToolMessage))
-        text = final_check.note(conversation, turn_kind=current_turn_kind(), approval_mode=get_approval_mode(),
-                                refused=refused)
-        return [*messages, HumanMessage(content=text,
-                                        additional_kwargs={"ephemeral": True, "row_bot_note": "final_check"})]
     if EMPTY_REPLY_KEY in marks and _cut_while_thinking(conversation[-1]):
         return [*messages, _thinking_limit_note()]
     if EMPTY_REPLY_KEY in marks:
@@ -5628,7 +5662,10 @@ def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
     from row_bot.browser.model_view import with_page_picture
     llm_messages = with_page_picture(llm_messages, str(((config or {}).get("configurable") or {}).get("thread_id") or ""))
     llm_messages = _with_progress_note(llm_messages, list(state.get("messages") or []))
-    if final_check.may_close(list(state.get("messages") or []), **_final_check_facts(state)):
+    # What the check itself writes is held back too: cut short, it would leave half an answer above the whole first one.
+    due = final_check.may_close(list(state.get("messages") or []), **_final_check_facts(state))
+    _hold_closing(config, due)
+    if due or final_check.first_answer_alone(list(state.get("messages") or [])) is not None:
         _emit_context_event("closing_held", {})
     if execution is not None:
         generation_registry.check_dispatch(execution)
@@ -8600,7 +8637,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         except TaskStoppedError:
             raise
         except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
-            return _handle_agent_terminal(agent, config, exc)
+            return _first_answer_put_back(config)[1] or _handle_agent_terminal(agent, config, exc)
         except Exception as exc:
             if stop_event.is_set():
                 # Stop ended the model call (it closes a request mid-way): stopped, not failed.
@@ -8655,6 +8692,8 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
             logger.info("invoke_agent: interrupted after %.1fs",
                         time.monotonic() - _invoke_t0)
             return interrupt_result
+        if first := _its_first_answer(state, config):
+            return first
 
         if state and state.values:
             for msg in reversed(state.values.get("messages", [])):
@@ -8678,7 +8717,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
             config=config,
         )
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
-        return _handle_agent_terminal(agent, config, exc)
+        return _first_answer_put_back(config)[1] or _handle_agent_terminal(agent, config, exc)
     except Exception as exc:
         if _refused(_provider_refusal(exc)):
             _leave_declined_turn_out(config)
@@ -8689,6 +8728,8 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         logger.info("invoke_agent: interrupted after %.1fs",
                     time.monotonic() - _invoke_t0)
         return interrupt_result
+    if first := _its_first_answer(state, config):
+        return first
     # The agent returns messages; the last AI message is the answer
     messages = result.get("messages", [])
     for msg in reversed(messages):
@@ -8943,6 +8984,41 @@ def _route_waiting_parent_input(user_input: str, config: dict):
         raise
 
 
+def _first_answer_put_back(config: dict | None) -> tuple[str, str]:
+    """When a check of a finished job ended without a reply: the id and the words of the answer it began from, which
+    is the answer again; ("", "") otherwise."""
+    from row_bot.threads import put_back_first_answer
+    try:
+        return put_back_first_answer(str(((config or {}).get("configurable") or {}).get("thread_id") or ""))
+    except Exception:
+        logger.warning("The answer from before the check could not be put back", exc_info=True)
+        return "", ""
+
+
+def _its_first_answer(state: Any, config: dict | None) -> str:
+    """The turn is over with its check still open: the answer it began from, which is the answer again; else ""."""
+    messages = list((getattr(state, "values", None) or {}).get("messages") or [])
+    return _first_answer_put_back(config)[1] if final_check.first_answer_alone(messages) is not None else ""
+
+
+def _with_the_answer_it_had(run: Callable[[], str | dict], config: dict) -> str | dict:
+    """An invoked turn's result, or the job's first answer when its check ended without a reply (``final_check``)."""
+    try:
+        result = run()
+    except TaskStoppedError:
+        _first_answer_put_back(config)
+        raise
+    except Exception as exc:
+        words = _first_answer_put_back(config)[1]
+        if not words or _refused(_provider_refusal(exc)):
+            raise
+        logger.warning("The check before the answer broke off: %s", exc)
+        return words
+    if isinstance(result, dict) and result.get("type") == "interrupt":
+        return result
+    return _first_answer_put_back(config)[1] or result
+
+
 def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
                  *, stop_event: threading.Event | None = None) -> str | dict:
     """Invoke the shared parent graph and apply the durable orchestration guard."""
@@ -8959,12 +9035,12 @@ def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
     try:
         try:
             with _following(started):
-                result = _invoke_agent_graph(
+                result = _with_the_answer_it_had(lambda: _invoke_agent_graph(
                     user_input,
                     enabled_tool_names,
                     config,
                     stop_event=stop_event,
-                )
+                ), config)
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"
@@ -9320,6 +9396,10 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         repaired = repaired_arguments(request.tool, call.get("args"))
         if repaired != call.get("args"):
             request = request.override(tool_call={**call, "args": repaired})
+    name = _tool_call_runtime_name(request.tool_call or {})
+    if final_check.sent_before(_current_turn_messages_var.get() or (), name, current_turn_kind()):
+        return ToolMessage(content=final_check.NOT_AGAIN.format(name=name),
+                           tool_call_id=str((request.tool_call or {}).get("id") or ""), name=name)
     if handle is not None:
         generation_registry.check_dispatch(handle)
         handle.external_outcome = "uncertain"
@@ -10721,7 +10801,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
     except TaskStoppedError:
         raise
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
-        return _handle_agent_terminal(agent, config, exc)
+        return _first_answer_put_back(config)[1] or _handle_agent_terminal(agent, config, exc)
     except Exception as exc:
         if stop_event and stop_event.is_set():
             raise TaskStoppedError("Task stopped during resume") from exc
@@ -10744,6 +10824,8 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         if all_interrupts:
             return {"type": "interrupt", "interrupts": all_interrupts}
 
+    if first := _its_first_answer(state, config):
+        return first
     # Extract final answer
     if state and state.values:
         for msg in reversed(state.values.get("messages", [])):
@@ -10766,14 +10848,14 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
     try:
         try:
             with _following(started):
-                result = _resume_invoke_agent_graph(
+                result = _with_the_answer_it_had(lambda: _resume_invoke_agent_graph(
                     enabled_tool_names,
                     config,
                     approved,
                     interrupt_ids=interrupt_ids,
                     resume_values=resume_values,
                     stop_event=stop_event,
-                )
+                ), config)
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"
@@ -11235,6 +11317,7 @@ def _stream_graph(agent, input_data, config: dict,
     _provider_call_index = 0
     _last_tool_result_at: float | None = None
     _current_stop_event_var.set(stop_event)
+    _hold_closing(config, False)  # A call made again after a failure has no request prepared here: nothing holds it.
 
     def _relative_ms(moment: float) -> float:
         return (moment - _graph_stream_started) * 1000.0
@@ -11296,16 +11379,11 @@ def _stream_graph(agent, input_data, config: dict,
         """The turn ends: what was held goes out, and a check that got to no reply leaves the answer it began from.
         Says whether it did: then the turn has its answer, and the backup model has nothing to finish."""
         nonlocal _held, _new_step
-        yield from _let_go()
-        from row_bot.threads import put_back_first_answer
-        try:
-            message_id, words = put_back_first_answer(str((config.get("configurable") or {}).get("thread_id") or ""))
-        except Exception:
-            logger.warning("The answer from before the check could not be put back", exc_info=True)
-            return False
+        message_id, words = _first_answer_put_back(config)
         if words:
-            _held, _new_step = [words], True
-            yield from _let_go()
+            _held, _new_step = [words], True  # In place of what the check had begun to write, which nobody saw.
+        yield from _let_go()
+        if words:
             yield from _platform_output_id_binding_events(config, message_id, segment_id=_platform_segment_id)
         return bool(words)
 
@@ -11640,7 +11718,9 @@ def _stream_graph(agent, input_data, config: dict,
 
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
         yield from _words_still_held()
-        yield from _without_a_checked_reply()
+        if (yield from _without_a_checked_reply()):
+            yield ("done", _joined_visible_answer(full_answer))  # The job was done, and that is its answer.
+            return
         terminal = _handle_agent_terminal(
             agent,
             config,
@@ -11668,6 +11748,12 @@ def _stream_graph(agent, input_data, config: dict,
         if not answered:
             backup_model.note_failure(exc)
         refusal = _provider_refusal(exc)
+        if answered and not _refused(refusal):
+            # The job is done and answered; only its check broke off. As an error a workflow would send its whole
+            # message again, and do all of it twice.
+            logger.warning("The check before the answer broke off: %s", exc_str)
+            yield ("done", _joined_visible_answer(full_answer))
+            return
         if refusal:
             logger.warning("The provider can't answer: %s", exc_str)
             _notify_api_error(refusal[-1][1])
@@ -11761,8 +11847,7 @@ def _stream_graph(agent, input_data, config: dict,
                     logger.info("A model call was refused by its caller's limit: %s", retry_exc)
                     yield ("error", str(retry_exc))
                     return
-                if not answered:
-                    backup_model.note_failure(retry_exc)
+                backup_model.note_failure(retry_exc)
                 _rmsg = _friendly_api_error(str(retry_exc))
                 logger.error(
                     "_stream_graph retry failed during iteration: %s diagnostics=%s",

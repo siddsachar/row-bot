@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
+from langgraph.types import interrupt
 import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
@@ -31,6 +32,7 @@ def chat(platform, monkeypatch):  # noqa: F811
     from row_bot.providers import readiness
 
     reading, go = threading.Event(), threading.Event()
+    kind = SimpleNamespace(asks=False)
 
     @tool
     def write_file(file_path: str) -> str:
@@ -41,7 +43,10 @@ def chat(platform, monkeypatch):  # noqa: F811
     def workspace_read_file(file_path: str) -> str:
         """Read a file."""
         reading.set()
-        assert go.wait(20)
+        if kind.asks:
+            interrupt({"tool": "workspace_read_file", "label": "Read", "description": "Read the page?"})
+        else:
+            assert go.wait(20)
         return "Times, phone number."
 
     model = Streaming(responses=[
@@ -53,15 +58,30 @@ def chat(platform, monkeypatch):  # noqa: F811
         agent=ready, chat=ready, selected_mode="agent", selection_reason="ready", timings={}))
     platform.stream_factory = platform.resume_factory = None
 
-    def send():
-        receipt = platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("job:key"), target=CONVERSATION,
-                                   command=command("conversation.submit", "job", {
-                                       "submission_id": fixture_id("job"), "text": ASK, "attachment_refs": [],
-                                       "model_selection": {"provider_id": "openai", "model_ref": MODEL}}))
-        assert reading.wait(20), "the check runs"
+    def submit(name, text):
+        from row_bot import threads
+
+        revision = str(threads.get_thread_composer_context(CONVERSATION)["client_revision"])
+        receipt = platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id(f"{name}:key"), target=CONVERSATION,
+                                   command=command("conversation.submit", name, {
+                                       "submission_id": fixture_id(name), "text": text, "attachment_refs": [],
+                                       "model_selection": {"provider_id": "openai", "model_ref": MODEL}}, revision))
         return platform.registry.get(receipt["execution_id"])
 
-    yield SimpleNamespace(send=send, go=go, model=model)
+    def send():
+        handle = submit("job", ASK)
+        assert reading.wait(20), "the check runs"
+        return handle
+
+    def at_its_card():
+        """The job, with its check waiting for the person's OK."""
+        kind.asks = True
+        handle = send()
+        assert handle.producer_done.wait(20)
+        assert platform.snapshot(CONVERSATION)["generation"]["status"] == "waiting_approval"
+        return handle
+
+    yield SimpleNamespace(send=send, submit=submit, at_its_card=at_its_card, go=go, model=model)
     go.set()
 
 
@@ -107,6 +127,44 @@ def test_a_check_cut_short_leaves_the_first_answer_as_the_answer(platform, chat,
     rows = _rows(platform)
     assert [_text(row) for row in rows if _text(row)] == [FIRST]
     assert not any(row.get("first_answer") for row in rows)
+
+
+def test_stop_while_the_check_waits_at_its_card_leaves_the_first_answer(platform, chat):  # noqa: F811
+    chat.at_its_card()
+    platform.stop_conversation(CONVERSATION)
+
+    rows = _rows(platform)
+    assert [_text(row) for row in rows if _text(row)] == [FIRST]
+    assert not any(row.get("first_answer") for row in rows)
+
+
+def test_a_new_message_while_the_check_waits_at_its_card_keeps_the_first_answer_above_it(platform, chat):  # noqa: F811
+    chat.at_its_card()
+    chat.model.responses = [*chat.model.responses[:len(chat.model.seen)], says("You're welcome.")]
+
+    assert chat.submit("next", "Thank you, that will do.").producer_done.wait(20)
+
+    rows = _rows(platform)
+    assert [_text(row) for row in rows if _text(row)] == [FIRST, "You're welcome."]
+    assert not any(row.get("first_answer") for row in rows)
+
+
+def test_a_check_that_broke_off_leaves_a_finished_turn(platform, chat, monkeypatch):  # noqa: F811
+    """Not a failed one: nothing offers to resume it, and a workflow doesn't send its message again."""
+    handle = chat.send()
+    generate = type(chat.model)._generate
+
+    def fails(self, messages, *args, **kwargs):
+        if len(self.seen) == 7:
+            raise RuntimeError("the connection was closed")
+        return generate(self, messages, *args, **kwargs)
+
+    monkeypatch.setattr(type(chat.model), "_generate", fails)
+    chat.go.set()
+    assert handle.producer_done.wait(20)
+
+    assert [_text(row) for row in _rows(platform) if _text(row)] == [FIRST]
+    assert platform.registry.get(handle.execution_id).view()["status"] == "completed"
 
 
 def test_a_crash_during_the_check_leaves_the_first_answer_as_the_answer(platform, chat, monkeypatch):  # noqa: F811

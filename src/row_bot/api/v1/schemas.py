@@ -1811,6 +1811,8 @@ class PreferenceSettingsSnapshot(WireModel):
     desktop_notifications: bool = True
     # Keep the computer awake while Row-Bot keeps going and it is plugged in (5.6 K3).
     keep_awake: bool = True
+    # Go back to the request once and check a larger job before the answer goes out (5.6, ``final_check``).
+    check_larger_jobs: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
     updates: UpdateSettingsSnapshot
     migration: MigrationSettingsSnapshot

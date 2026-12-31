@@ -616,7 +616,8 @@ def harness_text() -> dict[str, Any]:
     lines = {"refused_action": NO_PERSON_REFUSAL, "unanswered_question": questions.NO_PERSON_ANSWER,
              "round_ceiling_wrap_up": HEADLESS_WRAP_UP, "carry_on": HEADLESS_CARRY_ON_PROMPT,
              "benchmark_task": COMMAND_LINE_RUN_GUIDELINE, "commit_without_a_name": COMMIT_NOTE,
-             "final_check": final_check.CHECK_NOTE, "final_check_ran_nothing": final_check.NOT_CHECKED.strip()}
+             "final_check": final_check.CHECK_NOTE, "final_check_ran_nothing": final_check.NOT_CHECKED.strip(),
+             "final_check_not_again": final_check.NOT_AGAIN}
     digest = hashlib.sha256(json.dumps(lines, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return {"sha256": digest, "lines": lines}
 

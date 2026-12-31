@@ -256,6 +256,41 @@ it('keeps the computer awake while Row-Bot keeps going, with one switch (5.6 K3)
   );
 });
 
+it('has one switch for the check of larger jobs, on by default, also on a hosted Row-Bot', async () => {
+  setPlace({ kind: 'hosted', host_name: 'PikaPods' });
+  try {
+    const mutation = savingMutation();
+    render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <OverlayProvider>
+            <Preferences snapshot={SNAPSHOT} mutation={mutation} />
+          </OverlayProvider>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const group = screen.getByRole('region', { name: 'Larger jobs' });
+    const check = within(group).getByRole('switch', {
+      name: 'Check larger jobs before answering',
+    });
+    expect(check).toBeChecked();
+    expect(within(group).getByText(/more time and tokens/)).toBeVisible();
+
+    fireEvent.click(check);
+    await waitFor(() => expect(mutation.execute).toHaveBeenCalledTimes(1));
+    expect(mutation.review).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'preferences',
+        field: 'check_larger_jobs',
+        value: false,
+      }),
+      expect.any(AbortSignal),
+    );
+  } finally {
+    setPlace(null);
+  }
+});
+
 it('has no computer to keep awake on a hosted Row-Bot', () => {
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
   try {

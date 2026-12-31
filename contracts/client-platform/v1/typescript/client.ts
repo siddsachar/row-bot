@@ -4759,6 +4759,7 @@ export type PluginTogglePayload = {
 };
 export type PreferenceSettingsSnapshot = {
   "availability": "available" | "unavailable";
+  "check_larger_jobs"?: boolean;
   "desktop_notifications"?: boolean;
   "dream_cycle": DreamCycleSettingsSnapshot;
   "identity": IdentitySettingsSnapshot;
@@ -19935,6 +19936,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "availability": {"enum":["available","unavailable"],"title":"Availability","type":"string"},
+"check_larger_jobs": {"default":true,"title":"Check Larger Jobs","type":"boolean"},
 "desktop_notifications": {"default":true,"title":"Desktop Notifications","type":"boolean"},
 "dream_cycle": {"$ref":"#/$defs/DreamCycleSettingsSnapshot"},
 "identity": {"$ref":"#/$defs/IdentitySettingsSnapshot"},
