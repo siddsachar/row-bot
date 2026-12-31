@@ -72,6 +72,12 @@ async function withAgentOnAsk(
   }
 }
 
+/** Stops the reply and waits until it has ended: the page closing first would leave it running. */
+async function stopReply(stop: Locator): Promise<void> {
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+}
+
 const AGENT_LIMIT = 'This chat’s agent works on Ask at most.';
 const WAITS = 'You can change this when Row-Bot is done.';
 
@@ -544,8 +550,7 @@ test.describe('on a computer: the same controls', () => {
       await expect(page.locator('.chat-error')).toHaveCount(0);
       await screenshot(page, info, `desktop-working-model-${theme}`);
       await expect(stop).toBeVisible();
-      await stop.click();
-      await expect(stop).toHaveCount(0);
+      await stopReply(stop);
     });
 });
 
@@ -671,7 +676,7 @@ for (const phone of [false, true])
       expect(messages.map(({ status }) => status)).toEqual([202]);
       await expect(reason(page)).toHaveCount(0);
       await levelIs(page, phone, /Block$/);
-      await stop.click();
+      await stopReply(stop);
     });
 
     test('a level that is not saved keeps it in the box, with why until the next press', async ({
@@ -699,7 +704,7 @@ for (const phone of [false, true])
       await expect(page.getByText('1 message waiting')).toBeVisible();
       await expect(reason(page)).toHaveCount(0);
       expect(messages).toHaveLength(1);
-      await stop.click();
+      await stopReply(stop);
     });
 
     test('a level changed on another device still keeps it, with a reason that stays', async ({
@@ -737,6 +742,6 @@ for (const phone of [false, true])
       await expect(composer(page)).toHaveValue(NEXT);
       expect(messages).toHaveLength(1);
       await screenshot(page, info, `level-changed-elsewhere-${phone}`);
-      await stop.click();
+      await stopReply(stop);
     });
   });

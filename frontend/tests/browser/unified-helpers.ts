@@ -113,6 +113,33 @@ export async function releaseProducer(
   expect(response.ok()).toBe(true);
 }
 
+/** The message just sent has its answer under way: from here on finishReplies() finds it. */
+export async function replyBegun(page: Page): Promise<void> {
+  await expect(stopButton(page)).toBeVisible();
+}
+
+const stopButton = (page: Page) =>
+  page
+    .getByRole('form', { name: 'Message composer' })
+    .getByRole('button', { name: 'Stop', exact: true });
+
+/**
+ * Lets every reply still going finish. The fixture holds one until it is released, or for 45 seconds: left behind,
+ * it ends in the middle of a later test, where its chat moves to the top of the sidebar and Buddy says so.
+ */
+export async function finishReplies(page: Page): Promise<void> {
+  await expect
+    .poll(async () => {
+      const going = (await fixtureState(page)).calls.filter(
+        (call) => !call.quiesced,
+      );
+      for (const call of going) await releaseProducer(page, call);
+      // One that has only just begun isn't in the list yet, but its Stop is there.
+      return going.length + (await stopButton(page).count());
+    })
+    .toBe(0);
+}
+
 /** Lose every client session and cursor key, as a server restart does. */
 export async function forgetClientSessions(page: Page): Promise<number> {
   const response = await page.request.post('/__p4_fixture/sessions/forget', {

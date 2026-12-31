@@ -3,10 +3,12 @@ import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { onPhone, onPhoneWidth, PHONES } from './phone-helpers';
 import {
   composer,
+  finishReplies,
   fixtureState,
   newConversation,
   nothingNeedsYou,
   releaseProducer,
+  replyBegun,
 } from './unified-helpers';
 
 // The composer's last button changes: Stop turns into Send as an answer ends and, on a phone, Send takes the place
@@ -64,21 +66,10 @@ async function thenSends(page: Page, sent: number) {
   await press(page, await centre(button(page, 'Send')));
   await expect(composer(page)).toHaveValue('');
   await expect(page.locator('.message-user')).toHaveCount(sent + 1);
+  await replyBegun(page);
 }
 
-// The fixture holds an answer until it is released, or for 45 seconds: into the next tests, where Buddy says so.
-test.afterEach(async ({ page }) => {
-  await expect
-    .poll(async () => {
-      const going = (await fixtureState(page)).calls.filter(
-        (call) => !call.quiesced,
-      );
-      for (const call of going) await releaseProducer(page, call);
-      // A message just sent has no answer yet, but its Stop is there.
-      return going.length + (await button(page, 'Stop').count());
-    })
-    .toBe(0);
-});
+test.afterEach(({ page }) => finishReplies(page));
 
 function stopTurnsIntoSend() {
   test('a press begun on Stop never sends the draft', async ({ page }) => {
@@ -118,6 +109,7 @@ function stopTurnsIntoSend() {
       await notSent(page, DRAFT, 1);
       await page.keyboard.press(key);
       await expect(page.locator('.message-user')).toHaveCount(2);
+      await replyBegun(page);
     });
 
   test('Stop works at once, also right after sending', async ({ page }) => {
@@ -164,6 +156,7 @@ test.describe('on the computer', () => {
     await composer(page).press('Enter');
     await expect(composer(page)).toHaveValue('');
     await expect(page.locator('.message-user')).toHaveCount(1);
+    await replyBegun(page);
   });
 });
 
