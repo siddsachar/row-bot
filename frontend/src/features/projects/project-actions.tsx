@@ -326,7 +326,8 @@ function DeleteProject({
   onDelete,
 }: {
   project: ProjectView;
-  onDelete: (deleteChats: boolean) => Promise<void>;
+  /** Says why when nothing was deleted. */
+  onDelete: (deleteChats: boolean) => Promise<string>;
 }) {
   const overlay = useOverlay();
   const footer = useDialogFooter(true);
@@ -340,7 +341,10 @@ function DeleteProject({
     setBusy(true);
     setError('');
     try {
-      await onDelete(deleteChats);
+      const problem = await onDelete(deleteChats);
+      if (!problem) return;
+      setError(problem);
+      setBusy(false);
     } catch (cause) {
       setError(clientError(cause).message);
       setBusy(false);
@@ -357,7 +361,9 @@ function DeleteProject({
         disabled={busy}
         onClick={() => void run()}
       >
-        Delete project
+        {busy && deleteChats
+          ? 'Stopping its chats and deleting…'
+          : 'Delete project'}
       </Button>
     </>
   );
@@ -652,13 +658,12 @@ export function useProjectActions() {
               project.id,
               deleteChats,
             );
+            if (result.blocked_chats)
+              return `Nothing was deleted: ${plural(result.blocked_chats, 'chat')} ${result.blocked_chats === 1 ? 'has' : 'have'} not stopped working. Stop ${result.blocked_chats === 1 ? 'it' : 'them'}, then delete again.`;
             overlay.close();
             void store.refresh();
             onDeleted?.();
-            const kept = result.blocked_chats
-              ? ` ${plural(result.blocked_chats, 'chat')} still working ${result.blocked_chats === 1 ? 'was' : 'were'} kept.`
-              : '';
-            overlay.notify(`Deleted '${project.name}'.${kept}`, undefined, {
+            overlay.notify(`Deleted '${project.name}'.`, undefined, {
               label: 'Undo',
               title: 'Undo the delete',
               onAction: () => {
@@ -667,6 +672,7 @@ export function useProjectActions() {
                   .then(() => void store.refresh(), failed);
               },
             });
+            return '';
           }}
         />
       ),

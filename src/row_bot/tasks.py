@@ -1894,10 +1894,10 @@ def delete_task(task_id: str, *, expected_revision: str | None = None,
     # Cascade thread cleanup (LangGraph checkpoints, media, external state).
     if linked_thread_ids and not keep_conversations:
         try:
-            from row_bot.thread_cleanup import delete_thread
+            from row_bot.thread_cleanup import delete_or_keep
             for tid in linked_thread_ids:
                 try:
-                    delete_thread(tid)
+                    delete_or_keep(tid)
                 except Exception:
                     logger.exception(
                         "Failed to cascade thread deletion for task %s (thread %s)",

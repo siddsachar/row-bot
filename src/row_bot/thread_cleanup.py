@@ -210,7 +210,7 @@ def _request_thread_cancellation(thread_id: str, *, deletion_token: str = "",
     from row_bot.runtime import admissions
     from row_bot.runtime.executions import generation_registry
     if deletion_token:
-        admissions.close_admission(thread_id)
+        admissions.close_admission(thread_id, keep_waiting=True)
         admissions.advance_deletion(thread_id, "stop_requested")
     active = bool(generation_registry.active(thread_id) or admissions.unproven_producer(thread_id))
     generation_registry.stop(thread_id, reason="conversation deleted")
@@ -564,7 +564,7 @@ def delete_thread(thread_id: str) -> ThreadDeletionResult:
             generation_registry.stop(clean, reason="delete")
             return ThreadDeletionResult(thread_id=clean, deleted=False)
         return ThreadDeletionResult(thread_id=clean, deleted=bool(_purge_thread_files(clean)))
-    admissions.close_admission(clean)
+    admissions.close_admission(clean, keep_waiting=True)
     admissions.advance_deletion(clean, "stop_requested")
     generation_registry.stop(clean, reason="delete")
     with _deletion_lock:
@@ -587,6 +587,7 @@ def delete_thread(thread_id: str) -> ThreadDeletionResult:
             return ThreadDeletionResult(thread_id=clean, deleted=False,
                                         warnings=("Stop requested; owned work has not acknowledged cleanup.",))
         admissions.advance_deletion(clean, "producer_released")
+        admissions.close_admission(clean)
         admissions.advance_deletion(clean, "children_cleaned")
         # Capture allocation authority while its durable run still exists.
         # A later workspace lookup may identify a resource shared with a parent.
@@ -662,6 +663,22 @@ def delete_thread(thread_id: str) -> ThreadDeletionResult:
     )
 
 
+def delete_or_keep(thread_id: str) -> ThreadDeletionResult:
+    """``delete_thread`` for a chat the person sees: one whose work hasn't stopped is an ordinary chat again, and so
+    are its helpers' (U194). Nothing of them was removed."""
+    from row_bot import agent_runs
+    from row_bot.runtime import admissions
+
+    result = delete_thread(thread_id)
+    if not result.deleted:
+        chats = [normalize_thread_id(thread_id)]
+        for chat in chats:
+            chats.extend(child for run in agent_runs.list_agent_runs(parent_thread_id=chat, limit=500)
+                         if (child := str(run.get("thread_id") or "")) and child not in chats)
+            admissions.reopen_admission(chat)
+    return result
+
+
 @_publishes_live("conversations", "runs", "approvals")
 def delete_threads(thread_ids: Iterable[str]) -> BulkThreadDeletionResult:
     results: list[ThreadDeletionResult] = []
@@ -674,7 +691,7 @@ def delete_threads(thread_ids: Iterable[str]) -> BulkThreadDeletionResult:
             if clean in seen:
                 continue
             seen.add(clean)
-            results.append(delete_thread(clean))
+            results.append(delete_or_keep(clean))
         except Exception as exc:
             failures.append((display_id, str(exc)))
             logger.exception("Conversation deletion failed for %s", display_id)
@@ -922,16 +939,28 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
 
 
 def resume_held_deletions() -> None:
-    """At start-up, finish (off the start-up path) the deletes held when the app last stopped."""
+    """At start-up, finish (off the start-up path) the deletes held when the app last stopped.
+
+    A chat closed for a delete that never held it, as before 5.6 when its work hadn't stopped yet (U194), was
+    listed but couldn't be opened. Nothing of it was removed: it is an ordinary chat again. One whose removal had
+    begun when the app stopped is removed.
+    """
 
     from contextlib import closing
     from row_bot import threads
+    from row_bot.runtime import admissions
 
     threads._ensure_thread_db()  # noqa: SLF001
     from row_bot.chat_projects import has_held
 
     with closing(sqlite3.connect(threads.DB_PATH)) as conn:
         held = _held_rows(conn)
+        kept = {str(row[0]) for row in conn.execute("SELECT thread_id FROM thread_meta WHERE COALESCE(deleted_at, '')=''")}
+    for thread_id, begun in admissions.closed_conversations().items():
+        if thread_id in kept and begun:
+            hold_thread_deletion(thread_id)
+        elif thread_id in kept:
+            admissions.reopen_admission(thread_id)
     if held or has_held():
         _start_purge_timer(UNDO_DELETE_SECONDS + 1)
 
