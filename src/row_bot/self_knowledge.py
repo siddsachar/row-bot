@@ -187,7 +187,7 @@ def get_dynamic_state() -> str:
                 f"- MCP client: {'enabled' if mcp.get('enabled') else 'disabled'}, "
                 f"servers {server_bits}, {mcp.get('enabled_tool_count', 0)} enabled external tools"
             )
-            failed = [name for name, st in (mcp.get("servers") or {}).items() if st.get("status") in {"failed", "dependency_missing"}]
+            failed = [name for name, st in (mcp.get("servers") or {}).items() if st.get("enabled") and st.get("status") in {"failed", "dependency_missing"}]
             if failed:
                 parts.append(f"- MCP attention: {', '.join(failed[:5])} need troubleshooting")
     except Exception:

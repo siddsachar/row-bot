@@ -57,6 +57,32 @@ def test_loop_scheduler_runs_coroutines_and_shutdown_resets_state() -> None:
     assert runtime._thread is None
 
 
+def test_an_app_that_failed_stops_counting_once_it_is_turned_off_or_removed(monkeypatch) -> None:
+    from row_bot.application import client_monitor
+    from row_bot.mcp_client import runtime
+
+    servers = {"notes": {"enabled": True}, "files": {"enabled": True}}
+    monkeypatch.setattr(runtime.mcp_config, "get_config", lambda: {"enabled": True, "servers": servers})
+    runtime._update_status("notes", enabled=True, status="connected")
+    runtime._update_status("files", enabled=True, status="failed", last_error="refused")
+
+    def said() -> list[str]:
+        return [problem["detail"] for problem in client_monitor._mcp_problems()]
+
+    assert said() == ["1 of 2 apps that are on couldn't connect."]
+
+    servers["files"]["enabled"] = False
+    assert said() == []
+    assert runtime.get_status_summary()["servers"]["files"]["enabled"] is False
+
+    servers["files"]["enabled"] = True  # On again: it still hasn't connected.
+    assert said() == ["1 of 2 apps that are on couldn't connect."]
+
+    del servers["files"]
+    assert said() == []
+    assert set(runtime.get_status_summary()["servers"]) == {"notes"}
+
+
 def test_update_status_and_catalog_sync_from_config(monkeypatch) -> None:
     from row_bot.mcp_client import runtime
 
