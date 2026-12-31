@@ -6,6 +6,9 @@ process by its number: ``os.kill``, ``os.killpg``, psutil's ``terminate``/``kill
 programs that do it (``taskkill``, ``kill``, ``pkill``, ``killall``). A ``Popen``'s own ``terminate`` and ``kill`` reach
 only what it started. The call is refused before it goes out and kept in ``ATTEMPTS``, so the test fails even where the
 code under test swallows the refusal. A process that a test starts has no guard of its own.
+
+What a program of this run started is this run's too. It is noted whenever that program's children are listed, and
+before one of these calls ends it: afterwards nothing leads to what it left running.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ _MARK = "ROW_BOT_TEST_RUN"
 _RUN = uuid.uuid4().hex
 ATTEMPTS: list[str] = []
 _started: dict[int, float | None] = {}
+_Process = psutil.Process  # The real one, also in a test that puts a made-up one in its place.
 _ENDS_PROCESSES = {"taskkill", "kill", "pkill", "killall", "skill"}
 
 
@@ -40,7 +44,7 @@ class NotThisRunsProcess(PermissionError):
 
 def _birth(pid: int) -> float | None:
     try:
-        return psutil.Process(pid).create_time()
+        return _Process(pid).create_time()
     except psutil.Error:
         return None
 
@@ -52,13 +56,13 @@ def is_own(pid: int) -> bool:
     if pid <= 0 or pid > NO_PROCESS:
         return False
     try:
-        process = psutil.Process(pid)
+        process = _Process(pid)
         born = process.create_time()
     except psutil.NoSuchProcess:
         return pid in _started  # Ended: nothing can be hit. A number nobody here was given is made up.
     except psutil.Error:
         return False
-    if pid in _started and _started[pid] in (None, born):
+    if _started.get(pid) == born:  # The number alone says little: an ended one's is given to somebody else's.
         return True
     own = False
     with suppress(psutil.Error):
@@ -97,8 +101,11 @@ def _foreign_target(args: Any) -> str | None:
     else:
         numbers = [word.lstrip("-") for word in words[2 if words[1:2] and words[1].startswith("-") else 1:]]
         by_name = program != "kill"
-    own = not by_name and numbers and all(number.isdigit() and is_own(int(number)) for number in numbers)
-    return None if own else " ".join(words)
+    if by_name or not numbers or not all(number.isdigit() and is_own(int(number)) for number in numbers):
+        return " ".join(words)
+    for number in numbers:
+        _note_children(int(number))
+    return None
 
 
 @contextmanager
@@ -119,6 +126,8 @@ def guard() -> None:
         # Off Windows signal 0 only asks whether the process is there; on Windows it is Ctrl+C.
         if (sig != 0 or sys.platform == "win32") and not is_own(pid):
             raise _refuse(f"os.kill({pid}, {sig})")
+        if sig != 0 and pid != os.getpid():
+            _note_children(pid)  # Popen's own terminate and kill come here too, off Windows.
         real_kill(pid, sig)
 
     os.kill = kill
@@ -129,6 +138,8 @@ def guard() -> None:
         def killpg(pgid: int, sig: int) -> None:
             if sig != 0 and (pgid == os.getpgrp() or not is_own(pgid)):
                 raise _refuse(f"os.killpg({pgid}, {sig})")
+            if sig != 0:
+                _note_children(pgid)
             real_killpg(pgid, sig)
 
         os.killpg = killpg
@@ -140,6 +151,21 @@ def guard() -> None:
         _started[self.pid] = _birth(self.pid)
 
     subprocess.Popen.__init__ = popen  # type: ignore[method-assign]
+    if sys.platform == "win32":
+        for name in ("terminate", "kill"):
+            _note_before_ending(name)
+
+    real_children = psutil.Process.children
+
+    def children(self: psutil.Process, recursive: bool = False) -> list[psutil.Process]:
+        found = real_children(self, recursive)
+        if is_own(self.pid):
+            for child in found:
+                with suppress(psutil.Error):  # Read with the list, so never that of a later one with its number.
+                    _started[child.pid] = child.create_time()
+        return found
+
+    psutil.Process.children = children
 
     for name in ("terminate", "kill", "suspend", "send_signal"):
         _guard_psutil(name)
@@ -154,11 +180,21 @@ def _still_runs(process: psutil.Process) -> bool:
         return True
 
 
-def _remember_children(process: psutil.Process) -> None:
-    """What *process* started is this run's too, also once it has ended and with an environment of its own."""
+def _note_children(pid: int) -> None:
+    """Note what this run's process *pid* started, while it still leads there (listing its children does)."""
     with suppress(psutil.Error):
-        for child in process.children(recursive=True):
-            _started[child.pid] = _birth(child.pid)
+        _Process(pid).children(recursive=True)
+
+
+def _note_before_ending(name: str) -> None:
+    real = getattr(subprocess.Popen, name)
+
+    def ends(self: subprocess.Popen) -> None:
+        if self.returncode is None:
+            _note_children(self.pid)
+        real(self)
+
+    setattr(subprocess.Popen, name, ends)
 
 
 def _guard_psutil(name: str) -> None:
@@ -166,7 +202,7 @@ def _guard_psutil(name: str) -> None:
 
     def ends(self: psutil.Process, *args: Any) -> None:
         if is_own(self.pid):
-            _remember_children(self)
+            _note_children(self.pid)
             return real(self, *args)
         if _still_runs(self):
             _refuse(f"psutil.Process({self.pid}).{name}()")
