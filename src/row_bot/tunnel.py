@@ -33,7 +33,7 @@ import os
 import sys
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
@@ -52,10 +52,13 @@ def owned_agents_path() -> Path:
     return owned_processes.ledger_path(_OWNED_AGENTS_FILE)
 
 
-def record_owned_agent(pid: int, *, path: Path | None = None) -> None:
-    """Remember an ngrok agent this process started, so any exit can stop it."""
-    if owned_processes.record(path or owned_agents_path(), pid):
-        _contain_agent(pid)
+def record_owned_agent(pid: int, *, path: Path | None = None) -> bool:
+    """Remember an ngrok agent this process started, so any exit can stop it. False when it isn't recorded."""
+    if not owned_processes.record(path or owned_agents_path(), pid):
+        return False
+    if not _contain_agent(pid) and sys.platform == "win32":
+        log.warning("The ngrok agent isn't tied to this process; the next start stops it if Row-Bot crashes")
+    return True
 
 
 def forget_owned_agents(*, path: Path | None = None) -> None:
@@ -268,6 +271,7 @@ class NgrokProvider(TunnelProvider):
     def __init__(self) -> None:
         self._tunnels: dict = {}  # port → pyngrok NgrokTunnel object
         self._agent_started = False  # an agent may be running for this process
+        self._tracked_agent: int | None = None  # the agent whose recording was tried, once each
 
     # ── Provider interface ───────────────────────────────────────────
 
@@ -278,16 +282,50 @@ class NgrokProvider(TunnelProvider):
         except ImportError:
             return False
 
-    def _track_agent(self) -> None:
+    def _track_agent(self, running: Callable[[], object]) -> None:
+        """Record the running agent, once. A tunnel opens without a record too, so a failure is only logged."""
         try:
-            from pyngrok import ngrok
-
-            process = ngrok.get_ngrok_process()
-            pid = int(getattr(getattr(process, "proc", None), "pid", 0) or 0)
-            if pid:
-                record_owned_agent(pid)
+            pid = int(getattr(getattr(running(), "proc", None), "pid", 0) or 0)
+            if not pid or pid == self._tracked_agent:
+                return
+            self._tracked_agent = pid
+            if not record_owned_agent(pid):
+                log.warning("Could not record the ngrok agent as Row-Bot's own")
         except Exception:
-            log.debug("Could not record the ngrok agent as Row-Bot's own", exc_info=True)
+            log.warning("Could not record the ngrok agent as Row-Bot's own", exc_info=True)
+
+    def _start_agent(self, config: object) -> None:
+        """Start the agent, if none runs, and record it from its first log line.
+
+        pyngrok returns an agent only once it is connected to ngrok, seconds later: a Row-Bot that ended
+        until then left one that nothing knew of. Its log callback runs from the first line. The recording
+        has a thread of its own, because pyngrok stops reading once the agent has ended: held up here, it
+        would miss why (a refused authtoken). The agent is read from pyngrok's own table, not asked for:
+        ``get_ngrok_process`` starts another one when this one has just ended.
+        """
+        from pyngrok import ngrok, process
+
+        path = config.ngrok_path  # type: ignore[attr-defined]
+        if process.is_process_running(path):
+            return  # its own thread reads its log lines by now
+
+        def started() -> object:
+            return getattr(process, "_current_processes", {}).get(path)
+
+        recording = threading.Thread(target=self._track_agent, args=(started,), name="ngrok-agent-record", daemon=True)
+
+        def first_line(_line: object) -> None:
+            config.log_event_callback = before  # type: ignore[attr-defined]
+            recording.start()
+
+        before = getattr(config, "log_event_callback", None)
+        config.log_event_callback = first_line  # type: ignore[attr-defined]
+        try:
+            ngrok.get_ngrok_process()
+        finally:
+            config.log_event_callback = before  # type: ignore[attr-defined]
+            if recording.ident is not None:
+                recording.join()
 
     def _end_agent(self) -> None:
         if not self._agent_started:
@@ -297,8 +335,11 @@ class NgrokProvider(TunnelProvider):
 
             ngrok.kill()
         except Exception as exc:
+            # It may still run: its record stays, for the next close or the next start.
             log.warning("Error stopping the ngrok agent: %s", exc)
+            return
         self._agent_started = False
+        self._tracked_agent = None
         forget_owned_agents()
 
     def start(self, port: int, label: str = "") -> str:
@@ -324,9 +365,10 @@ class NgrokProvider(TunnelProvider):
             pyngrok_config.auth_token = token
             log.info("Starting ngrok tunnel: port %d%s", port, f" [{label}]" if label else "")
             self._agent_started = True
+            self._start_agent(pyngrok_config)
             tunnel = ngrok.connect(port, bind_tls=True)
             self._tunnels[port] = tunnel
-            self._track_agent()
+            self._track_agent(ngrok.get_ngrok_process)  # connect starts another when that one has ended
             log.info("ngrok tunnel opened: port %d → %s%s",
                      port, tunnel.public_url,
                      f" [{label}]" if label else "")
