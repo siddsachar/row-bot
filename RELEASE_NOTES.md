@@ -459,6 +459,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   starts from your earlier choice, and connecting right after signing in waits until it's done.
 - **Changing one app leaves the others connected** - connecting another app, or allowing one more, no longer ends an
   online app's connection at its next request.
+- **Online apps connect again by themselves** - an app that lost its connection, as after a laptop's sleep or a Wi-Fi
+  drop, stayed off until you pressed **Fix** or restarted Row-Bot. Now Row-Bot connects it again when a chat or
+  workflow next uses it, or a few minutes later. It never repeats what was cut off, and says to check whether it was
+  done. Home tells you when an app stays away.
 - **All of an app's tools** - Row-Bot reads every page of an app's tools, not only the first, so an app such as
   ElevenLabs offers all of them. After you update, such an app says "Its tools changed since you set it up" once:
   press **Fix** and look over the added tools to keep using it.
