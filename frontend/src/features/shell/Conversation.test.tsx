@@ -5437,6 +5437,105 @@ describe('a press as an answer ends (U170)', () => {
     expect(send).toBeDisabled();
   });
 
+  describe('while New chat is on its way', () => {
+    /** New chat was pressed here, and its answer comes with what this returns. */
+    async function newChatComing() {
+      let answer!: () => void;
+      const made = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      mock.intent.mockImplementation(
+        async (conversation, type, payload, _revision, commandId) => {
+          const making = type === 'conversation.create';
+          if (making) await made;
+          return {
+            command_id: commandId,
+            conversation_id: making ? 'made-1' : conversation,
+            submission_id: payload.steering_id ?? payload.submission_id,
+            status: making ? 'completed' : 'accepted',
+          };
+        },
+      );
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+      );
+      return () => act(async () => answer());
+    }
+    const messages = () =>
+      sent().filter(([type]) => type !== 'conversation.create');
+
+    it.each([
+      ['Enter', enter],
+      [
+        'Ctrl+Enter',
+        () =>
+          act(async () => {
+            fireEvent.keyDown(
+              screen.getByRole('textbox', { name: 'Message' }),
+              {
+                key: 'Enter',
+                ctrlKey: true,
+              },
+            );
+          }),
+      ],
+      [
+        'Send',
+        () =>
+          act(async () => {
+            fireEvent.submit(
+              screen.getByRole('form', { name: 'Message composer' }),
+            );
+          }),
+      ],
+      [
+        'Queue',
+        () =>
+          act(async () => {
+            fireEvent.click(
+              screen.getByRole('button', { name: 'Queue message' }),
+            );
+          }),
+      ],
+    ])(
+      '%s never goes into the answer of the open chat: the text moves to the new one',
+      async (_how, press) => {
+        idleConversation();
+        mock.drafts.set('conversation-a', { text: '', attachments: [] });
+        let view!: ReturnType<typeof conversation>;
+        await act(async () => {
+          view = conversation();
+        });
+        await turn(view, 'running');
+        const made = await newChatComing();
+        await type('Book the dentist');
+        await press();
+        expect(messages()).toEqual([]);
+        await made();
+        expect(messages()).toEqual([]);
+        expect(mock.drafts.get('made-1')?.text).toBe('Book the dentist');
+        expect(box()).toBe('');
+      },
+    );
+
+    it.each(['running', 'over'] as const)(
+      'a message that still waited in the open chat stays in its box (its answer: %s)',
+      async (now) => {
+        const { view, settle } = await justSent();
+        await turn(view, now);
+        await type('Meant for this chat');
+        await enter();
+        const made = await newChatComing();
+        await settle();
+        expect(messages()).toHaveLength(1);
+        await made();
+        expect(messages()).toHaveLength(1);
+        expect(box()).toBe('Meant for this chat');
+        expect(mock.drafts.get('made-1')?.text ?? '').toBe('');
+      },
+    );
+  });
+
   it('counts the half minute from the press when the chat opened without a connection', async () => {
     idleConversation();
     acceptSubmits();
