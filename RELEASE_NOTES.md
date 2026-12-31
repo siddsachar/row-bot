@@ -2,7 +2,7 @@
 
 ---
 
-## v5.6.0 - Projects
+## v5.6.0-rc.5 - Projects
 
 Row-Bot 5.6 adds projects: related chats share instructions, the settings new chats start with and memory, and one
 chat can run a whole project. It also brings Keep going, Google Drive, Docs, Sheets and Tasks, Row-Bot watching
