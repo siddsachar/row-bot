@@ -134,6 +134,56 @@ child.wait()
     assert psutil.wait_procs(family, timeout=30)[1] == [] and refused() == []
 
 
+STARTS_ONE_AND_ENDS_WHEN_TOLD = """
+import os, subprocess, sys
+child = subprocess.Popen([sys.executable, "-c", sys.argv[2], sys.argv[1]], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print(child.pid, flush=True)
+sys.stdin.readline()
+os._exit(0)
+"""
+
+
+def by_its_own_end(parent: subprocess.Popen) -> None:
+    psutil.Process(parent.pid).children(recursive=True)  # What it started is listed first, as stopping a program does.
+    parent.stdin.write("\n")
+    parent.stdin.flush()
+
+
+def by_a_command(parent: subprocess.Popen) -> None:
+    command = ["taskkill", "/F", "/PID", str(parent.pid)] if os.name == "nt" else ["kill", "-9", str(parent.pid)]
+    subprocess.run(command, capture_output=True, check=True)
+
+
+@pytest.mark.parametrize("end", [
+    subprocess.Popen.terminate, subprocess.Popen.kill, lambda parent: parent.send_signal(signal.SIGTERM),
+    lambda parent: os.kill(parent.pid, signal.SIGTERM), by_a_command, by_its_own_end,
+], ids=["terminate", "kill", "send_signal", "os.kill", "a command", "by itself"])
+def test_what_an_ended_program_left_running_can_be_ended(end, tmp_path, refused):
+    """The left one has no parent any more, and an environment of its own: nothing on it says whose it is."""
+    leave = tmp_path / "leave"
+    bare = {name: value for name, value in os.environ.items() if name != "ROW_BOT_TEST_RUN"}
+    with subprocess.Popen([sys.executable, "-c", STARTS_ONE_AND_ENDS_WHEN_TOLD, str(leave), WAITS], env=bare, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as parent:
+        left = psutil.Process(int(parent.stdout.readline()))
+        try:
+            end(parent)
+            parent.wait(30)
+            assert left.is_running() and refused() == []
+            left.kill()
+            assert psutil.wait_procs([left], timeout=30)[1] == [] and refused() == []
+        finally:
+            leave.touch()
+
+
+@pytest.mark.parametrize("born", [1.0, None], ids=["another time", "never read"])
+def test_one_that_got_the_number_of_an_ended_child_is_not_this_runs(born, somebody_elses, refused, monkeypatch):
+    monkeypatch.setitem(own_processes._started, somebody_elses.pid, born)
+    with pytest.raises(psutil.AccessDenied):
+        somebody_elses.kill()
+    assert somebody_elses.is_running() and len(refused()) == 1
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows keeps no ended process in its parent's name")
 def test_one_that_ended_and_waits_for_its_parent_is_nobody_to_protect(tmp_path, refused, monkeypatch):
     ended = subprocess.Popen([sys.executable, "-c", ""])
