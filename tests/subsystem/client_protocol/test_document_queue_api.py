@@ -25,7 +25,13 @@ BASE = "/api/v1/documents/queue"
 
 @pytest.fixture(autouse=True)
 def isolated_queue_environment(tmp_path, monkeypatch):
-    from row_bot import models
+    # First, so that no module it loads keeps this test's folder for the rest of the worker: plugins' state did, and a
+    # later test's plugin app was left out of the apps that are on.
+    from row_bot import agent, document_index, documents, models, stability, wiki_vault  # noqa: F401
+    from row_bot.browser import service as browser  # noqa: F401
+    from row_bot.mcp_client import requirements  # noqa: F401
+    from row_bot.plugins import loader  # noqa: F401
+
     monkeypatch.setattr(models, "is_cloud_available", lambda: False)
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(jobs, "_supervisor", None)
