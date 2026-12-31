@@ -19,9 +19,11 @@ from dataclasses import dataclass, field
 from concurrent.futures import Future, wait
 from typing import Any
 
-from row_bot import search_model_files, torch_threads
+from row_bot import search_model_files, search_model_format, torch_threads
 from row_bot.api_keys import get_key
-from row_bot.embedding_config import CLOUD_MODELS, LOCAL_MODELS, active_embedding_metadata, get_embedding_config
+from row_bot.embedding_config import (
+    CLOUD_MODELS, DEFAULT_CONFIG, LOCAL_MODELS, active_embedding_metadata, get_embedding_config,
+)
 from langchain_core.embeddings import Embeddings
 from row_bot.stability import log_performance_snapshot
 
@@ -545,6 +547,13 @@ def _let_lookups_in(model: Any) -> None:
         layer.register_forward_pre_hook(lambda *_: _LOCAL_EMBEDDING_EXECUTOR.let_lookups_in())
 
 
+def _texts_at_once(cfg: dict[str, Any]) -> int:
+    """How many texts the local model reads together. Eight are as quick as 32 and take far less memory, and a look-up
+    waits for shorter layers. A number the person set stays."""
+    size = int(cfg.get("batch_size") or DEFAULT_CONFIG["batch_size"])
+    return 8 if size == DEFAULT_CONFIG["batch_size"] else size
+
+
 def _embedding_key(cfg: dict[str, Any]) -> tuple[Any, ...]:
     meta = active_embedding_metadata(cfg)
     return (
@@ -969,12 +978,16 @@ def _build_local_provider(cfg: dict[str, Any]) -> Any:
         provider = HuggingFaceEmbeddings(
             model_name=str(model_path),
             model_kwargs=model_kwargs,
-            encode_kwargs={"batch_size": int(cfg.get("batch_size") or 32)},
+            encode_kwargs={"batch_size": _texts_at_once(cfg)},
         )
     finally:
         _sys.stderr = old_stderr
         _os.environ.pop("TQDM_DISABLE", None)
     if (model := getattr(provider, "_client", None)) is not None:
+        try:
+            search_model_format.compute_quickly(model, str(model_def["model"]))
+        except Exception:
+            logger.warning("Search model %s computes as it is saved", model_def["model"], exc_info=True)
         _let_lookups_in(model)
     logger.info("Local embedding model loaded: %s", model_def["model"])
     provider = _SerializedLocalEmbeddings(provider)
