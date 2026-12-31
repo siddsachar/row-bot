@@ -135,9 +135,11 @@ const single = (items: IntegrationEntry[]) => items.map((entry) => [entry]);
 export default function Library({
   kind,
   setting,
+  settingPending = false,
 }: {
   kind: 'app' | 'skill';
   setting?: ReactNode;
+  settingPending?: boolean;
 }) {
   const { controller } = useRuntime();
   const navigate = useNavigate();
@@ -559,7 +561,7 @@ export default function Library({
       )}
       {/* Skills drafted from chats wait here for the person's review (C1). */}
       {!query && setting}
-      {kind === 'skill' && !query && <SkillDrafts />}
+      {kind === 'skill' && !query && <SkillDrafts held={settingPending} />}
       {ownMine.length > 0 && (
         <section aria-labelledby={`${headingId}-yours`}>
           <h3 id={`${headingId}-yours`}>{yours}</h3>

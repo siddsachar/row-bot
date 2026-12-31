@@ -883,6 +883,11 @@ export default function SettingRoute() {
                   />
                 ) : undefined
               }
+              settingPending={
+                leaf.id === 'skills' &&
+                !settingsSnapshot &&
+                !settingsSnapshotError
+              }
             />
           </UnsavedSettings>
         ) : leaf.id === 'tools' ? (

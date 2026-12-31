@@ -25,12 +25,15 @@ export default function AppsArea({
   item,
   editor,
   setting,
+  settingPending = false,
 }: {
   kind: 'app' | 'skill';
   item: string;
   editor: (kind: 'app' | 'skill', id: string) => ReactNode;
   /** A setting shown above the library, unsearched (Skills: Create skills while chatting). */
   setting?: ReactNode;
+  /** Still being read: whether it shows isn't known yet. */
+  settingPending?: boolean;
 }) {
   const [search] = useSearchParams();
   const phone = usePhone();
@@ -43,7 +46,7 @@ export default function AppsArea({
     return kind === 'app' && search.get('view') === 'advanced' ? (
       <Advanced />
     ) : (
-      <Library kind={kind} setting={setting} />
+      <Library kind={kind} setting={setting} settingPending={settingPending} />
     );
   if (
     search.get('edit') ||
