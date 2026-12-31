@@ -353,18 +353,21 @@ def test_agents_of_a_running_row_bot_are_kept(processes, owned):
 def test_agents_row_bot_did_not_start_are_never_touched(processes, owned):
     processes.add(7000, 4000.0)  # someone else's ngrok, never recorded
     processes.add(7002, 900.0)  # the recorded pid now belongs to a newer ngrok
-    processes.add(7003, 700.0, name="python.exe")  # recorded pid reused by another program
+    processes.add(7003, 1000.0, name="python.exe")  # recorded pid reused by another program
+    processes.add(7004, 800.0, name="python.exe")  # the recorded process, but not surely ngrok
+    unsure = _agent(7004, 800.0, owner_pid=9999, owner_created=400.0)
     _record(
         owned,
         _agent(7002, 600.0, owner_pid=9999, owner_created=400.0),
         _agent(7003, 700.0, owner_pid=9999, owner_created=400.0),
+        unsure,
     )
 
     assert tunnel.cleanup_owned_agents() == 0
 
     assert processes.terminated == []
-    assert set(processes.table) >= {7000, 7002, 7003}
-    assert not owned.exists()  # stale records are dropped
+    assert set(processes.table) >= {7000, 7002, 7003, 7004}
+    assert json.loads(owned.read_text())["agents"] == [unsure]  # stale records are dropped, one still running isn't
 
 
 def test_forced_stop_matches_the_server_child_that_recorded_the_agent(processes, owned):
