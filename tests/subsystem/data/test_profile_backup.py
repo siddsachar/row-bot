@@ -16,6 +16,7 @@ import pytest
 
 from row_bot import profile_restore
 from row_bot.application import profile_backup as backup
+from row_bot.data_folder_lock import DataFolderLock
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -443,6 +444,55 @@ def test_a_file_that_cant_be_read_is_named_instead_of_failing_the_backup(tmp_pat
         assert "media/c/photo.png" in archive.namelist()
     assert result["skipped"] == manifest["skipped"] == ["media/c/locked.png"]
     assert result["files"] == 1
+
+
+@pytest.fixture
+def package_run(tmp_path):
+    """Builds a profile while a package runs: its run's folder, with a file open in it, and the lock Row-Bot holds."""
+    held, opened = [], []
+
+    def start(name: str, *, exclusive: bool = False) -> Path:
+        data = tmp_path / name
+        run = data / "plugin_worker_runs" / "0123456789ab"
+        run.mkdir(parents=True)
+        (run / "cache.db").write_bytes(b"half written")
+        opened.append((run / "output.txt").open("w", encoding="utf-8"))
+        (data / "tools_config.json").write_text("{}", encoding="utf-8")
+        lock = DataFolderLock(data / "plugin_worker_runs.lock")
+        assert lock.acquire(exclusive=exclusive)
+        held.append(lock)
+        return data
+
+    yield start
+    for file in opened:
+        file.close()
+    for lock in held:
+        lock.release()
+
+
+@pytest.mark.parametrize("exclusive", [False, True], ids=["package running", "start clearing up"])
+def test_a_backup_made_while_a_package_runs_holds_nothing_of_the_run(tmp_path, package_run, exclusive):
+    """A database the package is still writing can't be copied, and would fail the whole backup."""
+    result = backup.create_backup(package_run("profile", exclusive=exclusive), tmp_path / "out")
+
+    with zipfile.ZipFile(result["path"]) as archive:
+        assert set(archive.namelist()) == {"tools_config.json", backup.MANIFEST}
+    assert result["skipped"] == []
+
+
+def test_a_restore_leaves_the_folders_of_package_runs_where_they_are(tmp_path, package_run):
+    """A program a crash left behind can still use its folder, which Windows then won't move."""
+    data = package_run("profile")
+    older = _zip(tmp_path / "older.zip", {backup.MANIFEST: _manifest(), "tools_config.json": '{"enabled": []}',
+                                          "plugin_worker_runs/ba9876543210/cache.txt": "another computer's"})
+    backup.stage_restore(older, data, source_name="older.zip", app_version="4.9.1")
+
+    applied = profile_restore.apply_pending(data)
+
+    assert applied["status"] == "applied"
+    assert (data / "tools_config.json").read_text(encoding="utf-8") == '{"enabled": []}'
+    assert [run.name for run in (data / "plugin_worker_runs").iterdir()] == ["0123456789ab"]
+    assert [entry.name for entry in (data / applied["kept_aside"]).iterdir()] == ["tools_config.json"]
 
 
 def _container(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
