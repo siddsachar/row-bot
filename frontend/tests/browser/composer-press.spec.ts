@@ -382,26 +382,31 @@ test.describe('a message that has to wait a moment says so (U170)', () => {
   const NOT_SENT =
     'This message wasn’t sent. Send it again if you still want to.';
 
+  /** The line as it stands, at both widths and in both colours. */
+  async function pictures(page: Page, info: TestInfo, name: string) {
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const [width, height] of [
+        [390, 844],
+        [1280, 800],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await screenshot(page, info, `${name}-${width}-${colorScheme}`);
+      }
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+
   test('then goes by itself', async ({ page }, info) => {
     test.skip(onPhoneWidth(page), 'Sets its own widths.');
     const finish = await stillFinishing(page, quick('First'));
     await ended(page);
     await typeAndSend(page, quick('Second'), 'Enter');
     await expect(line(page)).toHaveText(WAITS);
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme });
-      for (const [width, height] of [
-        [1280, 800],
-        [390, 844],
-      ]) {
-        await page.setViewportSize({ width, height });
-        await screenshot(page, info, `message-waits-${width}-${colorScheme}`);
-      }
-    }
+    await pictures(page, info, 'message-waits');
     await page.setViewportSize({ width: 320, height: 640 });
     await expect(line(page)).toBeInViewport({ ratio: 1 });
     await assertNoOverflow(page);
-    await page.emulateMedia({ colorScheme: 'light' });
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(composer(page)).toHaveValue(quick('Second'));
     finish();
@@ -413,6 +418,7 @@ test.describe('a message that has to wait a moment says so (U170)', () => {
     test.skip(onPhoneWidth(page), 'Sets its own widths.');
     const finish = await stillFinishing(page, 'target fixture');
     await expect(page.getByText('Captured target is active.')).toBeVisible();
+    const held = (await fixtureState(page)).calls.at(-1)!;
     await composer(page).fill('Too late');
     await composer(page).press('Enter');
     await button(page, 'Stop').click();
@@ -421,8 +427,12 @@ test.describe('a message that has to wait a moment says so (U170)', () => {
     await expect(line(page)).toBeInViewport({ ratio: 1 });
     await assertNoOverflow(page);
     await screenshot(page, info, 'message-not-sent-320-light');
+    // Stop ends the turn only once the held answer lets go: from then on Send is there and the message could go.
     finish();
+    await releaseProducer(page, held);
     await notSent(page, 'Too late', 1);
+    await expect(line(page)).toHaveText(NOT_SENT);
+    await pictures(page, info, 'message-not-sent');
   });
 
   test('and stays in the box when the page is reloaded', async ({ page }) => {
