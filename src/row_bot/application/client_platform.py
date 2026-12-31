@@ -911,7 +911,7 @@ class ClientPlatformService:
         if not handle.segment_id or handle.segment_committed or ended_by == WITHDRAWN:
             return ""
         try:
-            if admissions.deletion_state(conversation_id) != "active":
+            if threads._thread_write_blocked(conversation_id):
                 return ""
             text = read_text(conversation_id, f"live:{handle.pass_id}:{handle.segment_id}").rstrip()
             if not text.strip():
@@ -1936,25 +1936,16 @@ class ClientPlatformService:
             return client_queue.change(self, target, str(payload["submission_id"]),
                 str(payload["expected_queue_revision"]), text=payload.get("text"), remove=kind.endswith("remove"))
         if kind == "conversation.delete":
-            from row_bot.thread_cleanup import delete_thread, start_purge_timer
-            admissions.close_admission(target)
-            self.registry.stop(target, reason="delete")
-            if self.registry.active(target):
-                return {"conversation_id": target, "status": "DeleteBlocked"}
-            if payload.get("undo"):
-                from row_bot.thread_cleanup import hold_thread_deletion
-                hold_thread_deletion(target)
+            from row_bot.thread_cleanup import delete_thread, end_and_hold, start_purge_timer
+            if payload.get("undo") or self.registry.active(target):
+                # Gone at once; what still runs is stopped, and the chat is removed once it has (U194).
+                end_and_hold(target)
                 return {"conversation_id": target, "status": "DeleteCompleted"}
             result = delete_thread(target)
             start_purge_timer()  # Once more: it also overwrites what the chat's saves left in the file.
-            if result.deleted:
-                from row_bot import waiting_changes
-                from row_bot.application import approval_grants
-                approval_grants.end_chat(target)
-                waiting_changes.end_chat(target)
             return {
                 "conversation_id": target,
-                "status": "DeleteCompleted" if result.deleted else "DeleteBlocked",
+                "status": "DeleteCompleted",  # Or gone from the lists, and removed once its work has stopped.
                 "deletion_warnings": list(result.warnings),
                 "retained_developer_work": bool(result.retained_worktree_path or result.retained_sandbox),
             }

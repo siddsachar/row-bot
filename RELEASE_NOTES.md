@@ -367,6 +367,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   says so if it takes longer than a second. The same counts for something added to an answer as it ends, for Send in a
   chat that is still opening, and while the connection is gone for a moment. After half a minute, or when you press
   Stop, it stays in the box, which says that it wasn't sent.
+- **A chat can be deleted while it works** - deleting a chat that was still answering, or waiting for its model, could
+  leave it in the list for good, where it opened with "That conversation was deleted." The chat now leaves the list at
+  once, its work and its helpers stop, and it is removed once they have. **Undo** brings all of it back: what the answer
+  had said so far, and the messages that waited, which stay unsent until you send them. If its work can't be stopped
+  within five minutes, the chat comes back and a notice says why. A chat an earlier version left like that opens again
+  after the update.
 - **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
   somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
   folder as it is. Before, it stayed refused until you discarded it.

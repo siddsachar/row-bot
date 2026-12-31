@@ -151,9 +151,9 @@ def _thread_write_blocked(thread_id: str | None) -> bool:
     """Return whether an in-process deletion owns this thread id."""
 
     try:
-        from row_bot.thread_cleanup import is_thread_deleting
+        from row_bot.thread_cleanup import is_thread_deleting, still_says_its_last
 
-        return is_thread_deleting(thread_id)
+        return is_thread_deleting(thread_id) and not still_says_its_last(thread_id)
     except Exception:
         return False
 

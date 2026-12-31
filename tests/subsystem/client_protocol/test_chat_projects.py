@@ -281,6 +281,48 @@ def test_deleting_a_project_with_its_chats_holds_them_for_undo_too(service):
         assert client.get(f"/api/v1/conversations/{essay}", headers=headers).status_code == 404
 
 
+def test_a_chat_still_answering_is_deleted_with_its_project_and_undo_brings_back_all_of_it(service, monkeypatch):
+    from row_bot import threads
+    from row_bot.runtime import executions
+    from row_bot.application.client_queue import read_queue
+    from tests.helpers.client_platform_fakes import ScriptedAgentStream, StreamBarrier, fixture_id
+
+    monkeypatch.setattr(executions, "generation_registry", service.registry)  # As in the app: there is one.
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        [essay] = _chats("Essay")
+        writing = _project(client, headers, "Writing")
+        _move(client, headers, [essay], writing["id"])
+        barrier = StreamBarrier()
+        service.stream_factory = ScriptedAgentStream((("token", "So far"), barrier)).stream
+        revision = client.get(f"/api/v1/conversations/{essay}", headers=headers).json()["revision"]
+        sent = _command(client, headers, "conversation.submit", {
+            "submission_id": fixture_id("essay"), "text": "Write it", "attachment_refs": [],
+            "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}}, target=essay, revision=revision)
+        assert sent.status_code == 202, sent.text
+        handle = service.registry.get(sent.json()["execution_id"])
+        try:
+            assert barrier.entered.wait(10)
+            revision = client.get(f"/api/v1/conversations/{essay}", headers=headers).json()["revision"]
+            waiting = _command(client, headers, "conversation.steer", {
+                "steering_id": fixture_id("more"), "text": "And a title"}, target=essay, revision=revision)
+            assert waiting.status_code in {200, 202}, waiting.text
+            deleted = client.post(f"/api/v1/projects/{writing['id']}/delete", headers=headers,
+                                  json={"delete_chats": True})
+            assert deleted.json() == {"project_id": writing["id"], "deleted_chats": 1, "blocked_chats": 0}
+            assert _listed(client, headers) == []
+        finally:
+            barrier.release.set()
+            assert handle.producer_done.wait(10)
+        restored = client.post(f"/api/v1/projects/{writing['id']}/restore", headers=headers)
+        assert restored.json() == {"project_id": writing["id"], "restored_chats": 1}
+        assert _listed(client, headers, project=writing["id"]) == [essay]
+        words = [str(message.content) for message in threads.get_latest_checkpoint_messages(essay)]
+        assert words[0] == "Write it" and words[1].startswith("So far")
+        assert [(item.text, item.state) for item in read_queue(service, essay, waiting=True).items] == [
+            ("And a title", "paused")]
+
+
 def test_a_new_chat_a_fork_and_a_helper_chat_start_in_their_project(service):
     from row_bot import threads
 

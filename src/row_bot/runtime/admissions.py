@@ -805,10 +805,15 @@ def read_deletion_state(conversation_id: str) -> str:
         return str(row[0]) if row else "active"
 
 
-def close_admission(conversation_id: str) -> None:
+def close_admission(conversation_id: str, *, keep_waiting: bool = False) -> None:
+    """Admit nothing more. ``keep_waiting``: the messages that wait are paused, as after Stop, for an Undo to find."""
     with transaction() as conn:
         conn.execute("INSERT OR IGNORE INTO conversation_lifecycle(conversation_id) VALUES(?)", (conversation_id,))
         conn.execute("UPDATE conversation_lifecycle SET state='admission_closed' WHERE conversation_id=? AND state='active'", (conversation_id,))
+        if keep_waiting:
+            conn.execute("UPDATE generation_passes SET state='cancelled' WHERE conversation_id=? AND state IN ('admitting','admitted') AND queue_state=''", (conversation_id,))
+            conn.execute("UPDATE generation_passes SET queue_state='paused',queue_revision=queue_revision+1 WHERE conversation_id=? AND queue_state IN ('queued','dispatching')", (conversation_id,))
+            return
         conn.execute("UPDATE generation_passes SET state='cancelled' WHERE conversation_id=? AND state IN ('admitting','admitted')", (conversation_id,))
         conn.execute("UPDATE generation_passes SET state='cancelled',queue_state='cancelled',queue_revision=queue_revision+1 WHERE conversation_id=? AND state IN ('queue_preparing','queued')", (conversation_id,))
 
@@ -816,8 +821,15 @@ def close_admission(conversation_id: str) -> None:
 def reopen_admission(conversation_id: str) -> None:
     """Admit turns again after a delete that was undone before any cleanup began."""
     with transaction() as conn:
-        conn.execute("UPDATE conversation_lifecycle SET state='active' WHERE conversation_id=? AND state='admission_closed'",
-                     (conversation_id,))
+        conn.execute("UPDATE conversation_lifecycle SET state='active' WHERE conversation_id=? "
+                     "AND state IN ('admission_closed','stop_requested')", (conversation_id,))
+
+
+def closed_conversations() -> dict[str, bool]:
+    """Those closed for a delete, and whether anything of them was cleaned up already."""
+    with transaction() as conn:
+        return {str(row[0]): str(row[1]) not in {"admission_closed", "stop_requested"} for row in conn.execute(
+            "SELECT conversation_id,state FROM conversation_lifecycle WHERE state<>'active'")}
 
 
 def advance_deletion(conversation_id: str, phase: str) -> None:

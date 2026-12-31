@@ -66,6 +66,9 @@ class BulkThreadDeletionResult:
 
 _deletion_lock = threading.RLock()
 _deleting_threads: dict[str, str] = {}
+# Deleted while a turn still ran: closed to anything new, but what that turn had said may still be saved, so Undo
+# loses nothing. Only for this process: after a restart nothing of it runs.
+_ending: set[str] = set()
 _maintenance_lock = threading.Lock()
 
 
@@ -126,6 +129,11 @@ def is_thread_deleting(thread_id: str | None, *, initialized_read: bool = False)
             return True
     from row_bot.runtime.admissions import deletion_state, read_deletion_state
     return (read_deletion_state(clean) if initialized_read else deletion_state(clean)) != "active"
+
+
+def still_says_its_last(thread_id: str | None) -> bool:
+    with _deletion_lock:
+        return str(thread_id or "").strip() in _ending
 
 
 def allow_thread_recreation(thread_id: str | None) -> None:
@@ -210,7 +218,7 @@ def _request_thread_cancellation(thread_id: str, *, deletion_token: str = "",
     from row_bot.runtime import admissions
     from row_bot.runtime.executions import generation_registry
     if deletion_token:
-        admissions.close_admission(thread_id)
+        admissions.close_admission(thread_id, keep_waiting=True)
         admissions.advance_deletion(thread_id, "stop_requested")
     active = bool(generation_registry.active(thread_id) or admissions.unproven_producer(thread_id))
     generation_registry.stop(thread_id, reason="conversation deleted")
@@ -564,7 +572,9 @@ def delete_thread(thread_id: str) -> ThreadDeletionResult:
             generation_registry.stop(clean, reason="delete")
             return ThreadDeletionResult(thread_id=clean, deleted=False)
         return ThreadDeletionResult(thread_id=clean, deleted=bool(_purge_thread_files(clean)))
-    admissions.close_admission(clean)
+    if context.get("exists"):
+        _let_it_finish(clean)
+    admissions.close_admission(clean, keep_waiting=True)
     admissions.advance_deletion(clean, "stop_requested")
     generation_registry.stop(clean, reason="delete")
     with _deletion_lock:
@@ -584,9 +594,14 @@ def delete_thread(thread_id: str) -> ThreadDeletionResult:
         if active_work or generation_registry.active(clean):
             with _deletion_lock:
                 _deleting_threads.pop(clean, None)
+            if context.get("exists"):
+                hold_thread_deletion(clean)  # Whoever asked: gone from the lists, and removed once its work has stopped.
             return ThreadDeletionResult(thread_id=clean, deleted=False,
                                         warnings=("Stop requested; owned work has not acknowledged cleanup.",))
+        with threads.checkpoint_mutation(clean), _deletion_lock:  # After a save that is under way.
+            _ending.discard(clean)
         admissions.advance_deletion(clean, "producer_released")
+        admissions.close_admission(clean)
         admissions.advance_deletion(clean, "children_cleaned")
         # Capture allocation authority while its durable run still exists.
         # A later workspace lookup may identify a resource shared with a parent.
@@ -652,6 +667,10 @@ def delete_thread(thread_id: str) -> ThreadDeletionResult:
 
     finish_thread_deletion(clean, token)
     admissions.deletion_completed(clean)
+    from row_bot import waiting_changes
+    from row_bot.application import approval_grants
+    approval_grants.end_chat(clean)
+    waiting_changes.end_chat(clean)
 
     return ThreadDeletionResult(
         thread_id=clean,
@@ -757,6 +776,12 @@ def trim_sqlite_wal(db_path: str | pathlib.Path) -> bool:
 # Undo notice, so a late click still lands.
 UNDO_DELETE_SECONDS = 30.0
 _purging: set[str] = set()
+# Work that hasn't stopped by the end of Undo is asked again this often. A chat whose work still runs after that many
+# tries (5 minutes, not counting the computer's sleep) comes back as an ordinary one: nothing goes on unseen.
+STOP_AGAIN_SECONDS = 3.0
+STOP_TRIES = 100
+_stop_tries: dict[str, int] = {}
+_stopping_again = False
 
 
 # The unused space overwritten as soon as a chat is gone; more waits for the idle pass. A database up to the second
@@ -854,9 +879,55 @@ def hold_thread_deletion(*thread_ids: str) -> None:
     threads._ensure_thread_db()  # noqa: SLF001
     now = datetime.now(timezone.utc).isoformat()
     with _deletion_lock, closing(threads.open_to_write()) as conn, conn:
-        conn.executemany("UPDATE thread_meta SET deleted_at=? WHERE thread_id=? AND COALESCE(deleted_at, '')=''",
-                         [(now, thread_id) for thread_id in clean])
-    _start_purge_timer(UNDO_DELETE_SECONDS + 1)
+        held = conn.executemany("UPDATE thread_meta SET deleted_at=? WHERE thread_id=? AND COALESCE(deleted_at, '')=''",
+                                [(now, thread_id) for thread_id in clean]).rowcount
+    if held:
+        _start_purge_timer(UNDO_DELETE_SECONDS + 1)
+
+
+def _stop_work(thread_id: str) -> bool:
+    """Ask the chat's turn and its helpers at work to stop; whether anything was running."""
+    from row_bot import agent_orchestrator, agent_runner, agent_runs
+    from row_bot.runtime.executions import generation_registry
+
+    running = generation_registry.stop(thread_id, reason="delete")
+    live = set(agent_runner.list_active_agent_run_ids())  # One marked stopped may still wait for its model.
+    helpers = [str(run.get("id") or "") for run in agent_runs.list_agent_runs(parent_thread_id=thread_id, limit=500)
+               if str(run.get("status") or "") in {"queued", "running", "stopping"} or str(run.get("id") or "") in live]
+    if helpers:
+        agent_orchestrator.stop_thread_work(thread_id)
+        for run_id in helpers:
+            agent_runner.stop_agent_run(run_id)
+    return running or bool(helpers)
+
+
+def _let_it_finish(thread_id: str) -> None:
+    """Before the chat is closed: the turn that runs now may still save what it said."""
+    from row_bot.runtime.executions import generation_registry
+
+    if generation_registry.active(thread_id):
+        with _deletion_lock:
+            _ending.add(thread_id)
+
+
+def end_and_hold(*thread_ids: str) -> None:
+    """Delete conversations now with Undo on offer, whatever still runs in them (U194).
+
+    They leave every list and take nothing new at once. Their work is asked to stop, and each is removed when Undo
+    has ended and its work has stopped. Until then Undo brings back all of it: the words a stopped turn had said are
+    kept, and so are the messages that waited, paused.
+    """
+    from row_bot.runtime import admissions
+
+    clean = [normalize_thread_id(thread_id) for thread_id in thread_ids]
+    for thread_id in clean:
+        _let_it_finish(thread_id)
+        admissions.close_admission(thread_id, keep_waiting=True)
+        try:
+            _stop_work(thread_id)
+        except Exception:
+            logger.warning("Work of the deleted conversation %s is asked to stop again later", thread_id, exc_info=True)
+    hold_thread_deletion(*clean)
 
 
 @_publishes_live("conversations", "runs", "approvals")
@@ -871,14 +942,45 @@ def restore_held_thread(thread_id: str) -> bool:
     with _deletion_lock:
         if clean in _purging or clean in _deleting_threads:
             return False
-        if admissions.deletion_state(clean) not in {"active", "admission_closed"}:
-            return False
+        if admissions.deletion_state(clean) not in {"active", "admission_closed", "stop_requested"}:
+            return False  # Its removal has begun.
         with closing(threads.open_to_write()) as conn, conn:
             restored = conn.execute("UPDATE thread_meta SET deleted_at='' WHERE thread_id=? AND COALESCE(deleted_at, '')<>''",
                                     (clean,)).rowcount
         if restored:
             admissions.reopen_admission(clean)
+            _ending.discard(clean)
+            _stop_tries.pop(clean, None)
         return bool(restored)
+
+
+def _give_back(thread_id: str) -> None:
+    """The work of a deleted chat can't be stopped: it is an ordinary chat again, and the person is told why."""
+    from contextlib import closing
+    from row_bot import notifications, threads
+
+    if not restore_held_thread(thread_id):
+        return
+    with closing(sqlite3.connect(threads.DB_PATH)) as conn:
+        name, kind = conn.execute("SELECT name, thread_type FROM thread_meta WHERE thread_id=?",
+                                  (thread_id,)).fetchone() or ("", "")
+    logger.warning("Conversation %s was not deleted: its work did not stop", thread_id)
+    if kind in {"agent_child", "proactive"}:
+        return  # Not in the person's lists; the sweep of such chats takes it later.
+    name = " ".join(str(name or "").split())[:80] or "New conversation"
+    notifications.notify("A chat wasn't deleted", f"“{name}” is back in your chats because its work didn't stop. "
+                         "Restart Row-Bot to end it, then delete the chat again.",
+                         toast_type="warning", conversation_id=thread_id)
+
+
+def _stop_again_soon() -> None:
+    """Look at the deleted chats whose work still runs again, once however many of them there are."""
+    global _stopping_again
+    with _deletion_lock:
+        if _stopping_again:
+            return
+        _stopping_again = True
+    _start_purge_timer(STOP_AGAIN_SECONDS)
 
 
 def finish_held_deletions(*, now: datetime | None = None) -> int:
@@ -888,11 +990,16 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
     from datetime import timezone
     from row_bot import threads
 
+    global _stopping_again
     threads._ensure_thread_db()  # noqa: SLF001
-    cutoff = (now or datetime.now(timezone.utc)) - timedelta(seconds=UNDO_DELETE_SECONDS)
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(seconds=UNDO_DELETE_SECONDS)
+    with _deletion_lock:
+        _stopping_again = False
     with closing(sqlite3.connect(threads.DB_PATH)) as conn:
         held = _held_rows(conn)
     removed = 0
+    at_work: list[str] = []
     for thread_id, deleted_at in held:
         try:
             due = datetime.fromisoformat(deleted_at) <= cutoff
@@ -908,12 +1015,22 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
                     continue  # Undone meanwhile.
             _purging.add(thread_id)
         try:
-            removed += int(delete_thread(thread_id).deleted)
+            if not _stop_work(thread_id) and delete_thread(thread_id).deleted:
+                removed += 1
+                _stop_tries.pop(thread_id, None)
+            else:
+                at_work.append(thread_id)
         except Exception:
             logger.warning("A deleted conversation could not be removed yet: %s", thread_id, exc_info=True)
         finally:
             with _deletion_lock:
                 _purging.discard(thread_id)
+    for thread_id in at_work:
+        _stop_tries[thread_id] = _stop_tries.get(thread_id, 0) + 1
+        if _stop_tries[thread_id] >= STOP_TRIES:
+            _give_back(thread_id)
+        else:
+            _stop_again_soon()
     overwrite_deleted_chats()
     from row_bot.chat_projects import finish_held_deletions as finish_held_projects
 
@@ -922,16 +1039,28 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
 
 
 def resume_held_deletions() -> None:
-    """At start-up, finish (off the start-up path) the deletes held when the app last stopped."""
+    """At start-up, finish (off the start-up path) the deletes held when the app last stopped.
+
+    A chat closed for a delete that never held it, as before 5.6 when its work hadn't stopped yet (U194), was
+    listed but couldn't be opened. Nothing of it was removed: it is an ordinary chat again. One whose removal had
+    begun when the app stopped is removed.
+    """
 
     from contextlib import closing
     from row_bot import threads
+    from row_bot.runtime import admissions
 
     threads._ensure_thread_db()  # noqa: SLF001
     from row_bot.chat_projects import has_held
 
     with closing(sqlite3.connect(threads.DB_PATH)) as conn:
         held = _held_rows(conn)
+        kept = {str(row[0]) for row in conn.execute("SELECT thread_id FROM thread_meta WHERE COALESCE(deleted_at, '')=''")}
+    for thread_id, begun in admissions.closed_conversations().items():
+        if thread_id in kept and begun:
+            hold_thread_deletion(thread_id)
+        elif thread_id in kept:
+            admissions.reopen_admission(thread_id)
     if held or has_held():
         _start_purge_timer(UNDO_DELETE_SECONDS + 1)
 

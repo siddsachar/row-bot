@@ -48,9 +48,11 @@ def test_f_p09_delete_closes_admission_before_blocked_producer_acknowledges(plat
         assert barrier.entered.wait(10)
         result = platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("delete:key"),
                                   command=command("conversation.delete", "delete"), target="conversation-a")
-        assert result["status"] == "DeleteBlocked"
+        # Deleted for the person at once; it is removed only once the producer has ended (U194).
+        assert result["status"] == "DeleteCompleted"
         assert not handle.producer_done.is_set()
         assert admissions.deletion_state("conversation-a") != "active"
+        assert admissions.deletion_receipt("conversation-a") is None
     finally:
         barrier.release.set()
         assert handle.producer_done.wait(10)

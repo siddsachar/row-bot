@@ -134,7 +134,8 @@ def test_delete_closes_admission_before_uninterruptible_stop(platform):
         assert barrier.entered.wait(10)
         result = platform.execute(owner_id="owner", idempotency_key="delete", target="conversation-a",
                                   command=command("conversation.delete", "delete"))
-        assert result["status"] == "DeleteBlocked"
+        assert result["status"] == "DeleteCompleted"
+        assert "conversation-a" not in [item["id"] for item in platform.list_conversations()["items"]]
         assert admissions.deletion_state("conversation-a") == "admission_closed"
     finally:
         barrier.release.set()
