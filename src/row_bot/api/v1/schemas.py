@@ -11935,7 +11935,7 @@ class ProjectDeleteRequest(WireModel):
 class ProjectDeleteResult(WireModel):
     project_id: OpaqueId
     deleted_chats: int = Field(ge=0)
-    # Chats still working that could not be stopped: they are kept.
+    # Chats whose work could not be stopped: then nothing was deleted.
     blocked_chats: int = Field(ge=0)
 
 

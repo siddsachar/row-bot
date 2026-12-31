@@ -911,7 +911,7 @@ class ClientPlatformService:
         if not handle.segment_id or handle.segment_committed or ended_by == WITHDRAWN:
             return ""
         try:
-            if threads._thread_write_blocked(conversation_id):
+            if admissions.deletion_state(conversation_id) != "active":
                 return ""
             text = read_text(conversation_id, f"live:{handle.pass_id}:{handle.segment_id}").rstrip()
             if not text.strip():
@@ -1533,6 +1533,10 @@ class ClientPlatformService:
             from row_bot.application.workspace_process_commands import execute_workspace_process_command
             return execute_workspace_process_command(self, command, target, owner_id=owner_id,
                 key=idempotency_key, validate=validate or (lambda: None), validate_approval=validate_approval)
+        if command["type"] == "conversation.delete":
+            from row_bot.application.conversation_deletion import execute_delete
+            return execute_delete(self, command, target, owner_id=owner_id, key=idempotency_key,
+                                  validate=validate or (lambda: None))
         with _COMMAND_LOCK:
             if command["type"] == "workspace.edit":
                 from row_bot.application.workspace_edit_commands import execute_workspace_edit
@@ -1936,19 +1940,8 @@ class ClientPlatformService:
             return client_queue.change(self, target, str(payload["submission_id"]),
                 str(payload["expected_queue_revision"]), text=payload.get("text"), remove=kind.endswith("remove"))
         if kind == "conversation.delete":
-            from row_bot.thread_cleanup import delete_thread, end_and_hold, start_purge_timer
-            if payload.get("undo") or self.registry.active(target):
-                # Gone at once; what still runs is stopped, and the chat is removed once it has (U194).
-                end_and_hold(target)
-                return {"conversation_id": target, "status": "DeleteCompleted"}
-            result = delete_thread(target)
-            start_purge_timer()  # Once more: it also overwrites what the chat's saves left in the file.
-            return {
-                "conversation_id": target,
-                "status": "DeleteCompleted",  # Or gone from the lists, and removed once its work has stopped.
-                "deletion_warnings": list(result.warnings),
-                "retained_developer_work": bool(result.retained_worktree_path or result.retained_sandbox),
-            }
+            from row_bot.application.conversation_deletion import delete_now
+            return delete_now(target, undo=bool(payload.get("undo")))
         raise ClientPlatformError("invalid_command")
 
     @staticmethod

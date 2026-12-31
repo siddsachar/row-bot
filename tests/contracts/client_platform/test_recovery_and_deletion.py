@@ -36,9 +36,12 @@ def test_f_p09_restart_reconciles_every_admission_cut_without_dispatch(platform,
     assert replacement["pass_id"] != prepared["pass_id"]
 
 
-def test_f_p09_delete_closes_admission_before_blocked_producer_acknowledges(platform):
+def test_f_p09_delete_waits_for_the_producer_and_closes_nothing_while_it_runs(platform, monkeypatch):
     from row_bot.application.client_platform import ClientPlatformError
     from row_bot.runtime import admissions
+    from row_bot.application import conversation_deletion
+
+    monkeypatch.setattr(conversation_deletion, "STOP_SECONDS", 0.2)
 
     barrier = StreamBarrier()
     fake = ScriptedAgentStream((("token", "Synthetic active work"), barrier))
@@ -48,16 +51,18 @@ def test_f_p09_delete_closes_admission_before_blocked_producer_acknowledges(plat
         assert barrier.entered.wait(10)
         result = platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("delete:key"),
                                   command=command("conversation.delete", "delete"), target="conversation-a")
-        # Deleted for the person at once; it is removed only once the producer has ended (U194).
-        assert result["status"] == "DeleteCompleted"
+        # Its work didn't stop in time: it stays an ordinary conversation (U194).
+        assert result["status"] == "DeleteBlocked"
         assert not handle.producer_done.is_set()
-        assert admissions.deletion_state("conversation-a") != "active"
-        assert admissions.deletion_receipt("conversation-a") is None
+        assert admissions.deletion_state("conversation-a") == "active"
     finally:
         barrier.release.set()
         assert handle.producer_done.wait(10)
+    result = platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("delete-again:key"),
+                              command=command("conversation.delete", "delete-again"), target="conversation-a")
+    assert result["status"] == "DeleteCompleted"
     another = ScriptedAgentStream((("done", "Must never dispatch"),))
-    with pytest.raises(ClientPlatformError, match="conversation_deleting"):
+    with pytest.raises(ClientPlatformError, match="not_found"):
         submit(platform, another, "after-delete")
     assert not another.calls
 

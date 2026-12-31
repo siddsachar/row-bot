@@ -1,7 +1,9 @@
-"""Deleting a chat whose work still runs: gone at once, removed once that work stopped, and Undo loses nothing (U194)."""
+"""Deleting a chat whose work still runs: the work stops first, then the chat is deleted, or nothing is (U194)."""
 from __future__ import annotations
 
 import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
@@ -39,22 +41,21 @@ def timers(monkeypatch):
 
 
 @pytest.fixture
-def notices(monkeypatch):
-    from row_bot import notifications
+def impatient(monkeypatch):
+    """The wait for work that doesn't stop, without its ten seconds."""
+    from row_bot.application import conversation_deletion
 
-    shown: list[dict] = []
-    monkeypatch.setattr(notifications, "notify",
-                        lambda title, message, **more: shown.append({"title": title, "message": message, **more}))
-    return shown
+    monkeypatch.setattr(conversation_deletion, "STOP_SECONDS", 0.3)
 
 
 @pytest.fixture
 def working(platform, timers):
-    """A turn of the chat that said ``words`` and then hears nothing, not even Stop, until it is released."""
+    """A turn of the chat that said ``words`` and then waits for its model. It ends on Stop, unless it is ``deaf``:
+    then only when released, which the returned function does."""
     running: list[tuple] = []
 
-    def start(*words: str):
-        barrier = StreamBarrier()
+    def start(*words: str, deaf: bool = False):
+        barrier = StreamBarrier(release_on_cancel=not deaf)
         fake = ScriptedAgentStream((*(("token", word) for word in words), barrier))
         receipt = submit(platform, fake, "working")
         handle = platform.registry.get(receipt["execution_id"])
@@ -64,11 +65,13 @@ def working(platform, timers):
         def end() -> None:
             barrier.release.set()
             assert handle.producer_done.wait(10)
+        end.fake = fake
         return end
 
     yield start
     for barrier, handle in running:
         barrier.release.set()
+        platform.registry.cancel(handle)
         assert handle.producer_done.wait(10)
 
 
@@ -77,14 +80,24 @@ def _run(service, kind: str, label: str, payload: dict | None = None) -> dict:
                            command=command(kind, label, payload), target=CHAT)
 
 
+def _steer(service) -> None:
+    _run(service, "conversation.steer", "waiting", {"text": "And one more thing", "steering_id": fixture_id("waiting")})
+
+
+def _waiting(service) -> list[tuple[str, str]]:
+    from row_bot.application.client_queue import read_queue
+
+    return [(item.text, item.state) for item in read_queue(service, CHAT, waiting=True).items]
+
+
 def _listed(service) -> list[str]:
     return [item["id"] for item in service.list_conversations()["items"]]
 
 
-def _finish(seconds: float = 35) -> int:
+def _finish() -> int:
     from row_bot.thread_cleanup import finish_held_deletions
 
-    return finish_held_deletions(now=datetime.now(timezone.utc) + timedelta(seconds=seconds))
+    return finish_held_deletions(now=datetime.now(timezone.utc) + timedelta(seconds=35))
 
 
 def _words() -> list[str]:
@@ -103,134 +116,160 @@ def _gone() -> bool:
     return row is None and _words() == [] and admissions.deletion_receipt(CHAT) == "DeleteCompleted"
 
 
-def _refuses_new_messages(service) -> None:
-    from row_bot.application.client_platform import ClientPlatformError
+def _ordinary(service) -> bool:
+    from row_bot.application.conversation_open import read_open
+    from row_bot.runtime import admissions
 
-    another = ScriptedAgentStream((("done", "Must never dispatch"),))
-    with pytest.raises(ClientPlatformError, match="conversation_deleting|generation_active"):
-        submit(service, another, "after-delete")
-    assert not another.calls
+    assert read_open(service, CHAT)
+    return CHAT in _listed(service) and admissions.deletion_state(CHAT) == "active"
 
 
-@pytest.mark.parametrize("payload", [{"undo": True}, {}], ids=["with undo", "without"])
-def test_a_chat_waiting_for_its_model_leaves_the_lists_at_once_and_is_removed_once_it_stopped(
-        platform, working, timers, payload):
-    end = working()
-    assert _run(platform, "conversation.delete", "delete", payload)["status"] == "DeleteCompleted"
+def _answers(service, label: str) -> bool:
+    """The chat takes a message and answers it."""
+    another = ScriptedAgentStream((("done", "Again"),))
+    receipt = submit(service, another, label)
+    assert service.registry.get(receipt["execution_id"]).producer_done.wait(10)
+    return len(another.calls) == 1
+
+
+def test_a_chat_waiting_for_its_model_is_stopped_and_deleted_with_undo(platform, working):
+    working()
+    assert _run(platform, "conversation.delete", "delete", {"undo": True})["status"] == "DeleteCompleted"
+    assert not platform.registry.active(CHAT)
     assert CHAT not in _listed(platform)
-    _refuses_new_messages(platform)
-    # Undo has ended and the model still hasn't answered: nothing is removed under it, and it is tried again soon.
-    timers.clear()
-    assert _finish() == 0
-    assert CHAT not in _listed(platform)
-    assert _words() and not _gone()
-    assert len(timers) == 1 and timers[0] < 10
-    end()
-    timers.clear()
     assert _finish() == 1
-    assert not timers
     assert _gone()
 
 
-@pytest.mark.parametrize("when", ["while it stops", "once it stopped"])
-def test_undo_brings_back_every_word_and_the_chat_takes_messages_again(platform, working, when):
+def test_without_undo_it_is_stopped_and_removed_at_once(platform, working):
+    working("So far")
+    assert _run(platform, "conversation.delete", "delete")["status"] == "DeleteCompleted"
+    assert _gone()
+
+
+def test_work_that_stops_some_time_later_is_waited_for_and_nothing_else_waits_meanwhile(platform, working):
+    end = working("So far", deaf=True)
+    with ThreadPoolExecutor(1) as pool:
+        deleting = pool.submit(_run, platform, "conversation.delete", "delete", {"undo": True})
+        for _ in range(200):
+            if platform.registry.active(CHAT)[0].status == "stopping":
+                break
+            time.sleep(0.02)
+        # A page that lost its connection hears that it is going on; other chats' commands run.
+        assert platform.receipt("fixture-owner", fixture_id("delete:command"))["status"] == "admitting"
+        renamed = platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("rename:key"), target="conversation-b",
+                                   command=command("conversation.rename", "rename", {"title": "Another"}))
+        assert renamed["status"] == "completed"
+        assert not deleting.done() and _ordinary(platform)
+        end()
+        assert deleting.result(10)["status"] == "DeleteCompleted"
+    assert CHAT not in _listed(platform)
+
+
+def test_undo_brings_back_every_word_and_the_messages_that_waited(platform, working):
     end = working("Half an ", "answer")
     asked = _words()
+    _steer(platform)
     _run(platform, "conversation.delete", "delete", {"undo": True})
-    if when == "once it stopped":
-        end()
     assert _run(platform, "conversation.restore", "restore")["status"] == "completed"
-    end()
-    assert CHAT in _listed(platform)
+    assert _ordinary(platform)
     after = _words()
     assert after[:len(asked)] == asked
     assert after[len(asked)].startswith("Half an answer")
-    assert platform.get_conversation(CHAT)["id"] == CHAT
-    # The delete that was undone never finishes later.
+    # What waited is there to send, edit or discard, and nothing of it went by itself.
+    assert _waiting(platform) == [("And one more thing", "paused")]
+    assert len(end.fake.calls) == 1
     assert _finish() == 0
-    another = ScriptedAgentStream((("done", "Again"),))
-    receipt = submit(platform, another, "after-undo")
-    assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
-    assert another.calls
 
 
-def test_undo_keeps_the_messages_that_waited_and_sends_none_of_them(platform, working):
-    from row_bot.application.client_queue import read_queue
-
-    end = working()
-    _run(platform, "conversation.steer", "waiting", {"text": "And one more thing", "steering_id": fixture_id("waiting")})
-    assert [item.text for item in read_queue(platform, CHAT, waiting=True).items] == ["And one more thing"]
-    _run(platform, "conversation.delete", "delete", {"undo": True})
-    end()
-    _run(platform, "conversation.restore", "restore")
-    [item] = read_queue(platform, CHAT, waiting=True).items
-    assert (item.text, item.state, item.editable) == ("And one more thing", "paused", True)
-
-
-def test_a_chat_that_cannot_stop_comes_back_as_an_ordinary_one_and_says_why(
-        platform, working, timers, notices, monkeypatch):
-    from row_bot import thread_cleanup
-    from row_bot.application.client_queue import read_queue
-
-    monkeypatch.setattr(thread_cleanup, "STOP_TRIES", 3)
-    end = working("So far")
-    _run(platform, "conversation.steer", "waiting", {"text": "And one more thing", "steering_id": fixture_id("waiting")})
-    _run(platform, "conversation.delete", "delete", {"undo": True})
-    # However late the first look is, as after the computer slept.
-    assert _finish(9000) == _finish(9003) == 0
-    assert CHAT not in _listed(platform) and not notices
+@pytest.mark.parametrize("payload", [{"undo": True}, {}], ids=["with undo", "without"])
+def test_a_chat_whose_work_does_not_stop_stays_an_ordinary_one(platform, working, impatient, timers, payload):
+    end = working("So far", deaf=True)
+    _steer(platform)
     timers.clear()
-    assert _finish(9006) == 0
-    assert [item.state for item in read_queue(platform, CHAT, waiting=True).items] == ["paused"]
-    assert CHAT in _listed(platform)
-    assert platform.get_conversation(CHAT)["id"] == CHAT
-    [notice] = notices
-    assert "Identical synthetic input" in notice["message"] and notice["conversation_id"] == CHAT
-    assert not timers, "it is no longer being deleted"
+    assert _run(platform, "conversation.delete", "delete", payload)["status"] == "DeleteBlocked"
+    assert _ordinary(platform)
+    assert _waiting(platform) == [("And one more thing", "paused")]
+    assert not timers and _finish() == 0
     end()
     assert any(word.startswith("So far") for word in _words())
-    # It can be deleted again, for good.
-    _run(platform, "conversation.delete", "again", {"undo": True})
+    # Now it can be deleted.
+    assert _run(platform, "conversation.delete", "again", {"undo": True})["status"] == "DeleteCompleted"
     assert _finish() == 1 and _gone()
 
 
+def test_nothing_starts_in_a_chat_whose_work_is_being_stopped_for_a_delete(platform):
+    from row_bot.application.client_platform import ClientPlatformError
+    from row_bot.application.conversation_deletion import stopped_first
+
+    with stopped_first(platform, CHAT):
+        another = ScriptedAgentStream((("done", "Must never dispatch"),))
+        with pytest.raises(ClientPlatformError, match="conversation_deleting"):
+            submit(platform, another, "in-the-gap")
+        assert not another.calls
+        assert _ordinary(platform)
+    assert _answers(platform, "after")
+
+
+def test_a_crash_between_the_stop_and_the_delete_leaves_an_ordinary_chat(platform, working, monkeypatch):
+    from row_bot.application import conversation_deletion
+    from row_bot.thread_cleanup import resume_held_deletions
+
+    working("So far")
+    monkeypatch.setattr(conversation_deletion, "delete_now", lambda *_args, **_more: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        _run(platform, "conversation.delete", "delete", {"undo": True})
+    resume_held_deletions()
+    assert _ordinary(platform)
+    assert any(word.startswith("So far") for word in _words())
+    assert _answers(platform, "after-crash")
+
+
+def test_a_delete_of_a_chat_that_changed_since_stops_nothing(platform, working):
+    from row_bot.application.client_platform import ClientPlatformError
+
+    working()
+    stale = command("conversation.delete", "stale", {"undo": True}, revision="99")
+    with pytest.raises(ClientPlatformError, match="revision_conflict"):
+        platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("stale:key"), command=stale, target=CHAT)
+    assert platform.registry.active(CHAT)[0].status != "stopping"
+
+
 def test_a_chat_deleted_along_with_something_else_is_never_left_in_between(platform, working, timers):
-    """As with its workflow or its design, which delete their chats themselves."""
+    """As with its workflow or its design, which delete their chats themselves and don't wait."""
     from row_bot import thread_cleanup
 
-    end = working("So far")
+    end = working("So far", deaf=True)
+    _steer(platform)
     assert thread_cleanup.delete_threads([CHAT]).deleted == 0
-    assert CHAT not in _listed(platform)
-    assert len(timers) == 1
+    assert _ordinary(platform)
+    assert _waiting(platform) == [("And one more thing", "paused")]
     end()
-    assert _finish() == 1
+    assert thread_cleanup.delete_threads([CHAT]).deleted == 1
     assert _gone()
 
 
-def test_a_helper_still_working_is_stopped_with_the_chat_and_goes_with_it(platform, timers):
+@pytest.mark.parametrize("status", ["running", "waiting_approval", "interrupted"])
+def test_the_chats_helpers_stop_with_it_and_go_with_it(platform, timers, status):
     from row_bot import agent_runs
 
-    run = agent_runs.create_agent_run(kind="subagent", status="running", parent_thread_id=CHAT,
+    run = agent_runs.create_agent_run(kind="subagent", status=status, parent_thread_id=CHAT,
                                       thread_id="helper-of-a", prompt="Look it up", display_name="Helper")
-    _run(platform, "conversation.delete", "delete", {"undo": True})
+    assert _run(platform, "conversation.delete", "delete", {"undo": True})["status"] == "DeleteCompleted"
     assert CHAT not in _listed(platform)
     assert agent_runs.get_agent_run(run["id"])["status"] == "stopped"
     assert _finish() == 1 and _gone()
     assert agent_runs.get_agent_run(run["id"]) is None
 
 
-def test_a_helper_waiting_for_an_approval_does_not_keep_the_chat_from_being_removed(platform, timers):
-    from row_bot import agent_runs
+def test_a_helper_that_does_not_stop_keeps_the_chat(platform, impatient, monkeypatch):
+    from row_bot import agent_runner, agent_runs
 
-    run = agent_runs.create_agent_run(kind="subagent", status="waiting_approval", parent_thread_id=CHAT,
+    run = agent_runs.create_agent_run(kind="subagent", status="running", parent_thread_id=CHAT,
                                       thread_id="helper-of-a", prompt="Look it up", display_name="Helper")
-    _run(platform, "conversation.delete", "delete", {"undo": True})
-    timers.clear()
-    if not _finish():
-        assert len(timers) == 1, "it is tried again by itself"
-        assert _finish() == 1
-    assert _gone()
-    assert agent_runs.get_agent_run(run["id"]) is None
+    monkeypatch.setattr(agent_runner, "list_active_agent_run_ids", lambda: [run["id"]])
+    assert _run(platform, "conversation.delete", "delete", {"undo": True})["status"] == "DeleteBlocked"
+    assert _ordinary(platform)
 
 
 @pytest.mark.parametrize("phase", ["admission_closed", "stop_requested"])

@@ -559,10 +559,28 @@ def command_progress(owner_id: str, key: str, result: dict) -> None:
             raise AdmissionError("operation_uncertain")
 
 
+_NOTHING_STARTS: list[str] = []
+
+
+@contextlib.contextmanager
+def nothing_starts(*conversation_ids: str) -> Iterator[None]:
+    """No turn starts in these chats meanwhile, though they are open: their work is being stopped for a delete. Kept
+    in memory only, so a crash leaves nothing of it."""
+    with _LOCK:
+        _NOTHING_STARTS.extend(conversation_ids)
+    try:
+        yield
+    finally:
+        with _LOCK:
+            for conversation_id in conversation_ids:
+                _NOTHING_STARTS.remove(conversation_id)
+
+
 def reserve(conversation_id: str, submission_id: str, generation_id: str, *, command_id: str = "",
             queued_pass_id: str = "", resume_pending: bool = False) -> dict:
     with transaction() as conn:
-        if conn.execute("SELECT 1 FROM conversation_deletion_receipts WHERE conversation_id=?", (conversation_id,)).fetchone():
+        if (conversation_id in _NOTHING_STARTS
+                or conn.execute("SELECT 1 FROM conversation_deletion_receipts WHERE conversation_id=?", (conversation_id,)).fetchone()):
             raise AdmissionError("conversation_deleting")
         conn.execute("INSERT OR IGNORE INTO conversation_lifecycle(conversation_id) VALUES(?)", (conversation_id,))
         lifecycle = conn.execute("SELECT * FROM conversation_lifecycle WHERE conversation_id=?", (conversation_id,)).fetchone()

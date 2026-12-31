@@ -12,6 +12,9 @@ import {
 export const DELETE_WORDS =
   'This deletes its messages and attachments, and stops anything still running in it. Designs and code folders it used stay.';
 
+/** Most work stops at once; only a longer stop is said. The server waits for it, up to ten seconds. */
+const SAY_STOPPING_MS = 1_000;
+
 type Notify = (
   message: string,
   tone?: NoticeTone,
@@ -72,9 +75,14 @@ export function deleteWithUndo(
     release(id);
     void controller.loadMoreConversations(true);
   };
+  const stopping = setTimeout(
+    () => notify(`Stopping the work in '${title}' before deleting it…`),
+    SAY_STOPPING_MS,
+  );
   // The id and revision confirmed: a conversation changed since is refused by
   // the server, never something else deleted.
   void deleteOneConversation(controller, conversation)
+    .finally(() => clearTimeout(stopping))
     .then((outcome) => {
       if (outcome.status !== 'deleted') {
         notify(
