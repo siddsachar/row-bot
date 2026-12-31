@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from row_bot import embedding_providers as owner
-from row_bot import memory_policy
+from row_bot import memory_policy, torch_threads
 from row_bot.embedding_config import LOCAL_MODELS
 from tests.subsystem.knowledge_graph.test_knowledge_projection_recovery import add, projection_stack  # noqa: F401
 
@@ -139,6 +139,7 @@ def test_a_look_up_with_a_limit_gives_up_and_isnt_done_later(lane):
 
 
 def test_the_real_layers_let_look_ups_in_and_the_vectors_stay_the_same(monkeypatch):
+    torch_threads.start()
     torch = pytest.importorskip("torch")
     lane = owner._LocalEmbeddingLane()
     monkeypatch.setattr(owner, "_LOCAL_EMBEDDING_EXECUTOR", lane)
@@ -173,6 +174,7 @@ def offered_model(folder, key, *, layers=3, size=32, heads=4, inner=64):
     and pooling are the real one's, from its published settings."""
     import json
 
+    torch_threads.start()
     import torch
     from tokenizers import Tokenizer, models, pre_tokenizers
     from transformers import BertConfig, BertModel, NomicBertConfig, NomicBertModel, PreTrainedTokenizerFast

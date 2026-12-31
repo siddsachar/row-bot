@@ -238,6 +238,9 @@ class LocalFunASRProvider:
         if not status.ready or status.model_path is None:
             raise SenseVoiceUnavailableError(status.reason)
         if self._model_factory is None:
+            from row_bot import torch_threads
+
+            torch_threads.start()
             from funasr import AutoModel
 
             self._model_factory = AutoModel
