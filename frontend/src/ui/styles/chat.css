@@ -1039,6 +1039,14 @@ button.conversation-waiting-chip:hover {
 .activity-step {
   position: relative;
 }
+/* A finished job's check: the answer it began from, above its steps. */
+.activity-first-answer {
+  min-width: 0;
+  margin: 2px 0 10px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
 .activity-step::before {
   content: '';
   position: absolute;

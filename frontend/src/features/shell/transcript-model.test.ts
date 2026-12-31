@@ -9,6 +9,7 @@ import {
   carriedOnAfterSetup,
   foldLive,
   keepUnchanged,
+  liveCheck,
   liveMedia,
   liveTurn,
   messageKeys,
@@ -1015,5 +1016,51 @@ describe('a saved answer keeps the key of the live row it replaced', () => {
         item({ id: 'assistant:live:pass:three' }),
       ]),
     ).toEqual([LIVE, 'assistant:live:pass:two', 'assistant:live:pass:three']);
+  });
+});
+
+describe('a finished job being checked', () => {
+  const words = (id: string, text: string): TranscriptRow => ({
+    id: `assistant:checkpoint:${id}`,
+    message_id: id,
+    role: 'assistant',
+    blocks: text ? [{ type: 'text', text }] : [],
+  });
+  const work = {
+    ...words('work', ''),
+    traces: [savedTrace('call-1', 'read_file', null)],
+  };
+  const closing = { ...words('closing', ''), first_answer: 'It is ready.' };
+  const step = {
+    ...words('step', ''),
+    traces: [savedTrace('call-2', 'read_file', null)],
+  };
+
+  it('keeps the check apart from the work, with the first answer and its own steps', () => {
+    const items = buildTranscript([user, work, closing, step]);
+
+    expect(items.map((item) => item.firstAnswer)).toEqual([
+      undefined,
+      undefined,
+      'It is ready.',
+    ]);
+    expect(items[1].traces).toHaveLength(1);
+    expect(items[2].traces).toHaveLength(1);
+    // The live line stands for it while it is the newest thing in the chat.
+    expect(liveCheck(items)).toBe(items[2]);
+  });
+
+  it('leaves its place in the chat once the answer is written', () => {
+    const items = buildTranscript([
+      user,
+      work,
+      closing,
+      step,
+      words('answer', 'It is ready, with one correction.'),
+    ]);
+
+    expect(items).toHaveLength(4);
+    expect(items[2].firstAnswer).toBe('It is ready.');
+    expect(liveCheck(items)).toBeUndefined();
   });
 });

@@ -12,7 +12,7 @@ import re
 import uuid
 from collections import OrderedDict
 from contextlib import AbstractContextManager, contextmanager
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Iterator
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -46,7 +46,7 @@ from row_bot.providers.stop_reason import (CUT_CALL_KEY, MALFORMED_CALL_STOP_REA
 from row_bot.providers.tool_protocol import KIMI_CALL_ID, accepted_call_id, new_call_id
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
-from row_bot import history_hygiene
+from row_bot import final_check, history_hygiene
 from row_bot import turn_context
 from row_bot.turn_context import is_hidden_message, is_person_message, is_turn_context_message
 from row_bot.log_redaction import what_failed
@@ -5058,6 +5058,7 @@ def _prepare_agent_request(
     # This turn's context: built on the turn's first call, persisted through the hook's
     # ``messages`` update (LangGraph's add_messages reducer appends it after the turn's message),
     # and found in the checkpoint by every later call of the turn.
+    state = {**state, "messages": final_check.during_the_check(state.get("messages") or [])}
     budget = state.get("execution_budget")
     _current_voice_mode_var.set(bool(((config or {}).get("configurable") or {}).get("voice_mode")))
     messages, created = _with_turn_context(list(state.get("messages") or []), budget)
@@ -5465,21 +5466,98 @@ def _open_items_note(items: list[str]) -> str:
             "Carry on with them now, or say in a line what stops you.")
 
 
+# The turns whose next reply is held back, as its closing would be checked first. Decided before the model writes it and
+# kept until it has: whatever changes meanwhile (a helper agent finishes, the level or the switch changes), a reply the
+# person already sees is never folded away.
+_CLOSINGS_HELD: dict[str, bool] = {}
+
+
+def _hold_closing(config: dict | None, held: bool) -> None:
+    if key := _preparation_carrier_key(config):
+        with _PREPARATION_CARRIER_LOCK:
+            _CLOSINGS_HELD.pop(key, None)
+            if held:
+                _CLOSINGS_HELD[key] = True
+            while len(_CLOSINGS_HELD) > 128:
+                _CLOSINGS_HELD.pop(next(iter(_CLOSINGS_HELD)))
+
+
+def _closing_is_held(config: dict | None) -> bool:
+    with _PREPARATION_CARRIER_LOCK:
+        return _CLOSINGS_HELD.get(_preparation_carrier_key(config), False)
+
+
+def _final_check_facts(state: Mapping[str, Any]) -> dict[str, Any]:
+    """What decides whether a larger job's closing is checked first (``final_check.may_close``)."""
+    from row_bot.tools.shell_tool import run_seconds_left
+
+    def agents_working() -> bool:
+        from row_bot.agent_orchestrator import waits_for_agents
+
+        try:
+            return waits_for_agents(_current_thread_id_var.get("") or "", _current_generation_id_var.get("") or "")
+        except Exception:
+            logger.warning("Whether the turn waits for its agents could not be read", exc_info=True)
+            return True  # No check, rather than one of half the work.
+
+    budget = state.get("execution_budget") or {}
+    left = (int(budget["max_iterations"]) - int(budget["used_iterations"])
+            if {"max_iterations", "used_iterations"} <= budget.keys() else None)
+    return {"on": final_check.switch_on(), "turn_kind": current_turn_kind(),
+            "surface": _current_runtime_surface_var.get(""), "approval_mode": get_approval_mode(), "rounds_left": left,
+            "seconds_left": run_seconds_left(), "agents_working": agents_working}
+
+
+def _latest_results(messages: list) -> list:
+    """Every tool result since the model's last reply: in a parallel batch a refusal may not be last."""
+    latest: list = []
+    for message in reversed(messages):
+        if not isinstance(message, ToolMessage):
+            break
+        latest.append(message)
+    return latest
+
+
+def _continues_with_final_check(state: Mapping[str, Any], config: dict | None = None) -> AIMessage | None:
+    """The model's closing, folded, when the turn should go on once to check a larger job, else None."""
+    messages = list(state.get("messages") or [])
+    last = messages[-1] if messages else None
+    if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None)
+            or stopped_at_output_limit(provider_stop_reason(getattr(last, "response_metadata", None)))
+            or not final_check.is_finish(_text_of(last))
+            or any(_refused_or_stopped(message) for message in _latest_results(messages[:-1]))
+            or not _closing_is_held(config)):
+        return None
+    return final_check.fold(last)
+
+
+def _says_it_is_not_checked(state: Mapping[str, Any]) -> AIMessage | None:
+    """The reply after the check with a line that nothing was checked, when nothing ran and it doesn't say so."""
+    messages = list(state.get("messages") or [])
+    last = messages[-1] if messages else None
+    if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None) or not isinstance(last.content, str)
+            or not last.content.strip()
+            or not final_check.ran_nothing_since_change(messages, current_turn_kind())):
+        return None
+    return last.model_copy(update={"content": last.content.rstrip() + final_check.NOT_CHECKED})
+
+
 # LangGraph passes the hooks their config only when it is typed RunnableConfig; typed otherwise, config was None and
 # the request was built with no thread, so the browser or computer picture never went with it.
 def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
-    after an empty reply to a tool result, after one that reached its limit while still thinking, or once after a
-    computer-use reply that left the person's list open."""
+    after an empty reply to a tool result, after one that reached its limit while still thinking, once after a
+    computer-use reply that left the person's list open, or once to check a larger job before its closing goes out."""
     update = post_model_budget_hook(state, config)
     line = (_continues_after_cut_call(state) or _continues_after_progress_line(state)
             or _continues_after_empty_reply(state, config)
-            or _continues_with_open_items(state))
+            or _continues_with_open_items(state) or _continues_with_final_check(state, config))
     if line is None:
         last = (state.get("messages") or [None])[-1]
         if _wrote_no_call(last):
             raise _broken_off(last, _provider_name(getattr(_last_preparation_inputs(config), "provider_id", None)), "")
-        return update
+        unchecked = _says_it_is_not_checked(state)
+        return update if unchecked is None else {**update, "messages": [unchecked]}
     from langgraph.types import Command
 
     return Command(update={**update, "messages": [line]}, goto="pre_model_hook")
@@ -5493,10 +5571,10 @@ CUT_REPLY_NOTE = ("Row-Bot note, not from the person: that reply was cut short w
 
 def turn_went_on_after(reply: Any, shown: str) -> bool:
     """Whether *shown*, the words on the screen, came after *reply*, the chat's last saved message: the turn went on
-    from it (a progress line, an empty or a cut reply) and these aren't its own words."""
+    from it (a progress line, an empty or a cut reply, a check of the finished job) and these aren't its own words."""
     marks = getattr(reply, "additional_kwargs", None) or {}
     if not {turn_context.CUT_REPLY_KEY, "platform_public_content", PROGRESS_LINE_KEY, EMPTY_REPLY_KEY,
-            OPEN_ITEMS_KEY} & marks.keys():
+            OPEN_ITEMS_KEY, final_check.FINAL_CHECK_KEY} & marks.keys():
         return False
     return _text_of(reply).split() != shown.split()
 
@@ -5508,7 +5586,16 @@ def _thinking_limit_note() -> HumanMessage:
 
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one, or with the carry-on note after a progress line, an empty reply or a cut one the turn went on from."""
+    one, or with the carry-on note after a progress line, an empty reply or a cut one the turn went on from. While a
+    larger job is checked, the check's note stays where it began."""
+    checked = final_check.first_answer_alone(conversation)
+    if checked is not None:
+        refused = any(_refused_or_stopped(message) for message in conversation[:checked]
+                      if isinstance(message, ToolMessage))
+        messages = final_check.with_note(messages, conversation, turn_kind=current_turn_kind(),
+                                         approval_mode=get_approval_mode(), refused=refused)
+        if checked == len(conversation) - 1:
+            return messages
     marks = (conversation[-1].additional_kwargs or {}) if conversation and isinstance(conversation[-1], AIMessage) else {}
     if turn_context.CUT_REPLY_KEY in marks:
         return [*messages, HumanMessage(content=CUT_REPLY_NOTE,
@@ -5575,6 +5662,11 @@ def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
     from row_bot.browser.model_view import with_page_picture
     llm_messages = with_page_picture(llm_messages, str(((config or {}).get("configurable") or {}).get("thread_id") or ""))
     llm_messages = _with_progress_note(llm_messages, list(state.get("messages") or []))
+    # What the check itself writes is held back too: cut short, it would leave half an answer above the whole first one.
+    due = final_check.may_close(list(state.get("messages") or []), **_final_check_facts(state))
+    _hold_closing(config, due)
+    if due or final_check.first_answer_alone(list(state.get("messages") or [])) is not None:
+        _emit_context_event("closing_held", {})
     if execution is not None:
         generation_registry.check_dispatch(execution)
         from row_bot.application.client_queue import acknowledge_consumed, take
@@ -8545,7 +8637,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         except TaskStoppedError:
             raise
         except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
-            return _handle_agent_terminal(agent, config, exc)
+            return _first_answer_put_back(config)[1] or _handle_agent_terminal(agent, config, exc)
         except Exception as exc:
             if stop_event.is_set():
                 # Stop ended the model call (it closes a request mid-way): stopped, not failed.
@@ -8600,6 +8692,8 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
             logger.info("invoke_agent: interrupted after %.1fs",
                         time.monotonic() - _invoke_t0)
             return interrupt_result
+        if first := _its_first_answer(state, config):
+            return first
 
         if state and state.values:
             for msg in reversed(state.values.get("messages", [])):
@@ -8623,7 +8717,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
             config=config,
         )
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
-        return _handle_agent_terminal(agent, config, exc)
+        return _first_answer_put_back(config)[1] or _handle_agent_terminal(agent, config, exc)
     except Exception as exc:
         if _refused(_provider_refusal(exc)):
             _leave_declined_turn_out(config)
@@ -8634,6 +8728,8 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         logger.info("invoke_agent: interrupted after %.1fs",
                     time.monotonic() - _invoke_t0)
         return interrupt_result
+    if first := _its_first_answer(state, config):
+        return first
     # The agent returns messages; the last AI message is the answer
     messages = result.get("messages", [])
     for msg in reversed(messages):
@@ -8888,6 +8984,41 @@ def _route_waiting_parent_input(user_input: str, config: dict):
         raise
 
 
+def _first_answer_put_back(config: dict | None) -> tuple[str, str]:
+    """When a check of a finished job ended without a reply: the id and the words of the answer it began from, which
+    is the answer again; ("", "") otherwise."""
+    from row_bot.threads import put_back_first_answer
+    try:
+        return put_back_first_answer(str(((config or {}).get("configurable") or {}).get("thread_id") or ""))
+    except Exception:
+        logger.warning("The answer from before the check could not be put back", exc_info=True)
+        return "", ""
+
+
+def _its_first_answer(state: Any, config: dict | None) -> str:
+    """The turn is over with its check still open: the answer it began from, which is the answer again; else ""."""
+    messages = list((getattr(state, "values", None) or {}).get("messages") or [])
+    return _first_answer_put_back(config)[1] if final_check.first_answer_alone(messages) is not None else ""
+
+
+def _with_the_answer_it_had(run: Callable[[], str | dict], config: dict) -> str | dict:
+    """An invoked turn's result, or the job's first answer when its check ended without a reply (``final_check``)."""
+    try:
+        result = run()
+    except TaskStoppedError:
+        _first_answer_put_back(config)
+        raise
+    except Exception as exc:
+        words = _first_answer_put_back(config)[1]
+        if not words or _refused(_provider_refusal(exc)):
+            raise
+        logger.warning("The check before the answer broke off: %s", exc)
+        return words
+    if isinstance(result, dict) and result.get("type") == "interrupt":
+        return result
+    return _first_answer_put_back(config)[1] or result
+
+
 def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
                  *, stop_event: threading.Event | None = None) -> str | dict:
     """Invoke the shared parent graph and apply the durable orchestration guard."""
@@ -8904,12 +9035,12 @@ def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
     try:
         try:
             with _following(started):
-                result = _invoke_agent_graph(
+                result = _with_the_answer_it_had(lambda: _invoke_agent_graph(
                     user_input,
                     enabled_tool_names,
                     config,
                     stop_event=stop_event,
-                )
+                ), config)
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"
@@ -9265,6 +9396,15 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         repaired = repaired_arguments(request.tool, call.get("args"))
         if repaired != call.get("args"):
             request = request.override(tool_call={**call, "args": repaired})
+    name = _tool_call_runtime_name(request.tool_call or {})
+    from row_bot.tools.outward import reaches_out
+
+    if refused_now := final_check.refusal(
+            _current_turn_messages_var.get() or (), *final_check.called(request.tool_call or {}), current_turn_kind(),
+            reaches_out=reaches_out, helpers=lambda began, started: final_check.helpers_ran(
+                get_current_thread_id(), began, started)):
+        return ToolMessage(content=refused_now,
+                           tool_call_id=str((request.tool_call or {}).get("id") or ""), name=name)
     if handle is not None:
         generation_registry.check_dispatch(handle)
         handle.external_outcome = "uncertain"
@@ -10666,7 +10806,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
     except TaskStoppedError:
         raise
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
-        return _handle_agent_terminal(agent, config, exc)
+        return _first_answer_put_back(config)[1] or _handle_agent_terminal(agent, config, exc)
     except Exception as exc:
         if stop_event and stop_event.is_set():
             raise TaskStoppedError("Task stopped during resume") from exc
@@ -10689,6 +10829,8 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         if all_interrupts:
             return {"type": "interrupt", "interrupts": all_interrupts}
 
+    if first := _its_first_answer(state, config):
+        return first
     # Extract final answer
     if state and state.values:
         for msg in reversed(state.values.get("messages", [])):
@@ -10711,14 +10853,14 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
     try:
         try:
             with _following(started):
-                result = _resume_invoke_agent_graph(
+                result = _with_the_answer_it_had(lambda: _resume_invoke_agent_graph(
                     enabled_tool_names,
                     config,
                     approved,
                     interrupt_ids=interrupt_ids,
                     resume_values=resume_values,
                     stop_event=stop_event,
-                )
+                ), config)
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"
@@ -11172,11 +11314,15 @@ def _stream_graph(agent, input_data, config: dict,
     _reasoning_chunks = 0
     _tool_result_count = 0
     _stopped_by_user = False
+    # The words of a reply that may be checked before it goes out (``final_check``): a tool call shows they weren't
+    # the closing, and they go out. When the check starts, they stay with its steps (``final_check``).
+    _held: list[str] | None = None
     _provider_calls: list[dict[str, Any]] = []
     _current_provider_call: dict[str, Any] | None = None
     _provider_call_index = 0
     _last_tool_result_at: float | None = None
     _current_stop_event_var.set(stop_event)
+    _hold_closing(config, False)  # A call made again after a failure has no request prepared here: nothing holds it.
 
     def _relative_ms(moment: float) -> float:
         return (moment - _graph_stream_started) * 1000.0
@@ -11225,6 +11371,27 @@ def _stream_graph(agent, input_data, config: dict,
         _provider_calls.append(_public_provider_call(_current_provider_call))
         _current_provider_call = None
 
+    def _let_go() -> Iterator[tuple[str, Any]]:
+        """The held words, now that they are to be seen."""
+        nonlocal _held, _new_step
+        words, _held = "".join(_held or ()), None
+        if words:
+            _append_step_words(full_answer, words, _new_step)
+            _new_step = False
+            yield ("token", words)
+
+    def _without_a_checked_reply() -> Iterator[tuple[str, Any]]:
+        """The turn ends: what was held goes out, and a check that got to no reply leaves the answer it began from.
+        Says whether it did: then the turn has its answer, and the backup model has nothing to finish."""
+        nonlocal _held, _new_step
+        message_id, words = _first_answer_put_back(config)
+        if words:
+            _held, _new_step = [words], True  # In place of what the check had begun to write, which nobody saw.
+        yield from _let_go()
+        if words:
+            yield from _platform_output_id_binding_events(config, message_id, segment_id=_platform_segment_id)
+        return bool(words)
+
     def _words_still_held() -> Iterator[tuple[str, str]]:
         """The stream ended, perhaps cut or stopped: words held back as a possible tag are shown after all."""
         nonlocal _new_step, _answer_chars, _answer_chunks, _reasoning_chars, _reasoning_chunks
@@ -11236,6 +11403,9 @@ def _stream_graph(agent, input_data, config: dict,
                 continue
             _answer_chars += len(part["text"])
             _answer_chunks += 1
+            if _held is not None:
+                _held.append(part["text"])
+                continue
             _append_step_words(full_answer, part["text"], _new_step)
             _new_step = False
             yield ("token", part["text"])
@@ -11362,6 +11532,9 @@ def _stream_graph(agent, input_data, config: dict,
         if mode == "custom":
             if isinstance(data, dict):
                 event_type = str(data.get("type") or "")
+                if event_type == "closing_held":
+                    yield from _let_go()
+                    _held = []
                 if event_type == "platform_segment":
                     _platform_segment_id = str((data.get("payload") or {}).get("segment_id") or "")
                     yield ("platform_segment", data.get("payload") or {})
@@ -11384,6 +11557,19 @@ def _stream_graph(agent, input_data, config: dict,
             for node, ndata in data.items():
                 if not isinstance(ndata, dict):
                     continue
+                if node == "post_model_hook" and _held is not None:
+                    if any(final_check.FINAL_CHECK_KEY in (getattr(m, "additional_kwargs", None) or {})
+                           for m in ndata.get("messages", [])):
+                        _held = None
+                        yield ("final_check", {})
+                    else:
+                        yield from _let_go()
+                # (A reply that didn't come word by word is read whole from the checkpoint, with this line.)
+                if node == "post_model_hook" and _joined_visible_answer(full_answer) and any(
+                        _content_to_str(getattr(m, "content", "")).endswith(final_check.NOT_CHECKED)
+                        for m in ndata.get("messages", [])):
+                    full_answer.append(final_check.NOT_CHECKED)
+                    yield ("token", final_check.NOT_CHECKED)
                 for m in ndata.get("messages", []):
                     if getattr(m, "type", "") == "ai" and getattr(m, "id", None) and _platform_segment_id:
                         _platform_outputs.append((m, _platform_segment_id))
@@ -11396,6 +11582,7 @@ def _stream_graph(agent, input_data, config: dict,
                     # Tool call initiated by the agent
                     tc_list = getattr(m, "tool_calls", [])
                     if tc_list:
+                        yield from _let_go()
                         provider_call = _ensure_provider_call(event_seen_at)
                         for tc in tc_list:
                             provider_call["tool_calls"] = int(provider_call.get("tool_calls") or 0) + 1
@@ -11488,6 +11675,7 @@ def _stream_graph(agent, input_data, config: dict,
                 getattr(msg, "tool_calls", []) or getattr(msg, "tool_call_chunks", [])
             )
             if has_tool_call_chunk:
+                yield from _let_go()
                 provider_call["tool_call_chunks"] = int(provider_call.get("tool_call_chunks") or 0) + 1
             decoded_parts = decode_ai_stream_parts(msg, decoder, meta)
             if not decoded_parts:
@@ -11510,7 +11698,7 @@ def _stream_graph(agent, input_data, config: dict,
                     thinking_signalled = True
                     yield ("thinking_token", decoded_text)
                 elif part.get("type") == "text":
-                    if not decoded_text.strip() and not _joined_visible_answer(full_answer):
+                    if not decoded_text.strip() and not _joined_visible_answer([*full_answer, *(_held or ())]):
                         continue
                     thinking_signalled = False
                     first_answer_ms = _relative_ms(time.perf_counter())
@@ -11523,6 +11711,11 @@ def _stream_graph(agent, input_data, config: dict,
                     provider_call["answer_chars"] = int(provider_call.get("answer_chars") or 0) + len(decoded_text)
                     _answer_chars += len(decoded_text)
                     _answer_chunks += 1
+                    if _held is not None:
+                        if not _held:
+                            yield ("thinking", None)  # The model answers; its words wait.
+                        _held.append(decoded_text)
+                        continue
                     _append_step_words(full_answer, decoded_text, _new_step)
                     _new_step = False
                     yield ("token", decoded_text)
@@ -11530,6 +11723,9 @@ def _stream_graph(agent, input_data, config: dict,
 
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
         yield from _words_still_held()
+        if (yield from _without_a_checked_reply()):
+            yield ("done", _joined_visible_answer(full_answer))  # The job was done, and that is its answer.
+            return
         terminal = _handle_agent_terminal(
             agent,
             config,
@@ -11544,16 +11740,25 @@ def _stream_graph(agent, input_data, config: dict,
         yield from _words_still_held()
         if stop_event and stop_event.is_set():
             # Stop ended the model call (it closes a request mid-way): stopped, not an API error.
+            yield from _without_a_checked_reply()
             logger.info("_stream_graph: the model call ended after Stop (%s)", type(exc).__name__)
             return
         exc_str = str(exc)
+        answered = yield from _without_a_checked_reply()  # The backup model has nothing to finish then.
         if _refused_by_caller(exc):
             # The caller's own limit (Learning's evaluation budget), not the provider: no API-error notice.
             logger.info("A model call was refused by its caller's limit: %s", exc_str)
             yield ("error", exc_str)
             return
-        backup_model.note_failure(exc)
+        if not answered:
+            backup_model.note_failure(exc)
         refusal = _provider_refusal(exc)
+        if answered and not _refused(refusal):
+            # The job is done and answered; only its check broke off. As an error a workflow would send its whole
+            # message again, and do all of it twice.
+            logger.warning("The check before the answer broke off: %s", exc_str)
+            yield ("done", _joined_visible_answer(full_answer))
+            return
         if refusal:
             logger.warning("The provider can't answer: %s", exc_str)
             _notify_api_error(refusal[-1][1])
@@ -11692,6 +11897,9 @@ def _stream_graph(agent, input_data, config: dict,
         return
 
     yield from _words_still_held()
+    if _stopped_by_user or _browser_budget_exceeded:
+        yield from _without_a_checked_reply()
+    yield from _let_go()
     _stream_done_at = time.perf_counter()
     _finish_provider_call(_stream_done_at, "complete")
     phase_timings["generation.provider_stream_ms"] = (
@@ -11756,6 +11964,8 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("interrupt", all_interrupts)
             return
 
+    if final_check.first_answer_alone(list((getattr(state, "values", None) or {}).get("messages") or [])) is not None:
+        yield from _without_a_checked_reply()
     latest_ai_message = _latest_ai_message_from_state(agent, config, stopped=_stopped_by_user)
 
     visible_answer = _joined_visible_answer(full_answer)

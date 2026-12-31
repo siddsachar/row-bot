@@ -173,6 +173,7 @@ _BOOL_FIELDS = {
     ("preferences", "dream_cycle.enabled"),
     ("preferences", "desktop_notifications"),
     ("preferences", "keep_awake"),
+    ("preferences", "check_larger_jobs"),
     ("learning", "enabled"),
     ("learning", "paused"),
     ("learning", "sources.my_chats"),
@@ -730,7 +731,7 @@ def _write_json_setting(root: Path, page: str, field: str, value: Any) -> None:
         path, keys = root / "user_config.json", ("identity", key)
     elif page == "preferences" and field == "window_mode":
         path, keys = root / "app_config.json", ("window_mode",)
-    elif page == "preferences" and field in {"desktop_notifications", "keep_awake"}:
+    elif page == "preferences" and field in {"desktop_notifications", "keep_awake", "check_larger_jobs"}:
         path, keys = root / "user_config.json", (field,)
     elif page == "preferences" and field.startswith("dream_cycle."):
         path, keys = root / "dream_config.json", (field.split(".", 1)[1],)

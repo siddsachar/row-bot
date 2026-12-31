@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from collections.abc import Iterator, Sequence
 from typing import Any
 
+from row_bot.turn_context import FINAL_CHECK_KEY, MAX_FIRST_ANSWER_BYTES
 
 _PUBLIC_REFERENCE = re.compile(r"^[A-Za-z0-9:_-]{1,256}$")
 # Inputs the server started, shown as a short note instead of the person's
@@ -555,7 +556,7 @@ class BlobReader:
         from_editor: dict[str, str] | None = None
         held: list[dict[str, str]] = []
         kept_out: list[dict[str, str]] = []
-        approval_id = refused = ""
+        approval_id = refused = first_answer = ""
         chart_position, chart_label = None, ""
         if name == "ToolMessage" and "artifact" in fields:
             chart_position, chart_label = self.chart_artifact(fields["artifact"])
@@ -572,6 +573,7 @@ class BlobReader:
                     "row_bot_ui",
                     "row_bot_turn_context",
                     "mid_turn",
+                    FINAL_CHECK_KEY,
                 },
             )
             if name == "HumanMessage" and "row_bot_turn_context" in metadata:
@@ -654,6 +656,8 @@ class BlobReader:
                         media_error = candidate
                 if "platform_refused" in metadata:
                     refused = self.text(metadata["platform_refused"], 32)
+            if name == "AIMessage" and FINAL_CHECK_KEY in metadata and self.node(metadata[FINAL_CHECK_KEY]).kind == "str":
+                first_answer = self.text(metadata[FINAL_CHECK_KEY], MAX_FIRST_ANSWER_BYTES)
         cut_short = name == "AIMessage" and "response_metadata" in fields and self.cut_short(fields["response_metadata"])
         # Only the personal model's answer says so: never a step that calls a tool (a stuck run's).
         answered_by = ("personal_model" if name == "AIMessage" and not note and not tool_ids and not tool_ids_lazy
@@ -667,7 +671,7 @@ class BlobReader:
                 "mid_turn": mid_turn,
                 "linked_from": linked_from, "from_editor": from_editor, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
-                "cut_short": cut_short, "answered_by": answered_by}
+                "cut_short": cut_short, "answered_by": answered_by, "first_answer": first_answer}
 
     def _starts(self, position: int | None, text: str) -> bool:
         """Whether the string stored at *position* starts with *text*, reading no more of it than that."""
@@ -906,6 +910,8 @@ class BlobReader:
             row["approval_id"] = record["approval_id"]
         if record.get("cut_short"):
             row["cut_short"] = True
+        if record.get("first_answer"):
+            row["first_answer"] = record["first_answer"]
         if record.get("answered_by"):
             row["answered_by"] = record["answered_by"]
         if record.get("used_lesson"):

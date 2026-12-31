@@ -105,6 +105,11 @@ def waits_end_by(timeout_seconds: float | None) -> Iterator[None]:
         _RUN_ENDS_AT = before
 
 
+def run_seconds_left() -> float | None:
+    """What is left of a headless run's --timeout, or None without one."""
+    return None if _RUN_ENDS_AT is None else _RUN_ENDS_AT - time.monotonic()
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # SAFETY CLASSIFICATION
 # ═════════════════════════════════════════════════════════════════════════════

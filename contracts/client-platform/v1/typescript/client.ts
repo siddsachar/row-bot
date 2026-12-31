@@ -4760,6 +4760,7 @@ export type PluginTogglePayload = {
 };
 export type PreferenceSettingsSnapshot = {
   "availability": "available" | "unavailable";
+  "check_larger_jobs"?: boolean;
   "desktop_notifications"?: boolean;
   "dream_cycle": DreamCycleSettingsSnapshot;
   "identity": IdentitySettingsSnapshot;
@@ -6799,6 +6800,7 @@ export type TranscriptRow = {
   "content_ref"?: string | null;
   "content_status"?: "inline" | "lazy" | "oversized" | null;
   "cut_short"?: boolean;
+  "first_answer"?: string | null;
   "from_editor"?: FromEditor | null;
   "held"?: Array<HeldMessage>;
   "id": string;
@@ -19936,6 +19938,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "availability": {"enum":["available","unavailable"],"title":"Availability","type":"string"},
+"check_larger_jobs": {"default":true,"title":"Check Larger Jobs","type":"boolean"},
 "desktop_notifications": {"default":true,"title":"Desktop Notifications","type":"boolean"},
 "dream_cycle": {"$ref":"#/$defs/DreamCycleSettingsSnapshot"},
 "identity": {"$ref":"#/$defs/IdentitySettingsSnapshot"},
@@ -23539,6 +23542,7 @@ const wireDefs: Record<string, any> = {
 "content_ref": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Content Ref"},
 "content_status": {"anyOf":[{"enum":["inline","lazy","oversized"],"type":"string"},{"type":"null"}],"default":null,"title":"Content Status"},
 "cut_short": {"default":false,"title":"Cut Short","type":"boolean"},
+"first_answer": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"First Answer"},
 "from_editor": {"anyOf":[{"$ref":"#/$defs/FromEditor"},{"type":"null"}],"default":null},
 "held": {"items":{"$ref":"#/$defs/HeldMessage"},"maxItems":10,"title":"Held","type":"array"},
 "id": {"maxLength":1024,"minLength":1,"title":"Id","type":"string"},
