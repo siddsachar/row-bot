@@ -1379,7 +1379,8 @@ _CATCH_UP_PORTION = 16  # A save waits for a portion at most, and search has eac
 
 
 def add_waiting_to_search(*, cancelled: Callable[[], bool] | None = None) -> None:
-    """Add what waits to search, a small portion at a time. Raises, with why kept for Settings, when it can't."""
+    """Add what waits to search, a small portion at a time. Raises, with why kept for Settings, when it can't, and
+    ``KnowledgeProjectionRaced`` when memories kept changing under it: nothing failed, the rest still waits."""
     from row_bot import memory_index_retry
     from row_bot.embedding_config import active_embedding_metadata
 
@@ -1390,7 +1391,7 @@ def add_waiting_to_search(*, cancelled: Callable[[], bool] | None = None) -> Non
         except (OSError, ValueError, TypeError, KeyError):
             portion = None  # Nothing to add to: the whole index is made again.
     with memory_index_retry.at_work():
-        tries = 0
+        tries, revision = 0, _projection_state()["revision"]
         while deferred_search_work():
             before = len(waiting_for_search())
             try:
@@ -1401,8 +1402,13 @@ def add_waiting_to_search(*, cancelled: Callable[[], bool] | None = None) -> Non
                 if not (cancelled is not None and cancelled()):
                     _persist_projection_failure("upsert_incomplete", exc)
                 raise
-            tries = 0 if len(waiting_for_search()) < before else tries + 1
+            if len(waiting_for_search()) < before:
+                tries, revision = 0, _projection_state()["revision"]
+                continue
+            tries += 1
             if tries == _UPSERT_ATTEMPTS:
+                if _projection_state()["revision"] != revision:
+                    raise KnowledgeProjectionRaced("Memories kept changing while they were added to search")
                 raise KnowledgeProjectionIncomplete("Memories still wait for search")
 
 
@@ -2126,9 +2132,10 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
             raise
         if isinstance(exc, KnowledgeProjectionRaced) or (cancelled is not None and cancelled()):
             _tell_retry()  # Overtaken or stopped, not broken: what is left stays queued.
+            failures.append("semantic_projection_overtaken")
         else:
             _persist_projection_failure("repair_incomplete", exc)
-        failures.append("semantic_projection_incomplete")
+            failures.append("semantic_projection_incomplete")
     completed = 0
     try:
         completed, wiki_complete = _repair_wiki_work(max_entities=max_entities, cancelled=cancelled,
