@@ -16,6 +16,8 @@ from langchain_core.tools import StructuredTool
 
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
+
 ASK = ("Please bring the club's page up to date.\n- Put the new times in.\n- Take the cancelled evening out.\n"
        "- Correct the phone number everywhere.")
 SMALL = "Please correct the phone number in page.md."
