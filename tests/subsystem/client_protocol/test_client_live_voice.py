@@ -343,6 +343,31 @@ def test_a_live_voice_socket_cut_off_lets_go_of_voice_and_closes_the_providers_c
     start(live, "gemini")
 
 
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+def test_a_page_takes_its_own_live_voice_back_before_the_server_notices_its_lost_connection(live, provider):
+    """U176: the page's end of the connection is gone and it reconnects while the server still holds the old one."""
+    started = start(live, provider)
+    _, other = bootstrap(live.client)  # The same person's other window.
+    ticket_url, start_body = lease_url(live, started, "ticket"), {**live.body, "live_provider": provider}
+    with live.client.websocket_connect(LIVE, headers=ORIGIN) as lost:
+        hello(lost, started)
+        assert live.client.post(ticket_url, headers=other, json=identity(started)).status_code == 403
+        busy = live.client.post(live.base, headers=other, json={**start_body, "request_id": str(uuid4())})
+        assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
+
+        renewed = live.client.post(ticket_url, headers=live.headers, json=identity(started)).json()
+        with live.client.websocket_connect(LIVE, headers=ORIGIN) as back:
+            hello(back, renewed)
+            deadline = time.monotonic() + EVENT_SECONDS
+            while receive_before(lost, "the lost connection to close", deadline)["type"] != "websocket.close":
+                pass
+            if provider == "gemini":  # Paid for by the minute: the lost connection's own is closed.
+                assert [relay.closed for relay in live.relays] == [True, False]
+            busy = live.client.post(live.base, headers=other, json={**start_body, "request_id": str(uuid4())})
+            assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
+            back.send_text(json.dumps({"type": "end"}))
+
+
 @pytest.mark.slow
 def test_a_consult_whose_run_ends_before_its_call_is_answered_still_gets_the_answer(live):
     barrier = StreamBarrier()
