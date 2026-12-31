@@ -386,6 +386,9 @@ export class VoiceSession {
     this.socket = socket;
     this.ready = false;
     this.received = 0;
+    // A new host session counts its sentences from one again.
+    this.pendingCaptions.clear();
+    this.reported.clear();
     socket.binaryType = 'arraybuffer';
     socket.onopen = () =>
       socket.send(JSON.stringify({ type: 'hello', ticket }));

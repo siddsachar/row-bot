@@ -223,7 +223,8 @@ export class BrowserVoiceAudio implements VoiceAudio {
   private rate = 24000;
   private nextAt = 0;
   private sources = new Set<AudioBufferSourceNode>();
-  private started = new Set<number>();
+  // The sentences whose audio began, or is about to, by the timer that says so.
+  private started = new Map<number, number>();
   private meter = 0;
   private shape: (() => MouthShape) | null = null;
   private closed = false;
@@ -463,13 +464,15 @@ export class BrowserVoiceAudio implements VoiceAudio {
     this.nextAt = startAt + buffer.duration;
     this.sources.add(source);
     if (!this.started.has(segment)) {
-      this.started.add(segment);
       const delay =
         (startAt - context.currentTime + (context.outputLatency || 0)) * 1000;
       // The caption appears as its words start.
-      window.setTimeout(
-        () => this.callbacks?.started(segment, delay),
-        Math.max(0, (startAt - context.currentTime) * 1000),
+      this.started.set(
+        segment,
+        window.setTimeout(
+          () => this.callbacks?.started(segment, delay),
+          Math.max(0, (startAt - context.currentTime) * 1000),
+        ),
       );
     }
     source.onended = () => {
@@ -499,6 +502,9 @@ export class BrowserVoiceAudio implements VoiceAudio {
     }
     const hadAudio = this.sources.size > 0;
     this.sources.clear();
+    // What was cut off never starts, and a new connection counts its sentences from one again.
+    this.started.forEach((timer) => window.clearTimeout(timer));
+    this.started.clear();
     this.nextAt = 0;
     if (this.output && this.playback)
       this.output.gain.setValueAtTime(1, this.playback.currentTime);
