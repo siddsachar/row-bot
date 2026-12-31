@@ -380,10 +380,11 @@ class PtySession:
 
                 from row_bot.process_cancellation import signal_group
 
-                try:
-                    signal_group(self._process, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    self._process.kill()
+                if self._process.poll() is None:  # What an ended shell left running stays.
+                    try:
+                        signal_group(self._process, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        self._process.kill()
                 try:
                     os.close(self._fd)
                 except OSError:
@@ -585,7 +586,7 @@ class CommandPty:
             logger.debug("Letting an ended command's terminal go failed", exc_info=True)
 
     def close(self) -> None:
-        """Stop the program (and anything it started in its terminal) and close the terminal."""
+        """Stop the program and anything it started in its terminal, unless it has ended, and close the terminal."""
         if self._closed:
             return
         self._closed = True
@@ -598,10 +599,11 @@ class CommandPty:
 
                 from row_bot.process_cancellation import signal_group
 
-                try:
-                    signal_group(self._process, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    self._process.kill()
+                if self._process.poll() is None:  # Else what it left stays: a sign-in's browser.
+                    try:
+                        signal_group(self._process, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        self._process.kill()
                 try:
                     self._process.wait(timeout=5)
                 except subprocess.TimeoutExpired:

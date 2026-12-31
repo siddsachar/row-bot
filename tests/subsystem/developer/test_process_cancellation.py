@@ -221,21 +221,70 @@ def test_a_group_that_is_gone_says_so() -> None:
         signal_group(ended, signal.SIGKILL)
 
 
+def _started_in(terminal) -> psutil.Process:
+    """The program whose number the terminal's own program printed."""
+    deadline, text = time.monotonic() + 10, ""
+    while "\n" not in text and time.monotonic() < deadline:
+        text += terminal.read()
+        time.sleep(0.02)
+    return psutil.Process(int(text))
+
+
 @posix
-def test_closing_a_command_terminal_stops_what_its_ended_program_left_and_nothing_else(tmp_path, stranger) -> None:
+def test_closing_an_ended_command_terminal_stops_nothing(tmp_path, stranger) -> None:
+    """A sign-in command can leave the person's browser running in its group; its number can be another program's."""
     from row_bot.terminal_pty import CommandPty
 
     terminal = CommandPty(LEAVES_ONE, env=dict(os.environ), cwd=str(tmp_path))
-    other = CommandPty(["/bin/sh", "-c", "exit 0"], env=dict(os.environ), cwd=str(tmp_path))
-    deadline, text = time.monotonic() + 10, ""
-    while (terminal._process.poll() is None or other._process.poll() is None or not text.strip()) and time.monotonic() < deadline:
-        text += terminal.read()
-        time.sleep(0.02)
-    left = psutil.Process(int(text))
-    other._process.pid = stranger.pid
+    left = _started_in(terminal)
+    try:
+        other = CommandPty(["/bin/sh", "-c", "exit 0"], env=dict(os.environ), cwd=str(tmp_path))
+        terminal._process.wait(timeout=10)
+        other._process.wait(timeout=10)
+        other._process.pid = stranger.pid
+
+        terminal.close()
+        other.close()
+
+        assert psutil.wait_procs([left], timeout=0.5)[1] == [left]
+        assert stranger.poll() is None
+    finally:
+        left.kill()
+
+
+@posix
+def test_closing_a_command_terminal_stops_its_running_program_and_what_that_started(tmp_path) -> None:
+    from row_bot.terminal_pty import CommandPty
+
+    terminal = CommandPty([*LEAVES_ONE[:2], LEAVES_ONE[2] + "; wait"], env=dict(os.environ), cwd=str(tmp_path))
+    child = _started_in(terminal)
+    assert terminal.is_alive()
 
     terminal.close()
-    other.close()
 
-    assert psutil.wait_procs([left], timeout=10)[1] == []
-    assert stranger.poll() is None
+    assert terminal._process.returncode == -signal.SIGKILL
+    assert psutil.wait_procs([child], timeout=10)[1] == []
+
+
+@posix
+def test_closing_an_ended_shell_stops_nothing_either(tmp_path, stranger) -> None:
+    from row_bot.terminal_pty import PtySession
+
+    shell, written = tmp_path / "shell", tmp_path / "left"
+    shell.write_text(f"#!/bin/sh\n{LEAVES_ONE[2]} > '{written}'\n", encoding="utf-8")
+    shell.chmod(0o755)
+    session = PtySession(cwd=str(tmp_path), shell=str(shell))
+    session._process.wait(timeout=10)
+    left = psutil.Process(int(written.read_text(encoding="utf-8")))
+    try:
+        other = PtySession(cwd=str(tmp_path), shell="/usr/bin/true")
+        other._process.wait(timeout=10)
+        other._process.pid = stranger.pid
+
+        session.kill()
+        other.kill()
+
+        assert psutil.wait_procs([left], timeout=0.5)[1] == [left]
+        assert stranger.poll() is None
+    finally:
+        left.kill()
