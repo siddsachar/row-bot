@@ -488,6 +488,20 @@ def test_first_run_checks_a_preset_key_against_its_model_list(monkeypatch, statu
     assert result["state"] == state
 
 
+@pytest.mark.parametrize(("status_code", "state"), [(200, "valid"), (401, "invalid"), (503, "unreachable")])
+def test_first_run_checks_a_trustedrouter_key_where_a_wrong_one_is_refused(monkeypatch, status_code, state):
+    from row_bot.application.client_first_run import check_provider_key
+
+    # Its model list is public, so it answers a wrong key too.
+    seen = _serve(monkeypatch, "trustedrouter", {"data": {}}, status_code=status_code)
+
+    result = check_provider_key("trustedrouter", "sk-synthetic-trustedrouter-key")
+
+    assert seen["url"] == "https://api.trustedrouter.com/v1/key"
+    assert seen["headers"]["Authorization"] == "Bearer sk-synthetic-trustedrouter-key"
+    assert result["state"] == state
+
+
 def test_mistral_lists_each_model_once_not_once_per_alias(monkeypatch, cloud_cache):
     _serve(monkeypatch, "mistral", {"data": [
         {"id": "codestral-2508", "name": "codestral-2508", "capabilities": {"completion_chat": True}},
