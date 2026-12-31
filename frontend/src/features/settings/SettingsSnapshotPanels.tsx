@@ -1818,7 +1818,7 @@ function SecretSetting({
   configured: boolean;
   source?: string | null;
   fingerprint?: string | null;
-  /** What removing it doesn't stop, said in the question. */
+  /** What else stops, or goes on, once it is removed: said in the question. */
   removeEffect?: string;
 }) {
   const notify = useNotify();
@@ -6978,6 +6978,7 @@ export function ToolConfigurationSnapshot({
     wikipedia: BookOpen,
     wolfram_alpha: Sigma,
     youcom_search: Search,
+    searchapi_search: Search,
     youtube: Play,
   };
   const toolPresentation: Record<
@@ -6989,6 +6990,8 @@ export function ToolConfigurationSnapshot({
       setupUrl?: string;
       /** Said before it is turned on: where it goes while its optional key isn't saved. */
       withoutKey?: string;
+      /** Without its key web searches fail: no other service is asked instead. */
+      searchesStop?: boolean;
     }
   > = {
     arxiv: {
@@ -7031,6 +7034,13 @@ export function ToolConfigurationSnapshot({
       order: 6,
       description: 'Search videos and retrieve available transcripts.',
     },
+    searchapi_search: {
+      label: 'SearchApi search',
+      order: 7,
+      description: 'Search the live web with your own SearchApi key.',
+      setupUrl: 'https://www.searchapi.io/',
+      searchesStop: true,
+    },
   };
   const [keysOpen, setKeysOpen] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -7044,6 +7054,7 @@ export function ToolConfigurationSnapshot({
         'Saved research capability.',
       setupUrl: toolPresentation[tool.tool_id]?.setupUrl,
       withoutKey: toolPresentation[tool.tool_id]?.withoutKey,
+      searchesStop: toolPresentation[tool.tool_id]?.searchesStop,
     }))
     .filter((tool) => !only || tool.tool_id === only)
     .sort(
@@ -7060,6 +7071,10 @@ export function ToolConfigurationSnapshot({
       tool.enabled &&
       tool.credentials.every((credential) => credential.configured),
   );
+  const youcomOn = snapshot.items.some(
+    (tool) =>
+      tool.tool_id === 'youcom_search' && tool.available && tool.enabled,
+  );
   const toolList = (expanded = false) => (
     <>
       {tools.map((tool) => {
@@ -7073,8 +7088,16 @@ export function ToolConfigurationSnapshot({
         const refusedKey = tool.credentials.some(
           (credential) => credential.refused,
         );
-        const waits =
-          tool.tool_id === 'youcom_search' && tool.enabled && tavilyFirst;
+        const askedFirst = !['youcom_search', 'searchapi_search'].includes(
+          tool.tool_id,
+        )
+          ? undefined
+          : tavilyFirst
+            ? 'Tavily web search'
+            : tool.tool_id === 'searchapi_search' && youcomOn
+              ? 'You.com search'
+              : undefined;
+        const searchesFail = tool.searchesStop && !askedFirst;
         const keysShown = expanded || keysOpen.has(tool.tool_id);
         const showKeys = (open: boolean) =>
           setKeysOpen((current) => {
@@ -7097,14 +7120,17 @@ export function ToolConfigurationSnapshot({
             icon={<ToolIcon size={16} aria-hidden />}
             tone="neutral"
             label={tool.displayLabel}
-            help={`${tool.description}${waits ? ' Tavily web search is on too, and Row-Bot asks it first.' : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            help={`${tool.description}${tool.enabled && askedFirst ? ` ${askedFirst} is on too, and Row-Bot asks it first.` : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
             status={
               !tool.available ? (
                 <StatusLine tone="warning">Unavailable</StatusLine>
               ) : refusedKey && !missingKey ? (
                 <StatusLine tone="warning">
-                  This key was refused: searches fail until you replace or
-                  remove it
+                  {!tool.enabled || askedFirst
+                    ? 'This key was refused when it was last used: replace it'
+                    : tool.searchesStop
+                      ? 'This key was refused: web searches fail until you replace it or turn this off'
+                      : 'This key was refused: searches fail until you replace or remove it'}
                 </StatusLine>
               ) : missingKey ? (
                 <span
@@ -7115,8 +7141,12 @@ export function ToolConfigurationSnapshot({
                     {!needsKey
                       ? (tool.withoutKey ?? 'Works without a key')
                       : tool.enabled
-                        ? 'On, but it has no key yet: it fails until you add one'
-                        : 'Needs a key'}
+                        ? searchesFail
+                          ? 'On, but it has no key yet: web searches fail until you add one'
+                          : 'On, but it has no key yet: it fails until you add one'
+                        : searchesFail
+                          ? 'Needs a key: web searches fail if you turn it on without one'
+                          : 'Needs a key'}
                   </StatusLine>
                   {!keysShown && (
                     <Button
@@ -7169,7 +7199,8 @@ export function ToolConfigurationSnapshot({
                   {tool.credentials.map((credential) =>
                     tool.tool_id === 'web_search' ||
                     tool.tool_id === 'wolfram_alpha' ||
-                    tool.tool_id === 'youcom_search' ? (
+                    tool.tool_id === 'youcom_search' ||
+                    tool.tool_id === 'searchapi_search' ? (
                       <SecretSetting
                         key={credential.name}
                         mutation={mutation}
@@ -7178,6 +7209,11 @@ export function ToolConfigurationSnapshot({
                         configured={credential.configured}
                         source={credential.source}
                         fingerprint={credential.fingerprint}
+                        removeEffect={
+                          tool.enabled && searchesFail
+                            ? `Web searches then fail until you save a key again or turn ${tool.displayLabel} off.`
+                            : undefined
+                        }
                       />
                     ) : (
                       <div

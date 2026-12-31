@@ -3745,6 +3745,132 @@ it('uses NiceGUI friendly research-tool labels and owner order', () => {
   expect(screen.queryByText('web_search')).not.toBeInTheDocument();
 });
 
+describe('SearchApi search, which needs a key', () => {
+  const tool = (
+    tool_id: string,
+    enabled: boolean,
+    name?: string,
+    key = { configured: tool_id === 'web_search', refused: false },
+  ) => ({
+    tool_id,
+    label: tool_id,
+    available: true,
+    enabled,
+    configured_fields: [],
+    credentials: name
+      ? [
+          {
+            label: `${tool_id} key`,
+            name,
+            ...key,
+            source: 'none',
+            fingerprint: '',
+          },
+        ]
+      : [],
+  });
+  const row = (
+    enabled: boolean,
+    youcom: boolean,
+    tavily: boolean,
+    key = { configured: false, refused: false },
+  ) => {
+    mutation.page = 'tools';
+    render(
+      <ToolConfigurationSnapshot
+        snapshot={{
+          ...snapshot.tools,
+          items: [
+            tool('searchapi_search', enabled, 'SEARCHAPI_API_KEY', key),
+            tool('youcom_search', youcom),
+            tool('web_search', tavily, 'TAVILY_API_KEY'),
+          ],
+        }}
+        mutation={mutation}
+      />,
+    );
+    return screen
+      .getByLabelText('Enable SearchApi search')
+      .closest<HTMLElement>('.settings-row')!;
+  };
+
+  it('asks for the key', () => {
+    const item = row(false, true, true);
+    expect(item).toHaveTextContent('Needs a key');
+    expect(item).not.toHaveTextContent('Row-Bot asks it first');
+    fireEvent.click(within(item).getByRole('button', { name: 'Add key' }));
+    expect(
+      within(item).getByRole('button', { name: 'Add searchapi_search key' }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    [true, true, 'Tavily web search is on too'],
+    [true, false, 'You.com search is on too'],
+  ])('names the service asked before it', (youcom, tavily, said) => {
+    const item = row(true, youcom, tavily);
+    expect(item).toHaveTextContent(said);
+    // Its own missing key stops no search while another service is asked.
+    expect(item).not.toHaveTextContent('web searches fail');
+  });
+
+  it('says that web searches fail without the key, before and after it is turned on', () => {
+    expect(row(false, false, false)).toHaveTextContent(
+      'Needs a key: web searches fail if you turn it on without one',
+    );
+    cleanup();
+    expect(row(true, false, false)).toHaveTextContent(
+      'On, but it has no key yet: web searches fail until you add one',
+    );
+    cleanup();
+    expect(
+      row(true, false, false, { configured: true, refused: false }),
+    ).not.toHaveTextContent('fail');
+  });
+
+  it('says a refused key was refused, and what to do about it', () => {
+    const refused = { configured: true, refused: true };
+    const item = row(true, false, false, refused);
+    expect(item).toHaveTextContent(
+      'This key was refused: web searches fail until you replace it or turn this off',
+    );
+    expect(item).toHaveTextContent('Key and setup');
+    cleanup();
+    expect(row(false, false, false, refused)).toHaveTextContent(
+      'This key was refused when it was last used: replace it',
+    );
+  });
+
+  it.each([
+    ['it is the one asked', true, false, false, true],
+    ['Tavily is asked first', true, false, true, false],
+    ['You.com is asked first', true, true, false, false],
+    ['it is off', false, false, false, false],
+  ])(
+    'before its key is removed, says web searches will fail only when they will: %s',
+    (_case, enabled, youcom, tavily, fails) => {
+      const item = row(enabled, youcom, tavily, {
+        configured: true,
+        refused: false,
+      });
+      fireEvent.click(
+        within(item).getByRole('button', {
+          name: 'Remove searchapi_search key',
+          hidden: true,
+        }),
+      );
+      const question = screen.getByRole('dialog', {
+        name: 'Remove the searchapi_search key?',
+      });
+      expect(question).toHaveTextContent('stops using it right away.');
+      const said =
+        'Web searches then fail until you save a key again or turn SearchApi search off.';
+      if (fails) expect(question).toHaveTextContent(said);
+      else expect(question).not.toHaveTextContent('Web searches');
+    },
+  );
+});
+
 describe('You.com search, whose key is optional', () => {
   const row = (
     key: Partial<{ configured: boolean; refused: boolean }> = {},
@@ -4149,6 +4275,22 @@ it.each<SettingsLeafId>([
                 label: 'You.com API key',
                 name: 'YDC_API_KEY',
                 optional: true,
+                configured: false,
+                source: '',
+                fingerprint: '',
+              },
+            ],
+          },
+          {
+            tool_id: 'searchapi_search',
+            label: 'SearchApi Search',
+            available: true,
+            enabled: false,
+            configured_fields: [],
+            credentials: [
+              {
+                label: 'SearchApi API key',
+                name: 'SEARCHAPI_API_KEY',
                 configured: false,
                 source: '',
                 fingerprint: '',

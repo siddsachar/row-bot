@@ -79,7 +79,8 @@ UNSAFE_TOOLS = frozenset({
     "row_bot_updater", "custom_tool_builder", "system_info", "send_file", "file_delivery", "email",
     "telegram", "slack", "discord", "whatsapp", "sms",
     # reach the network
-    "web_search", "youcom_search", "duckduckgo", "url_reader", "web_fetch", "youtube", "wikipedia", "arxiv", "weather",
+    "web_search", "youcom_search", "searchapi_search", "duckduckgo", "url_reader", "web_fetch", "youtube", "wikipedia",
+    "arxiv", "weather",
     # extra media calls, or work that outlives the turn (workflows, goals) or stops for a person
     "vision", "image_gen", "video_gen", "video_editing", "conversation_setup", "task", "goal",
 })

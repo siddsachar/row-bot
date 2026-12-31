@@ -117,6 +117,20 @@ def memory_logger(name: str) -> logging.Logger:
     return logger
 
 
+# The HTTP libraries write each request's whole address, and a web search's address holds the words searched.
+_NOISY_LIBRARIES = (
+    "httpx", "httpcore", "urllib3", "asyncio", "multipart", "watchfiles", "uvicorn.error", "uvicorn.access",
+    "sentence_transformers", "transformers", "huggingface_hub", "primp", "ddgs", "ddgs.ddgs", "faster_whisper",
+    "streamlit", "kaleido", "choreographer", "pyngrok", "pyngrok.process", "pyngrok.process.ngrok")
+
+
+def quiet_libraries() -> None:
+    """Only warnings and errors of the libraries Row-Bot uses reach its logs, in the app and in ``row-bot run``."""
+
+    for name in _NOISY_LIBRARIES:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def protect(handler: logging.Handler) -> logging.Handler:
     """*handler* with the card filter on it (once)."""
 

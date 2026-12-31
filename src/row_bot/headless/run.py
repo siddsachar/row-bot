@@ -583,9 +583,10 @@ def _file_log(output_dir: Path | None) -> logging.Handler | None:
         return None
     output_dir.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(output_dir / "row-bot.log", encoding="utf-8")
-    from row_bot.log_redaction import protect
+    from row_bot.log_redaction import protect, quiet_libraries
 
     protect(handler)
+    quiet_libraries()  # As in the app: a request's address can hold the words searched.
     handler.setLevel(logging.INFO)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.getLogger().addHandler(handler)
