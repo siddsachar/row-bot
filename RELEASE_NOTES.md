@@ -469,6 +469,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   apps' shared settings, every app could keep saying **Finishing your last change…**, with **Turn on** missing, also
   after **Retry** and a restart. Row-Bot now goes by the settings that are saved, clears the old save by itself and
   repeats nothing, also when you arrive from 5.5.2 with it. Thanks to @Dripping5384. (#2137)
+- **One badly written package no longer hides the others' apps** - when one package listed an app in a way Row-Bot
+  couldn't read, the apps of every package went missing without a word. Only that app is left out now, and its
+  package in **Settings › Apps** says which one.
 - **Apps see Row-Bot's name** - Row-Bot names itself "Row-Bot" to the online apps it connects to, with no version or
   ID, so a service that refuses unnamed programs, such as Algolia, now connects.
 - **Large apps install and start** - DBHub and Firebase now install, big apps install in about half the time, and
