@@ -30,6 +30,13 @@ async function seed(page: Page, path: string) {
   expect(response.ok()).toBe(true);
 }
 
+// Also after a failure: the specs that follow share this server, and an app left signed out would need the person
+// on their Home.
+test.afterEach(async ({ page }, info) => {
+  if (info.status !== 'skipped')
+    await seed(page, '/__p5_fixture/apps/put-away');
+});
+
 async function send(page: Page, text: string) {
   await composer(page).fill(text);
   await page.getByRole('button', { name: 'Send', exact: true }).click();

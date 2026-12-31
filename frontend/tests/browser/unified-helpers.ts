@@ -39,6 +39,47 @@ export async function blockFixtureServiceWorkers(
   await blockServiceWorkers(context);
 }
 
+/**
+ * Nothing needs the person on this page, whatever earlier specs on the shared
+ * server left waiting: an app that couldn't connect, an approval or a chat.
+ * Home's one sentence and the counts beside it read these three. Call it
+ * before the page opens the app; a route added later answers first.
+ */
+export async function nothingNeedsYou(page: Page): Promise<void> {
+  await blockFixtureServiceWorkers(page.context());
+  await page.route('**/api/v1/monitor/attention', (route) =>
+    route.fulfill({
+      json: { schema_version: 1, problems: [], update: null },
+    }),
+  );
+  await page.route('**/api/v1/monitor/approvals', (route) =>
+    route.fulfill({ json: { schema_version: 1, items: [], total: 0 } }),
+  );
+  await page.route(/\/api\/v1\/conversations(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const view = (await response.json()) as {
+      items: {
+        activity_state?: string;
+        generation_state?: { status: string }[];
+      }[];
+    };
+    return route.fulfill({
+      response,
+      json: {
+        ...view,
+        items: view.items.filter(
+          (row) =>
+            row.activity_state !== 'attention' &&
+            !row.generation_state?.some(
+              (state) => state.status === 'waiting_approval',
+            ),
+        ),
+      },
+    });
+  });
+}
+
 export async function fixtureState(page: Page): Promise<{
   calls: FixtureCall[];
   external_calls: number;
