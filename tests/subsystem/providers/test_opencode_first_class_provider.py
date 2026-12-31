@@ -1096,7 +1096,7 @@ def _assert_opencode_routing_headers(sent: list[httpx.Request], path: str) -> No
     sessions = [request.headers.get("x-opencode-session") for request in sent]
     assert sessions[0] and sessions[0] == sessions[1] != sessions[2]
     # Channel conversation ids embed chat ids and phone numbers; never send them.
-    assert not any("12345" in session or "15550001111" in session for session in sessions)
+    assert not any("5550123456" in session or "15550001111" in session for session in sessions)
     assert all(request.headers["user-agent"].startswith("Row-Bot/") for request in sent)
     assert all(
         request.headers.get("authorization") == "Bearer oc-key" or request.headers.get("x-api-key") == "oc-key"
@@ -1109,7 +1109,7 @@ _OPENCODE_ROUTES = (
     ("model:opencode_go:minimax-m2.7", "/inference/go/anthropic/v1/messages"),
     ("model:opencode_zen:gpt-5.5", "/inference/openai/v1/responses"),
 )
-_CONVERSATIONS = ("tg_12345_a", "tg_12345_a", "sms_15550001111_b")
+_CONVERSATIONS = ("tg_5550123456_a", "tg_5550123456_a", "sms_15550001111_b")
 
 
 @pytest.mark.parametrize(("ref", "path"), _OPENCODE_ROUTES)
