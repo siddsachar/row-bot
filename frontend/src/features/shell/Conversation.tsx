@@ -2432,6 +2432,8 @@ export default function Conversation({
   }
   /** What was typed while Row-Bot answers waits for it, with the same checks as a send. */
   function queueTyped(typed = draft) {
+    // New chat is opening: as in `send`, nothing goes into this chat any more (F17).
+    if (newChatOpening) return;
     if (!typed.text.trim() || waitsForUpload() || waitsItsTurn(typed)) return;
     // Said above the box, with the way to find out.
     if (pendingSteering || pendingSubmit || pendingResume) return;
