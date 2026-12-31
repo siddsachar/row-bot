@@ -24,7 +24,9 @@ from starlette.websockets import WebSocketDisconnect
 
 from row_bot.voice.coordinator import VoiceSessionCoordinator
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream, StreamBarrier
-from tests.helpers.voice_fakes import FakeClock, FakeSpeechToText, fake_browser_speech, fake_engine_parts
+from tests.helpers.voice_fakes import (
+    EVENT_SECONDS, FakeClock, FakeSpeechToText, fake_browser_speech, fake_engine_parts, receive_before,
+)
 from tests.subsystem.client_protocol.test_protocol_application import _client, _command, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 from tests.subsystem.voice.test_dictation_lifecycle import Voice
@@ -157,8 +159,9 @@ def lease_url(live, started, action):
 
 
 def until(socket, kind: str, *, limit: int = 400) -> dict:
+    deadline = time.monotonic() + EVENT_SECONDS
     for _ in range(limit):
-        message = socket.receive()
+        message = receive_before(socket, f"a {kind} message", deadline)
         assert LONG_LIVED not in str(message)
         if message.get("text"):
             event = json.loads(message["text"])

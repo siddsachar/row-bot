@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 
+import anyio
 import numpy as np
 
 from row_bot.voice.provider_base import VoiceProviderStatus
@@ -249,6 +251,23 @@ class FakeHost:
                 self.ran.append(phrase)
                 return outcome
         return None
+
+
+#: How long a test waits for one event from a voice socket: far more than any takes, far less than a run's limit.
+EVENT_SECONDS = 60.0
+
+
+def receive_before(socket: Any, waiting_for: str, deadline: float) -> dict:
+    """The next message of Starlette's test socket, whose own ``receive`` waits for ever. *deadline* is on
+    ``time.monotonic``."""
+    async def receive() -> dict:
+        with anyio.fail_after(max(0.0, deadline - time.monotonic())):
+            return await socket._send_rx.receive()
+
+    try:
+        return socket.portal.call(receive)
+    except TimeoutError:
+        raise AssertionError(f"waited too long for {waiting_for}") from None
 
 
 def fake_engine_parts(clock: FakeClock, stt: FakeSpeechToText, tts: FakeSentenceSpeech | None = None,

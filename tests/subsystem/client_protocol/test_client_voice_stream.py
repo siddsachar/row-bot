@@ -23,7 +23,7 @@ from row_bot.voice.coordinator import VoiceSessionCoordinator
 from row_bot.voice.provider_base import VoiceProviderError
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
 from tests.helpers.voice_fakes import (
-    SILENT, VOICED, FakeClock, FakeSpeechToText, fake_browser_speech, fake_engine_parts,
+    EVENT_SECONDS, SILENT, VOICED, FakeClock, FakeSpeechToText, fake_browser_speech, fake_engine_parts, receive_before,
 )
 from tests.subsystem.client_protocol.test_protocol_application import (  # noqa: F401
     _client, _command, _remote_client, service,
@@ -80,20 +80,34 @@ def _end(socket) -> None:
     still be cleaning up: what the test checks next would race it (macOS nightly, 13 Dec).
     """
     socket.send_text(json.dumps({"type": "end"}))
-    while socket.receive()["type"] != "websocket.close":
+    deadline = time.monotonic() + EVENT_SECONDS
+    while receive_before(socket, "the socket to close", deadline)["type"] != "websocket.close":
         pass
 
 
 def _until(socket, kind: str, *, limit: int = 400) -> dict:
+    deadline, last = time.monotonic() + EVENT_SECONDS, "nothing"
     for _ in range(limit):
-        message = socket.receive()
+        message = receive_before(socket, f"a {kind} event (last came {last})", deadline)
         if message["type"] == "websocket.close":
             raise AssertionError(f"closed ({message.get('code')}) before a {kind} event")
         if message.get("text"):
             event = json.loads(message["text"])
-            if event["type"] == kind:
+            last = event["type"]
+            if last == kind:
                 return event
     raise AssertionError(f"no {kind} event")
+
+
+def _played(socket, text: str) -> None:
+    """Play *text*'s speech as the page does: once all of its audio came, say that nothing is left to play."""
+    deadline = time.monotonic() + EVENT_SECONDS
+    pieces, size = 0, 0
+    while size < 480 * len(text):  # The fake voice's 10 ms a character.
+        message = receive_before(socket, "the rest of its audio", deadline)
+        if message.get("bytes"):
+            pieces, size = pieces + 1, size + len(message["bytes"]) - 5
+    socket.send_text(json.dumps({"type": "playback", "state": "idle", "played": pieces}))
 
 
 def _refused(client, ticket, *, origin="http://localhost"):
@@ -339,8 +353,9 @@ def test_a_spoken_turn_runs_the_normal_agent_and_its_answer_comes_back_as_speech
         _until(socket, "ready")
         for frame in [VOICED] * 30 + [SILENT] * 20:
             socket.send_bytes(frame)
+        deadline = time.monotonic() + EVENT_SECONDS
         for _ in range(400):
-            message = socket.receive()
+            message = receive_before(socket, "both sentences", deadline)
             if message.get("bytes"):
                 kind, segment = struct.unpack("<BI", message["bytes"][:5])
                 assert kind == 1 and segment >= 1
@@ -380,8 +395,9 @@ def _spoken_turn(voice, *steps, last: str):
         _until(socket, "ready")
         for frame in [VOICED] * 30 + [SILENT] * 20:
             socket.send_bytes(frame)
+        deadline = time.monotonic() + EVENT_SECONDS
         for _ in range(2000):
-            message = socket.receive()
+            message = receive_before(socket, f"{last!r} to be said", deadline)
             if message.get("text"):
                 event = json.loads(message["text"])
                 if event["type"] == "caption" and event["role"] == "assistant":
@@ -513,7 +529,7 @@ def test_a_spoken_yes_after_the_summary_approves_an_undoable_action_through_the_
                                          "title": "Move a file?"}))
             summary = _caption(socket, kind="approval")
             assert summary["text"] == "I need your OK. Move a file? Say yes or no, or tap the card."
-            socket.send_text(json.dumps({"type": "playback", "state": "idle"}))
+            _played(socket, summary["text"])
             for frame in [VOICED] * 30 + [SILENT] * 20:
                 socket.send_bytes(frame)
             assert _until(socket, "approval", limit=2000)["approval_id"] == ""
