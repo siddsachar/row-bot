@@ -210,11 +210,16 @@ def words(start, count):
     return " ".join(f"w{(start * 7 + number * (start % 5 + 1)) % 98}" for number in range(count))
 
 
-@pytest.mark.slow
+@pytest.mark.parametrize("quick", [False, True])
 @pytest.mark.parametrize("key", LOCAL_MODELS)
-def test_look_ups_between_every_layer_change_no_vector_of_any_model_offered(monkeypatch, tmp_path, key):
+def test_look_ups_between_every_layer_change_no_vector_of_any_model_offered(monkeypatch, tmp_path, key, quick):
     """The model runs again inside its own run, so nothing it keeps on itself may leak from one into the other: with
-    shorter and longer texts than the portion's, asked before each of its layers."""
+    shorter and longer texts than the portion's, asked before each of its layers. The same whether the processor is
+    quick with the format the weights are saved in, or the model computes in float32 (U169)."""
+    import torch
+
+    monkeypatch.setattr(torch.cpu, "get_capabilities", lambda: {"avx512_fp16": quick, "avx512_bf16": quick})
+    monkeypatch.setattr(torch.backends.mkldnn, "is_available", lambda: True)
     offered_model(tmp_path, key)
     asked, layers = [], []
 
