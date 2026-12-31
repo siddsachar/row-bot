@@ -739,7 +739,7 @@ export default function CapabilitySettings({
         result.configuration_revision !== command.payload.configuration_revision
       )
         throw Error();
-      const names = (result.asked_for ?? []).join(', ');
+      const names = (result.asked_for ?? []).join('\n');
       const imported = intent.import_json ?? '';
       if (
         !abort.signal.aborted &&
@@ -1225,12 +1225,21 @@ export default function CapabilitySettings({
               off.
             </small>
             {asked && (
-              <p role="status">
-                This setup asks for variables that Row-Bot doesn’t pass on:{' '}
-                {asked}. It is added without them. If you trust the app, add
-                them afterwards in its Advanced settings, under Environment
-                variables.
-              </p>
+              <div role="status" className="settings-mcp-asked">
+                <p>
+                  This setup asks for variables that Row-Bot doesn’t pass on. It
+                  is added without them. If you trust the app, add them
+                  afterwards in its Advanced settings, under Environment
+                  variables:
+                </p>
+                <pre
+                  role="region"
+                  aria-label="Variables this setup asks for"
+                  tabIndex={0}
+                >
+                  {asked}
+                </pre>
+              </div>
             )}
             <div className="action-cluster">
               <Button

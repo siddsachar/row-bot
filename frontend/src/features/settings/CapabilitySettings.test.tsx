@@ -585,11 +585,14 @@ it('names the variables a pasted setup asks for before it is added', async () =>
     target: { value: '{"mcpServers":{"new":{"command":"synthetic"}}}' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Add from JSON' }));
-  expect(
-    await screen.findByText(
-      /NOTES_TOKEN, OPENAI_API_KEY\. .*Environment variables/,
-    ),
-  ).toBeVisible();
+  const names = await screen.findByRole('region', {
+    name: 'Variables this setup asks for',
+  });
+  expect(names.textContent?.split('\n')).toEqual([
+    'NOTES_TOKEN',
+    'OPENAI_API_KEY',
+  ]);
+  expect(screen.getByText(/under Environment variables/)).toBeVisible();
   expect(props.execute).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Add without them' }));
   await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(1));
