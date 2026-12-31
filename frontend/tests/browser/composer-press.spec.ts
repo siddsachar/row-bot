@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { onPhone, onPhoneWidth, PHONES } from './phone-helpers';
 import {
@@ -246,7 +246,34 @@ const ended = (page: Page) => appeared(page, '.composer-send');
 async function typeAndSend(page: Page, text: string, how: 'Enter' | 'Send') {
   await page.keyboard.insertText(text);
   if (how === 'Enter') await page.keyboard.press('Enter');
-  else await button(page, 'Send').click();
+  else await pressSend(page);
+}
+
+/** A person's press on Send: also when it is greyed out, where a locator would wait until it isn't. */
+async function pressSend(page: Page) {
+  // Not in its first moment: that press was meant for what stood there before.
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.composer-send') &&
+      !document.querySelector('.composer-actions[data-fresh]'),
+  );
+  const box = (await button(page, 'Send').boundingBox())!;
+  await press(page, [box.x + box.width / 2, box.y + box.height / 2]);
+}
+
+/** The server refuses what is added to an answer that is over by then; the page logs that. */
+function mayBeRefused(info: TestInfo, count: number) {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'composer-press',
+      fixture: 'a message added to an answer that has just ended',
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count,
+      upTo: true,
+    }),
+  });
 }
 
 test.describe('a message sent as an answer ends goes, once (U170)', () => {
@@ -254,14 +281,16 @@ test.describe('a message sent as an answer ends goes, once (U170)', () => {
     test.skip(onPhoneWidth(page), 'Return adds a line on a phone.');
   });
 
-  for (const reads of [0, 700])
+  // With quick reads a computer is ready again before any press: those two hold what already worked.
+  // Slow ones are where a press came to nothing. A press on Send is later than Enter, so its reads are slower.
+  for (const slow of [false, true])
     for (const how of ['Enter', 'Send'] as const)
-      test(`right after a short answer, by ${how}${reads ? ', on a slow computer' : ''}`, async ({
+      test(`right after a short answer, by ${how}${slow ? ', on a slow computer' : ''}`, async ({
         page,
       }) => {
         test.slow();
         await newConversation(page);
-        if (reads) await slowReads(page, reads);
+        if (slow) await slowReads(page, how === 'Enter' ? 700 : 1500);
         await composer(page).click();
         const names: string[] = [];
         for (const wait of [0, 25, 50, 100, 150, 200, 300, 400, 500]) {
@@ -284,7 +313,8 @@ test.describe('a message sent as an answer ends goes, once (U170)', () => {
 
   test('as soon as the reply can be read, before its turn has ended', async ({
     page,
-  }) => {
+  }, info) => {
+    mayBeRefused(info, 5);
     test.slow();
     await newConversation(page);
     await slowReads(page, 700);
@@ -303,7 +333,8 @@ test.describe('a message sent as an answer ends goes, once (U170)', () => {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
-  test('around the end of a long answer', async ({ page }) => {
+  test('around the end of a long answer', async ({ page }, info) => {
+    mayBeRefused(info, 7);
     test.slow();
     await newConversation(page);
     const names: string[] = [];
@@ -422,11 +453,16 @@ test.describe('a tap on Send right after an answer goes, once (U170)', () => {
     await slowReads(page, 1500);
     const names: string[] = [];
     for (const name of ['One', 'Two', 'Three']) {
-      if (names.length) await ended(page);
       await composer(page).fill(quick(name));
-      await button(page, 'Send').tap();
+      await pressSend(page);
       names.push(name);
-      await expect(mine(page, quick(name))).toHaveCount(1, { timeout: 15_000 });
+      // The answer is there and its Stop is gone; the reads after the message still go on.
+      await expect(
+        page
+          .locator('.message-assistant')
+          .filter({ hasText: `Noted: ${name}.` }),
+      ).toHaveCount(1, { timeout: 15_000 });
+      await expect(button(page, 'Stop')).toHaveCount(0);
     }
     await wentOnce(page, names);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
