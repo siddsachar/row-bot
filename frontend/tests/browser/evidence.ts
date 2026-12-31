@@ -261,6 +261,7 @@ export const test = base.extend<{
       // against them once the test is over.
       const documents = new Map<Page, Set<string>[]>();
       const leaving: { observed: Page; url: string; text: string }[] = [];
+      let resizedAgain = false;
       const observe = (observed: Page) => {
         const asked: Set<string>[] = [new Set()];
         documents.set(observed, asked);
@@ -389,6 +390,18 @@ export const test = base.extend<{
             error.message.endsWith(' due to access control checks.')
           )
             return;
+          // The browser's notice that a size changed again while it told the page of the last change; it does the rest
+          // in the next frame. Every engine says it inside the page, but only WebKit's Playwright passes it on as a page
+          // error. Once in a test is that; more often would be a page that keeps resizing itself.
+          if (
+            browserName === 'webkit' &&
+            !resizedAgain &&
+            error.message ===
+              'ResizeObserver loop completed with undelivered notifications.'
+          ) {
+            resizedAgain = true;
+            return;
+          }
           evidence.pageErrors.push(safeText(error.message));
           const last = evidence.network.at(-1);
           evidence.pageErrorDetails.push({
