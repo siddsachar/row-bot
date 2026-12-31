@@ -5,6 +5,7 @@ Loopback only; skipped where no browser runtime is installed.
 
 from __future__ import annotations
 
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -92,5 +93,6 @@ def test_a_one_time_card_goes_into_the_shop_and_its_payment_frame_and_the_snapsh
     assert sorted(engine._run(values)) == sorted([NUMBER, "12 / 30", "314", "Sam Doe"])
     outline = browser_tool.browser_scroll(direction="down", amount=1)
     assert "textbox" in outline
-    assert NUMBER not in outline and "4242 4242" not in outline and "314" not in outline
+    assert NUMBER not in outline and "4242 4242" not in outline
+    assert not re.search(r"\b314\b", outline)  # As a number of its own: the page's port may contain it.
     assert NUMBER not in browser_tool.browser_extract()

@@ -82,6 +82,34 @@ function library(asks: boolean) {
             },
       ]),
     ),
+    documentDetail: vi.fn(async (id: string) => ({
+      document: {
+        ...row,
+        id,
+        batch_id: 'client_1',
+        status: tried ? 'queued' : 'failed',
+        stage: 'parse',
+        record_state: 'job_only',
+        updated_at: '',
+        error_code: null,
+        index_current: null,
+        index_total: null,
+        extraction_current: null,
+        extraction_total: null,
+        truncated: false,
+        searchability: 'unknown',
+      },
+      extension: '.md',
+      size_bytes: 10,
+      created_at: '',
+      completed_at: '',
+      read_with: null,
+      summary_id: '',
+      summary: '',
+      summary_truncated: false,
+      sections: page([]),
+      facts: page([]),
+    })),
     reviewDocumentControl: vi.fn(async (action: string) => ({
       review_id: 'control',
       action,
@@ -137,10 +165,10 @@ function library(asks: boolean) {
       createDocumentProcessingSession(controller as never),
     ),
   } as never;
-  const show = (content: React.ReactNode) =>
+  const show = (content: React.ReactNode, at = '/') =>
     render(
       <RuntimeContext.Provider value={runtime}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[at]}>
           <OverlayProvider>{content}</OverlayProvider>
         </MemoryRouter>
       </RuntimeContext.Provider>,
@@ -244,3 +272,16 @@ it.each([true, false])(
     );
   },
 );
+
+it('Retry on a document’s own page starts it, and leads to its question', async () => {
+  const { controller, show } = library(true);
+  show(<KnowledgeDocuments scope="" projectNames={{}} />, '/?doc=one');
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  await waitFor(() =>
+    expect(controller.executeDocumentControl).toHaveBeenCalledOnce(),
+  );
+  expect(
+    await screen.findByRole('region', { name: 'Document processing' }),
+  ).toHaveTextContent('Far box');
+  expect(controller.executeDocumentProcessing).not.toHaveBeenCalled();
+});

@@ -27,6 +27,7 @@ from typing import Any
 
 import pytest
 
+from tests.helpers import own_processes
 from tests.helpers.turn_workers import (
     end_background_work, join_turn_workers, running_turn_workers, settle_activity_log)
 
@@ -272,6 +273,16 @@ def _no_outbound_network(request: pytest.FixtureRequest):
     attempts = sorted(set(_OUTBOUND_ATTEMPTS[before:]))
     if attempts and not live:
         pytest.fail("A deterministic test tried to reach the network: " + "; ".join(attempts), pytrace=False)
+
+
+# A test never signals or ends a process this run didn't start: a made-up number can be any program on the computer.
+own_processes.guard()
+
+
+@pytest.fixture(autouse=True)
+def _ends_only_its_own_processes():
+    with own_processes.only_own_ended():
+        yield
 
 
 def _refuse_catalogue_download() -> bytes:
