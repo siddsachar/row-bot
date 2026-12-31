@@ -434,15 +434,15 @@ def sdk_problem() -> str:
             "missing": "Python package 'mcp' is not installed"}.get(sdk_state(), "")
 
 
-def _resolve_stdio_command(command: str, env: dict[str, str]) -> str:
+def _resolve_stdio_command(command: str, env: dict[str, str]) -> tuple[str, dict[str, str], bool]:
+    """The program to start, the environment it was found with, and whether Row-Bot downloaded it (its Node.js or uv)
+    rather than finding it on this computer. *env* itself stays as it is."""
     expanded = os.path.expandvars(os.path.expanduser(command.strip()))
     if not expanded:
         raise RuntimeError("stdio MCP server requires a command")
     resolved, resolved_env, missing = resolve_command(expanded, env)
     if resolved:
-        env.clear()
-        env.update(resolved_env)
-        return resolved
+        return resolved, dict(resolved_env), resolved_env is not env
     raise McpStdioCommandNotFound(missing_command_message(command, missing))
 
 
@@ -996,6 +996,19 @@ class McpServerRuntime:
             if limit is not None and not limit.expired():
                 limit.reschedule(loop.time() + float(self.cfg.get("connect_timeout", 30)))
 
+    def _environment_here(self, env: dict[str, str], launch_cfg: dict[str, Any]) -> dict[str, str]:
+        """What this server's program, found on this computer, gets of *env*."""
+        from row_bot import sandbox_places
+        from row_bot.mcp_client.launch_environment import for_this_computers_program
+        inherited = {str(name).upper() for name in self.cfg.get("inherit_env") or ()}
+        env, left_out = for_this_computers_program(
+            env, own={*map(str, launch_cfg.get("env") or {}), *sandbox_places.kept(os.environ)}, inherited=inherited)
+        # What it asked for may be a key: out of its errors, like its own variables.
+        self._redact += tuple(value for name, value in env.items() if name.upper() in inherited and len(value) >= 4)
+        if left_out:
+            log_event("mcp.server.proxy_left_out", level=logging.WARNING, server=self.name, variables=len(left_out))
+        return env
+
     async def _connect(self) -> None:
         from row_bot.mcp_client.auth import transport_options
         launch_cfg, auth_options = transport_options(self.name, self.cfg, validate=self._validate_launch)
@@ -1014,7 +1027,7 @@ class McpServerRuntime:
             self._prepared_plugin_launch = launch
             if launch is not None:
                 from row_bot.plugins.worker import _run_directory, _worker_environment
-                env = _worker_environment(_run_directory(launch.plugin_id))
+                env = _worker_environment(_run_directory())
                 env.update(launch.declared_env)
             else:
                 from row_bot import sandbox_places
@@ -1053,7 +1066,9 @@ class McpServerRuntime:
                     root = packages.bundle_root(self.cfg)
                     env = {key: value.replace("{bundle}", root) for key, value in env.items()}
             else:
-                command = _resolve_stdio_command(command, env)
+                command, env, downloaded = _resolve_stdio_command(command, env)
+                if launch is None and not downloaded and self.cfg.get("environment_mode") != "minimal":
+                    env = self._environment_here(env, launch_cfg)
             if launch is not None:
                 # Prepared workers retain their isolated HOME and runtime paths.
                 # Only explicitly reviewed credential bindings augment that environment.

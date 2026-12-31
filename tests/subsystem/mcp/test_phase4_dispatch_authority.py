@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -114,10 +115,9 @@ def test_prepared_plugin_launch_does_not_inherit_unrelated_host_credentials(monk
     from row_bot.plugins import mcp, worker
     launch = SimpleNamespace(plugin_id="fixture", declared_env={"PLUGIN_SCOPED_SECRET": "synthetic-scoped"})
     monkeypatch.setattr(mcp, "resolve_prepared_plugin_mcp_launch", lambda *_, **_kw: launch)
-    monkeypatch.setattr(worker, "_run_directory", lambda _: tmp_path)
+    monkeypatch.setattr(worker, "_run_directory", lambda: tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-synthetic-secret")
     monkeypatch.setenv("ROW_BOT_PRIVATE_TEST_VALUE", "private-synthetic")
-    monkeypatch.setattr(runtime, "_resolve_stdio_command", lambda command, _env: command)
     monkeypatch.setattr(runtime, "apply_managed_runtime_env", lambda *_: pytest.fail("prepared launch cannot adopt another environment"))
     captured = []
 
@@ -138,7 +138,7 @@ def test_prepared_plugin_launch_does_not_inherit_unrelated_host_credentials(monk
 
     monkeypatch.setattr(runtime, "stdio_client", stdio)
     monkeypatch.setattr(runtime, "ClientSession", Session)
-    server = runtime.McpServerRuntime("fixture", {"command": "synthetic-python", "args": ["-I", "-S", "-B"]})
+    server = runtime.McpServerRuntime("fixture", {"command": sys.executable, "args": ["-I", "-S", "-B"]})
 
     async def connect():
         await server._connect()

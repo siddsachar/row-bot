@@ -476,6 +476,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   change.
 - **Only the vendor's own server gets its badge** - an app's name and Official badge follow its address: a connection
   to another server, or one whose address you changed, keeps its tools, access and sign-in, but shows as unlisted.
+- **Apps on this computer get their settings** - an MCP server you add with a command such as `npx` or `python` now gets
+  the variables and keys set for it. Of your computer's own variables it gets the ordinary ones, such as your folders,
+  proxy and certificates.
 - **App connections use your proxy** - behind an office proxy, app sign-ins and remote app connections go through the
   system or environment proxy. When you give a key to an app, a custom connection or a custom endpoint over plain
   http:// beyond your own network, the form warns that it travels unencrypted.
