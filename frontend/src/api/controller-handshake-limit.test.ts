@@ -291,4 +291,45 @@ describe('a page opened while Row-Bot is not there', () => {
     expect(controller.getSnapshot().status).toBe('ready');
     expect(projects).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['once, with the sign-in', 0, 1],
+    ['again when they changed after it', 1, 2],
+  ])('has its models read %s', async (_, moved, answers) => {
+    vi.useFakeTimers();
+    class Away extends FixtureTransport {
+      gone = true;
+      answered = 0;
+      override async connect(signal?: AbortSignal) {
+        if (this.gone) throw networkFailure();
+        this.answered += 1;
+        return super.connect(signal);
+      }
+      async *observeLive(signal: AbortSignal) {
+        const baseline = {
+          epoch: 'server',
+          revision: 9,
+          topics: { models: 4 },
+        };
+        yield { ...baseline, topics: { models: 4 + moved }, baseline };
+        await new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () =>
+            reject(new DOMException('Cancelled', 'AbortError')),
+          ),
+        );
+      }
+    }
+    const transport = new Away();
+    const controller = opened(transport);
+    const projects = vi.fn();
+    controller.live.subscribe('projects', projects);
+    await controller.start();
+    expect(controller.getSnapshot().handshake).toBeNull();
+
+    transport.gone = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(controller.getSnapshot().handshake).not.toBeNull();
+    expect(transport.answered).toBe(answers);
+    expect(projects).toHaveBeenCalledTimes(1);
+  });
 });
