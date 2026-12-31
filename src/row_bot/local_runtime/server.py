@@ -232,8 +232,10 @@ class _Process:
             elif os.name != "nt":
                 import signal
 
+                from row_bot.process_cancellation import signal_group
+
                 try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
+                    signal_group(self.process, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 except OSError:

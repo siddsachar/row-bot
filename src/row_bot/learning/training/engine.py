@@ -517,8 +517,10 @@ def run_owned(argv: Sequence[str], *, cwd: Path, env: dict[str, str], timeout: f
                 if job is not None:
                     job.close()
                 elif os.name != "nt":
+                    from row_bot.process_cancellation import signal_group
+
                     try:
-                        os.killpg(process.pid, 9)
+                        signal_group(process, 9)
                     except OSError:
                         pass
                 else:  # pragma: no cover - a job object is always available on Windows

@@ -131,6 +131,24 @@ def run_cancellable_subprocess(
         )
 
 
+def signal_group(process: subprocess.Popen, number: int) -> None:
+    """Send signal *number* to the process group *process* was started to lead (POSIX); raises as ``os.killpg`` does.
+
+    Children it left behind are still reached after it has ended: its number isn't given out while a process or a group
+    has it. So once its end was collected, a process with that number is somebody else's, and nothing of ours is left.
+    """
+    if process.returncode is not None:
+        try:
+            os.kill(process.pid, 0)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            raise ProcessLookupError(process.pid) from None
+        else:
+            raise ProcessLookupError(process.pid)
+    os.killpg(process.pid, number)
+
+
 def request_process_stop(proc: subprocess.Popen, *, kill_after: float = 0.75) -> None:
     """Ask an owned subprocess tree to stop without blocking the caller."""
 
@@ -194,7 +212,7 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
         if os.name == "nt":
             proc.terminate()
         else:
-            os.killpg(proc.pid, signal.SIGTERM)
+            signal_group(proc, signal.SIGTERM)
     except Exception:
         try:
             proc.terminate()
@@ -213,7 +231,7 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
                 check=False,
             )
         else:
-            os.killpg(proc.pid, signal.SIGKILL)
+            signal_group(proc, signal.SIGKILL)
     except Exception:
         try:
             proc.kill()
