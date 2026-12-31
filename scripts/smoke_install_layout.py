@@ -36,7 +36,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke_app import _end_job, _job_owning_tree, _port_open  # noqa: E402
+from smoke_app import HELD_START, _end_job, _job_owning_tree, _port_open  # noqa: E402
 
 RELAUNCH_VERSION = "99.0.1-smoke"
 STAND_IN_VERSION = "99.0.2-smoke"
@@ -160,7 +160,7 @@ class Launcher:
             env=env,
             stdout=self._out,
             stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=HELD_START,
             start_new_session=os.name != "nt",
         )
         self.job = _job_owning_tree(self.proc)
