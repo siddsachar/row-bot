@@ -113,6 +113,13 @@ def kept_in_place(name: str) -> bool:
     return name in SECRET_ENTRIES or name in LOCAL_ENTRIES or bool(LOCAL_NAMES.fullmatch(name))
 
 
+def kept_by_a_save(parts: tuple[str, ...]) -> bool:
+    """What a save of a file replaced or was about to write, kept beside it at any depth in case the save is cut off
+    (``file_publication``, ``developer.edits``). It is only of use where the save ran: a backup never holds it, and
+    an older one that does is restored without it."""
+    return ".row-bot-edit-recovery" in parts
+
+
 def beside_a_database(name: str) -> bool:
     """A file SQLite keeps beside a database. An archive's databases are whole copies, so it needs none."""
     return bool(_BESIDE_DATABASE.fullmatch(name))
