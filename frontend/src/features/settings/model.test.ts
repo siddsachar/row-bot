@@ -230,6 +230,12 @@ describe('settings navigation metadata', () => {
   it('finds settings by the words people use, not only their names', () => {
     const found = (query: string) =>
       searchSettingsRows(query).map((row) => row.label);
+    expect(found('damaged')).toEqual(['Restored data']);
+    // Making or restoring a backup comes before what a restore left.
+    expect(found('restore backup')).toEqual([
+      'Back up and restore',
+      'Restored data',
+    ]);
     expect(found('camera')).toEqual(['Vision model']);
     expect(found('claude')).toEqual(['Subscriptions', 'API providers']);
     expect(found('helper levels')).toEqual(['Limits for long work']);
@@ -239,6 +245,8 @@ describe('settings navigation metadata', () => {
       'API providers',
       'Tavily API key',
       'Wolfram Alpha App ID',
+      'You.com API key',
+      'SearchApi API key',
     ]);
     for (const query of ['camera', 'claude', 'steps', 'blocked'])
       expect(searchSettings(query)).not.toEqual([]);

@@ -1,24 +1,40 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import { DialogHeading } from '../../ui/overlays';
+import { DialogHeading, useNotify } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 import KnowledgeEditor, {
+  type KnowledgeAction,
   type KnowledgeEditorSession,
 } from './KnowledgeEditor';
 import KnowledgeRelations from './KnowledgeRelations';
 import type { KnowledgeSessions } from './knowledge-sessions';
 
+/** What a finished change did, as the memory lists say it. */
+const doneWords: Record<KnowledgeAction, string> = {
+  'knowledge.create': 'saved',
+  'knowledge.edit': 'saved',
+  'knowledge.archive': 'archived',
+  'knowledge.restore': 'restored',
+  'knowledge.resolve': 'marked as reviewed',
+  'knowledge.make_general': 'moved to general memory',
+};
+
+const never = () => () => {};
+
 function EditorDialogBody({
   owner,
   session,
+  summaryOnly,
   onMutation,
 }: {
   owner: KnowledgeSessions;
   session: KnowledgeEditorSession;
+  summaryOnly: boolean;
   onMutation?(): void;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const notify = useNotify();
   const relations = owner.relations();
   const priorRevision = useRef<string | null>(null);
   const revision = state.saved?.entity?.revision ?? null;
@@ -38,24 +54,48 @@ function EditorDialogBody({
   // reloaded: what shows it elsewhere reads it again.
   const receipt = state.receipt;
   const seenReceipt = useRef(receipt);
-  // Adding a memory is done once it is saved: the dialog closes, rather than turning into its editor.
-  const adding = useRef(!session.getTarget());
+  // Done once it is saved: the dialog closes, and a notice says so (U79).
   useEffect(() => {
     if (receipt === seenReceipt.current) return;
     seenReceipt.current = receipt;
     if (receipt?.status !== 'completed') return;
     onMutation?.();
-    if (adding.current) owner.close();
-  }, [receipt, onMutation, owner]);
+    const { done, draft } = session.getSnapshot();
+    notify(
+      summaryOnly
+        ? 'Summary saved.'
+        : receipt.reused
+          ? 'Row-Bot already had this memory.'
+          : `${draft.subject.trim()} ${doneWords[done ?? 'knowledge.edit']}.`,
+    );
+    owner.close();
+  }, [receipt, onMutation, owner, session, summaryOnly, notify]);
+  // Linked or replaced here: the memory above is read again, so it can be changed at once.
+  const linked = useSyncExternalStore(
+    relations?.subscribe ?? never,
+    () => relations?.getSnapshot().receipt ?? null,
+  );
+  const seenLinked = useRef(linked);
+  useEffect(() => {
+    if (linked === seenLinked.current) return;
+    seenLinked.current = linked;
+    if (linked?.status !== 'completed') return;
+    onMutation?.();
+    if (!session.getSnapshot().dirty) void session.load().catch(() => {});
+  }, [linked, onMutation, session]);
   return (
     <div className="stack">
-      <KnowledgeEditor session={session} heading={false} />
-      {state.saved?.entity && !relations && (
+      <KnowledgeEditor
+        session={session}
+        heading={false}
+        summaryOnly={summaryOnly}
+      />
+      {state.saved?.entity && !relations && !summaryOnly && (
         <Button onClick={() => owner.openRelations()}>
           Relations and replacement
         </Button>
       )}
-      {relations && <KnowledgeRelations session={relations} />}
+      {relations && !summaryOnly && <KnowledgeRelations session={relations} />}
     </div>
   );
 }
@@ -108,11 +148,19 @@ export default function KnowledgeEditorDialog({
         >
           <header className="dialog-header">
             <DialogHeading
-              title={creating ? 'Add memory' : 'Edit knowledge'}
+              title={
+                state.summaryOf
+                  ? 'Edit summary'
+                  : creating
+                    ? 'Add memory'
+                    : 'Edit memory'
+              }
               description={
-                creating
-                  ? 'Something Row-Bot should remember. A draft stays available if this dialog closes.'
-                  : 'Update fields, lifecycle, provenance, and reviewed relations. Drafts and unconfirmed changes stay available if this dialog closes.'
+                state.summaryOf
+                  ? `What Row-Bot remembers ${state.summaryOf} is about. If you close this without saving, what you typed is still here next time.`
+                  : creating
+                    ? 'Something Row-Bot should remember. If you close this without saving, what you typed is still here next time.'
+                    : 'Change what Row-Bot remembers. If you close this without saving, what you typed is still here next time.'
               }
               descriptionId="knowledge-editor-description"
             />
@@ -132,6 +180,7 @@ export default function KnowledgeEditorDialog({
               <EditorDialogBody
                 owner={owner}
                 session={selected}
+                summaryOnly={Boolean(state.summaryOf)}
                 onMutation={onMutation}
               />
             )}

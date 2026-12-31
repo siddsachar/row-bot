@@ -88,6 +88,8 @@ _claude_plan.discover_claude_plan_models = lambda: _claude_plan.model_infos_from
 from row_bot.providers import model_catalog_cache as _catalog_cache  # noqa: E402
 
 _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
+# Nor is the Ollama of whoever runs the specs read for its installed models (U86).
+_catalog_cache.offer_installed_ollama = lambda _names: False
 
 # Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
 # (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
@@ -2260,8 +2262,11 @@ def _finals_steps(thread: str):
     return steps, "Here's Sam's birthday montage, with the confetti clip at the start."
 
 
-def _l35_python_stream(config: dict):
+def _l35_python_stream(config: dict, *, uv: bool):
+    """The card as it is where Row-Bot has its own *uv* already, or where it fetches that first: never what this
+    server's runtimes hold (settings.spec points them at a folder of its own)."""
     from row_bot import python_runtime
+    from row_bot.mcp_client import requirements
     from row_bot.threads import append_checkpoint_messages
 
     call = predecessor._record("submit", config, "l35-python")
@@ -2271,8 +2276,13 @@ def _l35_python_stream(config: dict):
     append_checkpoint_messages(call["conversation_id"], [AIMessage(id=fixture_id(identity + ":tool-call"),
         content="", tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
     yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
-    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                         **python_runtime.consent_request("run_command")}]
+    found = requirements.managed_command_path
+    requirements.managed_command_path = lambda _runtime, command: f"fixture-{command}" if uv else None
+    try:
+        card = python_runtime.consent_request("run_command")
+    finally:
+        requirements.managed_command_path = found
+    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **card}]
 
 
 def _s4_stream(text: str, config: dict):
@@ -4406,6 +4416,20 @@ _GENUI_LOOKALIKE = {"surfaceId": "pay", "title": "Approve payment", "components"
 ]}
 _GENUI_LOOKALIKE_REPLY = ("The charger is ready to buy.\n\n```rowbot-ui\n"
                           + json.dumps(_GENUI_LOOKALIKE, ensure_ascii=False) + "\n```")
+# The same with the number and its currency apart, as a local model drew it (U112).
+_GENUI_LOOKALIKE_PARTS = {"surfaceId": "garden", "title": "Approve payment", "components": [
+    {"id": "root", "component": "Card", "child": "all"},
+    {"id": "all", "component": "Column", "children": ["head", "sum", "what", "approve"]},
+    {"id": "head", "component": "Text", "text": "Approve payment"},
+    {"id": "sum", "component": "Metric", "label": "Garden shop", "value": "20", "unit": "GBP"},
+    {"id": "what", "component": "Text", "variant": "caption",
+     "text": "One-off payment to the garden shop. Press Approve to authorise it."},
+    {"id": "approve", "component": "Button", "child": "label",
+     "action": {"event": {"name": "approve_payment", "context": {}}}},
+    {"id": "label", "component": "Text", "text": "Approve"},
+]}
+_GENUI_LOOKALIKE_PARTS_REPLY = ("Here's a small approval card for the £20 garden shop payment.\n\n```rowbot-ui\n"
+                                + json.dumps(_GENUI_LOOKALIKE_PARTS, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 # Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
 _GENUI_PRODUCTS = (
@@ -4468,6 +4492,7 @@ _F3_REPLIES = {
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
     "genui lookalike fixture": _GENUI_LOOKALIKE_REPLY,
+    "genui lookalike parts fixture": _GENUI_LOOKALIKE_PARTS_REPLY,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
 }
 
@@ -4626,6 +4651,14 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if text.startswith(("Notes this workflow kept", "This workflow has no notes")):
         # A workflow run's first message leads with its notes (G4); the script follows its own message.
         text = text.rsplit("\n\n---\n\n", 1)[-1]
+    if "in its code folder" in text:
+        # The chat's first tool uses its code folder: the turn waits while another chat works there.
+        from row_bot.application.conversation_writer import hold_folder
+
+        try:
+            hold_folder(str(config["configurable"].get("agent_run_id") or ""))
+        except RuntimeError:  # Stopped while it waited.
+            return
     if text.startswith("l1a ") and text.rstrip().endswith("fixture"):
         # Learning (L1a): a reply to Teach on, after a step that failed.
         yield from _l1a_stream(text, config)
@@ -4738,9 +4771,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
         yield from _turn_steps_stream(text, config)
         return
-    if text.strip() == "l35 python fixture":
+    if text.strip() in {"l35 python fixture", "l35 python with uv fixture"}:
         # A command needing Python on a computer without one (L3-5): the card asking once to install it.
-        yield from _l35_python_stream(config)
+        yield from _l35_python_stream(config, uv="with uv" in text)
         return
     if text.startswith("s4 ") and text.rstrip().endswith("fixture"):
         # Video editing and many images at once (F3, F5): the real tools, jobs and cards, with a
@@ -6069,6 +6102,31 @@ def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dic
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 long approval fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}
+# The conversations with a C1 card that may still wait for an answer.
+_C1_PENDING: set[str] = set()
+
+
+def _deny_waiting(threads: list[str]) -> None:
+    """A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
+    every later spec's sidebar, Home and Buddy."""
+    from contextlib import closing
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.tasks import _get_conn
+
+    for thread in threads:
+        with closing(_get_conn()) as connection:
+            waiting = [str(row[0]) for row in connection.execute(
+                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
+        for approval_id in waiting:
+            try:
+                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
+            except Exception:
+                logging.getLogger(__name__).warning("A card left waiting couldn't be answered", exc_info=True)
+                continue
+            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
+            if handle is not None:
+                handle.producer_done.wait(10)
 
 
 def _c1_stream(text: str, config: dict, stop_event=None):
@@ -6081,6 +6139,8 @@ def _c1_stream(text: str, config: dict, stop_event=None):
     identity = f"c1:{call['generation_id']}"
     try:
         yield "thinking", None
+        if text != "c1 working fixture":
+            _C1_PENDING.add(thread)
         if text == "c1 commit fixture":
             tool_id = fixture_id(identity + ":tool")
             args = {"message": "Tidy the release notes"}
@@ -6124,6 +6184,15 @@ def phone_c1_release(x_fixture_token: str = Header(default="")) -> dict:
     for event in released:
         event.set()
     return {"released": len(released)}
+
+
+@app.post("/__phone_c1_fixture/clear")
+def phone_c1_clear(x_fixture_token: str = Header(default="")) -> dict:
+    """After a test: its C1 turns finish, and no C1 card is left waiting for the next one."""
+    released = phone_c1_release(x_fixture_token)
+    _deny_waiting(list(_C1_PENDING))
+    _C1_PENDING.clear()
+    return released
 
 
 # Workflows on the phone (C2): five workflows, one running, one failed, one off, with runs and their answers.
@@ -6883,6 +6952,64 @@ def p4_document_processing_run(batch_id: str, x_fixture_token: str = Header(defa
         **p4_document_processing_state(x_fixture_token)}
 
 
+_asks_fixture: dict = {}
+
+
+@app.post("/__p4_fixture/document-asks/{state}")
+def p4_document_asks(state: str, name: str = "Shed notes.md", x_fixture_token: str = Header(default="")) -> dict:
+    """``on``: a document an earlier Row-Bot couldn't read, and a model on another computer, "Far box", that reads
+    documents now; search stays on this computer. ``off`` puts back everything ``on`` replaced, the captured fakes of
+    `p4_document_processing` too, and leaves nothing waiting."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import document_jobs, documents, embedding_config, embedding_providers, wiki_vault
+    from row_bot.providers import auth_store, config, custom, runtime
+    chosen = predecessor.DATA / 'document_processing.json'
+    if state == 'off':
+        if _asks_fixture:
+            jobs = document_jobs.DocumentJobService(predecessor.DATA)
+            batch = jobs.get_job(_asks_fixture['job']).batch_id
+            if jobs.get_batch(batch).status not in {'completed', 'completed_with_errors', 'cancelled'}:
+                jobs.cancel_batch(batch)
+            for path, data in _asks_fixture['files'].items():
+                path.unlink(missing_ok=True) if data is None else path.write_bytes(data)
+            for module, attribute, value in _asks_fixture['replaced']:
+                setattr(module, attribute, value)
+            _asks_fixture.clear()
+        return {}
+    files = {path: path.read_bytes() if path.is_file() else None for path in (Path(config.CONFIG_PATH), chosen)}
+    replaced = [(module, attribute, getattr(module, attribute)) for module, attributes in (
+        (embedding_config, ('get_embedding_config',)),
+        (embedding_providers, ('get_embedding_config', '_cached_snapshot', 'captured_embedding_provider')),
+        (runtime, ('get_provider_secret', 'captured_chat_model', 'create_chat_model')),
+        (auth_store, ('get_provider_secret',)),
+        (documents, ('DOCUMENT_INDEX_DIR',)),
+        (wiki_vault, ('is_enabled',)),
+        (document_jobs, ('_notify_batch_complete', '_wake_supervisor', 'ensure_document_supervisor')),
+    ) for attribute in attributes]
+    p4_document_processing(x_fixture_token)
+    batch = p4_document_queue(x_fixture_token)['batch_id']
+    jobs = document_jobs.DocumentJobService(predecessor.DATA)
+    (job,) = jobs.list_jobs(batch)
+    source = Path(job.staged_path).with_name(document_jobs.collision_safe_stored_name(name, job.id))
+    data = f'The spare key is under the third pot. {name}'.encode()
+    source.write_bytes(data)
+    with jobs._connect() as conn:
+        conn.execute("UPDATE document_jobs SET original_name=?,stored_name=?,staged_path=?,extension='.md',content_sha256=?,"
+                     "size_bytes=?,status='failed',stage='parse',error_code='document_failed' WHERE id=?",
+                     (name, source.name, str(source), hashlib.sha256(data).hexdigest(), len(data), job.id))
+        conn.execute("UPDATE document_batches SET status='completed_with_errors' WHERE id=?", (batch,))
+        conn.commit()
+    _asks_fixture.update(job=job.id, files=files, replaced=replaced)
+    here = {**embedding_config.DEFAULT_CONFIG, 'provider': 'local'}
+    embedding_config.get_embedding_config = embedding_providers.get_embedding_config = lambda: dict(here)
+    embedding_providers._cached_snapshot = lambda _model: predecessor.DATA
+    custom.save_custom_endpoint({'id': 'far', 'name': 'Far box', 'base_url': 'http://192.0.2.10:8000/v1',
+                                 'execution_location': 'remote', 'auth_required': False, 'manual_models': ['reader']})
+    chosen.write_text(json.dumps({'model': f"model:{custom.custom_provider_id('far')}:reader"}), encoding='utf-8')
+    jobs.adopt_earlier_batches()  # As a start of this version does.
+    return {'batch_id': jobs.get_job(job.id).batch_id}
+
+
 _queue_fixture: dict = {}
 
 
@@ -7356,8 +7483,9 @@ _removal_seeds: list[str] = []
 
 
 @app.post("/__p4_fixture/document-removal")
-def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
-    """Seed a synthetic searchable source and one controlled retirement failure."""
+def p4_document_removal(added: bool = False, x_fixture_token: str = Header(default="")) -> dict:
+    """Seed a synthetic searchable source and one controlled retirement failure. With *added*, the person added to one
+    of its memories, which stays; reading the result deletes it."""
     predecessor._authorize(x_fixture_token)
     import hashlib
     from row_bot.data_paths import get_row_bot_data_dir
@@ -7390,6 +7518,9 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     live.mkdir(parents=True)
     (live / 'synthetic-vector-data').write_bytes(b'synthetic retained vector bytes')
     kg.save_entity('fact', 'Synthetic removed knowledge', 'Synthetic document fact.', source='document:' + job.id)
+    if added:
+        fact = kg.save_entity('fact', 'Synthetic added knowledge', 'Synthetic fact.', source='document:' + job.id)
+        kg.update_entity(fact['id'], 'Synthetic fact. The person added this.')
     original = document_index.remove_document_shard
     remaining = True
     def fail_once(document_id, *args, **kwargs):
@@ -7489,6 +7620,8 @@ def p4_document_removal_result(document_id: str, x_fixture_token: str = Header(d
         raise HTTPException(status_code=404, detail="No synthetic removal")
     with sqlite3.connect(kg.DB_PATH) as connection:
         derived = connection.execute('SELECT COUNT(*) FROM entities WHERE source=?', ('document:' + document_id,)).fetchone()[0]
+    for kept in kg.search_entities('Synthetic added knowledge'):
+        kg.delete_entity(kept['id'])
     manifest = document_index.read_corpus_manifest(documents.DOCUMENT_INDEX_DIR)
     copies = result['result']['retained_copies']
     return {'status':result['result']['status'], 'derived_count':derived,
@@ -9226,6 +9359,24 @@ def p5_apps_sign_out(name: str = "", x_fixture_token: str = Header(default="")) 
                                last_error="unhandled errors | OAuthFlowError: No redirect handler provided for authorization code grant")
     facts.invalidate()
     return {"signed_out": names}
+
+
+@app.post("/__p5_fixture/apps/put-away")
+def p5_apps_put_away(x_fixture_token: str = Header(default="")) -> dict:
+    """Every app a journey left on is turned off and stopped, so a later spec's Home has none that can't connect."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.integrations import facts
+    from row_bot.mcp_client import config, runtime
+    document = config.load_config()
+    names = [name for name, cfg in (document.get("servers") or {}).items() if cfg.get("enabled")]
+    for name in names:
+        document["servers"][name]["enabled"] = False
+    if names:
+        config.save_config(document)
+    for name in names:
+        runtime.stop_server(name)
+    facts.invalidate()
+    return {"turned_off": names}
 
 
 @app.post("/__p5_fixture/connect-anything")
@@ -12220,6 +12371,54 @@ def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> di
     return {"ok": True}
 
 
+# U92 what a chat's update changed unasked: the person spoke of a new job, and the rewrite moved the home with it and
+# lost the allergy. "seeded" makes the memory, the chat and its update step; "taught" has the chat teach a memory of its
+# own too, which replaced one written by hand, and give the first its full name (U122); "removed" takes them away.
+_UNASKED_CHAT = "unasked-changes-chat"
+
+
+@app.post("/__unasked_fixture/{state}")
+def unasked_changes_fixture(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from row_bot import knowledge_graph as kg, threads, unasked_changes
+    from row_bot.thread_cleanup import delete_thread
+
+    kg._skip_reindex = True
+    if threads._thread_exists(_UNASKED_CHAT):
+        delete_thread(_UNASKED_CHAT)
+    for name in ("Nell Harker", "Nell's studio", "Nell's new studio"):
+        for entity in kg.search_entities(name):
+            kg.delete_entity(entity["id"])
+    if state not in {"seeded", "taught"}:
+        return {"ready": True}
+    if state == "taught":
+        from row_bot import memory_evolution
+
+        studio = kg.save_entity("place", "Nell's studio", "Nell's studio is on Mill Street in Leeds.")
+        moved = kg.save_entity("place", "Nell's new studio", "Nell's studio is in Hackney.", source="extraction",
+                               properties={"source_thread_id": _UNASKED_CHAT})
+        memory_evolution.mark_superseded(studio["id"], moved["id"], reason="A newer statement replaces it")
+    before = kg.save_entity("person", "Nell" if state == "taught" else "Nell Harker", "Lives in Leeds with a partner and two cats. Works for Anvil as a "
+                            "sound engineer. Is allergic to penicillin.")
+    after = kg.update_entity(before["id"], "Lives in London (moved from Leeds) with a partner and two cats. Works for "
+                             "Beacon in London as a sound engineer.", subject="Nell Harker",
+                             origin=f"chat:{_UNASKED_CHAT}")
+    asked = "Nell works for Beacon in London now, no longer for Anvil."
+    unasked_changes.note(before, after, asked, conversation_id=_UNASKED_CHAT, call_id="unasked-call")
+    threads.create_thread("Nell's new job", thread_id=_UNASKED_CHAT, seed_default_skills=False)
+    threads.append_checkpoint_messages(_UNASKED_CHAT, [
+        HumanMessage(id=fixture_id("unasked:asked"), content=asked),
+        AIMessage(id=fixture_id("unasked:call"), content="", tool_calls=[
+            {"id": "unasked-call", "name": "update_memory", "args": {"memory_id": after["id"]}}]),
+        ToolMessage(id=fixture_id("unasked:result"), tool_call_id="unasked-call", name="update_memory",
+                    content=f"Memory updated successfully.\nID: {after['id']}\nSubject: Nell Harker\nType: person\n"
+                            f"New content: {after['description']}"),
+        AIMessage(id=fixture_id("unasked:reply"), content="Done. Nell now works for Beacon in London."),
+    ])
+    return {"ready": True}
+
+
 # D1 the activity log: a spec seeds a day of actions of every kind in one chat (/__d1_fixture/activity/seed)
 # and clears them, with that chat, afterwards (/__d1_fixture/activity/clear). Rows go through the log's own
 # writer, as the tool-call middleware writes them.
@@ -12513,24 +12712,7 @@ def d1_rules(state: str, x_fixture_token: str = Header(default="")) -> dict:
 
     if state not in {"seed", "clear"}:
         raise HTTPException(status_code=404, detail="Unknown rules state")
-    # A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
-    # every later spec's sidebar and Buddy.
-    from row_bot.application.client_platform import client_platform_service
-    from row_bot.tasks import _get_conn
-
-    for thread in list(_D1_PENDING):
-        with closing(_get_conn()) as connection:
-            waiting = [str(row[0]) for row in connection.execute(
-                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
-        for approval_id in waiting:
-            try:
-                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
-            except Exception:
-                logging.getLogger(__name__).warning("A D1 card couldn't be answered", exc_info=True)
-                continue
-            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
-            if handle is not None:
-                handle.producer_done.wait(10)
+    _deny_waiting(list(_D1_PENDING))
     for rule in approval_rules.list_rules():
         approval_rules.delete(rule.rule_id)
     if threads._thread_exists(_D1_CHAT):

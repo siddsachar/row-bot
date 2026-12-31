@@ -44,6 +44,7 @@ from uuid import uuid4
 from row_bot import file_replace, kept_copies, memory_traces
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.log_redaction import memory_logger
+from row_bot.memory_origins import AS_SAID
 
 logger = memory_logger(__name__)
 
@@ -1089,8 +1090,9 @@ def undo(batch_id: str, *, validate: Callable[[], None] | None = None) -> dict:
                 made = kg.get_entity(change["id"])
                 if made is None:
                     continue
-                if change.get("person") and made["description"] != change.get("after"):
-                    # The person's own record began with this import and has grown since: only its words go.
+                if (change.get("person") or "after" in change) and made["description"] != change.get("after"):
+                    # It began with this import and was changed since (U122): only the import's words go, if they can
+                    # be told apart; else it stays as it is.
                     rest = memory_evo.text_undone(made["description"], str(change.get("after") or ""), "")
                     if rest:
                         kg.update_entity(change["id"], rest, expected_updated_at=made["updated_at"])
@@ -1105,7 +1107,7 @@ def undo(batch_id: str, *, validate: Callable[[], None] | None = None) -> dict:
             text = memory_evo.text_undone(now_says["description"], change["after"], before) if "after" in change else before
             if text is None:
                 continue  # Edited since: what the person wrote stays.
-            kg.update_entity(change["id"], text, expected_updated_at=now_says["updated_at"],
+            kg.update_entity(change["id"], text, expected_updated_at=now_says["updated_at"], origin=AS_SAID,
                              **({"aliases": previous.get("aliases", ""), "properties": previous.get("properties") or {}}
                                 if text == before else {}))
         receipt["status"] = "undone"

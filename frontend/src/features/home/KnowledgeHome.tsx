@@ -125,6 +125,10 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   initialDocument?: string;
   /** Open a document's own page (C2), or close it: the address says which. */
   onDocument?: (id: string | null) => void;
+  /** Open this memory (a link: ?tab=knowledge&memory=<id>) once the map is read. */
+  initialMemory?: string;
+  /** The memory the link named is open: the address can forget it. */
+  onMemoryOpened?: () => void;
   loading: boolean;
   error: string;
   reload: () => void;

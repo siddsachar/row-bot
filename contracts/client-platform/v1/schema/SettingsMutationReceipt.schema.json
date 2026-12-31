@@ -591,6 +591,7 @@
             "cached",
             "missing",
             "pending",
+            "updating",
             "failed",
             "not_checked",
             "unavailable"
@@ -1393,6 +1394,16 @@
           "title": "Name",
           "type": "string"
         },
+        "optional": {
+          "default": false,
+          "title": "Optional",
+          "type": "boolean"
+        },
+        "refused": {
+          "default": false,
+          "title": "Refused",
+          "type": "boolean"
+        },
         "source": {
           "maxLength": 64,
           "title": "Source",
@@ -2172,6 +2183,11 @@
           "title": "Exists",
           "type": "boolean"
         },
+        "in_use": {
+          "maxLength": 255,
+          "title": "In Use",
+          "type": "string"
+        },
         "label": {
           "maxLength": 255,
           "title": "Label",
@@ -2181,7 +2197,8 @@
       "required": [
         "label",
         "configured",
-        "exists"
+        "exists",
+        "in_use"
       ],
       "title": "SettingsWorkspaceSnapshot",
       "type": "object"

@@ -1096,6 +1096,27 @@ def test_atlascloud_anthropic_empty_stream_does_not_retry_non_stream():
     assert len(client.calls) == 1
 
 
+def _garbled(text: str):
+    """A server's answer that is not a model's: a web page, a proxy's note, or JSON of another shape."""
+    return httpx.Response(200, text=text, request=httpx.Request("POST", "http://192.0.2.1/v1/chat/completions"))
+
+
+@pytest.mark.parametrize("text", ["<html>It works!</html>", "", "[1, 2]"])
+@pytest.mark.parametrize("streaming", [True, False])
+def test_an_answer_that_is_not_a_models_says_so_and_names_the_server(text, streaming):
+    client = _EmptyStreamingClient()
+    client.post = lambda url, **kwargs: _garbled(text)
+    model = ChatOpenAICompatible(
+        model_name="qwen", base_url="http://192.0.2.1/v1", http_client=client,
+        endpoint={"provider_id": "custom_openai_den", "display_name": "Den server", "last_probe": {"streaming_ok": True}})
+
+    with pytest.raises(RuntimeError) as said:
+        list(model.stream([HumanMessage(content="hi")])) if streaming else model.invoke([HumanMessage(content="hi")])
+
+    assert str(said.value) == ("Den server answered with something Row-Bot can't read, not a model's reply. "
+                               "Check its address in Settings › Models, then try again.")
+
+
 def test_openai_compatible_transport_falls_back_when_probe_marks_streaming_bad():
     client = _Client()
     client.post = lambda url, **kwargs: client.calls.append((url, kwargs)) or _ReasoningResponse()
@@ -1370,10 +1391,11 @@ def test_openai_compatible_transport_recovers_reasoning_text_tool_call():
     assert tool_chunks[0].tool_call_chunks == [{
         "name": "row_bot_status",
         "args": '{"category": "tools"}',
-        "id": "text_call_0",
+        "id": tool_chunks[0].tool_call_chunks[0]["id"],
         "index": 0,
         "type": "tool_call_chunk",
     }]
+    assert tool_chunks[0].tool_call_chunks[0]["id"].startswith("text_call_")
 
 
 def test_openai_compatible_transport_filters_recovered_unknown_tool_when_schemas_supplied():
@@ -1576,9 +1598,10 @@ def test_openai_compatible_transport_recovers_visible_text_tool_call_without_lea
     assert result.tool_calls == [{
         "name": "calculate",
         "args": {"expression": "19 * 23"},
-        "id": "text_call_0",
+        "id": result.tool_calls[0]["id"],
         "type": "tool_call",
     }]
+    assert result.tool_calls[0]["id"].startswith("text_call_")
 
 
 def test_openai_compatible_transport_dedupes_streamed_visible_text_tool_calls():

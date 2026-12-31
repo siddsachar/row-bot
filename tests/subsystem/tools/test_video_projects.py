@@ -394,6 +394,51 @@ def test_only_a_video_asked_for_with_no_voice_music_or_effects_may_be_silent(stu
     assert studio["started"][0].silent is silent
 
 
+def test_no_sound_goes_with_the_storyboard_and_keeps_what_would_be_heard(studio):
+    from row_bot import video_projects
+
+    scenes = [{"source": "signup.mp4", "end": 3, "line": "Sign up.", "effects": ["rain"]},
+              {"source": "pricing.mp4", "end": 3}]
+    project = video_projects.create("conversation-a", "Quiet", scenes, music="fit", silent=True)
+    assert video_projects.view(project)["silent"] is True
+    told = video_projects.summary(project)
+    assert "Sound: none, as asked." in told and "the words of scene 1 won't be heard" in told
+    video_projects.make(project, 1)
+    _wait(project.project_id, 1)
+    asked = studio["started"][0]
+    assert (asked.mute, asked.silent, asked.score, studio["said"]) == (True, True, "", [])
+    assert [step.op for step in asked.steps] == ["scenes"], "nothing is laid"
+    assert not any(cut.voice or cut.effects for cut in asked.steps[0].scenes)
+
+    kept = video_projects.get(project.project_id)
+    assert (kept.latest.music, kept.latest.scenes[0].line, kept.latest.scenes[0].effects) == ("fit", "Sign up.",
+                                                                                             ["rain"])
+    assert video_projects.change(kept, by="you", title="Quieter").silent, "it stays with the video"
+    assert not video_projects.change(kept, by="row-bot", music="fit").silent, "asking for music is asking to hear it"
+    assert video_projects.restore(kept, 1, by="you").silent
+
+
+def test_a_wrong_video_id_names_the_videos_of_this_chat(studio, monkeypatch):
+    from row_bot import video_projects
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "_conversation", lambda: "conversation-a")
+    assert video_project_tool._video(action="status", project="film") == (
+        "film isn't a video project in this chat: use action create.")
+    made = video_projects.create("conversation-a", "Harbour", [{"source": "signup.mp4", "end": 3}])
+    assert f'{made.project_id} "Harbour"' in video_project_tool._video(action="status", project="film")
+
+
+def test_a_storyboard_with_nothing_to_hear_says_so_before_it_is_made(studio):
+    from row_bot import video_projects
+
+    silent_ones = [{"source": "signup.mp4", "end": 3}, {"source": "pricing.mp4", "end": 3}]
+    nothing = video_projects.summary(video_projects.create("conversation-a", "Walk", silent_ones))
+    assert "no voice, music or effects planned" in nothing and "silent true" in nothing
+    said = video_projects.create("conversation-a", "Walk", [{**silent_ones[0], "line": "Hello."}, silent_ones[1]])
+    assert "no voice, music" not in video_projects.summary(said)
+
+
 def test_an_export_that_cannot_be_made_says_why_in_the_videos_summary(studio, monkeypatch):
     """R5 (12 Nov): a 9:16 export twice made no file and said nothing; the summary never listed exports."""
     import threading

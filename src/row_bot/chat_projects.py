@@ -60,7 +60,7 @@ def _connect() -> sqlite3.Connection:
     from row_bot import threads
 
     threads._ensure_thread_db()  # noqa: SLF001
-    conn = sqlite3.connect(threads.DB_PATH, timeout=30)
+    conn = threads.open_to_write(timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -489,6 +489,22 @@ def document_projects() -> dict[str, frozenset[str]]:
         for document_id, project_id in conn.execute("SELECT document_id, project_id FROM chat_project_documents"):
             found.setdefault(str(document_id), set()).add(str(project_id))
     return {document_id: frozenset(projects) for document_id, projects in found.items()}
+
+
+def saved_name(project_id: str) -> str:
+    """A project's name, an archived one's and one's held for Undo too; "" when it isn't saved. Read only, as
+    ``document_projects`` is."""
+    from row_bot.data_paths import get_threads_db_path
+
+    path = get_threads_db_path(create_parent=False)
+    if not path.is_file():
+        return ""
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            row = conn.execute("SELECT name FROM chat_projects WHERE id = ?", (project_id,)).fetchone()
+    except sqlite3.Error:
+        return ""
+    return str(row[0]) if row else ""
 
 
 def projects_using(document_ids: Iterable[str]) -> dict[str, list[dict[str, str]]]:

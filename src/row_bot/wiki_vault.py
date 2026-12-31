@@ -42,8 +42,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from row_bot import file_replace, wiki_notes
-from row_bot.data_paths import get_row_bot_data_dir, under_present_name
+from row_bot import file_replace, memory_origins, wiki_notes
+from row_bot.data_paths import folder_is_here, get_row_bot_data_dir, under_present_name
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
@@ -169,6 +169,13 @@ def _vaults_known() -> list[pathlib.Path]:
     return list({os.path.normcase(path): pathlib.Path(path) for path in (cfg["vault_path"], *past)}.values())
 
 
+def raw_folders(data_dir: pathlib.Path) -> list[pathlib.Path]:
+    """The folders for documents' copies in the vaults that are inside *data_dir*, in use or used before."""
+    inside = os.path.normcase(os.path.abspath(data_dir)) + os.sep
+    return [folder / "raw" for folder in _vaults_known()
+            if os.path.normcase(os.path.abspath(folder)).startswith(inside)]
+
+
 def _vaults_written() -> list[pathlib.Path]:
     """Those that are there and have files Row-Bot wrote."""
     return [folder for folder in _vaults_known() if (folder / "wiki" / ".row-bot-ownership.json").is_file()]
@@ -181,6 +188,60 @@ def _vaults_away() -> list[pathlib.Path]:
     return [folder for folder in _vaults_known()
             if (not folder.is_dir() and os.path.normcase(str(folder)) != default)
             or str(folder) in seen and not (folder / "wiki" / ".row-bot-ownership.json").is_file()]
+
+
+def folder_is_away() -> bool:
+    """The vault is on and its folder isn't there now: moved, or on a drive that isn't connected. Nothing is written
+    then, and no folder is made: a new empty one would hide that the person's vault is somewhere else. The default
+    folder, never written to, is a first set-up, and the first write makes it."""
+    cfg = _load_config()
+    folder = pathlib.Path(cfg["vault_path"])
+    if not cfg.get("enabled") or folder_is_here(folder):
+        return False
+    return os.path.normcase(cfg["vault_path"]) != os.path.normcase(str(_DEFAULT_CONFIG["vault_path"])) \
+        or str(folder) in _vaults_seen()
+
+
+FOLDER_AWAY = ("The wiki vault's folder isn't there now. If it's on a drive, connect it. If it moved, choose it with "
+               "Change… in Settings › Memory & documents.")
+
+
+def _waiting_path() -> pathlib.Path:
+    return _CONFIG_PATH.with_name("wiki_vault_waiting.json")
+
+
+def what_waits() -> set[str] | None:
+    """The documents whose copy waits for the vault's folder; an empty set when only articles wait, None when
+    nothing does."""
+    try:
+        documents = json.loads(_waiting_path().read_text(encoding="utf-8"))["documents"]
+        return {str(document) for document in documents}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, KeyError):
+        return set()
+
+
+def wait_for_folder(documents: Collection[str] = ()) -> None:
+    """Remember that something waits for the folder; ``knowledge_graph.write_waiting_vault_work`` writes it."""
+    from row_bot.providers.config import write_provider_metadata
+    with _export_lock:
+        before = what_waits()
+        now = (before or set()) | set(documents)
+        if before is None or now != before:
+            write_provider_metadata(_waiting_path(), {"documents": sorted(now)})
+
+
+def stop_waiting(document: str | None = None) -> None:
+    """Forget *document*, now that its copy is written; without one, that anything waits, once no document does."""
+    from row_bot.providers.config import write_provider_metadata
+    with _export_lock:
+        documents = what_waits()
+        if document is not None:
+            if document in (documents or ()):
+                write_provider_metadata(_waiting_path(), {"documents": sorted(documents - {document})})
+        elif not documents and not folder_is_away():
+            _waiting_path().unlink(missing_ok=True)
 
 
 def _away_with_copies() -> list[str]:
@@ -213,15 +274,16 @@ def _note_vaults_seen() -> None:
             logger.debug("When the vault folders were last there wasn't written down", exc_info=True)
 
 
-def _owe_deletion(folders: Iterable[pathlib.Path], entity: dict) -> None:
-    """Remember a deleted memory for folders that aren't there now (an unplugged drive): its article goes when they
+def _owe_deletions(folders: Iterable[pathlib.Path], entities: Iterable[dict]) -> None:
+    """Remember deleted memories for folders that aren't there now (an unplugged drive): their articles go when they
     are back."""
     from row_bot.providers.config import provider_config_transaction
     with provider_config_transaction(_CONFIG_PATH):
         cfg = _load_config()
         owed = dict(cfg.get("owed_deletions") or {})
+        new = {str(entity["id"]): _entity_type(entity) for entity in entities}
         for folder in folders:
-            owed[str(folder)] = {**(owed.get(str(folder)) or {}), str(entity["id"]): _entity_type(entity)}
+            owed[str(folder)] = {**(owed.get(str(folder)) or {}), **new}
         _save_config({**cfg, "owed_deletions": owed})
 
 
@@ -236,7 +298,7 @@ def _owe_copies(folders: Iterable[pathlib.Path], identifiers: Collection[str]) -
             _save_config({**cfg, "owed_copies": new})
 
 
-def _settle_copies() -> None:
+def settle_copies() -> None:
     """Delete the copies owed to folders that are back; one that still can't be deleted stays owed."""
     from row_bot.providers.config import provider_config_transaction
     for folder in _vaults_written():
@@ -250,12 +312,18 @@ def _settle_copies() -> None:
             _save_config({**cfg, "owed_copies": {**left, **({str(folder): now} if now else {})}})
 
 
-def _settle_deletions() -> None:
-    """Take back the articles of memories deleted while their folder wasn't there. Undone deletions are left alone."""
+def settle_deletions() -> None:
+    """Take back the articles of memories deleted while their folder wasn't there. Undone deletions are left alone.
+    A folder that isn't there may be the vault itself, moved and chosen again: its deletions are looked for there."""
     from row_bot.providers.config import provider_config_transaction
     owed = _load_config().get("owed_deletions") or {}
+    elsewhere = {name: kind for path, items in owed.items() if not pathlib.Path(path).is_dir()
+                 for name, kind in items.items()}
     for folder in _vaults_written():
-        waiting = owed.get(str(folder))
+        waiting = dict(owed.get(str(folder)) or {})
+        if elsewhere and folder == get_vault_path():
+            here = {str(entry.get("entity_id")) for entry in _read_manifest()["files"].values()}
+            waiting |= {name: kind for name, kind in elsewhere.items() if name in here}
         if not waiting:
             continue
         with _export_lock, _in_vault(folder):
@@ -505,6 +573,8 @@ def _write_manifest(manifest: dict, *, validate: Callable[[], None] | None = Non
     if validate is not None:
         validate()
     file_replace.replace(temporary, _manifest_path())
+    if str(get_vault_path()) not in _vaults_seen():
+        _note_vaults_seen()  # From now on a missing folder is one that is away, not one to make.
 
 
 def _stage(content: str, entity: dict | None = None, *, existing: dict | None = None, validate: Callable[[], None] | None = None,
@@ -722,8 +792,8 @@ def _render_frontmatter(entity: dict, own_details: str = "") -> str:
     theirs = {name for name, _block in wiki_notes.detail_blocks(own_details)}
     if props:
         for k, v in props.items():
-            if k in theirs:
-                continue  # Two properties of one name would break the article in other apps.
+            if k in theirs or k in memory_origins.NOTES:
+                continue  # Two properties of one name would break the article; the list of chats is Row-Bot's own.
             lines.append(f"{k}: {json.dumps(v)}")
     # The recall stamp is read at export time; a recall itself never re-exports.
     import row_bot.knowledge_graph as kg
@@ -942,7 +1012,7 @@ class WikiProjectionOutcome:
     """Private publication result; completion is distinct from article eligibility."""
 
     complete: bool
-    disposition: Literal["published", "excluded", "conflict", "stale", "disabled"]
+    disposition: Literal["published", "excluded", "conflict", "stale", "disabled", "away"]
     path: pathlib.Path | None
     source_revision: str
 
@@ -1029,6 +1099,9 @@ def export_entity_projection(entity: dict) -> WikiProjectionOutcome:
     if not is_enabled():
         return WikiProjectionOutcome(False, "disabled", None, revision)
     with _export_lock:
+        if folder_is_away():
+            wait_for_folder()
+            return WikiProjectionOutcome(False, "away", None, revision)
         conn = kg._get_conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -1062,7 +1135,9 @@ def export_entities_projection(entities: Iterable[dict], *,
             conn.execute("BEGIN IMMEDIATE")
             if validate is not None:
                 validate()
-            enabled = is_enabled()
+            enabled, away = is_enabled(), folder_is_away()
+            if away:
+                wait_for_folder()
             for entity in entities:
                 if len(outcomes) >= 1000:
                     raise ValueError("Wiki projection batch exceeds 1000 rows")
@@ -1079,12 +1154,14 @@ def export_entities_projection(entities: Iterable[dict], *,
                 current = conn.execute("SELECT * FROM entities WHERE id=?", (entity_id,)).fetchone()
                 if not enabled:
                     outcome = WikiProjectionOutcome(False, "disabled", None, revision)
+                elif away:
+                    outcome = WikiProjectionOutcome(False, "away", None, revision)
                 elif current is None or dict(current) != entity:
                     outcome = WikiProjectionOutcome(False, "stale", None, revision)
                 else:
                     outcome = _export_entity_projection(entity, rollups=rollups, **({"validate":validate} if validate is not None else {}))
                 outcomes.append(outcome)
-            if enabled and outcomes:
+            if enabled and not away and outcomes:
                 _refresh_stale_lists(**({"validate": validate} if validate is not None else {}))
             return outcomes
         finally:
@@ -1096,6 +1173,9 @@ def export_entity(entity: dict) -> pathlib.Path | None:
     if not is_enabled():
         return None
     with _export_lock:
+        if folder_is_away():
+            wait_for_folder()
+            return None
         path = _export_entity_projection(entity).path
         _refresh_stale_lists()
         return path
@@ -1126,7 +1206,7 @@ def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
             if kg.get_entity(str(entity["id"])) is not None:
                 return
         if away:
-            _owe_deletion(away, entity)
+            _owe_deletions(away, [entity])
         _note_vaults_seen()
         for folder in folders:
             with _in_vault(folder):
@@ -1654,8 +1734,8 @@ def clean_up_vaults() -> None:
     the kept copies' sweep."""
     _note_vaults_seen()
     try:
-        _settle_deletions()
-        _settle_copies()
+        settle_deletions()
+        settle_copies()
     except Exception as error:  # Still owed: tried again at the next sweep.
         logger.warning("Articles of deleted memories couldn't be taken back yet (%s)", type(error).__name__)
     for folder in _vaults_written():
@@ -2004,16 +2084,25 @@ def _own_text_of_copy(text: str) -> wiki_notes.OwnText:
                            strict=False)[1]
 
 
-def clear_wiki_folder() -> int:
+def clear_wiki_folder(deleted: Collection[dict] = ()) -> int:
     """Retire unchanged generated files and their recovery copies; keep external files and edited articles.
 
     Used by Delete all: the text of the deleted memories goes too, except an edited article and a copy whose text
-    can't be told from the person's; their own notes go to the notes folder.
+    can't be told from the person's; their own notes go to the notes folder. In a folder that isn't there now, the
+    articles and copies of the *deleted* memories go once it is back.
     """
     with _export_lock:
-        manifest = _manifest_for_write()
-        retired = _retire(manifest, set(manifest["files"]))
-        prune_recovery_copies(everything=True, manifest=manifest)
+        retired = 0
+        away = _vaults_away()
+        if away and deleted:
+            _owe_deletions(away, deleted)
+            _owe_copies(away, {str(entity["id"]) for entity in deleted})
+            if folder_is_away():
+                wait_for_folder()
+        if not folder_is_away():
+            manifest = _manifest_for_write()
+            retired = _retire(manifest, set(manifest["files"]))
+            prune_recovery_copies(everything=True, manifest=manifest)
         for folder in _vaults_written():
             if folder != get_vault_path():
                 with _in_vault(folder):
@@ -2038,6 +2127,8 @@ def rebuild_vault(*, cancelled: Callable[[], bool] | None = None,
         strict = {"validate": validate} if validate is not None else {}
         if validate is not None:
             validate()
+        if folder_is_away():
+            return {"error": FOLDER_AWAY}
         manifest = _manifest_for_write(**strict)
         staged: dict[str, dict] = {}
         by_type: dict[str, list[dict]] = {}
@@ -2315,6 +2406,8 @@ def tidy_vault(*, validate: Callable[[], None] | None = None) -> dict:
     if not is_enabled():
         return {}
     with _export_lock:
+        if folder_is_away():
+            return {}
         return _manifest_for_write(**({"validate": validate} if validate is not None else {})).get("tidy") or {}
 
 
@@ -2457,9 +2550,9 @@ def export_conversation(
     title : str
         Optional human-readable title for the conversation.
 
-    Returns the path to the exported file, or None if vault is disabled.
+    Returns the path to the exported file, or None if the vault is off or its folder isn't there.
     """
-    if not is_enabled():
+    if not is_enabled() or folder_is_away():
         return None
 
     from row_bot.chat_links import with_names
@@ -2660,7 +2753,7 @@ def get_vault_stats() -> dict:
     wiki_dir = vault / "wiki"
 
     if not wiki_dir.exists():
-        return {"articles": 0, "conversations": 0, "vault_path": str(vault)}
+        return {"articles": 0, "conversations": 0, "vault_path": str(vault), "enabled": is_enabled()}
 
     articles = articles_in(wiki_dir)
     conv_dir = vault / "conversations"
@@ -2760,6 +2853,9 @@ def _parse_entity_text(text: str) -> dict | None:
                 value = json.loads(value)
             except json.JSONDecodeError:
                 value = value[1:-1]
+        if key == "subject" and not quoted_string:
+            fm[key] = wiki_notes.text_value(block)  # A name stays text: 'Ada', 1984.
+            continue
         # Handle list syntax [a, b, c]
         if isinstance(value, str) and value.startswith("[") and value.endswith("]"):
             inner = value[1:-1]
@@ -2978,6 +3074,10 @@ def sync_article(
             return None  # Nobody changed the article: there is nothing to take.
         if expected_db_revision is not None and expected_db_revision != current_revision:
             return left("both_changed")
+        header, _body = wiki_notes.split_article(text) or ("", "")
+        ours = _render_frontmatter(existing, wiki_notes.OwnText.load(baseline.get("own")).details)
+        if not wiki_notes.header_reads(header, ours) or not str(parsed["subject"]).strip():
+            return left("unreadable")
         try:
             description, own = _read_own_text(text, existing, baseline, names, strict=True)
         except wiki_notes.NotTaken as refused:

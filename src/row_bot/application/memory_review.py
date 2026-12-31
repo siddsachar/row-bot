@@ -53,6 +53,8 @@ from uuid import uuid4
 
 from row_bot import file_replace, kept_copies, memory_backups, memory_traces
 from row_bot.log_redaction import memory_logger
+from row_bot.memory_origins import AS_SAID
+from row_bot.memory_statements import keeps_all, leaves_out, lost, replaces, without
 
 logger = memory_logger(__name__)
 
@@ -349,6 +351,8 @@ def _target(entity: dict) -> dict:
 def _first_pass(entity: dict, by_id: dict[str, dict]) -> dict | None:
     """The proposal the cheap checks settle on their own, or None for the model to read it."""
     found = signals(entity)
+    if _status(entity) == "needs_review":
+        return _proposal(entity, "keep", "keep", "Held for your review; decide on it in Review")
     if _is_user(entity):
         return _proposal(entity, "keep", "person_record", "Your own record")
     if _is_lesson(entity):
@@ -363,6 +367,9 @@ def _first_pass(entity: dict, by_id: dict[str, dict]) -> dict | None:
     status = _status(entity)
     if status == "superseded":
         newer = by_id.get(str(_props(entity).get("superseded_by") or ""))
+        if newer and not replaces(entity.get("description") or "", newer.get("description") or ""):
+            return _proposal(entity, "keep", "keep", f"Replaced by a newer memory, “{newer.get('subject', '')}”, "
+                                                     "which doesn't say all of it")
         reason = (f"Replaced by a newer memory: “{newer.get('subject', '')}”" if newer
                   else "Replaced by a newer memory")
         return _proposal(entity, "remove", "outdated", reason, into=_target(newer) if newer else None)
@@ -435,9 +442,13 @@ def _decided(entity: dict, decision: dict, offered: dict[str, dict],
     if other is not None and (action == "merge" or reason == "duplicate") \
             and not _same_thing_allowed(entity, other, closeness or {}):
         return _proposal(entity, "keep", "keep", "Nothing to change")
+    said = entity.get("description") or ""
     if action == "remove" and reason in REMOVE_REASONS:
+        # A memory goes only when what stays says the rest of it too (U90).
+        if reason == "outdated" and not replaces(said, other.get("description") or "" if other else ""):
+            return _proposal(entity, "keep", "keep", "Nothing to change")
         if reason == "duplicate":
-            if other is None:
+            if other is None or leaves_out(said, other.get("description") or ""):
                 return _proposal(entity, "keep", "keep", "Nothing to change")
             return _proposal(entity, "remove", "duplicate", f"Same as “{other.get('subject', '')}”",
                              into=_target(other))
@@ -445,10 +456,13 @@ def _decided(entity: dict, decision: dict, offered: dict[str, dict],
             return _proposal(entity, "remove", "outdated", f"Replaced by a newer memory: “{other.get('subject', '')}”",
                              into=_target(other))
         return _proposal(entity, "remove", reason, _REMOVE_WORDS[reason])
-    if action == "rewrite" and text and len(text) <= TEXT_LIMIT and text != _norm(entity.get("description")):
+    if (action == "rewrite" and text and len(text) <= TEXT_LIMIT and text != _norm(said)
+            # What a rewrite is for may change: the old name, and a time that needs its date.
+            and keeps_all(_RELATIVE.sub(" ", _OLD_NAME.sub(" ", said)), text)):
         return _proposal(entity, "rewrite", "rewrite", _rewrite_reason(entity), proposed_text=text)
     if (action == "merge" and other is not None and text and len(text) <= TEXT_LIMIT
-            and _family(other) == _family(entity)):
+            and _family(other) == _family(entity)
+            and keeps_all(said, text) and keeps_all(other.get("description") or "", text)):
         return _proposal(entity, "merge", "merge", f"Same as “{other.get('subject', '')}”; the two become one",
                          proposed_text=text, into=_target(other),
                          involved={entity["id"]: str(entity.get("updated_at") or ""),
@@ -576,14 +590,14 @@ def _no_longer_true(user: dict, invoke: Callable[[str], str] | None) -> dict | N
     for item in found:
         old, new = (item.get("outdated"), item.get("replaced_by")) if isinstance(item, dict) else (None, None)
         # Only an older sentence for a later one, and only one whose place in the record is certain.
+        # The model names whole sentences, also one that says something else too: this decides, not the model (U90).
         if (type(old) is int and type(new) is int and 1 <= old < new <= len(sentences)
-                and text.count(sentences[old - 1]) == 1):
+                and text.count(sentences[old - 1]) == 1 and replaces(sentences[old - 1], sentences[new - 1])):
             replaced[old] = new
     if not replaced:
         return None
     for old in replaced:
-        before, _sentence, after = text.partition(sentences[old - 1])
-        text = f"{before.rstrip()} {after.lstrip()}" if before.strip() and after.strip() else (before + after).strip()
+        text = without(text, sentences[old - 1])
     first, by = next(iter(replaced.items()))
     more = f", and {len(replaced) - 1:,} more" if len(replaced) > 1 else ""
     return _proposal(user, "rewrite", "rewrite", f"“{_short(sentences[first - 1])}” seems replaced by "
@@ -701,10 +715,16 @@ def _split(user: dict, invoke: Callable[[str], str] | None, step: Callable[[], N
         split_memories.append(entry)
     text = " ".join(kept)
     adds = sum(1 for entry in split_memories if entry["action"] == "add")
+    # The model leaves out what no longer holds, and may leave out more: the person reads what goes before they agree.
+    says = " ".join([text, *(part for entry in split_memories
+                             for part in (entry["new_text"] or entry["text"], entry["saved_text"] or ""))])
+    gone = lost(dict.fromkeys(rest), says)
+    left_out = ("" if not gone else f". Left out: “{_short(gone[0])}”"
+                + (f" and {len(gone) - 1:,} more" if len(gone) > 1 else ""))
     return _proposal(
         user, "split", "split",
         f"Your own record has grown to {len(user.get('description') or ''):,} characters; it becomes a short "
-        f"profile and {adds:,} separate memor{'y' if adds == 1 else 'ies'}. Contact details stay on it",
+        f"profile and {adds:,} separate memor{'y' if adds == 1 else 'ies'}. Contact details stay on it{left_out}",
         proposed_text=text, split={"contacts_kept": len(contacts), "memories": split_memories},
         involved=involved)
 
@@ -1228,8 +1248,9 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
                         entity.get("properties"), {"last_reviewed_at": memory_evo.now_iso(), "review_run": run.id},
                         source=entity.get("source", ""), entity_type=entity.get("entity_type", ""), actor="review",
                         source_context={"kind": "review", "run_id": run.id})
+                    # The memory's own words, said shorter; the person's when they wrote the text themselves.
                     if kg.update_entity(entity["id"], choice["text"] or proposal["proposed_text"],
-                                        properties=properties,
+                                        properties=properties, origin=None if choice["text"] else AS_SAID,
                                         expected_updated_at=str(entity.get("updated_at") or "")) is None:
                         raise RuntimeError("changed")
                     receipt["changes"].append(held)
@@ -1251,7 +1272,7 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
                 receipt["failed"] += 1
             for change in receipt["changes"][done:]:
                 # What each memory says after it, so an Undo weeks later can tell what was written since.
-                change["after"] = {held["id"]: now_says["description"] for held in change.get("entities") or []
+                change["after"] = {held["id"]: now_says["description"] for held in change.get("entities") or [change]
                                    if (now_says := kg.get_entity(held["id"])) is not None}
         run.receipt = receipt
         run.proposals = None
@@ -1300,6 +1321,7 @@ def _apply_split(user: dict, proposal: dict, choice: dict, receipt: dict, run_id
         source=user.get("source", ""), entity_type=user.get("entity_type", ""), actor="review",
         source_context={"kind": "review", "run_id": run_id})
     if kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties,
+                        origin=None if choice["text"] else AS_SAID,
                         expected_updated_at=str(user.get("updated_at") or "")) is None:
         raise RuntimeError("changed")  # The person's record stays whole; the memories made of it stay beside it.
     receipt["split"] += 1
@@ -1331,7 +1353,10 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
             if validate is not None:
                 validate()
             if change["kind"] == "created":
-                if kg.get_entity(change["id"]) is not None:
+                made = kg.get_entity(change["id"])
+                # One that says something else now was changed since, by the person or a chat: it stays (U122).
+                after = (change.get("after") or {}).get(change["id"])
+                if made is not None and after in (None, made["description"]):
                     kg.delete_entity(change["id"])
                 continue
             entities = []

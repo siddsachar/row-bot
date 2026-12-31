@@ -37,12 +37,15 @@ OPEN_TAG = f"<{TAG}>"
 CLOSE_TAG = f"</{TAG}>"
 METADATA_KEY = TAG
 MESSAGE_ID_PREFIX = "row-bot-turn-context-"
-# On a reply Row-Bot's closing cut short, kept with the words it had: Resume asks the model to go on from them.
+# On a reply cut short (an error, Row-Bot closing), kept with the words it had: Resume asks the model to go on from them.
 CUT_REPLY_KEY = "row_bot_cut_reply"
 # On a finished job's closing that Row-Bot checks before it answers (``final_check``): its words while they are folded
 # into the check's steps, True once they are the answer again. A longer closing than this goes out unchecked.
 FINAL_CHECK_KEY = "row_bot_final_check"
 MAX_FIRST_ANSWER_BYTES = 32 * 1024
+# On the empty reply that stands for one Claude took back: its turn, question included, goes to no model again
+# (``without_declined``). It holds the turn's first message ("from") and the tools that had run ("ran").
+DECLINED_KEY = "row_bot_declined"
 SCHEMA_VERSION = 1
 
 # Any opening or closing form of the tag, however spaced or cased, even without its ``>``.
@@ -134,6 +137,53 @@ def without_turn_contexts(messages: Iterable[Any]) -> list[Any]:
     return [message for message in messages if not is_turn_context_message(message)]
 
 
+def is_declined(message: Any) -> bool:
+    """Whether *message* stands for a reply Claude took back."""
+    return _type_of(message) in {"ai", "assistant"} and isinstance(_kwargs_of(message).get(DECLINED_KEY), Mapping)
+
+
+def turn_start(messages: Sequence[Any], end: int, first_id: str = "") -> int:
+    """Where the turn that ends at *end* began: at its first message, or else at the last one sent before *end*."""
+    for index in range(end):
+        if first_id and str(getattr(messages[index], "id", "") or "") == first_id:
+            return index
+    for index in range(end - 1, -1, -1):
+        if is_declined(messages[index]):
+            break
+        if is_person_message(messages[index]) and not is_request_only(messages[index]):
+            return index
+    return end
+
+
+def _ran_note(ran: Mapping[str, Any]) -> str:
+    tools = ", ".join(f"{name} ({count} times)" if count != 1 else str(name) for name, count in ran.items())
+    return ("Row-Bot note, not from the person: an earlier message here was stopped before it was answered, so it isn't "
+            f"in this conversation. These tools had already run for it: {tools}. Check what they left before you do "
+            "the same again.")
+
+
+def without_declined(messages: Sequence[Any], *, note: bool = True) -> list[Any]:
+    """*messages* as a request sends them, without the turns whose reply Claude took back: while such a turn stays in
+    the history, the same model keeps refusing (Anthropic, "Streaming refusals"). The saved chat keeps them.
+
+    A list of the same length, so positions still fit the saved chat: each message left out is an empty reply, which
+    no request carries, and one line stands for the tools that had run (not for a reader of what was said: *note*
+    False)."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    result = list(messages)
+    for end, message in enumerate(messages):
+        if not is_declined(message):
+            continue
+        mark = _kwargs_of(message)[DECLINED_KEY]
+        for index in range(turn_start(messages, end, str(mark.get("from") or "")), end):
+            result[index] = AIMessage(content="")
+        ran = mark.get("ran")
+        result[end] = HumanMessage(content=_ran_note(ran), id=message.id, additional_kwargs={
+            "platform_note": "declined"}) if note and isinstance(ran, Mapping) and ran else AIMessage(content="", id=message.id)
+    return result
+
+
 # ── Neutralizing the tag outside Row-Bot's own block ───────────────────────
 
 
@@ -196,24 +246,27 @@ class TurnContextValues:
     """Everything one turn's context is built from, gathered once per turn."""
 
     now: datetime
+    zone: str = ""  # The computer's IANA zone, when it is a place's.
     fields: tuple[ContextField, ...] = ()
     skills: tuple[SkillEntry, ...] = ()
     memories: tuple[dict, ...] = ()
     recall_block: Any = None  # callable(memories) -> str: formats the memories not shown yet
+    workspace: str = ""  # The folder the turn works in, kept for when it goes on after a pause.
 
 
-def _date_value(now: datetime) -> str:
-    return f"{now.strftime('%A, %B %d, %Y')} UTC{now.isoformat(timespec='minutes')[-6:]}"
+def _date_value(now: datetime, zone: str = "") -> str:
+    return f"{now.strftime('%A, %B %d, %Y')} UTC{now.isoformat(timespec='minutes')[-6:]}{f' {zone}' if zone else ''}"
 
 
-def date_time_line(now: datetime, *, with_date: bool) -> str:
+def date_time_line(now: datetime, *, with_date: bool, zone: str = "") -> str:
     utc = now.astimezone(timezone.utc)
     if with_date:
         # The UTC offset and the time in UTC: a model that needs UTC (a date search) never reaches
-        # for a tool, which in a workflow would wait for an approval.
+        # for a tool, which in a workflow would wait for an approval. The zone's name: from "UTC+00:00"
+        # alone it set a Londoner's workflow in UTC, an hour late in summer.
         return (
             f"Current date and time: {now.strftime('%A, %B %d, %Y at %I:%M %p')}, "
-            f"UTC{now.isoformat(timespec='minutes')[-6:]} ({utc.strftime('%Y-%m-%d %H:%M')} UTC)."
+            f"{f'{zone}, ' if zone else ''}UTC{now.isoformat(timespec='minutes')[-6:]} ({utc.strftime('%Y-%m-%d %H:%M')} UTC)."
         )
     return f"Current time: {now.strftime('%I:%M %p')} ({utc.strftime('%Y-%m-%d %H:%M')} UTC)."
 
@@ -294,9 +347,10 @@ def _render_skills(entries: Sequence[SkillEntry], shown: frozenset[str]) -> tupl
 def render(values: TurnContextValues, baseline: Baseline) -> tuple[str, dict[str, Any]]:
     """The block's text and the comparison data to keep with it."""
     full = baseline.full
-    date_value = _date_value(values.now)
+    date_value = _date_value(values.now, values.zone)
     digests = {"date": _digest(date_value)}
-    lines = [date_time_line(values.now, with_date=full or baseline.fields.get("date") != digests["date"])]
+    lines = [date_time_line(values.now, with_date=full or baseline.fields.get("date") != digests["date"],
+                            zone=values.zone)]
     blocks: list[str] = []
     for item in values.fields:
         digest = _digest(item.text + item.about)
@@ -352,6 +406,7 @@ def build_message(
         "sequence": int(sequence),
         # When the turn began, in local time: memory extraction dates what was said by it.
         "at": values.now.isoformat(timespec="seconds"),
+        **({"workspace": values.workspace} if values.workspace else {}),
         **data,
         **({"left_out": left_out} if left_out else {}),  # Deleted memories' ids (``without_deleted``).
     }
@@ -389,8 +444,8 @@ DELETED_NOTE = ("A saved memory shown earlier in this chat was deleted since. Ea
                 "and were not made up. What else it said is no longer known.")
 DELETED_CLEARED = "The memory deleted earlier in this chat is saved again."
 # Where a model's thinking is kept for its next request, by provider: beside the reply, or as blocks of it.
-_THINKING_KEYS = frozenset({"reasoning_content", "reasoning_details", "reasoning", "responses_reasoning_replay"})
-_THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning"})
+THINKING_KEYS = frozenset({"reasoning_content", "reasoning_details", "reasoning", "responses_reasoning_replay"})
+THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning"})
 
 
 def _memories_shown(messages: Sequence[Any]) -> dict[int, set[str]]:
@@ -468,11 +523,11 @@ def _without_memories(message: Any, gone: set[str]) -> Any:
 def _without_thinking(message: Any) -> Any:
     beside = getattr(message, "additional_kwargs", None) or {}
     update: dict[str, Any] = {}
-    if _THINKING_KEYS & set(beside):
-        update["additional_kwargs"] = {key: value for key, value in beside.items() if key not in _THINKING_KEYS}
+    if THINKING_KEYS & set(beside):
+        update["additional_kwargs"] = {key: value for key, value in beside.items() if key not in THINKING_KEYS}
     if isinstance(message.content, list):
         kept = [block for block in message.content
-                if not (isinstance(block, dict) and block.get("type") in _THINKING_BLOCKS)]
+                if not (isinstance(block, dict) and block.get("type") in THINKING_BLOCKS)]
         if len(kept) < len(message.content):
             update["content"] = _without_item_ids(kept, message) or ""
     return message.model_copy(update=update) if update else message

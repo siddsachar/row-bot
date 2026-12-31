@@ -7,7 +7,14 @@ import Library from './Library';
 import { usePhone } from '../../ui/on-your-computer';
 import { PhoneBack } from '../projects/PhoneProjects';
 import { PhonePlace } from '../shell/PhonePlace';
-import { idPath } from './parts';
+import { idPath, useAppCatalog } from './parts';
+
+/** The app a built-in way belongs to, where its own name differs. */
+const BUILT_IN_APPS: Record<string, string> = {
+  microsoft: 'outlook',
+  web_search: 'tavily',
+  wolfram_alpha: 'wolfram-alpha',
+};
 
 /**
  * Settings › Apps and Settings › Skills: the library, one item's page, or the
@@ -18,15 +25,19 @@ export default function AppsArea({
   item,
   editor,
   setting,
+  settingPending = false,
 }: {
   kind: 'app' | 'skill';
   item: string;
   editor: (kind: 'app' | 'skill', id: string) => ReactNode;
   /** A setting shown above the library, unsearched (Skills: Create skills while chatting). */
   setting?: ReactNode;
+  /** Still being read: whether it shows isn't known yet. */
+  settingPending?: boolean;
 }) {
   const [search] = useSearchParams();
   const phone = usePhone();
+  const catalog = useAppCatalog();
   // An item that opened straight into its setup says where Back goes.
   const backTo = (useLocation().state as { back?: string } | null)?.back;
   // Item ids travel as `item?id=`; app ids, skill names, `new` and `custom` as the path.
@@ -35,7 +46,7 @@ export default function AppsArea({
     return kind === 'app' && search.get('view') === 'advanced' ? (
       <Advanced />
     ) : (
-      <Library kind={kind} setting={setting} />
+      <Library kind={kind} setting={setting} settingPending={settingPending} />
     );
   if (
     search.get('edit') ||
@@ -50,8 +61,13 @@ export default function AppsArea({
             kind,
             kind === 'skill' && !id.includes(':') ? `skill:${id}` : id,
           ));
+    // An account's, a channel's or a key tool's own settings go by its app ("WhatsApp"); other items are edited raw.
+    const ref = /^builtin:(?:account|channel|tool):(.+)$/.exec(id)?.[1];
+    const title =
+      (ref && catalog.get(BUILT_IN_APPS[ref] ?? ref)?.name) ||
+      'Advanced settings';
     return (
-      <section className="stack" aria-label="Advanced settings">
+      <section className="stack" aria-label={title}>
         {phone ? (
           <PhonePlace back={<PhoneBack to={back} />}>
             <h1>
@@ -59,7 +75,7 @@ export default function AppsArea({
                 ? 'Create a skill'
                 : id === 'custom'
                   ? 'Custom connection'
-                  : 'Advanced settings'}
+                  : title}
             </h1>
           </PhonePlace>
         ) : (

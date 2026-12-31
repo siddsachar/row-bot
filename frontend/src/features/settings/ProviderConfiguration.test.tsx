@@ -8,6 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { setPlace } from '../../api/place';
 import ProviderConfiguration, {
   ProviderConfigurationSession,
 } from './ProviderConfiguration';
@@ -158,6 +159,48 @@ it('opens the credential dialog after creating an endpoint that needs a key', as
   );
   expect(vi.mocked(props.apply).mock.calls).toHaveLength(1);
 });
+it('warns when a server’s key would go to a plain http:// address elsewhere (U147)', async () => {
+  render(<ProviderConfiguration {...options()} compact />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Add custom endpoint' }),
+  );
+  const warning = () => screen.queryByText(/your key travels unencrypted/);
+  const address = screen.getByLabelText('Server address');
+  fireEvent.change(address, { target: { value: 'http://192.0.2.10/v1' } });
+  expect(warning()).toBeNull(); // It needs no key.
+  fireEvent.click(screen.getByLabelText('API key required'));
+  expect(warning()).toBeVisible();
+  fireEvent.change(address, { target: { value: 'http://localhost:8000/v1' } });
+  expect(warning()).toBeNull();
+});
+it('says that nothing was removed when the keychain keeps an endpoint’s key (U146)', async () => {
+  const props = options();
+  props.apply.mockRejectedValueOnce({
+    code: 'provider_key_not_removed',
+    status: 409,
+  });
+  render(<ProviderConfiguration {...props} compact />);
+  const more = await screen.findByRole('button', {
+    name: 'More actions for Synthetic endpoint',
+  });
+  await act(async () => fireEvent.keyDown(more, { key: 'Enter' }));
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: 'Remove Synthetic endpoint' }),
+    ),
+  );
+  expect(
+    screen.getByText(/forgets this endpoint and deletes its saved key/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove endpoint' }));
+  expect(await screen.findByText(/^Nothing was removed:/)).toBeVisible();
+  // Still listed, and free to be removed again.
+  expect(
+    await screen.findByRole('button', {
+      name: 'More actions for Synthetic endpoint',
+    }),
+  ).toBeEnabled();
+});
 it('refreshes endpoint models once after a new API key was saved', async () => {
   const props = options();
   // Saving the key changed the configuration: the refresh is reviewed against it.
@@ -233,7 +276,7 @@ it('reads saved status without implicit probes, secrets or configuration changes
   expect(screen.getByLabelText('Base URL')).toHaveValue(fields.base_url);
   expect(screen.getByLabelText('Endpoint ID')).toBeDisabled();
   expect(screen.getByLabelText('Server type')).toBeDisabled();
-  expect(screen.getByLabelText('Execution location')).toBeDisabled();
+  expect(screen.getByLabelText('Execution location')).toBeEnabled();
   expect(document.querySelector('input[type=password]')).toBeNull();
   expect(props.apply).not.toHaveBeenCalled();
   expect(props.review).not.toHaveBeenCalled();
@@ -320,6 +363,86 @@ it('a saved endpoint keeps its Execution location when its address changes', asy
     }),
     expect.any(AbortSignal),
   );
+});
+
+it('lets the person change where a saved endpoint runs (compact form)', async () => {
+  const props = options();
+  render(<ProviderConfiguration {...props} compact />);
+  await chooseEndpoint('Edit Synthetic endpoint');
+  fireEvent.click(screen.getByText('Advanced'));
+  const place = screen.getByLabelText(/^Where it runs/);
+  expect(place).toHaveValue('local');
+  fireEvent.change(place, { target: { value: 'remote' } });
+  await save('Save');
+  expect(props.review).toHaveBeenCalledWith(
+    'provider.endpoint.save',
+    page.revision,
+    expect.objectContaining({ execution_location: 'remote' }),
+    expect.any(AbortSignal),
+  );
+});
+
+describe('Reconnect Trace Engine', () => {
+  const trace = (more: Partial<ProviderEndpointFields> = {}) => ({
+    ...page,
+    items: [
+      {
+        ...page.items[0],
+        provider_id: 'custom_openai_trace-engine',
+        fields: {
+          ...fields,
+          endpoint_id: 'trace-engine',
+          display_name: 'Synthetic endpoint',
+          ...more,
+        },
+      },
+    ],
+  });
+  async function menu(items: ProviderConfigurationPage) {
+    const onReconnectTraceEngine = vi.fn();
+    render(
+      <ProviderConfiguration
+        {...options()}
+        load={vi.fn().mockResolvedValue(items)}
+        onReconnectTraceEngine={onReconnectTraceEngine}
+        compact
+      />,
+    );
+    const more = await screen.findByRole('button', {
+      name: 'More actions for Synthetic endpoint',
+    });
+    await act(async () => fireEvent.keyDown(more, { key: 'Enter' }));
+    return onReconnectTraceEngine;
+  }
+  const reconnect = { name: 'Reconnect Synthetic endpoint' };
+
+  it('is in its own menu, beside Edit and Remove', async () => {
+    const onReconnect = await menu(trace());
+    expect(
+      screen.getByRole('menuitem', { name: 'Remove Synthetic endpoint' }),
+    ).toBeVisible();
+    await act(async () =>
+      fireEvent.click(screen.getByRole('menuitem', reconnect)),
+    );
+    expect(onReconnect).toHaveBeenCalledOnce();
+  });
+
+  it('is not offered for another server, or away from its computer', async () => {
+    await menu(page);
+    expect(screen.queryByRole('menuitem', reconnect)).toBeNull();
+    cleanup();
+    await menu(trace({ base_url: 'https://models.example.com/v1' }));
+    expect(screen.queryByRole('menuitem', reconnect)).toBeNull();
+    cleanup();
+    setPlace({ kind: 'server' });
+    try {
+      await menu(trace());
+      expect(screen.queryByRole('menuitem', reconnect)).toBeNull();
+    } finally {
+      cleanup();
+      setPlace(null);
+    }
+  });
 });
 
 it('saves exact advanced endpoint fields without starting a model', async () => {

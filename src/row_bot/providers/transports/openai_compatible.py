@@ -22,6 +22,9 @@ from row_bot.providers import sampling_presets
 from row_bot.providers.capabilities import PROMPT_CACHE_ROUTE_REQUESTY, prompt_cache_route
 from row_bot.providers.model_visibility import is_personal_model_endpoint
 from row_bot.providers.reasoning import built_in_model_thinks, takes_per_chat_thinking
+from row_bot.providers.stop_reason import (CUT_CALL_KEY, THINKING_LIMIT_NOTE_KIND, broken_off, cut_in_a_call,
+                                           is_cut_call, stopped_at_output_limit)
+from row_bot.providers.tool_protocol import TEXT_CALL_PREFIX, UNREADABLE_CALLS_KEY, new_call_id, read_arguments
 from row_bot.providers.tool_schema import gemini_openai_tool, is_gemini_model
 from row_bot.providers.transports import local_silence
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
@@ -35,6 +38,7 @@ logger = logging.getLogger(__name__)
 _REFUSED: dict[tuple[str, str], set[str]] = {}
 _REFUSED_LOCK = threading.Lock()
 _REPLAY_FIELDS = ("reasoning_content", "reasoning_details", "reasoning")
+_MORE_THAN_LOW = frozenset({"medium", "high", "xhigh", "max", "ultra"})
 
 
 class EmptyAnswerError(RuntimeError):
@@ -155,9 +159,12 @@ class ChatOpenAICompatible(BaseChatModel):
     ) -> ChatResult:
         body = self._request_body(messages, stream=False, stop=stop, **kwargs)
         response = self._post(body)
-        payload = response.json()
+        payload = _answer(response, self.endpoint)
         choice = _first_choice(payload)
         message_payload = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+        metadata = _response_metadata(payload)
+        stop_reason = str(metadata.get("finish_reason") or "")
+        _raise_if_broken_off(stop_reason, self.endpoint, self.model_name, payload.get("stop_details"))
         content = _choice_content(message_payload, choice)
         known_tool_names = _known_tool_names(kwargs.get("tools") or [])
         content_text_calls: list[dict[str, Any]] = []
@@ -167,9 +174,15 @@ class ChatOpenAICompatible(BaseChatModel):
                 known_tool_names=known_tool_names,
             )
             content = "" if content_text_calls else cleaned_content
-        tool_calls = _tool_calls_from_openai(message_payload.get("tool_calls") or [])
-        metadata = _response_metadata(payload)
-        additional_kwargs = {}
+        raw_calls = [call for call in message_payload.get("tool_calls") or [] if isinstance(call, dict)]
+        whole_calls = [call for call in raw_calls if not (
+            isinstance(call.get("function"), dict) and is_cut_call(call["function"].get("arguments"), stop_reason))]
+        if len(whole_calls) < len(raw_calls):
+            self._leave_out_cut_call(stop_reason)
+            metadata[CUT_CALL_KEY] = True
+        unreadable: dict[str, str] = {}
+        tool_calls = _tool_calls_from_openai(whole_calls, unreadable)
+        additional_kwargs: dict[str, Any] = {UNREADABLE_CALLS_KEY: unreadable} if unreadable else {}
         reasoning = _reasoning_content(message_payload, choice)
         if reasoning:
             additional_kwargs["reasoning_content"] = reasoning
@@ -210,6 +223,9 @@ class ChatOpenAICompatible(BaseChatModel):
         ``LocalModelSilentError`` (asked again, it fills its limit again), and one the server finished
         empty without tools ends empty; a local stream that receives nothing for
         ``LOCAL_CHAT_IDLE_SECONDS`` ends with the same error, never asked again.
+
+        A reply that reached its length limit while still thinking isn't empty, and the same request mostly
+        ends the same way: it ends here as it came, and the caller decides on a next try (the agent does).
         """
         tools = kwargs.get("tools") or []
         if not _endpoint_streaming_supported(
@@ -249,6 +265,7 @@ class ChatOpenAICompatible(BaseChatModel):
         )
         stream_usage: dict[str, Any] = {}
         stop_reason = ""
+        stop_details: Any = None
         scope = current_cancellation_scope()
         for payload in self._iter_stream_events(body):
             if scope is not None and scope.is_cancelled():
@@ -257,10 +274,9 @@ class ChatOpenAICompatible(BaseChatModel):
             if atlas_anthropic_route and _is_anthropic_stream_payload(payload):
                 event_payload = _anthropic_event_payload(payload)
                 event_type = _anthropic_event_type(event_payload)
-                if event_type == "error":
-                    raise RuntimeError(_atlascloud_stream_error_message(self.model_name, event_payload))
                 _merge_anthropic_stream_usage(stream_usage, event_payload)
                 stop_reason = _anthropic_stop_reason(event_payload) or stop_reason
+                stop_details = (event_payload.get("delta") or {}).get("stop_details") or stop_details
                 if event_type == "content_block_start":
                     block = event_payload.get("content_block") if isinstance(event_payload.get("content_block"), dict) else {}
                     block_type = str(block.get("type") or "").strip()
@@ -343,9 +359,14 @@ class ChatOpenAICompatible(BaseChatModel):
                 tool_assembler.add(call)
         if scope is not None and scope.is_cancelled():
             return
-        finalized_tool_calls = tool_assembler.finalize()
+        _raise_if_broken_off(stop_reason, self.endpoint, self.model_name, stop_details)
+        written_calls = tool_assembler.finalize()
         if atlas_anthropic_route:
-            finalized_tool_calls.extend(anthropic_tool_assembler.finalize())
+            written_calls.extend(anthropic_tool_assembler.finalize())
+        finalized_tool_calls = [call for call in written_calls if not is_cut_call(call["args"], stop_reason)]
+        cut_call = len(finalized_tool_calls) < len(written_calls)
+        if cut_call:
+            self._leave_out_cut_call(stop_reason)
         known_tool_names = _known_tool_names(tools)
         raw_content = "".join(content_parts)
         if known_tool_names:
@@ -363,9 +384,18 @@ class ChatOpenAICompatible(BaseChatModel):
             if run_manager:
                 run_manager.on_llm_new_token(rest, chunk=chunk)
             yield chunk
+        streamed_ids: set[str] = set()
         for chunk_payload in finalized_tool_calls:
             tool_seen = True
-            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[chunk_payload]))
+            if chunk_payload["id"] in streamed_ids:
+                chunk_payload["id"] = new_call_id(chunk_payload["id"], streamed_ids)
+            streamed_ids.add(chunk_payload["id"])
+            arguments, fault = read_arguments(chunk_payload["args"])
+            if not arguments:
+                chunk_payload["args"] = "{}"
+            yield ChatGenerationChunk(message=AIMessageChunk(
+                content="", tool_call_chunks=[chunk_payload],
+                additional_kwargs={UNREADABLE_CALLS_KEY: {chunk_payload["id"]: fault}} if fault else {}))
         if not finalized_tool_calls:
             recovered_calls = content_text_calls or _recover_text_tool_calls_for_empty_response(
                 content=cleaned_content,
@@ -382,9 +412,18 @@ class ChatOpenAICompatible(BaseChatModel):
                     call.get("name"),
                 )
                 yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[chunk_payload]))
+        if cut_call and not tool_seen:
+            yield _final_usage_chunk(stream_usage, stop_reason, cut_call=True)
+            return
         local = _runs_on_this_computer(self.endpoint)
         if local and stop_reason == "length" and not (cleaned_content.strip() or reasoning_seen or tool_seen):
             raise LocalModelSilentError.reply_limit()
+        if not (local or cleaned_content.strip() or tool_seen) and _cut_while_thinking(
+                stop_reason, reasoning_seen, stream_usage):
+            logger.warning("custom_openai_stream: reply limit reached while thinking provider=%s model=%s",
+                           self.endpoint.get("provider_id") or "custom", self.model_name)
+            yield _final_usage_chunk(stream_usage, stop_reason)
+            return
         if not content_seen and not reasoning_seen and not tool_seen:
             if payload_seen and atlas_anthropic_route:
                 raise RuntimeError(
@@ -422,7 +461,16 @@ class ChatOpenAICompatible(BaseChatModel):
                 reasoning_seen,
                 tool_seen,
             )
-        yield _final_usage_chunk(stream_usage, stop_reason)
+        yield _final_usage_chunk(stream_usage, stop_reason, cut_call=cut_call)
+
+    def _leave_out_cut_call(self, stop_reason: str) -> None:
+        """A tool call the stream stopped in the middle of never runs: repaired, it would run with half its input (a
+        file written halfway). At the reply's own limit the reply ends without it, and the agent goes on from there;
+        anywhere else the reply broke off."""
+        logger.warning("custom_openai: a tool call was cut off, so it doesn't run provider=%s model=%s stop=%s",
+                       self.endpoint.get("provider_id") or "custom", self.model_name, stop_reason or "-")
+        if not stopped_at_output_limit(stop_reason.strip().lower()):
+            raise RuntimeError(cut_in_a_call(_endpoint_name(self.endpoint)))
 
     def _stream_via_non_stream(
         self,
@@ -433,7 +481,8 @@ class ChatOpenAICompatible(BaseChatModel):
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
         """The reply through one non-stream request. An empty answer (no text and no tool call) from a server
-        elsewhere is asked for once more, then ends the step saying so; one on this computer ends empty."""
+        elsewhere is asked for once more, then ends the step saying so; one on this computer ends empty, and so
+        does one that reached its length limit while still thinking (see ``_stream``)."""
         logger.info(
             "custom_openai_stream: using non-stream fallback provider=%s model=%s base_url=%s",
             self.endpoint.get("provider_id") or "custom",
@@ -459,10 +508,15 @@ class ChatOpenAICompatible(BaseChatModel):
             tool_calls = content_text_calls
         metadata = getattr(message, "response_metadata", None) or {}
         finish_reason = str(metadata.get("finish_reason") or "")
+        if metadata.get(CUT_CALL_KEY) and not (content.strip() or tool_calls):
+            usage = metadata.get("token_usage")
+            yield _final_usage_chunk(usage if isinstance(usage, dict) else {}, finish_reason, cut_call=True)
+            return
         if (finish_reason == "length" and not (content.strip() or reasoning or tool_calls)
                 and _runs_on_this_computer(self.endpoint)):
             raise LocalModelSilentError.reply_limit()
-        if not (content.strip() or tool_calls) and not _runs_on_this_computer(self.endpoint):
+        if (not (content.strip() or tool_calls) and not _runs_on_this_computer(self.endpoint)
+                and not _cut_while_thinking(finish_reason, bool(thinking), metadata.get("token_usage"))):
             name = str(self.endpoint.get("display_name") or self.endpoint.get("name") or "The endpoint")
             if asked_again:
                 raise EmptyAnswerError(f"{name} sent an empty answer twice for {self.model_name}, so Row-Bot stopped "
@@ -474,7 +528,10 @@ class ChatOpenAICompatible(BaseChatModel):
         if thinking:
             yield ChatGenerationChunk(message=AIMessageChunk(content="", additional_kwargs=thinking))
         if content or tool_calls:
-            yield ChatGenerationChunk(message=AIMessageChunk(content=content, tool_calls=tool_calls))
+            unreadable = (getattr(message, "additional_kwargs", None) or {}).get(UNREADABLE_CALLS_KEY)
+            yield ChatGenerationChunk(message=AIMessageChunk(
+                content=content, tool_calls=tool_calls,
+                additional_kwargs={UNREADABLE_CALLS_KEY: unreadable} if unreadable else {}))
         if not content and not tool_calls:
             logger.warning(
                 "custom_openai_stream: non-stream fallback returned no content provider=%s model=%s reasoning_seen=%s tool_seen=%s",
@@ -484,7 +541,8 @@ class ChatOpenAICompatible(BaseChatModel):
                 bool(tool_calls),
             )
         token_usage = metadata.get("token_usage")
-        yield _final_usage_chunk(token_usage if isinstance(token_usage, dict) else {}, finish_reason)
+        yield _final_usage_chunk(token_usage if isinstance(token_usage, dict) else {}, finish_reason,
+                                 cut_call=bool(metadata.get(CUT_CALL_KEY)))
 
     def _request_body(
         self,
@@ -536,6 +594,8 @@ class ChatOpenAICompatible(BaseChatModel):
         sampling_presets.apply_to_openai_compatible(body, self.endpoint, self.model_name)
         if "effort" in refused:
             body.pop("reasoning_effort", None)
+        if messages and (messages[-1].additional_kwargs or {}).get("row_bot_note") == THINKING_LIMIT_NOTE_KIND:
+            _think_less(body)
         if self.endpoint.get("drop_unsupported_params", True):
             _drop_empty_or_unsupported(body, accepts_tools=accepts_tools)
         if self._requests_auto_cache(messages):
@@ -586,8 +646,10 @@ class ChatOpenAICompatible(BaseChatModel):
             refused.add("replay")
         if not refused:
             return None
+        # An effort lowered for this request only says nothing of the person's own, which the endpoint takes.
+        lasting = refused - {"effort"} if isinstance(body.get("reasoning_effort"), _LoweredEffort) else refused
         with _REFUSED_LOCK:
-            _REFUSED.setdefault(self._cache_route(), set()).update(refused)
+            _REFUSED.setdefault(self._cache_route(), set()).update(lasting)
         logger.warning("custom_openai: endpoint refused %s; asking again without provider=%s model=%s",
                        sorted(refused), self.endpoint.get("provider_id") or "custom", self.model_name)
         retry = dict(body)
@@ -657,7 +719,8 @@ class ChatOpenAICompatible(BaseChatModel):
                 timeout=request_timeout,
                 **self._connection_check(),
             )
-            _raise_for_status(response, self.endpoint)
+            _raise_for_status(response, self.endpoint, api_key)
+            _raise_for_error_body(response, self.endpoint, api_key)
             return response
         except httpx.ReadTimeout as exc:
             if _runs_on_this_computer(self.endpoint):
@@ -672,11 +735,11 @@ class ChatOpenAICompatible(BaseChatModel):
             produced = False
             try:
                 for payload in self._iter_stream_attempts(body):
-                    produced = True
+                    produced = produced or _carries_reply(payload)
                     yield payload
                 return
             except RuntimeError as exc:
-                # A rejection before the first event: nothing has reached the caller yet.
+                # A rejection before the first words: nothing has reached the person yet.
                 retry = None if produced else self._retry_body(body, exc)
                 if retry is None:
                     raise
@@ -691,15 +754,16 @@ class ChatOpenAICompatible(BaseChatModel):
         while True:
             if scope is not None and scope.is_cancelled():
                 return
-            produced = 0
+            produced = False
             try:
                 for payload in self._iter_stream_events_once(body):
-                    produced += 1
+                    produced = produced or _carries_reply(payload)
                     yield payload
                 return
             except Exception as exc:
                 if scope is not None and scope.is_cancelled() and isinstance(exc, httpx.TransportError):
                     return
+                exc.reply_started = produced  # type: ignore[attr-defined]  # Read by the agent's own retry.
                 if isinstance(exc, httpx.ReadTimeout) and _runs_on_this_computer(self.endpoint):
                     # Asked again, a local model that went silent generates the whole reply again, and the
                     # person waits for it twice.
@@ -744,7 +808,8 @@ class ChatOpenAICompatible(BaseChatModel):
                 **self._connection_check(),
             ))
             with context as response:
-                _raise_for_status(response, self.endpoint)
+                _raise_for_status(response, self.endpoint, api_key)
+                event = ""
                 for line in response.iter_lines():
                     if scope is not None and scope.is_cancelled():
                         return
@@ -756,8 +821,14 @@ class ChatOpenAICompatible(BaseChatModel):
                             data_lines += 1
                             if stripped[5:].strip() == "[DONE]":
                                 done_seen = True
+                        elif stripped.startswith("event:"):
+                            event = stripped[6:].strip()
                     payload = _decode_sse_line(line)
                     if payload:
+                        error = _reply_error(payload, event)
+                        if error is not None:
+                            raise _refusal(_error_status(error), _error_detail(error), self.endpoint, api_key)
+                        event = ""
                         decoded_events += 1
                         yield payload
         except Exception:
@@ -920,7 +991,7 @@ def _reasoning_for_replay(message: BaseMessage) -> dict[str, Any]:
     if not isinstance(message, AIMessage):
         return {}
     for call in getattr(message, "tool_calls", None) or []:
-        if isinstance(call, dict) and str(call.get("id") or "").startswith("text_call_"):
+        if isinstance(call, dict) and str(call.get("id") or "").startswith(TEXT_CALL_PREFIX):
             return {}
     additional_kwargs = getattr(message, "additional_kwargs", None) or {}
     reasoning = additional_kwargs.get("reasoning_content") or additional_kwargs.get("reasoning")
@@ -1089,7 +1160,6 @@ def _is_anthropic_stream_payload(payload: dict[str, Any]) -> bool:
         "content_block_delta",
         "content_block_stop",
         "ping",
-        "error",
     }
 
 
@@ -1098,13 +1168,6 @@ def _anthropic_content_block_index(payload: dict[str, Any]) -> int:
         return int(payload.get("index") or 0)
     except (TypeError, ValueError):
         return 0
-
-
-def _atlascloud_stream_error_message(model_name: str, payload: dict[str, Any]) -> str:
-    error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
-    error_type = str(error.get("type") or payload.get("type") or "stream_error")
-    message = str(error.get("message") or payload.get("message") or "unknown streaming error")
-    return f"Atlas Cloud stream error for {model_name}: {error_type}: {message}"
 
 
 def _endpoint_accepts_tools(endpoint: dict[str, Any]) -> bool:
@@ -1134,6 +1197,9 @@ def _endpoint_streaming_supported(
         from row_bot.providers.custom import custom_probe_for_model
 
         probe = custom_probe_for_model(endpoint, model_name)
+        if has_tools and probe.get("streaming_tool_calling") is None:
+            # This client may be older than the check (the first run asks the model before it): read the saved one.
+            probe = custom_probe_for_model(str(endpoint.get("provider_id") or ""), model_name) or probe
     except Exception:
         probe = {}
     if probe.get("streaming_ok") is False:
@@ -1172,14 +1238,16 @@ def _merge_anthropic_stream_usage(usage: dict[str, Any], event_payload: dict[str
             usage.update({key: value for key, value in candidate.items() if value is not None})
 
 
-def _final_usage_chunk(token_usage: dict[str, Any], stop_reason: str = "") -> ChatGenerationChunk:
+def _final_usage_chunk(token_usage: dict[str, Any], stop_reason: str = "", *, cut_call: bool = False) -> ChatGenerationChunk:
     """The closing chunk, carrying the usage the endpoint reported and why it stopped, if known.
 
     The stop reason goes out as ``finish_reason`` whatever the route's own
     word for it, so the cut-short notice reads it (F17).
     """
     usage_metadata = usage_metadata_from_provider_usage(token_usage)
-    stop = {"finish_reason": stop_reason} if stop_reason else {}
+    stop: dict[str, Any] = {"finish_reason": stop_reason} if stop_reason else {}
+    if cut_call:
+        stop[CUT_CALL_KEY] = True
     if usage_metadata is None:
         return ChatGenerationChunk(message=AIMessageChunk(content="", chunk_position="last", response_metadata=stop))
     return ChatGenerationChunk(message=AIMessageChunk(
@@ -1188,6 +1256,28 @@ def _final_usage_chunk(token_usage: dict[str, Any], stop_reason: str = "") -> Ch
         usage_metadata=usage_metadata,
         response_metadata={"token_usage": dict(token_usage), **stop},
     ))
+
+
+def _cut_while_thinking(stop_reason: str, thinking_seen: bool, token_usage: Any) -> bool:
+    """Whether a reply with no text and no tool call reached its length limit while still thinking: thinking the
+    server sent, or only counted in its usage."""
+    if not stopped_at_output_limit(stop_reason.strip().lower()):
+        return False
+    usage = usage_metadata_from_provider_usage(token_usage) if isinstance(token_usage, dict) else None
+    return thinking_seen or bool(((usage or {}).get("output_token_details") or {}).get("reasoning"))
+
+
+class _LoweredEffort(str):
+    """A reasoning effort lowered for one request (``_think_less``), not the person's choice."""
+
+
+def _think_less(body: dict[str, Any]) -> None:
+    """Low reasoning effort for this one request, where it asks for more; the person's setting stays."""
+    nested = body.get("reasoning")
+    if body.get("reasoning_effort") in _MORE_THAN_LOW:
+        body["reasoning_effort"] = _LoweredEffort("low")
+    if isinstance(nested, dict) and nested.get("effort") in _MORE_THAN_LOW:
+        body["reasoning"] = {**nested, "effort": "low"}
 
 
 def _anthropic_stop_reason(event_payload: dict[str, Any]) -> str:
@@ -1357,7 +1447,7 @@ class _StreamToolCallAssembler:
                     len("".join(state.get("arguments") or [])),
                 )
                 continue
-            call_id = str(state.get("id") or f"openai_call_{stream_index}")
+            call_id = str(state.get("id") or new_call_id())
             chunks.append({
                 "name": name,
                 "args": "".join(state.get("arguments") or []),
@@ -1421,7 +1511,7 @@ class _AnthropicStreamToolCallAssembler:
             chunks.append({
                 "name": name,
                 "args": arguments,
-                "id": str(state.get("id") or f"anthropic_call_{stream_index}"),
+                "id": str(state.get("id") or new_call_id()),
                 "index": int(stream_index),
             })
         return chunks
@@ -1479,22 +1569,25 @@ def _tool_call_to_openai(call: dict[str, Any], index: int) -> dict[str, Any]:
     }
 
 
-def _tool_calls_from_openai(calls: list[Any]) -> list[dict[str, Any]]:
+def _tool_calls_from_openai(calls: list[Any], unreadable: dict[str, str]) -> list[dict[str, Any]]:
+    """The calls of a whole answer; one whose arguments can't be read is noted in *unreadable*, by its id."""
     result: list[dict[str, Any]] = []
-    for index, call in enumerate(calls):
+    ids: set[str] = set()
+    for call in calls:
         if not isinstance(call, dict):
             continue
         function = call.get("function") if isinstance(call.get("function"), dict) else {}
-        args = function.get("arguments") or {}
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except json.JSONDecodeError:
-                args = {}
+        args, fault = read_arguments(function.get("arguments"))
+        call_id = str(call.get("id") or "")
+        if not call_id or call_id in ids:
+            call_id = new_call_id(call_id, ids)
+        ids.add(call_id)
+        if fault:
+            unreadable[call_id] = fault
         result.append({
             "name": str(function.get("name") or ""),
-            "args": args if isinstance(args, dict) else {},
-            "id": str(call.get("id") or f"call_{index}"),
+            "args": args,
+            "id": call_id,
             "type": "tool_call",
         })
     return result
@@ -1526,7 +1619,7 @@ def _tool_call_chunk_from_parsed(call: dict[str, Any], index: int) -> dict[str, 
     return {
         "name": str(call.get("name") or ""),
         "args": json.dumps(call.get("args") if isinstance(call.get("args"), dict) else {}),
-        "id": str(call.get("id") or f"text_call_{index}"),
+        "id": str(call.get("id") or new_call_id(TEXT_CALL_PREFIX)),
         "index": int(index),
     }
 
@@ -1619,7 +1712,7 @@ def _dedupe_text_tool_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]
             continue
         seen.add(signature)
         next_call = dict(call)
-        next_call["id"] = f"text_call_{len(deduped)}"
+        next_call["id"] = new_call_id(TEXT_CALL_PREFIX)
         deduped.append(next_call)
     return deduped
 
@@ -1647,7 +1740,7 @@ def _text_tool_call_from_match(match: re.Match[str], index: int) -> dict[str, An
     return {
         "name": name,
         "args": args,
-        "id": f"text_call_{index}",
+        "id": new_call_id(TEXT_CALL_PREFIX),
         "type": "tool_call",
     }
 
@@ -1677,21 +1770,116 @@ def _chat_url(base_url: str) -> str:
 _UPSTREAM_REASON_LIMIT = 600
 
 
-def _raise_for_status(response: Any, endpoint: dict[str, Any]) -> None:
+def _endpoint_name(endpoint: dict[str, Any]) -> str:
+    return str(endpoint.get("display_name") or endpoint.get("name") or "custom endpoint")
+
+
+def _raise_for_status(response: Any, endpoint: dict[str, Any], api_key: str = "") -> None:
     status_code = int(getattr(response, "status_code", 0) or 0)
     if 200 <= status_code < 300 or status_code == 0:
         return
-    name = str(endpoint.get("display_name") or endpoint.get("name") or "custom endpoint")
-    detail = _safe_response_text(response)
+    raise _refusal(status_code, _safe_response_text(response), endpoint, api_key)
+
+
+def _answer(response: Any, endpoint: dict[str, Any]) -> dict[str, Any]:
+    """The answer to a chat request. One that isn't a model's (a web page, a proxy's note) says so in words."""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        return payload
+    raise RuntimeError(f"{_endpoint_name(endpoint)} answered with something Row-Bot can't read, not a model's reply. "
+                       "Check its address in Settings › Models, then try again.")
+
+
+def _raise_for_error_body(response: Any, endpoint: dict[str, Any], api_key: str) -> None:
+    """An error sent as an ordinary answer (HTTP 200) is a refusal like any other."""
+    try:
+        payload = response.json()
+    except Exception:  # noqa: BLE001 - Not JSON: whoever reads the answer says so.
+        return
+    error = _reply_error(payload) if isinstance(payload, dict) else None
+    if error is not None:
+        raise _refusal(_error_status(error), _error_detail(error), endpoint, api_key)
+
+
+def _refusal(status_code: int, detail: str, endpoint: dict[str, Any], api_key: str) -> RuntimeError:
+    """The failure of a request the endpoint refused or a reply it broke off, whichever way it said so: the same
+    words, never with the key (a provider may repeat it, and only some keys have a shape redaction knows)."""
+    name = _endpoint_name(endpoint)
+    if len(api_key or "") >= 8:
+        detail = detail.replace(api_key, "[redacted-secret]")
     suffix = f" Details: {detail}" if detail else ""
     if status_code == 400:
-        raise RuntimeError(
+        return RuntimeError(
             f"{name} rejected the chat request (HTTP 400). The endpoint profile or selected model "
             f"may not accept this message/tool payload.{suffix}"
         )
-    if status_code in BUSY_STATUSES:
-        raise EndpointBusyError(f"{name} request failed with HTTP {status_code}.{suffix}", status_code)
-    raise RuntimeError(f"{name} request failed with HTTP {status_code}.{suffix}")
+    failed = f"{name} request failed with HTTP {status_code}.{suffix}" if status_code else f"{name} request failed.{suffix}"
+    return EndpointBusyError(failed, status_code) if status_code in BUSY_STATUSES else RuntimeError(failed)
+
+
+# The names providers give a failure inside an answer, as the HTTP status a refused request has for it.
+_ERROR_STATUS = {
+    "invalid_request_error": 400, "context_length_exceeded": 400,
+    "authentication_error": 401, "invalid_api_key": 401,
+    "insufficient_quota": 402, "insufficient_credits": 402, "payment_required": 402, "billing_error": 402,
+    "permission_error": 403, "not_found_error": 404, "model_not_found": 404,
+    "rate_limit_exceeded": 429, "rate_limit_error": 429, "too_many_requests": 429,
+    "server_error": 500, "internal_server_error": 500, "api_error": 500,
+    "overloaded": 529, "overloaded_error": 529,
+}
+
+
+def _reply_error(payload: dict[str, Any], event: str = "") -> Any:
+    """What an answer says went wrong, or None: ``error`` on it or on its choice (an object or plain words, beside
+    choices or alone), or an event that is an error itself. An empty ``error`` says nothing went wrong."""
+    body = _anthropic_event_payload(payload)
+    choice = _first_choice(body)
+    for error in (body.get("error"), choice.get("error")):
+        if any(error.values()) if isinstance(error, dict) else error:
+            return error
+    if not choice and "error" in (event, body.get("type"), body.get("object")):
+        return body
+    return None
+
+
+def _error_status(error: Any) -> int:
+    """The HTTP status an error inside an answer stands for, by its number or its name; 0 when it says neither."""
+    for key in ("code", "status", "status_code", "type") if isinstance(error, dict) else ():
+        value = str(error.get(key) or "").strip().lower()
+        if re.fullmatch(r"[45]\d\d", value):
+            return int(value)
+        if value in _ERROR_STATUS:
+            return _ERROR_STATUS[value]
+    return 0
+
+
+def _error_detail(error: Any) -> str:
+    """The provider's reason in an ``error``, with the upstream's own where a router kept it."""
+    if not isinstance(error, dict):
+        return str(error)[:300]
+    said = error.get("message") or error.get("detail") or error.get("code") or error.get("type") or error
+    return str(said)[:300] + _upstream_reason(error)
+
+
+def _raise_if_broken_off(stop_reason: str, endpoint: dict[str, Any], model: str, details: Any = None) -> None:
+    """A stop reason that says the reply isn't whole fails the turn."""
+    stopped = broken_off(stop_reason, _endpoint_name(endpoint), model=model, details=details)
+    if stopped is not None:
+        raise stopped
+
+
+def _carries_reply(payload: dict[str, Any]) -> bool:
+    """Whether a stream's event holds any of the reply. A first event often holds only the role: a request refused
+    right after it can still be asked again, for nothing was shown."""
+    if _is_anthropic_stream_payload(payload):
+        return _anthropic_event_type(_anthropic_event_payload(payload)).startswith("content_block")
+    choice = _first_choice(payload)
+    delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+    return bool(choice.get("finish_reason") or choice.get("text") or choice.get("reasoning_content")
+                or any(value for key, value in delta.items() if key != "role"))
 
 
 def _upstream_reason(error: dict[str, Any]) -> str:
@@ -1716,8 +1904,8 @@ def _safe_response_text(response: Any) -> str:
     def _message_from_payload(payload: Any) -> str:
         if isinstance(payload, dict):
             error = payload.get("error")
-            if isinstance(error, dict) and error.get("message"):
-                return str(error.get("message"))[:300] + _upstream_reason(error)
+            if isinstance(error, str) and error.strip() or isinstance(error, dict) and error.get("message"):
+                return _error_detail(error)
             for key in ("message", "detail"):
                 if payload.get(key):
                     return str(payload.get(key))[:300]
@@ -1838,6 +2026,8 @@ def _decode_sse_line(line: Any) -> dict[str, Any] | None:
     text = str(line).strip()
     if text.startswith("data:"):
         text = text[5:].strip()
+    elif text.startswith("error:"):  # llama.cpp's servers name the line itself.
+        text = '{"error": ' + text[6:] + "}"
     if text == "[DONE]":
         return None
     try:

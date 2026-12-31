@@ -251,6 +251,17 @@ def _langchain_streams_partial_reasoning() -> bool:
     return chunk is None
 
 
+def _raise_if_failed(event: Any) -> None:
+    """langchain-openai drops a streamed response's ``error`` and ``response.failed`` events, so a reply that broke off
+    ended as if it were whole."""
+    kind = getattr(event, "type", "")
+    if kind not in ("error", "response.failed"):
+        return
+    error = getattr(getattr(event, "response", None), "error", None) if kind == "response.failed" else event
+    said = [str(value) for value in (getattr(error, "code", None), getattr(error, "message", None)) if value]
+    raise RuntimeError("OpenAI broke the reply off. Details: " + (": ".join(said) or "it gave no reason"))
+
+
 def _completed_reasoning_event(event: Any) -> Any:
     """Move a streamed reasoning item's ciphertext from its ``added`` to its ``done`` event.
 
@@ -259,6 +270,7 @@ def _completed_reasoning_event(event: Any) -> Any:
     the ``added`` event loses its possibly partial ciphertext, and the ``done``
     event is passed on in the ``added`` form with only the final ciphertext.
     """
+    _raise_if_failed(event)
     item = getattr(event, "item", None)
     if getattr(item, "type", None) != "reasoning" or not getattr(item, "encrypted_content", None):
         return event

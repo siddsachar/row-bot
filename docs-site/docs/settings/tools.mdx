@@ -26,7 +26,13 @@ Both modes preserve tool enablement, provider compatibility, Agent Profile restr
 
 ## Search & Knowledge Tools
 
-**Search and knowledge tools** turns research and reference tools on or off: arXiv, DuckDuckGo, Tavily web search, Wikipedia, Wolfram Alpha and YouTube. A tool that needs a key says **Needs a key**; **Add key** opens its key field. Keys stay in your system keychain.
+**Search and knowledge tools** turns research and reference tools on or off: arXiv, DuckDuckGo, Tavily web search, Wikipedia, Wolfram Alpha, YouTube, You.com search and SearchApi search. A tool that needs a key says **Needs a key**; **Add key** opens its key field. Keys stay in your system keychain. Beside a saved key, **Replace** takes a new one, and **Remove** asks once, then deletes the key and stops using it right away. If your keychain refuses, the row says so and the key stays saved. A key set outside Row-Bot, in the computer's environment, is changed there.
+
+**You.com search** is off until you turn it on, and sends nothing while it is off. Its key is optional: with one, your searches go to You.com's Search API; without one, they go to You.com's free service. Either way the words searched leave this computer. If You.com refuses your key, the search stops there and says so; it never goes to the free service instead. Replace or remove the key under **Key and setup**.
+
+**SearchApi search** uses [SearchApi](https://www.searchapi.io), which describes its results as Google's. It is off until you turn it on, sends nothing while it is off, and needs your key. While it is on, the words searched go to SearchApi. If the key is missing or refused, or SearchApi doesn't answer, the search stops there and says so; it never goes to another service instead, so add the key before you turn it on. Replace or remove the key under **Key and setup**.
+
+Row-Bot searches the web with one service at a time: Tavily while it is on and has a key, else You.com while it is on, else SearchApi while it is on, else DuckDuckGo.
 
 ## Built-In Tools
 

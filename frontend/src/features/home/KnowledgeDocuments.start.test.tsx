@@ -1,10 +1,10 @@
 import { act, renderHook } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import type { DocumentProcessingOwner } from '../knowledge/DocumentProcessingPanel';
-import { useStartWhenLocal } from './KnowledgeDocuments';
+import { useAddAndRead, useStartWhenAgreed } from '../knowledge/add-and-read';
 
-/** A processing check that comes back for one upload, read where it says. */
-function owner(chat: string, embedding: string, memory_off = false) {
+/** A processing check that comes back for one upload, with something left to ask or not. */
+function owner(asks: boolean | undefined, memory_off = false) {
   const listeners = new Set<() => void>();
   let snapshot: Record<string, unknown> = { review: null, busy: false };
   const fake = {
@@ -19,8 +19,7 @@ function owner(chat: string, embedding: string, memory_off = false) {
         busy: false,
         review: {
           batch_id: batch,
-          chat: { execution_location: chat },
-          embedding: { execution_location: embedding },
+          asks,
           memory_off,
         },
       };
@@ -30,10 +29,10 @@ function owner(chat: string, embedding: string, memory_off = false) {
   return fake;
 }
 
-it('starts reading by itself after Add and read when everything stays on this computer', () => {
-  const processing = owner('local', 'local');
+it('starts reading by itself after Add and read when there is nothing left to ask', () => {
+  const processing = owner(false);
   const { result } = renderHook(() =>
-    useStartWhenLocal(processing as unknown as DocumentProcessingOwner),
+    useStartWhenAgreed(processing as unknown as DocumentProcessingOwner),
   );
   result.current.current = 'batch';
   act(() => processing.checked('batch'));
@@ -44,15 +43,11 @@ it('starts reading by itself after Add and read when everything stays on this co
 });
 
 it('waits for Start reading when the documents would leave this computer', () => {
-  for (const [chat, embedding] of [
-    ['cloud', 'local'],
-    ['unknown', 'local'],
-    ['remote', 'local'],
-    ['local', 'remote'],
-  ]) {
-    const processing = owner(chat, embedding);
+  // Also when the server doesn't say.
+  for (const asks of [true, undefined]) {
+    const processing = owner(asks);
     const { result } = renderHook(() =>
-      useStartWhenLocal(processing as unknown as DocumentProcessingOwner),
+      useStartWhenAgreed(processing as unknown as DocumentProcessingOwner),
     );
     result.current.current = 'batch';
     act(() => processing.checked('batch'));
@@ -61,9 +56,9 @@ it('waits for Start reading when the documents would leave this computer', () =>
 });
 
 it('waits while memory is off, so the person sees it will not be read', () => {
-  const processing = owner('local', 'local', true);
+  const processing = owner(false, true);
   const { result } = renderHook(() =>
-    useStartWhenLocal(processing as unknown as DocumentProcessingOwner),
+    useStartWhenAgreed(processing as unknown as DocumentProcessingOwner),
   );
   result.current.current = 'batch';
   act(() => processing.checked('batch'));
@@ -71,11 +66,42 @@ it('waits while memory is off, so the person sees it will not be read', () => {
 });
 
 it('never starts an upload the person only chose to process later', () => {
-  const processing = owner('local', 'local');
+  const processing = owner(false);
   renderHook(() =>
-    useStartWhenLocal(processing as unknown as DocumentProcessingOwner),
+    useStartWhenAgreed(processing as unknown as DocumentProcessingOwner),
   );
   // Start reading pressed on an older upload: nothing was armed.
   act(() => processing.checked('older'));
   expect(processing.confirm).not.toHaveBeenCalled();
+});
+
+it('leaves no timer behind once the new upload is listed and its review is open', () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const listeners = new Set<() => void>();
+  let items: { id: string; status: string }[] = [];
+  const session = {
+    getSnapshot: () => ({ batches: { items } }),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    load: vi.fn(async () => undefined),
+  };
+  const open = vi.fn();
+  const { result } = renderHook(() =>
+    useAddAndRead(
+      { session } as unknown as Parameters<typeof useAddAndRead>[0],
+      undefined,
+      open,
+    ),
+  );
+  act(() => result.current('batch', false));
+  expect(open).not.toHaveBeenCalled();
+  items = [{ id: 'batch', status: 'paused' }];
+  act(() => listeners.forEach((listener) => listener()));
+  expect(open).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });

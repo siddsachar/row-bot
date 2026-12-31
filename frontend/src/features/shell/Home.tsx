@@ -30,6 +30,10 @@ import { useLiveUpdate } from '../../live';
 import { Button, Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import type { EarlierVersionService } from '../home/EarlierVersion';
+import {
+  unaskedChangesIO,
+  type UnaskedChangesService,
+} from '../knowledge/UnaskedChanges';
 import type {
   KnowledgeDreamState,
   KnowledgeMemoryQuery,
@@ -200,6 +204,18 @@ export default function Home({
   );
   const knowledgeDocument =
     (tab === 'knowledge' && search.get('doc')) || undefined;
+  // One memory a link opens (For you's Open memory); used up once it is open.
+  const knowledgeMemory =
+    (tab === 'knowledge' && search.get('memory')) || undefined;
+  const memoryOpened = () =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('memory');
+        return next;
+      },
+      { replace: true },
+    );
   const showDocument = (id: string | null) =>
     setSearch(
       (current) => {
@@ -250,6 +266,19 @@ export default function Home({
     }),
     [controller],
   );
+  // What a chat's update changed unasked (U92), put back here.
+  const unaskedMemory = useMemo<UnaskedChangesService>(() => {
+    const io = unaskedChangesIO(controller);
+    return {
+      ...io,
+      change: async (id, body) => {
+        const result = await io.change(id, body);
+        if (result.status === 'put_back' || result.status === 'undone')
+          setKnowledgeReload((value) => value + 1);
+        return result;
+      },
+    };
+  }, [controller]);
   // Review memory: the whole memory, or one import's (from its done step).
   const [reviewing, setReviewing] = useState<{ importBatch?: string } | null>(
     null,
@@ -715,7 +744,9 @@ export default function Home({
     try {
       const review = await controller.reviewKnowledge(action, {
         entity_id: id,
-        revision,
+        // Never sent without the version it is for (U143).
+        revision:
+          revision || (await controller.knowledgeEntityDetail(id)).revision,
       });
       const receipt = await controller.executeKnowledge({
         command_id: crypto.randomUUID(),
@@ -757,6 +788,21 @@ export default function Home({
             ? 'Connecting to your workspace…'
             : 'Connect to open your workflows.'}
         </p>
+      )}
+      {phone && tab === 'learning' && (
+        <PhonePlace
+          back={
+            <AppLink
+              to="/"
+              className="button ghost icon-action"
+              aria-label="Home"
+            >
+              <ChevronLeft size={20} aria-hidden />
+            </AppLink>
+          }
+        >
+          <h2>Learning</h2>
+        </PhonePlace>
       )}
       {phone && tab === 'knowledge' && (
         // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
@@ -913,6 +959,8 @@ export default function Home({
                   initialView={knowledgeView}
                   initialDocument={knowledgeDocument}
                   onDocument={showDocument}
+                  initialMemory={knowledgeMemory}
+                  onMemoryOpened={memoryOpened}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}
@@ -949,6 +997,7 @@ export default function Home({
                   loadChangeLog={controller.knowledgeChangeLog}
                   loadProvenance={controller.knowledgeEntityProvenance}
                   earlier={earlierMemory}
+                  unasked={unaskedMemory}
                   onOpenConversation={openConversation}
                   dream={dreamState}
                   dreamLastRun={monitor?.dream.last_run ?? null}

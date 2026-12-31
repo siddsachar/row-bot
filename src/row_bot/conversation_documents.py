@@ -45,7 +45,7 @@ def _connect() -> sqlite3.Connection:
     from row_bot import threads
 
     threads._ensure_thread_db()  # noqa: SLF001
-    return sqlite3.connect(threads.DB_PATH, timeout=30)
+    return threads.open_to_write(timeout=30)
 
 
 def picks(conversation_id: str) -> list[str]:

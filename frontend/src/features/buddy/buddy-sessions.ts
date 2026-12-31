@@ -64,9 +64,16 @@ export function createBuddySessions(controller: ClientController) {
     holding = now;
     if (holding) entries.get(holding)?.hold(true);
   };
+  let connected = controller.getSnapshot().status === 'ready';
   const stopFollowing = controller.subscribe(() => {
     follow();
     const current = controller.getSnapshot();
+    const answers = current.status === 'ready';
+    if (answers && !connected)
+      for (const [id, session] of entries)
+        if (session.isObserved() || id === current.selectedConversationId)
+          session.again();
+    connected = answers;
     const now = turn();
     if (current.activity === activity && now === generation) return;
     activity = current.activity;

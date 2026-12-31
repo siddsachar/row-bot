@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import re
+import struct
 import sys
 from types import SimpleNamespace
 
@@ -230,24 +231,40 @@ def test_workspace_read_file_reads_xlsx_when_dependency_available(tmp_path, monk
     assert "b" in result
 
 
-def test_workspace_read_file_reads_xls_when_dependency_available(tmp_path, monkeypatch):
-    pytest.importorskip("xlrd")
-    pytest.importorskip("xlwt")
-    import pandas as pd
+def _old_excel_file(*rows) -> bytes:
+    """An .xls file as Excel 2.1 wrote it, the one kind simple enough to write by hand: a record for each cell."""
+    def record(kind: int, data: bytes) -> bytes:
+        return struct.pack("<HH", kind, len(data)) + data
 
+    cells = b""
+    for row, values in enumerate(rows):
+        for column, value in enumerate(values):
+            at = struct.pack("<HH3x", row, column)
+            if isinstance(value, str):
+                cells += record(4, at + bytes([len(value)]) + value.encode("cp1252"))
+            else:
+                cells += record(3, at + struct.pack("<d", value))
+    return record(9, struct.pack("<HH", 7, 16)) + record(66, struct.pack("<H", 1252)) + cells + record(10, b"")
+
+
+def test_an_old_excel_file_is_read_and_charted(tmp_path, monkeypatch):
     workspace = _set_workspace(tmp_path, monkeypatch)
     from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
     received = workspace / "Received Files"
     received.mkdir(parents=True)
     path = received / "legacy.xls"
-    with pd.ExcelWriter(path, engine="xlwt") as writer:
-        pd.DataFrame({"a": [1], "b": [2]}).to_excel(writer, index=False)
+    path.write_bytes(_old_excel_file(["Café", "Cups", "Price"], ["Nørrebro", 12, 3.5], ["Østerbro", 7, 4]))
 
     result = _make_pdf_aware_read_tool(str(workspace)).invoke({"file_path": "Received Files/legacy.xls"})
 
-    assert "legacy.xls" in result
-    assert "a" in result
-    assert "b" in result
+    assert "2 rows × 3 columns" in result
+    assert {"Café,Cups,Price", "Nørrebro,12,3.5", "Østerbro,7,4"} <= set(result.splitlines())
+
+    from row_bot.tools.chart_tool import _create_chart
+
+    chart = _create_chart("bar", "Received Files/legacy.xls", x_column="Café", y_column="Cups")
+
+    assert "Chart created" in chart and "(2 data points)" in chart, chart
 
 
 def test_transcript_reload_strips_hidden_attachment_context():
@@ -477,3 +494,40 @@ def test_a_small_word_file_is_shown_whole_with_its_table_and_an_old_one_says_wha
     assert page.startswith("[Attached file: page.htm]") and page.endswith("<p>Hello</p>")
     assert "unsupported" not in context and warnings == []
     assert file_context.attachment_cuts(files) == [None, None, None, None]
+
+
+MP4 = b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2avc1mp41" + b"\x00\x01x264" * 40
+
+
+@pytest.mark.parametrize("head", [MP4, b"\x1aE\xdf\xa3\x9fB\x86\x81\x01B\x82\x84webm" + b"\x00" * 60,
+                                  b"RIFF\x00\x10\x00\x00AVI LIST" + b"\x00" * 60], ids=["mp4", "webm", "avi"])
+def test_reading_a_video_says_what_shows_it_and_never_its_bytes(tmp_path, monkeypatch, head):
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
+
+    (tmp_path / "hop.mp4").write_bytes(head)
+    read_tool = _make_pdf_aware_read_tool(str(tmp_path))
+    assert read_tool.invoke({"file_path": "hop.mp4"}) == (
+        "Video: hop.mp4 (1 KB), not text. watch_video shows it: video='hop.mp4'.")
+
+    monkeypatch.setattr("row_bot.agent.tool_offered", lambda name, *, parent: False)
+    assert "watch_video" not in (said := read_tool.invoke({"file_path": "hop.mp4"})) and "can't be watched here" in said
+
+
+def test_text_with_a_videos_ending_and_typescript_stay_readable(tmp_path):
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
+
+    read_tool = _make_pdf_aware_read_tool(str(tmp_path))
+    for name, text in (("notes.mp4", "Shot list: the harbour at dawn"), ("index.ts", "export const port = 8080;")):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        assert text in read_tool.invoke({"file_path": name}) and "Video:" not in read_tool.invoke({"file_path": name})
+
+
+@pytest.mark.parametrize("data", [b"\x00\x00\x00\x20ftypM4A \x00\x00", b"\x00\x00\x00\x20ftypheic\x00\x00",
+                                  b"PK\x03\x04rest", b"\x7fELF\x02\x01"], ids=["m4a", "heic", "zip", "program"])
+def test_other_files_that_arent_text_read_as_before(tmp_path, data):
+    from row_bot import text_files
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
+
+    (tmp_path / "file.bin").write_bytes(data)
+    assert _make_pdf_aware_read_tool(str(tmp_path)).invoke({"file_path": "file.bin"}) == text_files.plain_newlines(
+        text_files.decode(data, "replace")[0])

@@ -50,7 +50,7 @@ import ProviderStatus from './ProviderStatus';
 import ToolCatalog from './ToolCatalog';
 import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
-import { memoryImportIO } from '../knowledge/memory-import-io';
+import { memoriesToCheck, memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 import ProviderConfiguration, { useNoServers } from './ProviderConfiguration';
@@ -59,6 +59,7 @@ import ModelsPanel from './ModelsPanel';
 import SearchModelSetting from './SearchModelSetting';
 import CapabilitySettings from './CapabilitySettings';
 import SubscriptionAccounts from './SubscriptionAccounts';
+import TraceEngineSignIn from './TraceEngineSignIn';
 import SubscriptionOptions from './SubscriptionOptions';
 import ChannelSettings from './ChannelSettings';
 import { SETTINGS_CHANGED } from '../shell/palette-switches';
@@ -169,6 +170,20 @@ export default function SettingRoute() {
   const known = lastKnown(state);
   const session = known?.client_session_id ?? '';
   const lineDown = known !== null && !state.handshake;
+  // What it still has to check, on its row: read again once the dialog closes.
+  const [memoriesWaiting, setMemoriesWaiting] = useState('');
+  useEffect(() => {
+    if (leaf?.id !== 'data' || importingMemories || lineDown) return;
+    const abort = new AbortController();
+    importIO.sources(abort.signal).then(
+      (sources) => {
+        if (!abort.signal.aborted)
+          setMemoriesWaiting(memoriesToCheck(sources.waiting));
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [leaf?.id, importingMemories, importIO, lineDown]);
   const settingsDrafts = useSettingsDrafts(state);
   const [selectedSubscription, setSelectedSubscription] = useState<{
     provider: string;
@@ -183,6 +198,8 @@ export default function SettingRoute() {
     { providerId: string; token: number; session: string } | undefined
   >();
   const [providerReload, setProviderReload] = useState(0);
+  const [traceEngine, setTraceEngine] = useState(false);
+  const [serversReload, setServersReload] = useState(0);
   const loadProviders = useCallback(
     (signal?: AbortSignal, recent?: boolean) =>
       controller.liveProviderStatus(signal, recent && !providerReload),
@@ -258,6 +275,12 @@ export default function SettingRoute() {
       ),
     [setSearch],
   );
+  // Trace Engine is saved as one of the person's servers: list it at once.
+  const traceEngineConnected = useCallback(() => {
+    providerConfigurationOwner?.get()?.update({ page: null });
+    setServersReload((value) => value + 1);
+    setProviderReload((value) => value + 1);
+  }, [providerConfigurationOwner]);
   // The link that opened "Add custom endpoint" is used up: else a reload opens
   // an empty form again. `from` stays: it leads back to a first run.
   const endpointAdded = useCallback(
@@ -585,6 +608,7 @@ export default function SettingRoute() {
                   ? () => setImportingMemories(true)
                   : undefined
               }
+              memoriesWaiting={memoriesWaiting}
             />
             {leaf.id === 'data' && (
               <MemoryImportDialog
@@ -657,6 +681,7 @@ export default function SettingRoute() {
                       next.delete('provider');
                       setSearch(next, { replace: true });
                     }}
+                    onTraceEngine={() => setTraceEngine(true)}
                     noServers={noServers}
                     onAddServer={
                       providerConfigurationOwner?.get()
@@ -672,6 +697,7 @@ export default function SettingRoute() {
                       compact
                       addFromGallery
                       hostName={settingsSnapshot?.system.hosted_by?.name}
+                      onReconnectTraceEngine={() => setTraceEngine(true)}
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
                       }
@@ -684,7 +710,7 @@ export default function SettingRoute() {
                           ? endpointCredentialRefresh
                           : undefined
                       }
-                      key={`configuration:${session}:${addServer}`}
+                      key={`configuration:${session}:${addServer}:${serversReload}`}
                       session={providerConfigurationOwner.get()}
                       load={controller.providerConfiguration}
                       review={(
@@ -737,6 +763,12 @@ export default function SettingRoute() {
                 </>
               )}
             />
+            {traceEngine && (
+              <TraceEngineSignIn
+                onConnected={traceEngineConnected}
+                onClose={() => setTraceEngine(false)}
+              />
+            )}
             {selectedSubscription && subscriptionAccountsOwner?.get() && (
               <ModalTask
                 open
@@ -850,6 +882,11 @@ export default function SettingRoute() {
                     mutation={mutationFor('preferences')!}
                   />
                 ) : undefined
+              }
+              settingPending={
+                leaf.id === 'skills' &&
+                !settingsSnapshot &&
+                !settingsSnapshotError
               }
             />
           </UnsavedSettings>

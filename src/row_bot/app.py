@@ -32,17 +32,11 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
     stream=sys.stderr,
 )
-from row_bot.log_redaction import protect as _protect_log  # noqa: E402
+from row_bot.log_redaction import protect as _protect_log, quiet_libraries as _quiet_libraries  # noqa: E402
 
 for _handler in logging.getLogger().handlers:
     _protect_log(_handler)  # No card number reaches the console (PAY2).
-for _noisy in ("httpx", "httpcore", "urllib3", "asyncio", "multipart",
-               "watchfiles", "uvicorn.error", "uvicorn.access",
-               "sentence_transformers", "transformers", "huggingface_hub",
-               "primp", "ddgs", "ddgs.ddgs", "faster_whisper",
-               "streamlit", "kaleido", "choreographer", "pyngrok",
-               "pyngrok.process", "pyngrok.process.ngrok"):
-    logging.getLogger(_noisy).setLevel(logging.WARNING)
+_quiet_libraries()
 for _discord_noisy in _DISCORD_BENIGN_VOICE_LOGGERS:
     logging.getLogger(_discord_noisy).setLevel(logging.ERROR)
 
@@ -1006,6 +1000,14 @@ async def _run_startup_sequence():
         logger.warning("Model catalog refresh scheduler failed to start (non-fatal): %s", exc)
 
     # ── Load Plugins ────────────────────────────────────────────────────────
+    # The folders that package runs of a crashed Row-Bot left go before any package runs again.
+    try:
+        from row_bot.plugins import worker_runs
+        left = await asyncio.to_thread(worker_runs.set_aside)
+        if left:
+            _schedule_background_task(asyncio.to_thread(worker_runs.delete, left), name="row-bot-package-run-folders")
+    except Exception as exc:
+        logger.warning("Folders of earlier package runs were not cleared (%s)", type(exc).__name__)
     _set("🔌 Loading plugins…")
     try:
         from row_bot.plugins.loader import refresh_plugin_runtime
@@ -1299,6 +1301,7 @@ async def _run_startup_sequence():
         from row_bot.tasks import _get_scheduler
         with _startup_phase("kept_copies_sweep_scheduler"):
             kept_copies.schedule(_get_scheduler())
+            kept_copies.schedule_vault_work(_get_scheduler())
     except Exception as exc:
         logger.warning("Could not schedule the clean-up of kept copies: %s", exc)
 
@@ -1316,6 +1319,7 @@ async def _run_startup_sequence():
         from row_bot import sandboxes
         with _startup_phase("sandbox_left_overs"):
             sandboxes.end_left_overs()
+            await asyncio.to_thread(sandboxes.finish_deletes)
     except Exception as exc:
         logger.warning("Could not check for sandboxes left running: %s", exc)
     try:

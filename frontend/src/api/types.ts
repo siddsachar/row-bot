@@ -50,6 +50,7 @@ export type ProjectDocument = Wire.ProjectDocument;
 export type ProjectDocumentList = Wire.ProjectDocumentList;
 export type ConversationDocuments = Wire.ConversationDocuments;
 export type StorageAreaView = Wire.StorageAreaView;
+export type StorageRestoredDamage = Wire.StorageRestoredDamage;
 export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
 export type OutputFilter = {
@@ -1115,6 +1116,15 @@ export interface ClientTransport {
     body: Wire.KnowledgeEarlierRequest,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeEarlierResult>;
+  unaskedMemoryChanges?(
+    entity: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeUnaskedChanges>;
+  putBackMemoryChange?(
+    entity: string,
+    body: Wire.KnowledgeUnaskedRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeUnaskedResult>;
   knowledgeRecalls?(signal?: AbortSignal): Promise<Wire.KnowledgeRecallPage>;
   knowledgeChangeLog?(
     signal?: AbortSignal,
@@ -1526,6 +1536,7 @@ export interface ClientTransport {
   cancelDownloadsMove?(): Promise<Wire.DownloadsLocationView>;
   /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
   storage?(signal?: AbortSignal): Promise<Wire.StorageView>;
+  dismissRestoredDamage?(): Promise<Wire.StorageView>;
   planStorageFreeUp?(
     area: string,
     signal?: AbortSignal,
@@ -2126,6 +2137,18 @@ export interface ClientTransport {
     flow: string,
     signal?: AbortSignal,
   ): Promise<Wire.OpenRouterSignIn>;
+  /** Trace Engine on this computer: connect it, and where that stands. */
+  startTraceEngineSignIn?(
+    signal?: AbortSignal,
+  ): Promise<Wire.TraceEngineSignIn>;
+  traceEngineSignIn?(
+    flow: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.TraceEngineSignIn>;
+  cancelTraceEngineSignIn?(
+    flow: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.TraceEngineSignIn>;
   reviewSubscriptionAction?(
     body: Wire.SubscriptionActionRequest,
     signal?: AbortSignal,
@@ -2295,6 +2318,10 @@ export interface ClientTransport {
     body: Wire.ModelVisibilityMutation,
     signal?: AbortSignal,
   ): Promise<Wire.ModelVisibilityState>;
+  checkModel?(
+    body: Wire.ModelCheckRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ModelCheckState>;
   agentRuntimeSettings?(
     signal?: AbortSignal,
   ): Promise<Wire.AgentRuntimeSettingsState>;

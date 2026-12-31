@@ -9,7 +9,7 @@ import {
 } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   AccountAuthCommand,
@@ -170,7 +170,12 @@ const snapshot = {
   },
   system: {
     availability: 'available',
-    workspace: { label: 'Workspace', configured: true, exists: true },
+    workspace: {
+      label: 'Workspace',
+      configured: true,
+      exists: true,
+      in_use: 'Workspace',
+    },
     shell: {
       available: true,
       enabled: true,
@@ -861,6 +866,37 @@ it('keeps the data folder closed to the agent until the person opts in', async (
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('says where Row-Bot works while the workspace folder isn’t there, and offers to stay', () => {
+  mutation.page = 'system';
+  const workspace = (configured: boolean, exists: boolean) => (
+    <SystemSnapshotPanel
+      snapshot={{
+        ...snapshot.system,
+        workspace: {
+          label: configured ? 'Work' : '',
+          configured,
+          exists,
+          in_use: 'Documents › Row-Bot',
+        },
+      }}
+      mutation={mutation}
+    />
+  );
+  const view = render(workspace(true, false));
+  expect(screen.getByText('Workspace folder missing')).toBeVisible();
+  expect(screen.getByText(/Folder not found\. Row-Bot works in/)).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Keep using Documents › Row-Bot' }),
+  ).toBeEnabled();
+  view.unmount();
+
+  // None chosen: Row-Bot's own folder, and nothing is missing.
+  render(workspace(false, true));
+  expect(screen.getByText('Workspace folder ready')).toBeVisible();
+  expect(screen.getByText('Documents › Row-Bot')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Keep using/ })).toBeNull();
 });
 
 it('does not expose writable System fields when their tool owner is unavailable', () => {
@@ -2460,9 +2496,7 @@ it('retains an unsaved draft across pages and Escape puts the saved value back',
 it('does not carry a write draft into a new authenticated session owner', () => {
   const first = renderSetting('accounts');
   fireEvent.click(screen.getByText('GitHub'));
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove GitHub token' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Replace GitHub token' }));
   fireEvent.change(screen.getByLabelText('GitHub token'), {
     target: { value: 'sensitive-local-draft' },
   });
@@ -2471,13 +2505,171 @@ it('does not carry a write draft into a new authenticated session owner', () => 
   mutation = { ...mutation, drafts: new SettingsDraftOwner() };
   renderSetting('accounts');
   fireEvent.click(screen.getByText('GitHub'));
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove GitHub token' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Replace GitHub token' }));
   expect(screen.getByLabelText('GitHub token')).toHaveValue('');
   expect(mutation.review).not.toHaveBeenCalled();
   expect(mutation.execute).not.toHaveBeenCalled();
 });
+
+/** GitHub's row over what is saved now; *removal* answers a Remove. */
+function renderGitHubKey(
+  removal?: (saved: SettingsMutationReceipt) => SettingsMutationReceipt,
+) {
+  const withKey = (configured: boolean): SettingsSnapshot => ({
+    ...snapshot,
+    revision: configured ? 'settings-saved' : 'settings-removed',
+    accounts: {
+      ...snapshot.accounts,
+      github: {
+        ...snapshot.accounts.github,
+        credential: {
+          configured,
+          source: configured ? 'keyring' : 'none',
+          fingerprint: configured ? '***4417' : '',
+        },
+      },
+    },
+  });
+  const execute = vi.fn(
+    async (
+      request: SettingsMutationRequest,
+      _review: SettingsMutationReview,
+      commandId: string,
+    ): Promise<SettingsMutationReceipt> => {
+      const next = withKey(request.value !== null);
+      const saved: SettingsMutationReceipt = {
+        command_id: commandId,
+        status: 'completed',
+        settings_revision: next.revision,
+        snapshot: next,
+      };
+      return request.value === null && removal ? removal(saved) : saved;
+    },
+  );
+  function Page() {
+    const [shown, setShown] = useState(withKey(true));
+    return (
+      <AccountsSnapshotPanel
+        snapshot={shown.accounts}
+        mutation={{
+          ...mutation,
+          page: 'accounts',
+          execute,
+          onSnapshot: setShown,
+        }}
+      />
+    );
+  }
+  render(
+    <MemoryRouter>
+      <OverlayProvider>
+        <Page />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByText('How to set up GitHub'));
+  return execute;
+}
+
+it('Remove asks once, names the key, removes it at once and the row says so (U135)', async () => {
+  const execute = renderGitHubKey();
+  const remove = () =>
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove GitHub token' }),
+    );
+  remove();
+  const question = await screen.findByRole('dialog', {
+    name: 'Remove the GitHub token?',
+  });
+  expect(question).toHaveTextContent('This can’t be undone');
+  // Cancel, where the focus is, changes nothing.
+  const cancel = within(question).getByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveFocus();
+  fireEvent.click(cancel);
+  expect(execute).not.toHaveBeenCalled();
+  remove();
+  fireEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Remove',
+    }),
+  );
+  expect(await screen.findByText('No key saved')).toBeVisible();
+  // No Save to press as well.
+  expect(execute).toHaveBeenCalledOnce();
+  expect(execute.mock.calls[0][0]).toMatchObject({
+    field: 'github.credential',
+    value: null,
+  });
+  expect(await notice('GitHub token removed')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Remove GitHub token' }),
+  ).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Add GitHub token' }),
+  ).toBeVisible();
+});
+
+it('a removal that fails says so and still shows the key as saved (U135)', async () => {
+  renderGitHubKey((saved) => ({
+    command_id: saved.command_id,
+    status: 'rejected',
+    code: 'settings_action_failed',
+    action_result: {
+      code: 'failed',
+      message: 'The key couldn’t be removed. It’s still saved and in use.',
+      remediation: 'Unlock your computer’s keychain, then try again.',
+    },
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove GitHub token' }));
+  fireEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Remove',
+    }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The key couldn’t be removed. It’s still saved and in use. Unlock your computer’s keychain, then try again.',
+  );
+  expect(screen.getByText(/Key saved/)).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Remove GitHub token' }),
+  ).toBeEnabled();
+});
+
+it.each(['at once', 'after Check again'])(
+  'a saved key closes its form and leaves the page, %s (U135)',
+  async (when) => {
+    const execute = renderGitHubKey();
+    if (when !== 'at once') {
+      const saved = execute.getMockImplementation()!;
+      execute.mockImplementation(async (request, review, commandId) => {
+        vi.mocked(mutation.receipt).mockResolvedValue(
+          await saved(request, review, commandId),
+        );
+        return { command_id: commandId, status: 'partial' };
+      });
+    }
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Replace GitHub token' }),
+    );
+    fireEvent.change(screen.getByLabelText('GitHub token'), {
+      target: { value: 'synthetic-typed-key' },
+    });
+    expect(mutation.drafts.has('accounts', 'github.credential')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    if (when !== 'at once')
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Check again' }),
+      );
+    await waitFor(() =>
+      expect(screen.queryByLabelText('GitHub token')).toBeNull(),
+    );
+    expect(mutation.drafts.has('accounts', 'github.credential')).toBe(false);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Replace GitHub token' }),
+    );
+    expect(screen.getByLabelText('GitHub token')).toHaveValue('');
+  },
+);
 
 it('renders System, Tracker, Accounts, and Utilities controls from one snapshot', () => {
   const system = renderSetting('system');
@@ -2515,9 +2707,7 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
   expect(screen.getByText('Not checked yet')).toBeVisible();
   fireEvent.click(screen.getByText('How to set up GitHub'));
   expect(screen.queryByLabelText('GitHub token')).not.toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove GitHub token' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Replace GitHub token' }));
   expect(screen.getByLabelText('GitHub token')).toHaveAttribute(
     'type',
     'password',
@@ -2793,6 +2983,40 @@ it('while the search model is repaired, its row shows only the progress', async 
   expect(within(row).queryByText("Couldn't load")).toBeNull();
 });
 
+it.each([
+  ['updating', 2000],
+  ['pending', 10_000],
+] as const)(
+  'a memory index that is %s is read again until it is done',
+  async (state, every) => {
+    vi.useFakeTimers();
+    try {
+      mutation.page = 'models';
+      const documents = (memory: 'updating' | 'pending' | 'not_checked') => ({
+        ...snapshot.documents,
+        local_runtime: { state: 'cached' as const, detail: '' },
+        memory_index: { state: memory, detail: '' },
+      });
+      const done = { ...snapshot, documents: documents('not_checked') };
+      mutation.refreshSnapshot = vi.fn(async () => done);
+      const page = render(
+        <SearchModel snapshot={documents(state)} mutation={mutation} />,
+      );
+      await act(() => vi.advanceTimersByTimeAsync(every - 1));
+      expect(mutation.onSnapshot).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(mutation.onSnapshot).toHaveBeenCalledWith(done);
+      page.rerender(
+        <SearchModel snapshot={done.documents} mutation={mutation} />,
+      );
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it('a search model that loads is followed until it is ready', async () => {
   vi.useFakeTimers();
   try {
@@ -2824,7 +3048,8 @@ it('a search model that loads is followed until it is ready', async () => {
 it.each([
   ['missing', 'Not built yet'],
   ['not_checked', 'Not checked'],
-  ['pending', 'Updating…'],
+  ['pending', 'Waiting'],
+  ['updating', 'Updating…'],
   ['ready', 'Ready'],
   ['current', 'Up to date'],
   ['stale', 'Needs a rebuild'],
@@ -3072,7 +3297,7 @@ it('renders editable document, tool, and preference owners', async () => {
   ).not.toHaveAttribute('open');
   fireEvent.click(screen.getByText('Search index'));
   expect(screen.getAllByText('Downloaded')[0]).toBeVisible();
-  expect(screen.getByText('Updating…')).toBeVisible();
+  expect(screen.getByText('Waiting')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Rebuild document index' }),
   ).toBeEnabled();
@@ -3138,7 +3363,7 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(screen.queryByLabelText('Search API key')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('Key and setup'));
   fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove Search API key' }),
+    screen.getByRole('button', { name: 'Replace Search API key' }),
   );
   expect(screen.getByLabelText('Search API key')).toHaveAttribute(
     'type',
@@ -3302,6 +3527,55 @@ it('a known host’s Updates page shows the version and who updates it, and noth
   expect(
     screen.queryByRole('button', { name: 'Check for updates' }),
   ).toBeNull();
+});
+
+it('the way in from first run opens the import from Hermes, and a row says what still waits to be checked (U137)', async () => {
+  const state = { conversations: [], selectedConversationId: null };
+  const known: Record<string, unknown> = {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    settingsSnapshot: async () => ({
+      ...snapshot,
+      preferences: {
+        ...snapshot.preferences,
+        migration: { available: true, sources: ['Hermes Agent', 'OpenClaw'] },
+      },
+    }),
+    memoryImportSources: async () => ({
+      waiting: [
+        { batch_id: 'a', sources: ['Hermes Agent'], found: 2 },
+        { batch_id: 'b', sources: ['OpenClaw'], found: 1 },
+      ],
+    }),
+  };
+  const controller = new Proxy(known, {
+    get: (target, key: string) =>
+      key in target ? target[key] : () => new Promise(() => {}),
+  }) as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider
+      value={{
+        controller,
+        platform: {
+          discover: () => new Promise(() => {}),
+        } as unknown as ClientPlatform,
+      }}
+    >
+      <OverlayProvider>
+        <MemoryRouter initialEntries={['/settings/data#import-everything']}>
+          <Routes>
+            <Route path="settings/:setting/*" element={<SettingRoute />} />
+          </Routes>
+        </MemoryRouter>
+      </OverlayProvider>
+    </RuntimeContext.Provider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Scan folders' })).toBeVisible(),
+  );
+  expect(
+    screen.getByRole('button', { name: /^Memories from ChatGPT/ }),
+  ).toHaveTextContent('3 memories waiting for you');
 });
 
 it('System starts with the Hosted by card only when a known host runs Row-Bot (U5)', async () => {
@@ -3469,6 +3743,227 @@ it('uses NiceGUI friendly research-tool labels and owner order', () => {
   ]);
   expect(screen.getByLabelText('Enable arXiv')).toBeChecked();
   expect(screen.queryByText('web_search')).not.toBeInTheDocument();
+});
+
+describe('SearchApi search, which needs a key', () => {
+  const tool = (
+    tool_id: string,
+    enabled: boolean,
+    name?: string,
+    key = { configured: tool_id === 'web_search', refused: false },
+  ) => ({
+    tool_id,
+    label: tool_id,
+    available: true,
+    enabled,
+    configured_fields: [],
+    credentials: name
+      ? [
+          {
+            label: `${tool_id} key`,
+            name,
+            ...key,
+            source: 'none',
+            fingerprint: '',
+          },
+        ]
+      : [],
+  });
+  const row = (
+    enabled: boolean,
+    youcom: boolean,
+    tavily: boolean,
+    key = { configured: false, refused: false },
+  ) => {
+    mutation.page = 'tools';
+    render(
+      <ToolConfigurationSnapshot
+        snapshot={{
+          ...snapshot.tools,
+          items: [
+            tool('searchapi_search', enabled, 'SEARCHAPI_API_KEY', key),
+            tool('youcom_search', youcom),
+            tool('web_search', tavily, 'TAVILY_API_KEY'),
+          ],
+        }}
+        mutation={mutation}
+      />,
+    );
+    return screen
+      .getByLabelText('Enable SearchApi search')
+      .closest<HTMLElement>('.settings-row')!;
+  };
+
+  it('asks for the key', () => {
+    const item = row(false, true, true);
+    expect(item).toHaveTextContent('Needs a key');
+    expect(item).not.toHaveTextContent('Row-Bot asks it first');
+    fireEvent.click(within(item).getByRole('button', { name: 'Add key' }));
+    expect(
+      within(item).getByRole('button', { name: 'Add searchapi_search key' }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    [true, true, 'Tavily web search is on too'],
+    [true, false, 'You.com search is on too'],
+  ])('names the service asked before it', (youcom, tavily, said) => {
+    const item = row(true, youcom, tavily);
+    expect(item).toHaveTextContent(said);
+    // Its own missing key stops no search while another service is asked.
+    expect(item).not.toHaveTextContent('web searches fail');
+  });
+
+  it('says that web searches fail without the key, before and after it is turned on', () => {
+    expect(row(false, false, false)).toHaveTextContent(
+      'Needs a key: web searches fail if you turn it on without one',
+    );
+    cleanup();
+    expect(row(true, false, false)).toHaveTextContent(
+      'On, but it has no key yet: web searches fail until you add one',
+    );
+    cleanup();
+    expect(
+      row(true, false, false, { configured: true, refused: false }),
+    ).not.toHaveTextContent('fail');
+  });
+
+  it('says a refused key was refused, and what to do about it', () => {
+    const refused = { configured: true, refused: true };
+    const item = row(true, false, false, refused);
+    expect(item).toHaveTextContent(
+      'This key was refused: web searches fail until you replace it or turn this off',
+    );
+    expect(item).toHaveTextContent('Key and setup');
+    cleanup();
+    expect(row(false, false, false, refused)).toHaveTextContent(
+      'This key was refused when it was last used: replace it',
+    );
+  });
+
+  it.each([
+    ['it is the one asked', true, false, false, true],
+    ['Tavily is asked first', true, false, true, false],
+    ['You.com is asked first', true, true, false, false],
+    ['it is off', false, false, false, false],
+  ])(
+    'before its key is removed, says web searches will fail only when they will: %s',
+    (_case, enabled, youcom, tavily, fails) => {
+      const item = row(enabled, youcom, tavily, {
+        configured: true,
+        refused: false,
+      });
+      fireEvent.click(
+        within(item).getByRole('button', {
+          name: 'Remove searchapi_search key',
+          hidden: true,
+        }),
+      );
+      const question = screen.getByRole('dialog', {
+        name: 'Remove the searchapi_search key?',
+      });
+      expect(question).toHaveTextContent('stops using it right away.');
+      const said =
+        'Web searches then fail until you save a key again or turn SearchApi search off.';
+      if (fails) expect(question).toHaveTextContent(said);
+      else expect(question).not.toHaveTextContent('Web searches');
+    },
+  );
+});
+
+describe('You.com search, whose key is optional', () => {
+  const row = (
+    key: Partial<{ configured: boolean; refused: boolean }> = {},
+    enabled = false,
+    tavily = false,
+  ) => {
+    mutation.page = 'tools';
+    render(
+      <ToolConfigurationSnapshot
+        snapshot={{
+          ...snapshot.tools,
+          items: [
+            {
+              tool_id: 'youcom_search',
+              label: 'You.com Search',
+              available: true,
+              enabled,
+              configured_fields: [],
+              credentials: [
+                {
+                  label: 'You.com API key',
+                  name: 'YDC_API_KEY',
+                  optional: true,
+                  configured: false,
+                  source: 'none',
+                  fingerprint: '',
+                  ...key,
+                },
+              ],
+            },
+            {
+              tool_id: 'web_search',
+              label: 'Web Search',
+              available: true,
+              enabled: tavily,
+              configured_fields: [],
+              credentials: [
+                {
+                  label: 'Tavily API Key',
+                  name: 'TAVILY_API_KEY',
+                  configured: tavily,
+                  source: 'none',
+                  fingerprint: '',
+                },
+              ],
+            },
+          ],
+        }}
+        mutation={mutation}
+      />,
+    );
+    return screen
+      .getByLabelText('Enable You.com search')
+      .closest<HTMLElement>('.settings-row')!;
+  };
+  const free = /Without a key, your searches go to You\.com's free service\./;
+
+  it('says where searches go before it is turned on, and offers the key', () => {
+    const item = row();
+    expect(item).toHaveTextContent(free);
+    expect(item).not.toHaveTextContent('Needs a key');
+    fireEvent.click(within(item).getByRole('button', { name: 'Add key' }));
+    expect(
+      within(item).getByRole('button', { name: 'Add You.com API key' }),
+    ).toBeVisible();
+  });
+
+  it('says the same once it is on, never that it fails without a key', () => {
+    const item = row({}, true);
+    expect(item).toHaveTextContent(free);
+    expect(item).not.toHaveTextContent('it fails until you add one');
+    expect(item).not.toHaveTextContent('Tavily');
+  });
+
+  it('drops the free service once a key is saved', () => {
+    const item = row({ configured: true }, true);
+    expect(item).not.toHaveTextContent(free);
+    expect(item).toHaveTextContent('Key and setup');
+  });
+
+  it('says a refused key was refused, with its field at hand', () => {
+    const item = row({ configured: true, refused: true }, true);
+    expect(item).toHaveTextContent(
+      'This key was refused: searches fail until you replace or remove it',
+    );
+    expect(item).toHaveTextContent('Key and setup');
+  });
+
+  it('says Tavily is asked first while both are on', () => {
+    expect(row({}, true, true)).toHaveTextContent(
+      'Tavily web search is on too, and Row-Bot asks it first.',
+    );
+  });
 });
 
 it('installs the chosen Whisper size from Voice settings (B140)', () => {
@@ -3763,6 +4258,39 @@ it.each<SettingsLeafId>([
               {
                 label: 'Wolfram Alpha App ID',
                 name: 'app_id',
+                configured: false,
+                source: '',
+                fingerprint: '',
+              },
+            ],
+          },
+          {
+            tool_id: 'youcom_search',
+            label: 'You.com Search',
+            available: true,
+            enabled: false,
+            configured_fields: [],
+            credentials: [
+              {
+                label: 'You.com API key',
+                name: 'YDC_API_KEY',
+                optional: true,
+                configured: false,
+                source: '',
+                fingerprint: '',
+              },
+            ],
+          },
+          {
+            tool_id: 'searchapi_search',
+            label: 'SearchApi Search',
+            available: true,
+            enabled: false,
+            configured_fields: [],
+            credentials: [
+              {
+                label: 'SearchApi API key',
+                name: 'SEARCHAPI_API_KEY',
                 configured: false,
                 source: '',
                 fingerprint: '',

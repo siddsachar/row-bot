@@ -424,6 +424,16 @@ static NSString *RowBotProgramOf(pid_t pid) {
     return length > 0 ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:(NSUInteger)length] : nil;
 }
 
+// When a process started, as macOS keeps it; nil when it is gone. launcher.py writes the same words down
+// (_start_macos_keeps), and they are only ever compared as they are: setting the clock changes neither.
+static NSString *RowBotStartOf(pid_t pid) {
+    struct proc_bsdinfo info;
+    if (pid <= 0 || proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info)) {
+        return nil;
+    }
+    return [NSString stringWithFormat:@"%llu.%06llu", info.pbi_start_tvsec, info.pbi_start_tvusec];
+}
+
 static BOOL RowBotIsUnder(NSString *path, NSString *folder) {
     char real[PATH_MAX];
     NSString *resolved = realpath(folder.fileSystemRepresentation, real) ? @(real) : folder;
@@ -511,7 +521,6 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 @property(nonatomic, assign) BOOL finishedLaunching;
 @property(nonatomic, copy) NSString *dataDir;
 @property(nonatomic, copy) NSString *launcherStatePath;
-@property(nonatomic, assign) NSInteger lastWindowPid;
 @property(nonatomic, assign) BOOL quitting;
 @property(nonatomic, assign) NSInteger quickRelaunches;
 @property(nonatomic, assign) NSInteger errorRelaunches;
@@ -538,7 +547,6 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     self.activeVersion = self.seedVersion;
     self.dataDir = RowBotHomeDataDir();
     self.launcherStatePath = [self.dataDir stringByAppendingPathComponent:RowBotLauncherStateFileName];
-    self.lastWindowPid = 0;
 
     // Arguments after "--" replace the default ones (smoke tests start a server this way). They keep --no-tray
     // unless they choose the tray or the server themselves: a launcher in tray mode draws a menu-bar item of its own
@@ -733,8 +741,12 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
             break;
         }
     }
-    if (link.length == 0 || link.length > 4096) {
+    if (link.length == 0) {
         return;
+    }
+    if (link.length > 4096) {
+        // Longer than any link Row-Bot opens: the launcher refuses it and says so.
+        link = @"row-bot://";
     }
     RowBotLog(self.dataDir, @"install_link_opened");
     if (self.pythonTask && self.pythonTask.running) {
@@ -1188,10 +1200,6 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     return state;
 }
 
-- (NSInteger)activePort {
-    return RowBotIntegerValue([[self liveLauncherState] objectForKey:@"port"]);
-}
-
 - (NSInteger)activeControlPort {
     return RowBotIntegerValue([[self liveLauncherState] objectForKey:@"window_control_port"]);
 }
@@ -1205,13 +1213,20 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     return accepted;
 }
 
-- (NSInteger)activeWindowPid {
+// The process launcher_state.json names as KEY, if it is certainly still that one: it started when the launcher wrote
+// down, and runs from this app or an installed version. Else 0: macOS gives numbers out again, and the file can be from
+// before a crash or a restart of the Mac.
+- (pid_t)ownProcess:(NSString *)key {
     NSDictionary *state = [self launcherState];
-    NSInteger pid = RowBotIntegerValue([state objectForKey:@"window_pid"]);
-    if (pid > 0) {
-        self.lastWindowPid = pid;
+    pid_t pid = (pid_t)RowBotIntegerValue([state objectForKey:key]);
+    NSString *start = [state objectForKey:[key stringByAppendingString:@"_start"]];
+    if (pid <= 1 || pid == getpid() || ![start isKindOfClass:[NSString class]] ||
+        ![start isEqual:RowBotStartOf(pid)]) {
+        return 0;
     }
-    return self.lastWindowPid;
+    NSString *program = RowBotProgramOf(pid);
+    return RowBotIsUnder(program, [[NSBundle mainBundle] bundlePath]) || RowBotIsUnder(program, RowBotInstallRoot())
+               ? pid : 0;
 }
 
 // -- Starting Python --------------------------------------------------------
@@ -1444,11 +1459,12 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     [self sendBuddyCommand:@"hide"];
 }
 
+// The launcher closes its window as it quits; this only closes it at once.
 - (void)terminateWindowIfKnown {
-    NSInteger windowPid = [self activeWindowPid];
-    if (windowPid > 0) {
-        kill((pid_t)windowPid, SIGTERM);
-        RowBotLog(self.dataDir, @"window_terminate_requested pid=%ld", (long)windowPid);
+    pid_t window = [self ownProcess:@"window_pid"];
+    if (window > 0) {
+        kill(window, SIGTERM);
+        RowBotLog(self.dataDir, @"window_terminate_requested pid=%d", window);
     }
 }
 
@@ -1459,12 +1475,12 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     (void)sender;
     RowBotLog(self.dataDir, @"quit_requested");
     self.quitting = YES;
-    NSInteger port = [self activePort];
+    NSDictionary *other = [self liveLauncherState];
     [self terminateWindowIfKnown];
     if (self.pythonTask && self.pythonTask.running) {
         [self.pythonTask terminate];
-    } else if (port > 0) {
-        [self terminateOtherLauncherOnPort:port];
+    } else if (other) {
+        [self quitOtherLauncher:other];
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [[NSStatusBar systemStatusBar] removeStatusItem:self.statusItem];
@@ -1472,14 +1488,18 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     });
 }
 
-// The launcher named by launcher_state.json, when its server is the one answering.
-- (void)terminateOtherLauncherOnPort:(NSInteger)port {
-    NSDictionary *state = [self launcherState];
-    NSInteger pid = RowBotIntegerValue([state objectForKey:@"pid"]);
-    if (pid > 1 && pid != getpid() && RowBotIntegerValue([state objectForKey:@"port"]) == port) {
-        kill((pid_t)pid, SIGTERM);
-        RowBotLog(self.dataDir, @"launcher_terminate_requested pid=%ld", (long)pid);
+// The launcher in STATE, which this host didn't start. One that can't be told for certain (an older version's, or the
+// app was moved or replaced while it ran) is asked to quit, with its own token, and never signalled.
+- (void)quitOtherLauncher:(NSDictionary *)state {
+    pid_t launcher = [self ownProcess:@"pid"];
+    if (launcher > 0) {
+        kill(launcher, SIGTERM);
+        RowBotLog(self.dataDir, @"launcher_terminate_requested pid=%d", launcher);
+        return;
     }
+    BOOL accepted = RowBotAskLauncher(RowBotIntegerValue([state objectForKey:@"control_port"]), @"/v1/quit",
+                                      [state objectForKey:@"quit_token"]);
+    RowBotLog(self.dataDir, @"launcher_quit_asked accepted=%d", accepted);
 }
 
 @end

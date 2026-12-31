@@ -1367,6 +1367,11 @@ html[data-pwa-status] .notification-layer {
       var(--virtual-keyboard-inset, 0px) + var(--pwa-status-height, 0px) + 8px
   );
 }
+/* A card at the foot of the chat waits for an answer: its buttons stay free. */
+.notification-layer[data-top] {
+  top: 72px;
+  justify-content: flex-start;
+}
 .notification-layer[hidden] {
   display: none;
 }
@@ -4509,6 +4514,13 @@ details[open] > summary > .settings-disclosure-chevron {
     width: 100%;
     max-width: none;
   }
+  /* The phone's keyboard covers the page: a dialog ends above it, with its
+     buttons. */
+  :root[data-virtual-keyboard]
+    .dialog:not(.sheet):not(.alert-dialog):not(.drawer):not(.palette) {
+    top: var(--visual-viewport-offset-top, 0);
+    height: var(--visual-viewport-height, 100dvh);
+  }
 }
 /* Shared NiceGUI alignment: charcoal layers, grouped cards and compact chrome. */
 :root {
@@ -5160,12 +5172,6 @@ details[open] > summary > .settings-disclosure-chevron {
 .resource-setup .checkbox-row {
   font-size: var(--type-size-label);
   line-height: var(--type-line-label);
-}
-.resource-setup .setup-submit {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  box-shadow: 0 -6px 0 var(--surface-raised);
 }
 .setup-saved-item {
   display: flex;

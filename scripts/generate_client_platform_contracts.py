@@ -45,9 +45,9 @@ MODELS = {name: getattr(schemas, name) for name in (
     "NativeTerminalFrame", "NativeTerminalOutput", "NativeTerminalChanged", "NativeTerminalClosed",
     "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryForgetRequest", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "UsedMemory", "UsedMemoriesView", "UsedMemoryHoldRequest", "UsedMemoryHoldResult", "GuidePageView", "ResourceChoicePage",
     "DelegatedRun", "DelegatedActivityView",
-    "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
+    "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "ModelCheckRequest", "ModelCheckState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
-    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeEarlierText", "KnowledgeEarlierRequest", "KnowledgeEarlierResult", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "DocumentPassage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
+    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeEarlierText", "KnowledgeEarlierRequest", "KnowledgeEarlierResult", "KnowledgeUnaskedChanges", "KnowledgeUnaskedRequest", "KnowledgeUnaskedResult", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "DocumentPassage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
     "TaskSettingsFields", "TaskSettingsSnapshot", "ProviderSettingsSnapshot",
     "ProviderCredentialState", "ProviderSettingsReviewRequest", "ProviderSettingsReview", "ProviderSettingsReceipt",
     "ProviderEndpointFields", "ProviderEndpointSnapshot", "ProviderConfigurationPage",
@@ -78,7 +78,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
     "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
-    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageRemovedCopy", "StorageFreeUp",
+    "StorageAreaView", "StorageRestoredDamage", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageRemovedCopy", "StorageFreeUp",
     "StorageRemovedRequest",
     "StorageHeldRequest", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
@@ -95,7 +95,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyReview", "KnowledgeForgetCopyDeleted",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
-    "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn",
+    "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn", "TraceEngineSignIn",
     "SubscriptionOptionsSnapshot", "SubscriptionOptionsReview",
     "SubscriptionOptionsRequest", "SubscriptionOptionsResult", "SubscriptionOptionsReceipt",
     "SubscriptionProbeResult", "SubscriptionProbeSnapshot", "SubscriptionProbeRequest", "SubscriptionProbeReview", "SubscriptionProbeState",
@@ -484,6 +484,7 @@ OPERATIONS = (
     ("post", "/storage/downloads/move", "DownloadsMoveRequest", "DownloadsMovePlan"),
     ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
     ("get", "/storage", None, "StorageView"),
+    ("delete", "/storage/restored-damage", None, "StorageView"),
     ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/held/put-back", "StorageHeldRequest", "StorageFreeUp"),
@@ -572,6 +573,9 @@ OPERATIONS = (
     ("get", "/settings/providers/openrouter/sign-in/{flow_id}", None, "OpenRouterSignIn"),
     ("post", "/settings/providers/openrouter/sign-in/{flow_id}/cancel", "EmptyPayload", "OpenRouterSignIn"),
     ("get", "/settings/providers/openrouter/sign-in/callback", None, "bytes"),
+    ("post", "/settings/providers/trace-engine/sign-in", "EmptyPayload", "TraceEngineSignIn"),
+    ("get", "/settings/providers/trace-engine/sign-in/{flow_id}", None, "TraceEngineSignIn"),
+    ("post", "/settings/providers/trace-engine/sign-in/{flow_id}/cancel", "EmptyPayload", "TraceEngineSignIn"),
     ("post", "/settings/providers/subscriptions/starts/{command_id}/cancel", "EmptyPayload", "SubscriptionFlowSnapshot"),
     ("get", "/settings/providers/subscriptions/{provider_id}/receipts/{command_id}", None, "SubscriptionActionReceipt"),
     ("post", "/settings/providers/default-model/review", "DefaultModelReviewRequest", "DefaultModelReview"),
@@ -622,6 +626,8 @@ OPERATIONS = (
     ("get", "/knowledge/entities/{entity_id}/provenance", None, "KnowledgeMemoryProvenance"),
     ("get", "/knowledge/entities/{entity_id}/earlier", None, "KnowledgeEarlierText"),
     ("post", "/knowledge/entities/{entity_id}/earlier", "KnowledgeEarlierRequest", "KnowledgeEarlierResult"),
+    ("get", "/knowledge/entities/{entity_id}/unasked", None, "KnowledgeUnaskedChanges"),
+    ("post", "/knowledge/entities/{entity_id}/unasked", "KnowledgeUnaskedRequest", "KnowledgeUnaskedResult"),
     ("get", "/knowledge/recalls", None, "KnowledgeRecallPage"),
     ("get", "/knowledge/change-log", None, "KnowledgeMemoryChangePage"),
     ("get", "/knowledge/documents", None, "DocumentSummaryPage"),
@@ -641,6 +647,7 @@ OPERATIONS = (
     ("post", "/settings/models/local-model", "LocalModelSettingsMutation", "LocalModelSettingsView"),
     ("post", "/settings/models/local-model/reload", "LocalModelReloadRequest", "LocalModelSettingsView"),
     ("post", "/settings/models/visibility", "ModelVisibilityMutation", "ModelVisibilityState"),
+    ("post", "/settings/models/check", "ModelCheckRequest", "ModelCheckState"),
     ("get", "/settings/models/agents", None, "AgentRuntimeSettingsState"),
     ("post", "/settings/models/agents", "AgentRuntimeSettingsState", "AgentRuntimeSettingsState"),
     ("post", "/settings/models/agents/reset", None, "AgentRuntimeSettingsState"),
@@ -815,6 +822,7 @@ VIEW_READS = (
     "/knowledge/entities/{entity_id}",
     "/knowledge/entities/{entity_id}/provenance",
     "/knowledge/entities/{entity_id}/earlier",
+    "/knowledge/entities/{entity_id}/unasked",
     "/knowledge/entities/editor",
     "/knowledge/at-a-glance",
     "/knowledge/relations",
@@ -1711,6 +1719,10 @@ export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: 
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
 export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
+export const getUnaskedMemoryChanges = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeUnaskedChanges> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedChanges', proof, 'GET', undefined, undefined, signal);
+export const putBackMemoryChange = (base: string, proof: SessionProof, entity: string, body: KnowledgeUnaskedRequest, signal?: AbortSignal): Promise<KnowledgeUnaskedResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedResult', proof, 'POST', validateWire<KnowledgeUnaskedRequest>('KnowledgeUnaskedRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
@@ -1830,6 +1842,8 @@ export const reloadLocalModelInLmStudio = (base: string, proof: SessionProof, bo
   jsonRequest(base, '/settings/models/local-model/reload', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
 export const updateModelVisibility = (base: string, proof: SessionProof, body: ModelVisibilityMutation, signal?: AbortSignal): Promise<ModelVisibilityState> =>
   jsonRequest(base, '/settings/models/visibility', 'ModelVisibilityState', proof, 'POST', body, undefined, signal);
+export const checkModel = (base: string, proof: SessionProof, body: ModelCheckRequest, signal?: AbortSignal): Promise<ModelCheckState> =>
+  jsonRequest(base, '/settings/models/check', 'ModelCheckState', proof, 'POST', body, undefined, signal);
 export const getAgentRuntimeSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
   jsonRequest(base, '/settings/models/agents', 'AgentRuntimeSettingsState', proof, 'GET', undefined, undefined, signal);
 export const saveAgentRuntimeSettings = (base: string, proof: SessionProof, body: AgentRuntimeSettingsState, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
@@ -1948,6 +1962,9 @@ export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+/** The person read what an earlier restore damaged (U108): it stays away until another restore does. */
+export const dismissRestoredDamage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage/restored-damage', 'StorageView', proof, 'DELETE', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
 export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
@@ -2526,6 +2543,12 @@ export const getOpenRouterSignIn = (base: string, proof: SessionProof, flow: str
   jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}`, 'OpenRouterSignIn', proof, 'GET', undefined, undefined, signal);
 export const cancelOpenRouterSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<OpenRouterSignIn> =>
   jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}/cancel`, 'OpenRouterSignIn', proof, 'POST', {}, undefined, signal);
+export const startTraceEngineSignIn = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, '/settings/providers/trace-engine/sign-in', 'TraceEngineSignIn', proof, 'POST', {}, undefined, signal);
+export const getTraceEngineSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, `/settings/providers/trace-engine/sign-in/${id(flow)}`, 'TraceEngineSignIn', proof, 'GET', undefined, undefined, signal);
+export const cancelTraceEngineSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, `/settings/providers/trace-engine/sign-in/${id(flow)}/cancel`, 'TraceEngineSignIn', proof, 'POST', {}, undefined, signal);
 export const revokeSubscriptionFlows = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SubscriptionQuiescence> =>
   jsonRequest(base, '/settings/providers/subscriptions/flows', 'SubscriptionQuiescence', proof, 'DELETE', undefined, undefined, signal, true);
 export const getDefaultModel = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DefaultModelSnapshot> =>
@@ -2545,7 +2568,7 @@ export const reviewProviderSettings = (base: string, proof: SessionProof, provid
 export const getProviderSettingsReceipt = (base: string, proof: SessionProof, provider: string, command: string, signal?: AbortSignal): Promise<ProviderSettingsReceipt> =>
   jsonRequest(base, `/settings/providers/${id(provider)}/receipts/${id(command)}`, 'ProviderSettingsReceipt', proof, 'GET', undefined, undefined, signal);
 export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal, whole = false): Promise<ApprovalView> =>
-  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
+  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true&covers=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
 export const getResource = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ResourceView> =>
   jsonRequest(base, `/resources/${id(reference)}`, 'ResourceView', proof, 'GET', undefined, undefined, signal);
 export const subscribe = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SubscriptionView> =>

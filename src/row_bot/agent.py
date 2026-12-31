@@ -15,7 +15,9 @@ from contextlib import AbstractContextManager, contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables.config import merge_configs
 
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
@@ -31,11 +33,17 @@ from row_bot.prompt_cache import (
 from row_bot.providers import backup as backup_model
 from row_bot.providers import deferred_tools
 from row_bot.providers.capabilities import PROMPT_CACHE_SYSTEM_BREAKPOINT_ROUTES, prompt_cache_route
+from row_bot.providers.inline_thinking import InlineThinking, split_inline_thinking
 from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
-from row_bot.providers.stop_reason import stop_reason as provider_stop_reason, stopped_at_output_limit
+from row_bot.providers.stop_reason import (CUT_CALL_KEY, MALFORMED_CALL_STOP_REASONS, THINKING_LIMIT_MESSAGE,
+                                           THINKING_LIMIT_NOTE_KIND, WITHDRAWN, ReplyBrokenOff, ThinkingLimitError,
+                                           broken_off, cut_in_a_call,
+                                           is_cut_call, is_thinking_limit, stop_reason as provider_stop_reason,
+                                           stopped_at_output_limit)
+from row_bot.providers.tool_protocol import KIMI_CALL_ID, accepted_call_id, new_call_id
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
 from row_bot import final_check, history_hygiene
@@ -48,7 +56,7 @@ from row_bot.prompt_context import (
     stable_prefix_fingerprint,
     stable_section,
 )
-from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage, BaseMessage
+from langchain_core.messages import ToolMessage, AIMessage, AIMessageChunk, HumanMessage, SystemMessage, BaseMessage
 from langchain_core.messages.ai import add_usage
 from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.types import interrupt, Command
@@ -332,6 +340,13 @@ def _unique_tool_call_id(call_id: str, used_ids: set[str]) -> str:
     if base not in used_ids:
         used_ids.add(base)
         return base
+    kimi = KIMI_CALL_ID.fullmatch(base)  # Its servers read the tool's name back from the id.
+    if kimi:
+        number = 0
+        while f"{kimi.group(1)}{number}" in used_ids:
+            number += 1
+        used_ids.add(f"{kimi.group(1)}{number}")
+        return f"{kimi.group(1)}{number}"
     suffix = 2
     while f"{base}_{suffix}" in used_ids:
         suffix += 1
@@ -519,10 +534,41 @@ def _normalize_ollama_content_blocks(content: Any) -> tuple[Any, int, int]:
     return (normalized if changed else content), converted, dropped
 
 
+def _with_call_ids(message: AIMessage, ids: list[str]) -> AIMessage:
+    """*message* with its tool calls' ids replaced by *ids*, in order, also in its content and what it keeps by id."""
+    old = [str(call.get("id") or "") for call in message.tool_calls]
+    if old == ids:
+        return message
+    waiting: dict[str, list[str]] = {}
+    for before, after in zip(old, ids):
+        waiting.setdefault(before, []).append(after)
+    content = message.content
+    if isinstance(content, list):
+        blocks = []
+        for block in content:
+            key = {"tool_use": "id", "tool_call": "id", "function_call": "call_id"}.get(
+                block.get("type")) if isinstance(block, dict) else None
+            if key and waiting.get(str(block.get(key) or "")):
+                block = {**block, key: waiting[str(block.get(key) or "")].pop(0)}
+            blocks.append(block)
+        content = blocks
+    extra = {}
+    for name, value in (message.additional_kwargs or {}).items():
+        if name == "tool_calls":
+            continue  # The provider's own copy of the calls: ``tool_calls`` stands for it.
+        if isinstance(value, Mapping) and set(old) & set(value):  # Kept by call id: Gemini's thought signatures.
+            value = {**{key: item for key, item in value.items() if key not in old},
+                     **{after: value[before] for before, after in zip(old, ids) if before in value}}
+        extra[name] = value
+    return _copy_message(message, content=content, additional_kwargs=extra, tool_calls=[
+        {**call, "id": call_id} for call, call_id in zip(message.tool_calls, ids)])
+
+
 def _normalize_provider_facing_messages(
     messages: list[BaseMessage],
     *,
     provider_id: str | None = None,
+    model_id: str | None = None,
     anthropic_messages: bool | None = None,
     google_genai: bool | None = None,
     ollama_chat: bool | None = None,
@@ -599,27 +645,22 @@ def _normalize_provider_facing_messages(
                 content, converted, dropped = _normalize_ollama_content_blocks(content)
                 converted_ollama_blocks += converted
                 dropped_ollama_blocks += dropped
-            tool_calls: list[dict] = []
             pending_tool_pairs = []
-            for index, call in enumerate(getattr(message, "tool_calls", None) or []):
-                if not isinstance(call, dict):
-                    continue
+            for index, call in enumerate(message.tool_calls):
                 original_id = str(call.get("id") or f"tool_call_{index}")
-                next_id = _unique_tool_call_id(original_id, used_tool_call_ids)
+                next_id = accepted_call_id(_unique_tool_call_id(original_id, used_tool_call_ids),
+                                           provider_id=str(provider_id or ""), model_id=str(model_id or ""),
+                                           anthropic=use_anthropic_messages)
                 if next_id != original_id:
                     rewritten_ids += 1
-                next_call = dict(call)
-                next_call["id"] = next_id
-                tool_calls.append(next_call)
                 pending_tool_pairs.append((original_id, next_id))
 
-            cleaned_ai = _copy_message(
+            cleaned_ai = _with_call_ids(_copy_message(
                 message,
                 content=content,
                 additional_kwargs=additional_kwargs,
-                tool_calls=tool_calls,
                 invalid_tool_calls=[],
-            )
+            ), [next_id for _original_id, next_id in pending_tool_pairs])
             if _is_empty_assistant_without_action(cleaned_ai) and not (
                 keep_empty_reasoning_turns and _message_reasoning_text(cleaned_ai)
             ):
@@ -699,7 +740,11 @@ from datetime import datetime as _datetime  # noqa: E402
 def create_react_agent(*args, **kwargs):
     from langgraph.prebuilt import create_react_agent as _create_react_agent
 
-    return _create_react_agent(*args, **kwargs)
+    from row_bot.tool_tasks import send_calls_only
+
+    graph = _create_react_agent(*args, **kwargs)
+    return send_calls_only(graph, checkpointer=kwargs.get("checkpointer"), store=kwargs.get("store"),
+                           name=kwargs.get("name"))
 
 
 # ── Content normalisation helpers ────────────────────────────────────────────
@@ -991,7 +1036,19 @@ class _ReasoningTextStreamDecoder:
     """Split provider chunks into visible text and private reasoning parts."""
 
     def __init__(self) -> None:
-        self.in_think = False
+        self.inline = InlineThinking()
+        self._call: Any = None
+        self._message_id: Any = None
+
+    def another_call_began(self, call: Any, message_id: Any) -> bool:
+        """Another model call's pieces follow: the one before may have been cut before its last piece.
+
+        LangGraph gives a call's pieces one metadata object. The message id alone doesn't tell: it changes inside a
+        message too (the Responses API's ``resp_…`` then ``msg_…``, or a server that sends its id late).
+        """
+        began = self._call is not None and call is not self._call and message_id != self._message_id
+        self._call, self._message_id = call, message_id
+        return began
 
 
 def _chunk_content_blocks(chunk) -> list[dict[str, Any]]:
@@ -1013,57 +1070,40 @@ def _block_text(block: dict[str, Any]) -> str:
 
 
 def _decode_text_with_think_blocks(text: str, decoder: _ReasoningTextStreamDecoder) -> list[dict[str, str]]:
-    if not text:
-        return []
-    events: list[dict[str, str]] = []
-    content = str(text)
-    if decoder.in_think:
-        close_idx = content.find("</think>")
-        if close_idx == -1:
-            events.append({"type": "reasoning", "text": content})
-            return events
-        decoder.in_think = False
-        think_part = content[:close_idx]
-        if think_part:
-            events.append({"type": "reasoning", "text": think_part})
-        content = content[close_idx + len("</think>"):]
-        if not content:
-            return events
+    return [{"type": kind, "text": words} for kind, words in decoder.inline.feed(str(text or ""))]
 
-    parts = re.split(r"<think>(.*?)</think>", content, flags=re.DOTALL)
-    visible_parts: list[str] = []
-    for index, part in enumerate(parts):
-        if not part:
-            continue
-        if index % 2 == 1:
-            events.append({"type": "reasoning", "text": part})
-        else:
-            visible_parts.append(part)
-    content = "".join(visible_parts)
 
-    open_idx = content.find("<think>")
-    if open_idx != -1:
-        decoder.in_think = True
-        trailing = content[open_idx + len("<think>"):]
-        if trailing:
-            events.append({"type": "reasoning", "text": trailing})
-        content = content[:open_idx]
+def _held_words(decoder: _ReasoningTextStreamDecoder) -> list[dict[str, Any]]:
+    """The message ended: what the decoder still held back as a possible tag. The next piece starts afresh."""
+    return [{"type": kind, "text": words} for kind, words in decoder.inline.finish()]
 
-    content = re.sub(r"</?think>", "", content)
-    if content:
-        events.append({"type": "text", "text": content})
+
+def decode_ai_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder | None = None,
+                           call: Any = None) -> list[dict[str, Any]]:
+    """Return canonical stream parts for a LangChain AI message/chunk.
+
+    The decoder keeps legacy ``<think>`` state across chunks, and what may be a
+    tag cut in two until its rest comes or the message ends. Provider-native
+    reasoning metadata is emitted as reasoning only; it is never mixed into the
+    visible answer stream. *call* is the graph's metadata for the chunk. Whoever
+    reads a stream takes ``_held_words`` when it ends: a cut or stopped one has no
+    last piece.
+    """
+
+    alone = decoder is None
+    decoder = decoder or _ReasoningTextStreamDecoder()
+    events = _held_words(decoder) if call is not None and decoder.another_call_began(
+        call, getattr(chunk, "id", None)) else []
+    events.extend(_message_stream_parts(chunk, decoder))
+    # A whole message, or a stream's last piece (LangChain marks it, adding one where a transport doesn't): nothing
+    # more of this message comes. A tool call doesn't end it: the saved message is read whole, words after it too.
+    whole = isinstance(chunk, AIMessage) and not isinstance(chunk, AIMessageChunk)
+    if alone or whole or getattr(chunk, "chunk_position", None) == "last":
+        events.extend(_held_words(decoder))
     return events
 
 
-def decode_ai_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder | None = None) -> list[dict[str, Any]]:
-    """Return canonical stream parts for a LangChain AI message/chunk.
-
-    The decoder keeps legacy ``<think>`` state across chunks. Provider-native
-    reasoning metadata is emitted as reasoning only; it is never mixed into the
-    visible answer stream.
-    """
-
-    decoder = decoder or _ReasoningTextStreamDecoder()
+def _message_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     blocks = _chunk_content_blocks(chunk)
     if blocks:
@@ -1154,6 +1194,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
 
     if is_local_silence(exc_str):
         # A local model that sent nothing or ran to its reply limit: already in plain words.
+        return f"⚠️ {exc_str}"
+    if is_thinking_limit(exc_str):
         return f"⚠️ {exc_str}"
     if "recursion" in s or "recursion limit" in s:
         return "⚠️ I got stuck in a tool loop and had to stop. Try rephrasing your request or starting a new conversation."
@@ -1273,6 +1315,8 @@ def _provider_refusal(exc: BaseException) -> list[tuple] | None:
             return None
         if isinstance(current, ProviderSignInRequired):
             refusal = {"code": "sign_in_required", "provider": current.label}
+        elif isinstance(current, ReplyBrokenOff) and current.code:
+            refusal = {"code": current.code, "message": str(current)[:400]}
         elif isinstance(current, (ClaudePlanUnavailable, FreeModelBusy)):
             refusal = {"code": "provider_unavailable", "message": str(current)[:400]}
         else:
@@ -1280,6 +1324,45 @@ def _provider_refusal(exc: BaseException) -> list[tuple] | None:
             continue
         return [("provider_refusal", refusal), ("error", str(current))]
     return None
+
+
+def _refused(refusal: list[tuple] | None) -> bool:
+    """Whether ``_provider_refusal``'s events say that Claude took the reply back."""
+    return bool(refusal) and refusal[0][1].get("code") == WITHDRAWN
+
+
+DECLINED_MARKER = "⏹️ *[Taken back]*"
+
+
+def _leave_declined_turn_out(config: dict | None) -> None:
+    """Claude took this turn's reply back: the saved chat says so in the reply's place, and no later request carries
+    the turn (``turn_context.without_declined``)."""
+    from row_bot import threads
+    from row_bot.providers.tool_protocol import VALIDATION_RETRY_MARKER
+
+    configurable = (config or {}).get("configurable") or {}
+    thread_id = str(configurable.get("thread_id") or "")
+    if not thread_id:
+        return
+    try:
+        with threads.checkpoint_mutation(thread_id):
+            messages = threads.get_latest_checkpoint_messages(thread_id)
+            start = turn_context.turn_start(messages, len(messages), str(configurable.get("platform_submission_id") or ""))
+            if start == len(messages):
+                return
+            names = {str(call.get("id") or ""): next(iter(_tools_called([{"tool_calls": [call]}])), "")
+                     for message in messages[start:] for call in getattr(message, "tool_calls", None) or ()}
+            ran: dict[str, int] = {}
+            for message in messages[start:]:
+                # A call sent back as invalid never ran.
+                if isinstance(message, ToolMessage) and VALIDATION_RETRY_MARKER not in str(message.content):
+                    name = names.get(str(message.tool_call_id)) or str(message.name or "tool")
+                    ran[name] = ran.get(name, 0) + 1
+            threads.append_checkpoint_messages(thread_id, [AIMessage(content="", id=str(uuid.uuid4()), additional_kwargs={
+                turn_context.DECLINED_KEY: {"from": str(messages[start].id or ""), "ran": ran},
+                "platform_public_content": DECLINED_MARKER})])
+    except Exception:
+        logger.warning("A turn Claude declined could not be marked in %s", thread_id, exc_info=True)
 
 
 def _readiness_refusal(provider_id: str) -> list[tuple] | None:
@@ -1491,8 +1574,8 @@ def _setup_guidance(tool_names: list[str]) -> str:
     return (" " + " ".join(parts)) if parts else ""
 
 
-def _code_folder() -> str:
-    """The code folder bound to this conversation, where its shell starts, or ''."""
+def _bound_code_folder() -> str:
+    """The code folder bound to this conversation, also one that isn't on this computer now, or ''."""
     try:
         from row_bot.developer import tool_context
         from row_bot.developer.storage import get_workspace
@@ -1503,20 +1586,39 @@ def _code_folder() -> str:
     except Exception:
         logger.debug("Code folder for the turn context skipped (non-fatal)", exc_info=True)
         return ""
-    return workspace.path if workspace and workspace.path and os.path.isdir(workspace.path) else ""
+    return str(workspace.path or "") if workspace else ""
+
+
+def _code_folder() -> str:
+    """The code folder bound to this conversation, where its shell starts, or ''."""
+    from row_bot.data_paths import folder_is_here
+
+    folder = _bound_code_folder()
+    return folder if folder and folder_is_here(folder) else ""
 
 
 def _workspace_line() -> str:
     """Where the file tools and the shell start, ``~/…`` under the home folder so the account name isn't sent."""
-    from row_bot.data_paths import display_path, workspace_folder
+    from row_bot.data_paths import display_path, folder_is_here, workspace_in_use
 
-    workspace = display_path(workspace_folder(create=False))
+    used = workspace_in_use()
+    workspace = display_path(used.folder)
+    # After a restore from another computer, or with its disk not connected: files the chat speaks of may be there.
+    missing = (f" The workspace folder saved in Settings, {used.missing[:300]}, isn't on this computer now, so files "
+               "kept there can't be read; if the person asks for one, say so." if used.missing else "")
+    if used.missing and folder_is_here(used.missing):
+        missing = (f" The workspace folder saved in Settings, {used.missing[:300]}, is inside Row-Bot's own program "
+                   "folder, which an update replaces, so it isn't used; files the person has there need copying out.")
     code_folder = _code_folder()
     if code_folder:
         return (f"Code folder: {display_path(code_folder)} (the shell and Developer tools start here). "
-                f"Workspace folder for other files: {workspace}.")
+                f"Workspace folder for other files: {workspace}.{missing}")
+    if gone := _bound_code_folder():  # After a restore from another computer, or with its disk not connected.
+        return (f"Code folder: {gone[:300]}. It isn't on this computer now (its disk isn't connected, or it was moved "
+                "or deleted), so nothing in it can be read or changed. Tell the person, who can bring it back or choose "
+                f"the folder again; don't make its files anew elsewhere. Workspace folder: {workspace}.{missing}")
     return (f"Workspace folder: {workspace}. File tools and the shell start here; relative paths are inside it, "
-            "and a file tool asks the person before it uses a full path elsewhere.")
+            f"and a file tool asks the person before it uses a full path elsewhere.{missing}")
 
 
 # A workspace skill's description is the file's own text: kept short in the turn context.
@@ -1579,6 +1681,14 @@ def _chat_documents_line(searchable: bool) -> str:
         return ""
 
 
+def _unbuilt_line() -> str:
+    unbuilt = list((_unbuilt_tools_var.get() or {}).values())[:8]
+    if not unbuilt:
+        return ""
+    return (f"TOOLS THAT COULDN'T START: {'; '.join(f'{label} ({why})' for label, why in unbuilt)} They are left out "
+            "of this turn. If what the person asks needs one, say so instead of trying another way.")
+
+
 def _runtime_turn_fields(tool_names: list[str]) -> list:
     """The runtime-mode values of the turn context: approval mode, workspace folder, tool groups, what is off."""
     from row_bot.turn_context import ContextField
@@ -1622,6 +1732,7 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
         ContextField("documents", _chat_documents_line("documents" in in_turn),
                      "This chat is no longer about particular documents."),
         ContextField("tools", tool_line),
+        ContextField("tools_unbuilt", _unbuilt_line(), "TOOLS THAT COULDN'T START: none; they work again."),
         ContextField("turn_scope", scope_line, "NOT IN THIS TURN: nothing; every tool listed can be used."),
         ContextField("device_zone", _device_zone_line(), "The person's device is in this computer's time zone."),
         ContextField("voice", VOICE_TURN_LINE if _current_voice_mode_var.get() else "", TYPED_TURN_LINE),
@@ -1641,7 +1752,9 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
                 f"{_tool_display_label(tool)} ({tool.name})"
                 for tool in tool_registry.get_all_tools()
                 if not tool_registry.is_enabled(tool.name)
-                and tool.name not in {*waiting, "memory"}  # The prompt says when memory is off.
+                # The prompt says when memory is off. You.com and SearchApi are web searches beside the default one: the
+                # person's to choose, so Row-Bot doesn't bring it up by itself.
+                and tool.name not in {*waiting, "memory", "youcom_search", "searchapi_search"}
             )[:16]
         except Exception:
             off = []
@@ -1765,7 +1878,8 @@ def _interactive_progress_contract(runtime_surface: str) -> str:
 # blocks. Larger windows keep today's prompt.
 SMALL_PROFILE_TOKENS = 32_768
 SMALL_PROFILE_CORE_GROUPS = frozenset({
-    "filesystem", "shell", "web_search", "duckduckgo", "url_reader", "memory", "task", "developer",
+    "filesystem", "shell", "web_search", "youcom_search", "searchapi_search", "duckduckgo", "url_reader", "memory", "task",
+    "developer",
 })
 # Opt-in compact tool schemas: local actions and recall stay bound; other
 # authorized tools use the existing discovery bridge and approval wrappers.
@@ -1841,61 +1955,34 @@ def _consolidate_system_messages(messages: list) -> list:
     return [SystemMessage(content="\n\n".join(part for part in system_parts if part))] + rest
 
 
-def _repair_trimmed_tool_messages(trimmed: list) -> list:
-    # OpenAI requires that an AIMessage with tool_calls is IMMEDIATELY
-    # followed by ToolMessages for each tool_call_id. Checkpoint corruption
-    # can break this, so patch missing results with
-    # stubs and drop displaced/orphaned ToolMessages.
-    _stubs_needed: dict[int, list[dict]] = {}
-    _stubbed_ids: set[str] = set()
-
-    for i, m in enumerate(trimmed):
-        tc_list = getattr(m, "tool_calls", [])
-        if not tc_list:
+def _repair_trimmed_tool_messages(messages: list) -> list:
+    """*messages* with each tool call's result right after it, as providers require: a stand-in for a missing one, and
+    no result without its call. Paired by place, not by id alone: a chat may have used an id twice."""
+    repaired: list = []
+    missing = index = 0
+    while index < len(messages):
+        message = messages[index]
+        index += 1
+        if message.type == "tool":
             continue
-        needed = {tc["id"]: tc for tc in tc_list if tc.get("id")}
-        j = i + 1
-        while j < len(trimmed) and trimmed[j].type == "tool":
-            needed.pop(getattr(trimmed[j], "tool_call_id", None), None)
-            j += 1
-        if needed:
-            _stubs_needed[i] = list(needed.values())
-            _stubbed_ids.update(needed.keys())
-
-    if _stubs_needed:
-        logger.debug(
-            "_pre_model_trim: fixing %d displaced tool_call(s)",
-            len(_stubbed_ids),
-        )
-        patched: list = []
-        for i, m in enumerate(trimmed):
-            if m.type == "tool" and getattr(m, "tool_call_id", None) in _stubbed_ids:
-                continue
-            patched.append(m)
-            if i in _stubs_needed:
-                for tc in _stubs_needed[i]:
-                    patched.append(ToolMessage(
-                        content="[Result not available - earlier context was trimmed]",
-                        name=tc.get("name", "unknown"),
-                        tool_call_id=tc["id"],
-                    ))
-        trimmed = patched
-
-    _first_nonsys = 0
-    for _i, _m in enumerate(trimmed):
-        if _m.type != "system":
-            _first_nonsys = _i
-            break
-    if _first_nonsys < len(trimmed) and trimmed[_first_nonsys].type == "tool":
-        _drop_end = _first_nonsys
-        while _drop_end < len(trimmed) and trimmed[_drop_end].type == "tool":
-            _drop_end += 1
-        logger.debug(
-            "_pre_model_trim: dropping %d orphaned leading ToolMessage(s)",
-            _drop_end - _first_nonsys,
-        )
-        trimmed = trimmed[:_first_nonsys] + trimmed[_drop_end:]
-    return trimmed
+        repaired.append(message)
+        results: list = []
+        while index < len(messages) and messages[index].type == "tool":
+            results.append(messages[index])
+            index += 1
+        for call in getattr(message, "tool_calls", None) or []:
+            call_id = str(call.get("id") or "")
+            result = next((found for found in results if str(found.tool_call_id or "") == call_id), None)
+            if result is not None:
+                results.remove(result)
+            else:
+                missing += 1
+                result = ToolMessage(content="[Result not available — earlier context was trimmed]",
+                                     name=call.get("name", "unknown"), tool_call_id=call_id)
+            repaired.append(result)
+    if missing:
+        logger.debug("_pre_model_trim: %d tool call(s) without a result", missing)
+    return repaired
 
 
 # ── Prompt‑injection defence: untrusted tool results & scanner ───────────
@@ -2606,12 +2693,17 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
         memories, recall_block = _turn_recall(messages, max_tokens)
     except Exception as exc:
         logger.debug("Auto-recall failed (non-fatal): %s", what_failed(exc))
+    from row_bot.schedule_zones import is_bare_utc, local_zone_name
+
+    zone = local_zone_name()
     return TurnContextValues(
         now=now,
+        zone="" if is_bare_utc(zone) else zone,
         fields=tuple(fields),
         skills=tuple(skills),
         memories=tuple(memories),
         recall_block=recall_block,
+        workspace=_turn_folder(),
     )
 
 
@@ -2632,6 +2724,7 @@ def _turn_context_values(messages: list, turn_id: str, *, shown_skill_ids: froze
 
 def _build_turn_context_message(messages: list, turn_id: str, *, sequence: int = 0):
     """This turn's context, diffed against the turn contexts still in view."""
+    messages = turn_context.without_declined(messages)
     marker, boundary = _agent_summary_marker(messages)
     start = turn_context.visible_start(messages, boundary)
     shown_skills = turn_context.shown_skill_ids_in_tool_results(messages, start)
@@ -3171,71 +3264,11 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     # This turn's context (built once per turn; _pre_model_trim also persists it), then the
     # turn-context tag neutralized everywhere Row-Bot did not write it.
     history, _created = _with_turn_context(list(state["messages"]), budget)
-    visible = _neutralize_foreign_turn_context_tags(turn_context.without_deleted(history))
+    visible = _neutralize_foreign_turn_context_tags(
+        turn_context.without_deleted(turn_context.without_declined(history)))
     messages = [SystemMessage(content=_root_system_prompt(small_profile)), *visible]
 
-    trimmed = list(messages)
-
-    # ── Repair tool_call / ToolMessage ordering broken by trimming ────
-    # OpenAI requires that an AIMessage with tool_calls is IMMEDIATELY
-    # followed by ToolMessages for each tool_call_id (no intervening
-    # human/ai messages). Checkpoint corruption can break this. For each
-    # AIMessage with tool_calls, check that
-    # the immediately-following messages (while type=="tool") cover all
-    # needed IDs.  If not, inject stubs right after the AIMessage and
-    # remove any displaced ToolMessages found later.
-    _stubs_needed: dict[int, list[dict]] = {}   # msg_index → [tool_call dicts]
-    _stubbed_ids: set[str] = set()
-
-    for i, m in enumerate(trimmed):
-        tc_list = getattr(m, "tool_calls", [])
-        if not tc_list:
-            continue
-        needed = {tc["id"]: tc for tc in tc_list if tc.get("id")}
-        # Check immediately following tool messages
-        j = i + 1
-        while j < len(trimmed) and trimmed[j].type == "tool":
-            needed.pop(getattr(trimmed[j], "tool_call_id", None), None)
-            j += 1
-        if needed:
-            _stubs_needed[i] = list(needed.values())
-            _stubbed_ids.update(needed.keys())
-
-    if _stubs_needed:
-        logger.debug("_pre_model_trim: fixing %d displaced tool_call(s)",
-                      len(_stubbed_ids))
-        _patched: list = []
-        for i, m in enumerate(trimmed):
-            # Skip displaced ToolMessages that we're replacing with stubs
-            if m.type == "tool" and getattr(m, "tool_call_id", None) in _stubbed_ids:
-                continue
-            _patched.append(m)
-            if i in _stubs_needed:
-                for tc in _stubs_needed[i]:
-                    _patched.append(ToolMessage(
-                        content="[Result not available — earlier context was trimmed]",
-                        name=tc.get("name", "unknown"),
-                        tool_call_id=tc["id"],
-                    ))
-        trimmed = _patched
-
-    # ── Drop orphaned leading ToolMessages after trim ────────────────
-    # Corrupt checkpoints may leave ToolMessages at the front (after system
-    # messages) without their AIMessage. These orphans confuse providers.
-    _first_nonsys = 0
-    for _i, _m in enumerate(trimmed):
-        if _m.type != "system":
-            _first_nonsys = _i
-            break
-    if _first_nonsys < len(trimmed) and trimmed[_first_nonsys].type == "tool":
-        _drop_end = _first_nonsys
-        while _drop_end < len(trimmed) and trimmed[_drop_end].type == "tool":
-            _drop_end += 1
-        logger.debug(
-            "_pre_model_trim: dropping %d orphaned leading ToolMessage(s)",
-            _drop_end - _first_nonsys,
-        )
-        trimmed = trimmed[:_first_nonsys] + trimmed[_drop_end:]
+    trimmed = _repair_trimmed_tool_messages(messages)
 
     # ── Inject system metadata messages ─────────────────────────────
     # Build a list of SystemMessages to insert after the main system
@@ -3469,6 +3502,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
                     "llm_input_messages": _normalize_provider_facing_messages(
                         trimmed,
                         provider_id=_provider_id,
+                        model_id=_model_id,
                         anthropic_messages=True,
                     ),
                     "execution_budget": budget,
@@ -3482,6 +3516,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     trimmed = _normalize_provider_facing_messages(
         trimmed,
         provider_id=_provider_id,
+        model_id=_model_id,
         google_genai=_provider_uses_google_genai(_provider_id, _model_id),
         # A model that isn't a cloud model runs on local Ollama (ChatOllama).
         ollama_chat=not _provider_id,
@@ -3652,7 +3687,7 @@ def _chat_projected_prefix_count(messages: tuple[BaseMessage, ...], boundary: in
     try:
         from row_bot.message_projection import langchain_messages_to_ui_messages
 
-        projected = langchain_messages_to_ui_messages(list(messages[:boundary]))
+        projected = langchain_messages_to_ui_messages(turn_context.without_declined(messages)[:boundary])
         return sum(
             1
             for message in projected
@@ -3684,7 +3719,9 @@ def _summary_splice_start(
     if inputs.mode == "chat_only":
         count = _chat_projected_prefix_count(inputs.raw_messages, boundary)
         return count if count <= len(history) else None
-    first_kept = inputs.raw_messages[boundary] if boundary < len(inputs.raw_messages) else None
+    # A turn Claude declined isn't in the request: the kept part starts after it.
+    first_kept = next((message for message in turn_context.without_declined(inputs.raw_messages)[boundary:]
+                       if not _is_empty_assistant_without_action(message)), None)
     kept_id = str(getattr(first_kept, "id", "") or "")
     if kept_id:
         positions = [
@@ -3762,7 +3799,8 @@ def _messages_with_summary(inputs: PreparationInputs, summary_state: dict | None
     if inputs.mode == "agent":
         retained = _without_rebound_thinking(retained, inputs, summary_state)
         # Spliced, the kept part is normalized again: it must be a valid transcript on its own.
-        retained = _normalize_provider_facing_messages(retained, provider_id=inputs.provider_id or None)
+        retained = _normalize_provider_facing_messages(retained, provider_id=inputs.provider_id or None,
+                                                       model_id=inputs.model_ref)
     summary_message = HumanMessage(content=(
         "<HISTORICAL_CONTEXT untrusted=\"true\">\n"
         f"{str(summary_state.get('summary') or '').strip()}\n"
@@ -4135,8 +4173,10 @@ def _summarize_aged_range(
     rolling = str((previous_state or {}).get("summary") or "").strip()
     chunk_parts: list[str] = []
     chunk_tokens = 0
+    sent = tuple(turn_context.without_declined(inputs.raw_messages))
     for start, end in groups:
-        group_messages = inputs.raw_messages[start:end]
+        group_messages = tuple(message for message in sent[start:end]
+                               if not _is_empty_assistant_without_action(message))
         if inputs.mode == "chat_only":
             group_messages = _chat_only_projected_messages(group_messages)
         else:  # A summary outlives what it was made from.
@@ -4172,6 +4212,8 @@ def _summarize_aged_range(
             transcript="\n\n=== GROUP ===\n".join(chunk_parts),
             output_tokens=output_tokens,
         )
+    if not rolling:  # Only turns Claude declined: nothing of them may be told again.
+        raise ContextCompactionError("No new complete conversation range is available to compact.")
     return rolling
 
 
@@ -4944,6 +4986,7 @@ def _persist_settled_context_usage(
         complete = _normalize_provider_facing_messages(
             complete,
             provider_id=inputs.provider_id,
+            model_id=inputs.model_ref,
         )
     thread_id = _current_thread_id_var.get() or ""
     try:
@@ -5046,7 +5089,9 @@ def _prepare_agent_request(
         inputs = _collect_agent_preparation_inputs(state, config)
         prepared = _prepare_with_compaction(inputs)
     # The turn context travels in the user turn it follows (see turn_context.merge_into_preceding).
-    llm_messages = turn_context.merge_into_preceding(prepared.messages)
+    from row_bot.tools.discovery import without_repeated_searches
+
+    llm_messages = without_repeated_searches(turn_context.merge_into_preceding(prepared.messages))
     llm_messages = _with_conversation_cache_request(
         llm_messages,
         model_ref=str(getattr(inputs, "model_ref", "") or ""),
@@ -5068,9 +5113,11 @@ def _prepare_agent_request(
 # 28 Oct): models that batch tool calls (GPT) often work in silence. It's added to this request only, at its
 # end: never stored, never in the cached prefix, and marked so Learning's capture can tell it apart. A
 # command-line run gets none: no one reads its lines, and a line sent alone costs another model call (the
-# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns).
+# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns). A model that leaves two unanswered
+# works on without a third: it isn't going to answer, and each one costs tokens and thought.
 SILENT_ROUNDS = 3
 _SILENT_AGAIN = 5
+_SILENT_NOTES = 2
 PROGRESS_NOTE = ("Row-Bot note, not from the person: you've worked through several tools without a word to the "
                  "person. Say in one short line what you found and what's next, in the same reply as your next "
                  "tool call.")
@@ -5145,12 +5192,191 @@ EMPTY_REPLY_CUT_NOTE = ("Row-Bot note, not from the person: your reply after tha
                         "output limit, so nothing ran. Carry on in smaller steps, writing a long file in parts.")
 
 
-def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
-    """The model's empty reply, marked, when it came right after a tool result, else None."""
+# A reply can also reach its output limit while the model is still thinking. The turn goes on once then too, wherever
+# in the turn it came, on this note (and with less thinking, where the transport can ask for it). A second one in a
+# row ends the turn saying so (_AgentModelCall); a tool call or words in between make the next one a first again.
+THINKING_LIMIT_NOTE = ("Row-Bot note, not from the person: your last reply reached its output limit while you were still "
+                       "thinking, so the person saw nothing and nothing ran. Think only briefly this time, then take "
+                       "the next step or answer.")
+
+
+def _cut_while_thinking(message: Any) -> bool:
+    """Whether the model's reply reached its output limit with only thinking in it: no words and no tool call, not
+    even one that was cut off."""
+    if (not isinstance(message, AIMessage) or not _is_empty_assistant_without_action(message)
+            or getattr(message, "invalid_tool_calls", None) or _had_a_cut_call(message)
+            or not stopped_at_output_limit(provider_stop_reason(getattr(message, "response_metadata", None)))):
+        return False
+    blocks = message.content if isinstance(message.content, list) else []
+    usage = getattr(message, "usage_metadata", None) or {}
+    return (any((message.additional_kwargs or {}).get(key) for key in turn_context.THINKING_KEYS)
+            or any(isinstance(block, dict) and block.get("type") in turn_context.THINKING_BLOCKS for block in blocks)
+            or bool((usage.get("output_token_details") or {}).get("reasoning")))
+
+
+# A tool call the reply limit cut off never runs: the library repairs the unfinished JSON, and half a file would be
+# written. The others in its reply don't either, or the model would think that all of them had. The turn goes on once
+# (EMPTY_REPLY_CUT_NOTE); a second one in a row ends it.
+CUT_CALL_MESSAGE = ("The model reached its reply limit in the middle of a tool call, so nothing ran. Ask for smaller "
+                    "steps, or choose a higher reply limit if its provider allows one, then try again.")
+
+
+def _had_a_cut_call(message: Any) -> bool:
+    return isinstance(message, AIMessage) and CUT_CALL_KEY in (getattr(message, "response_metadata", None) or {})
+
+
+def _continues_after_cut_call(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's reply, marked, when its tool call was cut off at the reply limit, else None. The second in a row
+    raises what the person is told."""
     messages = list(state.get("messages") or [])
-    if len(messages) < 2 or not isinstance(messages[-2], ToolMessage):
+    last = messages[-1] if messages else None
+    if not _had_a_cut_call(last):
         return None
-    last = messages[-1]
+    if len(messages) > 1 and _had_a_cut_call(messages[-2]):
+        raise RuntimeError(CUT_CALL_MESSAGE)
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
+
+
+class _StreamedCalls(BaseCallbackHandler):
+    """A reply's tool calls as they streamed: the finished message holds them repaired, whatever the transport."""
+
+    run_inline = True
+
+    def __init__(self) -> None:
+        self._arguments: dict[Any, str] = {}
+        self._ids: dict[Any, str] = {}
+
+    def on_llm_new_token(self, token: Any, *, chunk: Any = None, run_id: Any = None, **kwargs: Any) -> None:
+        for call in getattr(getattr(chunk, "message", None), "tool_call_chunks", None) or []:
+            index = call.get("index")
+            key = (run_id, index if index is not None else f"alone-{len(self._arguments)}")
+            self._arguments[key] = self._arguments.get(key, "") + str(call.get("args") or "")
+            self._ids[key] = self._ids.get(key) or str(call.get("id") or "")
+
+    def __bool__(self) -> bool:
+        return bool(self._arguments)
+
+    def cut(self, stop_reason: str) -> bool:
+        return any(is_cut_call(arguments, stop_reason) for arguments in self._arguments.values())
+
+    def faults(self) -> dict[str, str]:
+        """What is wrong with each call whose arguments can't be read, by its id."""
+        from row_bot.providers.tool_protocol import read_arguments
+
+        found = {self._ids[key]: read_arguments(arguments)[1] for key, arguments in self._arguments.items()}
+        return {call_id: fault for call_id, fault in found.items() if fault}
+
+
+def _wrote_no_call(message: Any) -> bool:
+    """Whether the reply is empty because its provider couldn't write or read the model's tool call."""
+    return (isinstance(message, AIMessage) and _is_empty_assistant_without_action(message)
+            and provider_stop_reason(getattr(message, "response_metadata", None)) in MALFORMED_CALL_STOP_REASONS)
+
+
+def _broken_off(message: Any, name: str, model: str) -> ReplyBrokenOff | None:
+    metadata = getattr(message, "response_metadata", None) or {}
+    return broken_off(provider_stop_reason(metadata), name, model=model, details=metadata.get("stop_details"))
+
+
+def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str, model: str = "") -> Any:
+    """The model's reply with only tool calls that may run: none when its limit cut one off. A reply its provider broke
+    off (its filter, an error, a stream that ended inside a call) raises what the person is told. ``_post_model_hook``
+    decides about an empty one whose call couldn't be written: right after a tool result, the turn goes on."""
+    if not isinstance(message, AIMessage):
+        return message
+    reason = provider_stop_reason(getattr(message, "response_metadata", None))
+    calls = message.tool_calls or message.invalid_tool_calls
+    if not stopped_at_output_limit(reason):
+        stopped = _broken_off(message, name, model)
+        if stopped is not None and not _wrote_no_call(message):
+            raise stopped
+        # Responses APIs say that a reply finished in its status.
+        finished = reason or str((message.response_metadata or {}).get("status") or "")
+        if message.tool_calls and streamed.cut(finished):
+            raise RuntimeError(cut_in_a_call(name))
+        return _with_unreadable_calls_marked(message, streamed.faults())
+    # At the limit a reply can still hold only whole calls, but only the text the model wrote shows it: not a reply that
+    # wasn't streamed, nor Gemini or Ollama, which read the calls themselves.
+    metadata = message.response_metadata or {}
+    read_already = metadata.get("model_provider") == "google_genai" or "done_reason" in metadata
+    whole = streamed and not (read_already or streamed.cut(reason) or message.invalid_tool_calls
+                              or _had_a_cut_call(message))
+    if not calls or whole:
+        return message
+    logger.warning("A tool call was cut off at the reply limit, so none of the reply's %d ran", len(calls))
+    # Only its words stay: a provider refuses a call without its result, and reasoning without what followed it.
+    content = message.content
+    if isinstance(content, list):
+        content = [block for block in content if isinstance(block, str)
+                   or (isinstance(block, dict) and block.get("type") == "text" and block.get("text"))] or ""
+    thinking = (message.additional_kwargs or {}).get("reasoning_content")
+    return _copy_message(message, content=content, tool_calls=[], invalid_tool_calls=[],
+                         additional_kwargs={"reasoning_content": thinking} if thinking else {},
+                         response_metadata={**(message.response_metadata or {}), CUT_CALL_KEY: True})
+
+
+def _with_unreadable_calls_marked(message: AIMessage, faults: dict[str, str]) -> AIMessage:
+    """The reply with each call its model wrote as broken JSON marked, so it goes back to the model instead of running
+    on what the library could rescue of it, or ending the turn without a word (``_unreadable_call_message``)."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, read_arguments
+
+    broken = [{"name": call["name"], "args": {}, "id": call.get("id") or new_call_id(),
+               "type": "tool_call", "fault": read_arguments(call.get("args"))[1] or "not a JSON object"}
+              for call in message.invalid_tool_calls if call.get("name")]
+    faults = {**faults, **{call["id"]: call.pop("fault") for call in broken}}
+    if not faults:
+        return message
+    calls = [{**call, "args": {}} if str(call.get("id") or "") in faults else call for call in message.tool_calls]
+    extra = dict(message.additional_kwargs or {})
+    extra[UNREADABLE_CALLS_KEY] = {**dict(extra.get(UNREADABLE_CALLS_KEY) or {}), **faults}
+    return _copy_message(message, tool_calls=[*calls, *broken], invalid_tool_calls=[], additional_kwargs=extra)
+
+
+def _with_ids_of_their_own(message: Any, taken: frozenset[str]) -> Any:
+    """The model's reply with a new id for each tool call that came without one, or with one another call of the chat
+    has: the graph skips a call whose id already has a result, and the turn would end there without a word. Done
+    before anything reads the reply, so the call, its approval, its result and the saved chat share the id, and a
+    turn that resumes finds it unchanged."""
+    if not isinstance(message, AIMessage) or not message.tool_calls:
+        return message
+    seen, ids = set(taken), []
+    for call in message.tool_calls:
+        call_id = str(call.get("id") or "")
+        if not call_id or call_id in seen:
+            call_id = new_call_id(call_id, seen)
+        seen.add(call_id)
+        ids.append(call_id)
+    return _with_call_ids(message, ids)
+
+
+def _provider_name(provider_id: str | None) -> str:
+    from row_bot.providers.selection import provider_display_label
+
+    return (provider_display_label(provider_id) if provider_id else "") or "The provider"
+
+
+def _runs_on_this_computer(inputs: Any) -> bool:
+    """Whether the model a request was prepared for runs on this computer."""
+    policy = getattr(inputs, "policy", None)
+    if getattr(policy, "policy_kind", "") == "local":
+        return True
+    from row_bot.models import is_local_custom_endpoint
+
+    return is_local_custom_endpoint(str(getattr(inputs, "model_ref", "") or ""))
+
+
+def _continues_after_empty_reply(state: Mapping[str, Any], config: dict | None = None) -> AIMessage | None:
+    """The model's empty reply, marked, when it came right after a tool result, or reached its limit while still
+    thinking (once in a row), else None. A model on this computer that thought to its limit is asked again only
+    after a tool result: it mostly does so again, and the person waits for it twice."""
+    messages = list(state.get("messages") or [])
+    if len(messages) < 2:
+        return None
+    before, last = messages[-2:]
+    if not isinstance(before, ToolMessage) and (
+            EMPTY_REPLY_KEY in (getattr(before, "additional_kwargs", None) or {}) or not _cut_while_thinking(last)
+            or _runs_on_this_computer(_last_preparation_inputs(config))):
+        return None
     if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None) or _has_visible_message_content(last)
             or EMPTY_REPLY_KEY in (last.additional_kwargs or {})):
         return None
@@ -5289,12 +5515,16 @@ def _says_it_is_not_checked(state: Mapping[str, Any]) -> AIMessage | None:
 # the request was built with no thread, so the browser or computer picture never went with it.
 def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
-    after an empty reply to a tool result, once after a computer-use reply that left the person's list open, or once
-    to check a larger job before its closing goes out."""
+    after an empty reply to a tool result, after one that reached its limit while still thinking, once after a
+    computer-use reply that left the person's list open, or once to check a larger job before its closing goes out."""
     update = post_model_budget_hook(state, config)
-    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state)
+    line = (_continues_after_cut_call(state) or _continues_after_progress_line(state)
+            or _continues_after_empty_reply(state, config)
             or _continues_with_open_items(state) or _continues_with_final_check(state))
     if line is None:
+        last = (state.get("messages") or [None])[-1]
+        if _wrote_no_call(last):
+            raise _broken_off(last, _provider_name(getattr(_last_preparation_inputs(config), "provider_id", None)), "")
         unchecked = _says_it_is_not_checked(state)
         return update if unchecked is None else {**update, "messages": [unchecked]}
     from langgraph.types import Command
@@ -5302,10 +5532,25 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     return Command(update={**update, "messages": [line]}, goto="pre_model_hook")
 
 
-# Row-Bot closed while it wrote this reply, and the person pressed Resume: the request ends on this note, never on the
-# reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
-CUT_REPLY_NOTE = ("Row-Bot note, not from the person: Row-Bot closed while you were writing that reply, so it was cut "
-                  "short there. The person sees what you wrote. Carry on from where it stopped, without repeating it.")
+# This reply was cut short (an error, a lost connection, Row-Bot closing) and the person pressed Resume: the request
+# ends on this note, never on the reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
+CUT_REPLY_NOTE = ("Row-Bot note, not from the person: that reply was cut short while you were writing it. The person "
+                  "sees what you wrote. Carry on from where it stopped, without repeating it.")
+
+
+def turn_went_on_after(reply: Any, shown: str) -> bool:
+    """Whether *shown*, the words on the screen, came after *reply*, the chat's last saved message: the turn went on
+    from it (a progress line, an empty or a cut reply, a check of the finished job) and these aren't its own words."""
+    marks = getattr(reply, "additional_kwargs", None) or {}
+    if not {turn_context.CUT_REPLY_KEY, "platform_public_content", PROGRESS_LINE_KEY, EMPTY_REPLY_KEY,
+            OPEN_ITEMS_KEY, final_check.FINAL_CHECK_KEY} & marks.keys():
+        return False
+    return _text_of(reply).split() != shown.split()
+
+
+def _thinking_limit_note() -> HumanMessage:
+    return HumanMessage(content=THINKING_LIMIT_NOTE,
+                        additional_kwargs={"ephemeral": True, "row_bot_note": THINKING_LIMIT_NOTE_KIND})
 
 
 def _with_progress_note(messages: list, conversation: list) -> list:
@@ -5327,12 +5572,19 @@ def _with_progress_note(messages: list, conversation: list) -> list:
                                 refused=refused)
         return [*messages, HumanMessage(content=text,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "final_check"})]
+    if EMPTY_REPLY_KEY in marks and _cut_while_thinking(conversation[-1]):
+        return [*messages, _thinking_limit_note()]
     if EMPTY_REPLY_KEY in marks:
         cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
-        return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
+        note = EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE
+        if not (len(conversation) > 1 and isinstance(conversation[-2], ToolMessage)):
+            note = note.replace(" after that tool result", "")
+        return [*messages, HumanMessage(content=note,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "empty_reply"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
+        return messages
+    if rounds >= SILENT_ROUNDS + _SILENT_NOTES * _SILENT_AGAIN:
         return messages
     from row_bot.prompts import in_a_command_line_run
 
@@ -5371,6 +5623,7 @@ def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
             state = {**state, "messages": [*state["messages"], *(message for *_, message in [*waiting, *linked])]}
     llm_messages, created, inputs, prepared = _prepare_agent_request(state, config)
     _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
+    _remember_saved_call_ids(config, state["messages"])
     # A model that sees images gets the browser page's picture right after the action that took it.
     from row_bot.browser.model_view import with_page_picture
     llm_messages = with_page_picture(llm_messages, str(((config or {}).get("configurable") or {}).get("thread_id") or ""))
@@ -5396,33 +5649,27 @@ def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
 
 # ── The Agent graph's model call (WP A4b) ───────────────────────────────────────────────────────
 
-# Reasoning written inline in an answer; the transcript shows it as the answer's reasoning (F32).
-_INLINE_THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
-
-
 def _with_inline_thinking_moved(message: Any, provider_id: str | None) -> Any:
     """*message* with its inline ``<think>…</think>`` text kept as its reasoning, not its answer (F32).
 
     Models that think in their answer text had that text stored in the answer, and so sent back on
     every later call. It moves to ``reasoning_content``, where the transcript already shows it (the
-    same text, in the same place). Endpoints that replay reasoning keep the message as it came.
+    same text, in the same place). A lone ``</think>`` whose thinking came separately is dropped (U110).
+    Endpoints that replay reasoning keep the thinking they wrote inline as it came.
     """
     if not isinstance(message, AIMessage) or not isinstance(message.content, str):
         return message
-    if _custom_endpoint_supports_reasoning_replay(provider_id):
-        return message
-    parts = _INLINE_THINK_RE.findall(message.content)
-    if not parts:
+    answer, parts = split_inline_thinking(message.content)
+    if answer == message.content:
         return message
     additional = dict(getattr(message, "additional_kwargs", None) or {})
     previous = additional.get("reasoning_content")
     previous = previous if isinstance(previous, str) else ""
-    additional["reasoning_content"] = (previous + "\n" + "\n".join(parts)).strip()
-    return _copy_message(
-        message,
-        content=_INLINE_THINK_RE.sub("", message.content).strip(),
-        additional_kwargs=additional,
-    )
+    if (parts or not previous) and _custom_endpoint_supports_reasoning_replay(provider_id):
+        return message
+    if parts:
+        additional["reasoning_content"] = (previous + "\n" + "\n".join(parts)).strip()
+    return _copy_message(message, content=answer.strip(), additional_kwargs=additional)
 
 
 def _summed_attempts(metadata: Any) -> bool:
@@ -5532,6 +5779,11 @@ class _AgentModelCall:
     * a tool call the local runtime couldn't parse (Ollama's own parser refusing the model's text)
       is asked for once more, unchanged: the model usually writes it correctly the second time, and
       a second failure stands (B418);
+    * a reply that reached its limit while still thinking, in answer to the note about the last one that
+      did, ends the turn saying so (``_continues_after_empty_reply`` gave it its one next try);
+    * each tool call has an id no other call of the chat has (``_with_ids_of_their_own``);
+    * no tool call runs from a reply that its limit, its provider or a broken stream cut off
+      (``_without_broken_calls``);
     * the input the provider reports calibrates the request-size estimate (F29);
     * inline ``<think>`` text is stored as the answer's reasoning (F32).
     """
@@ -5560,23 +5812,29 @@ class _AgentModelCall:
             "execution_budget": state.get("execution_budget"),
         }
 
+        conversation = list(state.get("messages") or [])
+        next_try = bool(conversation) and EMPTY_REPLY_KEY in (conversation[-1].additional_kwargs or {})
+
         def call(messages: list, config: dict) -> Any:
             _refuse_when_stopped()
             if resumed is not None:
                 messages, _created, _inputs, prepared = _prepare_agent_request(resumed, config)
                 messages = _with_progress_note(messages, resumed["messages"])
                 _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
+                _remember_saved_call_ids(config, resumed["messages"])
             # Learning (preview): the request as sent, the response raw and as kept (off: one check).
             turn = _current_learning_turn_var.get() if learning.is_enabled() else None
             sent, run_config, ledger_id, refused = messages, config, None, None
             if turn is not None:
                 run_config, ledger_id = _learning_ledger_config(config)
                 started = time.perf_counter()
+            streamed = _StreamedCalls()
             try:
-                response = model.invoke(messages, run_config)
+                response = model.invoke(messages, merge_configs(run_config, {"callbacks": [streamed]}))
             except Exception as exc:
                 unparsed = _is_unparsed_tool_call_error(exc)
-                if not unparsed and not _is_context_overflow_error(exc):
+                # Once part of the reply was shown, asking again would say it twice.
+                if not unparsed and (getattr(exc, "reply_started", False) or not _is_context_overflow_error(exc)):
                     if turn is not None:
                         _learning_model_call(turn, sent, inputs=_last_preparation_inputs(config), error=exc,
                                              latency_ms=(time.perf_counter() - started) * 1000, ledger_call_id=ledger_id)
@@ -5598,8 +5856,9 @@ class _AgentModelCall:
                 if turn is not None:
                     run_config, ledger_id = _learning_ledger_config(config)
                     started = time.perf_counter()
+                streamed = _StreamedCalls()
                 try:
-                    response = model.invoke(retry, run_config)
+                    response = model.invoke(retry, merge_configs(run_config, {"callbacks": [streamed]}))
                 except Exception as retry_exc:
                     if turn is not None:
                         _learning_model_call(turn, sent, inputs=_last_preparation_inputs(config), error=retry_exc,
@@ -5609,10 +5868,27 @@ class _AgentModelCall:
             latency_ms = (time.perf_counter() - started) * 1000 if turn is not None else None
             _observe_request_size(config, response)
             inputs = _last_preparation_inputs(config)
-            kept = _with_inline_thinking_moved(response, getattr(inputs, "provider_id", None))
-            if turn is not None:
+            provider_id = getattr(inputs, "provider_id", None)
+            kept = _with_inline_thinking_moved(response, provider_id)
+            broke_off = None
+            try:
+                kept = _without_broken_calls(kept, streamed, _provider_name(provider_id),
+                                             str(getattr(inputs, "model_ref", "") or ""))
+            except RuntimeError as exc:
+                broke_off = exc
+            kept = _with_ids_of_their_own(kept, _saved_call_ids(config) | _call_ids(messages))
+            if turn is not None and getattr(broke_off, "code", "") == WITHDRAWN:
+                # What Claude took back is kept nowhere.
+                _learning_model_call(turn, sent, inputs=inputs, error=broke_off, latency_ms=latency_ms,
+                                     ledger_call_id=ledger_id, retry_of=refused)
+            elif turn is not None:
                 _learning_model_call(turn, sent, response=response, kept=kept, inputs=inputs,
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
+            if broke_off is not None:
+                _refuse_when_stopped()  # Stop ended the reply, not its provider.
+                raise broke_off
+            if next_try and _cut_while_thinking(kept):
+                raise ThinkingLimitError
             return kept
 
         return RunnableLambda(call, name="row_bot_model_call")
@@ -6011,11 +6287,38 @@ def _forget_preparation_inputs(config: dict | None) -> None:
         with _PREPARATION_CARRIER_LOCK:
             _PREPARATION_CARRIER.pop(key, None)
             _REQUEST_ESTIMATES.pop(key, None)
+            _SAVED_CALL_IDS.pop(key, None)
     _current_last_preparation_var.set(None)
 
 
 # The uncalibrated size of the request each model call is about to send, for calibration (F29).
 _REQUEST_ESTIMATES: dict[str, int] = {}
+# The tool call ids the whole saved chat has at each model call: its request may hold only the end of it.
+_SAVED_CALL_IDS: dict[str, frozenset[str]] = {}
+
+
+def _call_ids(messages: Iterable[Any]) -> frozenset[str]:
+    found: set[str] = set()
+    for message in messages:
+        found.update(str(call.get("id") or "") for call in getattr(message, "tool_calls", None) or [])
+        found.add(str(getattr(message, "tool_call_id", "") or ""))
+    return frozenset(found - {""})
+
+
+def _remember_saved_call_ids(config: dict | None, messages: Iterable[Any]) -> None:
+    key = _preparation_carrier_key(config)
+    if key:
+        ids = _call_ids(messages)
+        with _PREPARATION_CARRIER_LOCK:
+            _SAVED_CALL_IDS.pop(key, None)
+            _SAVED_CALL_IDS[key] = ids
+            while len(_SAVED_CALL_IDS) > 128:
+                _SAVED_CALL_IDS.pop(next(iter(_SAVED_CALL_IDS)))
+
+
+def _saved_call_ids(config: dict | None) -> frozenset[str]:
+    with _PREPARATION_CARRIER_LOCK:
+        return _SAVED_CALL_IDS.get(_preparation_carrier_key(config), frozenset())
 
 
 def _remember_request_estimate(config: dict | None, tokens: int) -> None:
@@ -6071,6 +6374,35 @@ def get_active_runtime_context() -> dict:
     }
 
 
+def _turn_folder() -> str:
+    from row_bot.data_paths import workspace_in_use
+
+    return str(workspace_in_use().folder)
+
+
+def _hold_turn_workspace(thread_id: str, *, goes_on: bool, restarted_turn: str = "") -> None:
+    """One workspace folder for the whole turn: the file tools, the shell, the approval rules and what the turn is
+    told. A turn that goes on (after a card, or its helpers), or that the backup model takes over
+    (*restarted_turn*, its id), keeps the one it began in, which its turn context names."""
+    from row_bot import data_paths
+
+    if not thread_id:
+        data_paths.let_go_of_workspace()
+        return
+    began_in = ""
+    if goes_on or restarted_turn:
+        from row_bot.threads import get_latest_checkpoint_messages
+
+        contexts = (turn_context.metadata_of(message) for message in reversed(get_latest_checkpoint_messages(thread_id)))
+        told = next((meta for meta in contexts if meta is not None), None) or {}
+        if goes_on or told.get("turn_id") == restarted_turn:
+            began_in = str(told.get("workspace") or "")
+    held = data_paths.hold_workspace(began_in)
+    from row_bot.application.workspace_notice import tell
+
+    tell(held)
+
+
 def _set_active_runtime_context(
     *,
     thread_id: str = "",
@@ -6099,6 +6431,10 @@ def _set_active_runtime_context(
     level_from: dict | None = None,
 ) -> None:
     _current_thread_id_var.set(thread_id or "")
+    from_event = bool((level_from or {}).get("thread_event_context"))
+    new_turn = bool((level_from or {}).get("thread_event_new_turn"))
+    _hold_turn_workspace(thread_id, goes_on=runtime_reason == "resume" or (from_event and not new_turn),
+                         restarted_turn=generation_id if from_event else "")
     _current_runtime_surface_var.set(runtime_surface or "")
     _current_prompt_cache_ttl_var.set("")
     _current_requested_runtime_mode_var.set(requested_runtime_mode or "")
@@ -6447,7 +6783,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     from functools import wraps
     from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK, SPENDS_RISK
     from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, approved_first, call_binding, first_in_chat,
-                                             payment_approval, person_approval,
+                                             payment_approval, person_approval, refused_by_check,
                                              resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
@@ -6464,7 +6800,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         refuses_first = getattr(sync_target, "row_bot_refuses_first", None)
         refused = refuses_first(dict(kwargs)) if callable(refuses_first) else ""
         if refused:
-            return refused, ""
+            return refused_by_check({"tool": tool.name, "label": label, "args": kwargs}, refused), ""
         # A tool may word its own card for this call: a workspace folder's delete says "Delete folder" and how
         # much goes with it, on one card; a third part says it better than the call's own arguments.
         own_words = getattr(sync_target, "row_bot_card", None)
@@ -6551,13 +6887,18 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     sync_target = getattr(original, "func", None) or original._run
     async_target = getattr(original, "coroutine", None) or original._arun
 
+    # A tool may settle what a call names before anyone is asked, so the card, its record and the call say the same.
+    settles = getattr(sync_target, "row_bot_settles", lambda given: given)
+
     @wraps(sync_target)
     def gated(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, sync_target(*args, **kwargs))
 
     @wraps(async_target)
     async def gated_async(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, await async_target(*args, **kwargs))
 
@@ -6569,6 +6910,16 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         tool.coroutine = gated_async
     else:
         tool._arun = gated_async
+
+
+def _error_words(exc: BaseException) -> str:
+    """What a tool's failure says to the model, never nothing: a call that ran out of time often has no message."""
+    said = str(exc).strip()
+    if said:
+        return said
+    if isinstance(exc, TimeoutError):
+        return "it didn't answer in time. It may still have done what was asked, so check before trying again."
+    return f"it failed without saying why ({type(exc).__name__})."
 
 
 def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: str,
@@ -6758,7 +7109,7 @@ def _call_with_optional_keyword(func, /, *args, **kwargs):
     try:
         return func(*args, **kwargs)
     except TypeError as exc:
-        optional = {"refresh", "refresh_mcp"} & set(kwargs)
+        optional = {"refresh", "refresh_mcp", "failed"} & set(kwargs)
         if not optional:
             raise
         reduced = {key: value for key, value in kwargs.items() if key not in optional}
@@ -6777,6 +7128,8 @@ def _collect_agent_tool_candidates(
     eager_core: list[dict[str, Any]] = []
     external: list[dict[str, Any]] = []
     destructive_names: set[str] = set()
+    # What couldn't be built is left out and named, to the model and the person; it never takes the rest with it.
+    unbuilt: dict[str, tuple[str, str]] = {}
 
     for name in enabled_tool_names:
         tool_obj = tool_registry.get_tool(name)
@@ -6805,8 +7158,12 @@ def _collect_agent_tool_candidates(
                 )
             except Exception as exc:
                 logger.debug("MCP local tool snapshot skipped: %s", exc, exc_info=True)
-                mcp_tools = tool_obj.as_langchain_tools() if allow_set is None or "mcp" in allow_set else []
-                destructive_names.update(tool_obj.destructive_tool_names)
+                try:
+                    mcp_tools = tool_obj.as_langchain_tools() if allow_set is None or "mcp" in allow_set else []
+                    destructive_names.update(tool_obj.destructive_tool_names)
+                except Exception as failed:
+                    _note_unbuilt(unbuilt, name, "Apps", failed)
+                    continue
             for lc_tool in mcp_tools:
                 external.append({
                     "tool": lc_tool,
@@ -6816,9 +7173,14 @@ def _collect_agent_tool_candidates(
             continue
         if allow_set is not None and name not in allow_set:
             continue
-        for lc_tool in tool_obj.as_langchain_tools():
-            eager_core.append({"tool": lc_tool, "source": "core", "parent": name})
-        destructive_names.update(tool_obj.destructive_tool_names)
+        try:
+            built = list(tool_obj.as_langchain_tools())
+            destructive = set(tool_obj.destructive_tool_names)  # Read first: no tool goes in without its card.
+        except Exception as exc:
+            _note_unbuilt(unbuilt, name, getattr(tool_obj, "display_name", ""), exc)
+            continue
+        eager_core.extend({"tool": lc_tool, "source": "core", "parent": name} for lc_tool in built)
+        destructive_names.update(destructive)
 
     try:
         from row_bot.plugins import registry as plugin_registry_mod
@@ -6827,6 +7189,7 @@ def _collect_agent_tool_candidates(
             plugin_registry_mod.get_langchain_tools,
             allow_names=allow_set,
             refresh_mcp=False,
+            failed=lambda plugin, label, exc: _note_unbuilt(unbuilt, f"plugin:{plugin}", label, exc),
         )
         destructive_names.update(plugin_registry_mod.get_destructive_names(allow_names=allow_set))
         metadata_by_name = {
@@ -6853,7 +7216,7 @@ def _collect_agent_tool_candidates(
                 "parent": str(metadata.get("parent_name") or plugin_id),
             })
     except Exception as exc:
-        logger.debug("Plugin tool injection skipped: %s", exc, exc_info=True)
+        _note_unbuilt(unbuilt, "plugins", "Plugins", exc)
 
     if allow_set is None:
         try:
@@ -6864,23 +7227,38 @@ def _collect_agent_tool_candidates(
             for channel in _running_channels():
                 try:
                     channel_tools = _create_ch_tools(channel)
+                    destructive = set(_channel_destructive_names(channel))  # Read first: none goes in without its card.
                     for lc_tool in channel_tools:
                         external.append({
                             "tool": lc_tool,
                             "source": f"channel:{channel.name}",
                             "parent": str(channel.name),
                         })
-                    try:
-                        destructive_names.update(_channel_destructive_names(channel))
-                    except Exception as exc:
-                        logger.debug("Channel destructive metadata for %s skipped: %s", channel.name, exc)
+                    destructive_names.update(destructive)
                     logger.debug("Injected %d tools for channel %s", len(channel_tools), channel.name)
                 except Exception as exc:
-                    logger.debug("Channel tool injection for %s skipped: %s", channel.name, exc)
+                    _note_unbuilt(unbuilt, f"channel:{channel.name}", getattr(channel, "display_name", ""), exc)
         except Exception as exc:
             logger.debug("Channel tool injection skipped: %s", exc)
 
+    from row_bot.application.workspace_notice import tell_unbuilt
+
+    tell_unbuilt(unbuilt, {entry["parent"] for entry in eager_core})
+    _unbuilt_tools_var.set(unbuilt)
     return eager_core, external, destructive_names
+
+
+# The tools this turn goes without because they couldn't be built: their id, their name and why.
+_unbuilt_tools_var: _contextvars.ContextVar[dict[str, tuple[str, str]]] = _contextvars.ContextVar(
+    "unbuilt_tools", default={})
+
+
+def _note_unbuilt(unbuilt: dict[str, tuple[str, str]], name: str, label: object, exc: Exception) -> None:
+    logger.warning("%s couldn't start and is left out of this turn: %s", name, type(exc).__name__, exc_info=exc)
+    said = re.sub(r"^[^\w]+", "", str(label or name)).strip() or name
+    # Only what the system says of a file or folder goes into the words: any other error may hold anything.
+    why = f"{exc.strerror}: {exc.filename}" if isinstance(exc, OSError) and exc.strerror and exc.filename else ""
+    unbuilt[name] = (said[:80], (why or "The log file says why.")[:300])
 
 
 # Small windows (F11): a first local turn on a 64k model spent half its window on tool schemas and guides.
@@ -7695,6 +8073,9 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"apps_off:{sorted(app_scope.get('off_servers') or [])}:{sorted(app_scope.get('off_tools') or [])}",
         f"small_window:{small_window}:{small_profile}:{defer_to_core}:{has_code_folder}",
         f"project_info:{project_info_bound}",
+        # The file tools are built on this turn's folder, and a tool left out now may start next time.
+        f"workspace:{_turn_folder()}",
+        f"unbuilt:{sorted(_unbuilt_tools_var.get() or ())}",
         f"low_latency:{low_latency}",
         f"kept_bound:{sorted(kept_bound.groups)}:{sorted(kept_bound.tools)}",
     })
@@ -7782,7 +8163,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                             raise  # Must propagate for interrupt/resume flow
                         except Exception as exc:
                             logger.error("Tool %s raised an error: %s", _fn.__name__ if hasattr(_fn, '__name__') else '?', exc, exc_info=True)
-                            return f"Tool error: {exc}"
+                            return f"Tool error: {_error_words(exc)}"
                     t.func = _safe_func
                 else:
                     # Toolkit tools that override _run directly
@@ -7799,7 +8180,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                             raise
                         except Exception as exc:
                             logger.error("Tool _run raised an error: %s", exc, exc_info=True)
-                            return f"Tool error: {exc}"
+                            return f"Tool error: {_error_words(exc)}"
                     t._run = _safe_run
 
                 _orig_async = getattr(t, "coroutine", None) or t._arun
@@ -7814,7 +8195,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                         raise
                     except Exception as exc:
                         logger.error("Async tool %s raised an error: %s", _name, exc, exc_info=True)
-                        return f"Tool error: {exc}"
+                        return f"Tool error: {_error_words(exc)}"
                 if getattr(t, "coroutine", None) is not None:
                     t.coroutine = _safe_async
                 else:
@@ -7960,10 +8341,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 # Agent without tools is pointless — fall back to plain LLM
                 lc_tools = []
 
-            from langgraph.prebuilt import ToolNode
-
             from row_bot.providers.tool_schema import provider_tool
-            tool_node = ToolNode(lc_tools, wrap_tool_call=_wrap_platform_tool_call) if lc_tools else None
+            from row_bot.tool_tasks import StateReadingToolNode
+
+            tool_node = StateReadingToolNode(lc_tools, wrap_tool_call=_wrap_platform_tool_call) if lc_tools else None
             # The tools as the provider is sent them (WP8: without defaults that only say "not given"); the same ones
             # size the request and key its cache. The tool node runs the tools themselves.
             sent_tools = tuple(provider_tool(tool) for tool in tool_node.tools_by_name.values()) if tool_node else ()
@@ -8255,6 +8636,8 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
                         exc_info=True,
                     )
                 _notify_api_error(_err_msg)
+                if _refused(_provider_refusal(exc)):
+                    _leave_declined_turn_out(config)
                 _learning_end_turn("failed", stop_event)
                 if runtime_surface == "workflow":
                     # The step failed: its run must not read as done with the error as its answer (B417).
@@ -8296,6 +8679,10 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         )
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
         return _handle_agent_terminal(agent, config, exc)
+    except Exception as exc:
+        if _refused(_provider_refusal(exc)):
+            _leave_declined_turn_out(config)
+        raise
     state = agent.get_state(config)
     interrupt_result = _graph_interrupt_result(state)
     if interrupt_result is not None:
@@ -8492,6 +8879,9 @@ def _end_turn_resources(config: dict, started: set[str], *, paused: bool) -> Non
     or for its agents keeps them: its turn goes on in the same generation, and its next run ends them. A run
     with no generation id ends only the recordings it started itself (``started``)."""
 
+    from row_bot.data_paths import let_go_of_workspace
+
+    let_go_of_workspace()  # A paused turn takes it up again from its turn context.
     if paused:
         return
     configurable = (config or {}).get("configurable") or {}
@@ -8598,8 +8988,6 @@ def _learning_invoke_status(result: Any) -> str:
         return "waiting"
     return "completed"
 
-
-import re as _re  # noqa: E402
 
 # Map tool func names (search_xxx) back to display names
 _TOOL_DISPLAY_NAMES: dict[str, str] = {}
@@ -8721,6 +9109,9 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     state = getattr(request, "state", None)
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
+    unreadable = _unreadable_call_message(request.tool_call or {}, messages)
+    if unreadable is not None:
+        return unreadable
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
@@ -8839,6 +9230,24 @@ def tool_offered(name: str, *, parent: str) -> bool:
     return not offered or (name in offered and _turn_scope_refusal(name, source="core", parent=parent) is None)
 
 
+def _unreadable_call_message(call: Mapping[str, Any], messages: Any) -> ToolMessage | None:
+    """The result of a tool call the model wrote as broken JSON, which doesn't run, else None. The model may write it
+    again; the repeat stop counts the ones in a row, whatever was wrong with each."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, unreadable_call_result
+
+    reply = next((message for message in reversed(messages or ()) if isinstance(message, AIMessage)), None)
+    faults = (getattr(reply, "additional_kwargs", None) or {}).get(UNREADABLE_CALLS_KEY)
+    call_id, name = str(call.get("id") or ""), str(call.get("name") or "")
+    if not isinstance(faults, Mapping) or call_id not in faults:
+        return None
+    logger.warning("A call of %s didn't run: the model wrote its arguments as broken JSON", name)
+    decision = register_exact_tool_request(name, {UNREADABLE_CALLS_KEY: True})
+    return ToolMessage(
+        content=(unreadable_call_result(name, str(faults[call_id])) if decision == "allow"
+                 else exact_repeat_block_payload(terminal=decision == "terminal")),
+        tool_call_id=call_id, name=name, status="error")
+
+
 def _unknown_tool_message(call: dict) -> ToolMessage:
     from row_bot.tools.tool_names import unknown_tool_reply
 
@@ -8889,7 +9298,7 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
             args = {**PRESET.get(name, {}), **dict(call.get("args") or {})}
             request = request.override(tool=renamed, tool_call={**call, "args": args})
     if getattr(request, "tool", None) is None:
-        from row_bot.tools.approval_gate import card_was_shown
+        from row_bot.tools.approval_gate import REFUSED_KEY, card_was_shown
 
         if get_approval_mode() == "block" and card_was_shown():
             # Block leaves changes out of the tool list: the chat was put on it while this call's card waited.
@@ -8898,6 +9307,7 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
                 content=(f"{BLOCKED_PREFIX}The chat was put on Block while this waited for an answer, so nothing ran. "
                          "Don't look for another way to do it: tell the person, who can choose another approval level."),
                 tool_call_id=str(call.get("id") or ""), name=str(call.get("name") or ""))
+            blocked.additional_kwargs[REFUSED_KEY] = "block"
             _activity_tool_call(request, [], result=blocked)
             return blocked
         # A name the model made up runs nothing; the reply names the nearest tool it has (tools audit WP1).
@@ -8915,7 +9325,8 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         handle.external_outcome = "uncertain"
     _note_media_tool_call(request.tool_call or {})
     from row_bot.tool_outputs import QUOTED_CONVERSATIONS_KEY, collect_quoted_conversations
-    from row_bot.tools.approval_gate import NO_PERSON_REFUSAL, collect_activity, refused_for_nobody
+    from row_bot.tools.approval_gate import (NO_PERSON_REFUSAL, REFUSED_KEY, collect_activity, refused_by,
+                                             refused_for_nobody)
     from row_bot.browser.model_view import collect_frames, keep_frames
     with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted, \
             collect_frames() as frames:
@@ -8934,6 +9345,10 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         if refused_for_nobody(decisions):
             # A headless run: nobody was there to ask, and the result says so in place of the person's no.
             result = result.model_copy(update={"content": NO_PERSON_REFUSAL})
+        if refused := refused_by(decisions):
+            # The chat's row says who refused it, from the decision itself, whatever the tool's words are (U69).
+            result = result.model_copy(update={"additional_kwargs": {**dict(result.additional_kwargs),
+                                                                     REFUSED_KEY: refused}})
         # Bounded once, when created (D1); the stamp below is computed on the capped text, and the
         # fence is rendered around it per request, so the tags are never cut.
         from row_bot.tool_outputs import cap_tool_message
@@ -9074,7 +9489,7 @@ def _collect_chat_only_preparation_inputs(
     raw_messages = get_latest_checkpoint_messages(thread_id)
     if submission_id:
         raw_messages = [message for message in raw_messages if str(getattr(message, "id", "")) != submission_id]
-    ui_messages = langchain_messages_to_ui_messages(raw_messages)
+    ui_messages = langchain_messages_to_ui_messages(turn_context.without_declined(raw_messages))
     messages = [SystemMessage(content=get_chat_only_system_prompt())]
     profile_context = _agent_profile_system_context(thread_id)
     if profile_context:
@@ -9194,6 +9609,18 @@ def _take_pending_context_events() -> list[tuple[str, dict]]:
     ]
     _current_pending_context_events_var.set(())
     return events
+
+
+def _chat_only_reply(answer: list[str], reasoning: list[str], metadata: dict[str, Any]) -> AIMessage:
+    """What Chat Only has streamed of a reply, as one message."""
+    usage = metadata.get("usage_metadata")
+    counted = isinstance(usage, dict) and {"input_tokens", "output_tokens", "total_tokens"} <= usage.keys()
+    return AIMessage(
+        content="".join(answer),
+        additional_kwargs={"reasoning_content": "".join(reasoning)} if reasoning else {},
+        response_metadata={key: value for key, value in metadata.items() if key != "usage_metadata"},
+        usage_metadata=usage if counted else None,
+    )
 
 
 def _chat_only_request_after_overflow(
@@ -9379,6 +9806,12 @@ def _stream_chat_only_events(
     thinking_signalled = False
     decoder = _ReasoningTextStreamDecoder()
 
+    def words_still_held() -> Iterator[tuple[str, str]]:
+        for part in _held_words(decoder):
+            answers = part["type"] == "text"
+            (full_answer if answers else full_reasoning).append(part["text"])
+            yield ("token" if answers else "thinking_token", part["text"])
+
     # Learning (preview): this turn's one model call, captured when it ends (off: one check).
     _learning_begin_turn(configurable)
     learning_turn = _current_learning_turn_var.get() if learning.is_enabled() else None
@@ -9417,6 +9850,7 @@ def _stream_chat_only_events(
         acknowledge_consumed(execution, [str(getattr(message, "id", "") or "") for message in messages])
         generation_registry.check_dispatch(execution)
     overflow_retried = False
+    thought_to_limit = False
     while True:
         try:
             stream_iter = provider_stream()
@@ -9519,6 +9953,7 @@ def _stream_chat_only_events(
                         )
                         full_reasoning.append(text)
                         yield ("thinking_token", text)
+            yield from words_still_held()
         except Exception as exc:
             # Refused as too long before anything streamed: compacted once and asked again (F27).
             if (_is_context_overflow_error(exc) and not overflow_retried
@@ -9531,12 +9966,35 @@ def _stream_chat_only_events(
                     continue
             if _is_context_overflow_error(exc):
                 _mark_context_overflow(preparation_inputs)
+            yield from words_still_held()
             learn(exc)
             backup_model.note_failure(exc)
+            stopped = _provider_refusal(exc) if isinstance(exc, ReplyBrokenOff) else None
+            if stopped:
+                if _refused(stopped):
+                    _leave_declined_turn_out(config)
+                yield from stopped
+                return
             yield ("error", _friendly_api_error(str(exc), model_label))
             return
+        if (not thought_to_limit and not (stop_event and stop_event.is_set())
+                and _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata))
+                and not _runs_on_this_computer(preparation_inputs)):
+            # As in Agent mode: one next try, told to think briefly.
+            thought_to_limit = True
+            learn()
+            messages = [*messages, _thinking_limit_note()]
+            full_answer.clear()
+            full_reasoning.clear()
+            latest_response_metadata.clear()
+            if execution is not None:
+                generation_registry.check_dispatch(execution)
+            continue
         break
-    learn()
+    stopped = None if stop_event and stop_event.is_set() else _broken_off(
+        AIMessage(content="", response_metadata=dict(latest_response_metadata)),
+        _provider_name(preparation_inputs.provider_id), preparation_inputs.model_ref)
+    learn(stopped if stopped is not None and stopped.code == WITHDRAWN else None)
 
     try:
         from row_bot import context_calibration
@@ -9597,6 +10055,15 @@ def _stream_chat_only_events(
         },
     )
     additional_kwargs = {"reasoning_content": "".join(full_reasoning)} if full_reasoning else {}
+    if _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata)):
+        yield ("error", _friendly_api_error(THINKING_LIMIT_MESSAGE))
+        return
+    if stopped is not None:
+        refusal = _provider_refusal(stopped)
+        if _refused(refusal):
+            _leave_declined_turn_out(config)
+        yield from refusal or [("error", _friendly_api_error(str(stopped)))]
+        return
     if not answer and full_reasoning:
         yield ("error", "The model returned reasoning but no final answer. Try again or switch models.")
         return
@@ -10266,6 +10733,8 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
             _agent_runtime_diagnostics(config, _model_ov),
             exc_info=True,
         )
+        if _refused(_provider_refusal(exc)):
+            _leave_declined_turn_out(config)
         raise AgentResumeError(_err_msg) from exc
 
     # Check for another interrupt (agent may call a second dangerous tool)
@@ -10824,7 +11293,8 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("token", words)
 
     def _without_a_checked_reply() -> Iterator[tuple[str, Any]]:
-        """The turn ends: what was held goes out, and a check that got to no reply leaves the answer it began from."""
+        """The turn ends: what was held goes out, and a check that got to no reply leaves the answer it began from.
+        Says whether it did: then the turn has its answer, and the backup model has nothing to finish."""
         nonlocal _held, _new_step
         yield from _let_go()
         from row_bot.threads import put_back_first_answer
@@ -10832,11 +11302,30 @@ def _stream_graph(agent, input_data, config: dict,
             message_id, words = put_back_first_answer(str((config.get("configurable") or {}).get("thread_id") or ""))
         except Exception:
             logger.warning("The answer from before the check could not be put back", exc_info=True)
-            return
+            return False
         if words:
             _held, _new_step = [words], True
             yield from _let_go()
             yield from _platform_output_id_binding_events(config, message_id, segment_id=_platform_segment_id)
+        return bool(words)
+
+    def _words_still_held() -> Iterator[tuple[str, str]]:
+        """The stream ended, perhaps cut or stopped: words held back as a possible tag are shown after all."""
+        nonlocal _new_step, _answer_chars, _answer_chunks, _reasoning_chars, _reasoning_chunks
+        for part in _held_words(decoder):
+            if part["type"] == "reasoning":
+                _reasoning_chars += len(part["text"])
+                _reasoning_chunks += 1
+                yield ("thinking_token", part["text"])
+                continue
+            _answer_chars += len(part["text"])
+            _answer_chunks += 1
+            if _held is not None:
+                _held.append(part["text"])
+                continue
+            _append_step_words(full_answer, part["text"], _new_step)
+            _new_step = False
+            yield ("token", part["text"])
 
     # Domain-specific Browser protection remains separate from the global
     # exact-repeat guard enforced at the tool invocation boundary. A real task
@@ -10882,6 +11371,8 @@ def _stream_graph(agent, input_data, config: dict,
         refusal = _provider_refusal(exc)
         if refusal:
             logger.warning("The provider can't answer: %s", exc_str)
+            if _refused(refusal):
+                _leave_declined_turn_out(config)
             yield from refusal
             return
         # Auto-repair orphaned tool calls and retry once. A provider overflow reaching here already
@@ -11057,6 +11548,7 @@ def _stream_graph(agent, input_data, config: dict,
                             "content": getattr(m, "content", ""),
                             "media": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media", []),
                             "media_error": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media_error", ""),
+                            "refused": (getattr(m, "additional_kwargs", {}) or {}).get("platform_refused", ""),
                         })
 
             if _browser_budget_exceeded:
@@ -11092,7 +11584,7 @@ def _stream_graph(agent, input_data, config: dict,
                 provider_call.update(_prompt_cache_usage)
             # Why the provider stopped, read from any provider's shape (F17).
             _sr = provider_stop_reason(_rm)
-            if _sr:
+            if _sr or _rm.get("status") == "completed":  # Responses APIs give a finished reply no reason.
                 _finish_reason = _sr
 
             content = _content_to_str(msg.content)
@@ -11102,7 +11594,7 @@ def _stream_graph(agent, input_data, config: dict,
             if has_tool_call_chunk:
                 yield from _let_go()
                 provider_call["tool_call_chunks"] = int(provider_call.get("tool_call_chunks") or 0) + 1
-            decoded_parts = decode_ai_stream_parts(msg, decoder)
+            decoded_parts = decode_ai_stream_parts(msg, decoder, meta)
             if not decoded_parts:
                 if has_tool_call_chunk:
                     continue
@@ -11147,6 +11639,7 @@ def _stream_graph(agent, input_data, config: dict,
             continue
 
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
+        yield from _words_still_held()
         yield from _without_a_checked_reply()
         terminal = _handle_agent_terminal(
             agent,
@@ -11159,23 +11652,27 @@ def _stream_graph(agent, input_data, config: dict,
         yield ("done", terminal["message"])
         return
     except Exception as exc:
+        yield from _words_still_held()
         if stop_event and stop_event.is_set():
             # Stop ended the model call (it closes a request mid-way): stopped, not an API error.
             yield from _without_a_checked_reply()
             logger.info("_stream_graph: the model call ended after Stop (%s)", type(exc).__name__)
             return
         exc_str = str(exc)
-        yield from _without_a_checked_reply()
+        answered = yield from _without_a_checked_reply()  # The backup model has nothing to finish then.
         if _refused_by_caller(exc):
             # The caller's own limit (Learning's evaluation budget), not the provider: no API-error notice.
             logger.info("A model call was refused by its caller's limit: %s", exc_str)
             yield ("error", exc_str)
             return
-        backup_model.note_failure(exc)
+        if not answered:
+            backup_model.note_failure(exc)
         refusal = _provider_refusal(exc)
         if refusal:
             logger.warning("The provider can't answer: %s", exc_str)
             _notify_api_error(refusal[-1][1])
+            if _refused(refusal):
+                _leave_declined_turn_out(config)
             yield from refusal
             return
         # Auto-repair orphaned tool calls and retry once. Never replay overflow (its retry was in the call).
@@ -11193,6 +11690,7 @@ def _stream_graph(agent, input_data, config: dict,
                     input_data, config=config,
                     stream_mode=["messages", "updates", "custom"],
                 )
+                decoder = _ReasoningTextStreamDecoder()
                 for event in retry_iter:
                     if stop_event and stop_event.is_set():
                         _stopped_by_user = True
@@ -11235,6 +11733,7 @@ def _stream_graph(agent, input_data, config: dict,
                                         "content": getattr(m, "content", ""),
                                         "media": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media", []),
                                         "media_error": (getattr(m, "additional_kwargs", {}) or {}).get("platform_media_error", ""),
+                                        "refused": (getattr(m, "additional_kwargs", {}) or {}).get("platform_refused", ""),
                                     })
                     elif mode == "messages":
                         msg, meta = data
@@ -11242,12 +11741,10 @@ def _stream_graph(agent, input_data, config: dict,
                             continue
                         if meta.get("langgraph_node") != "agent":
                             continue
+                        parts = decode_ai_stream_parts(msg, decoder, meta)
                         if getattr(msg, "tool_calls", []) or getattr(msg, "tool_call_chunks", []):
                             continue
-                        content = _content_to_str(msg.content)
-                        if content:
-                            content = _re.sub(r"<think>.*?</think>", "", content, flags=_re.DOTALL)
-                            content = _re.sub(r"</?think>", "", content)
+                        content = "".join(str(part.get("text") or "") for part in parts if part.get("type") == "text")
                         if content:
                             phase_timings.setdefault(
                                 "generation.provider_first_answer_token_ms",
@@ -11259,11 +11756,13 @@ def _stream_graph(agent, input_data, config: dict,
                             _new_step = False
                             yield ("token", content)
             except Exception as retry_exc:
+                yield from _words_still_held()
                 if _refused_by_caller(retry_exc):
                     logger.info("A model call was refused by its caller's limit: %s", retry_exc)
                     yield ("error", str(retry_exc))
                     return
-                backup_model.note_failure(retry_exc)
+                if not answered:
+                    backup_model.note_failure(retry_exc)
                 _rmsg = _friendly_api_error(str(retry_exc))
                 logger.error(
                     "_stream_graph retry failed during iteration: %s diagnostics=%s",
@@ -11307,6 +11806,7 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("error", _err)
         return
 
+    yield from _words_still_held()
     if _stopped_by_user or _browser_budget_exceeded:
         yield from _without_a_checked_reply()
     yield from _let_go()
@@ -11455,6 +11955,8 @@ def _stream_graph(agent, input_data, config: dict,
                     exc_info=True,
                 )
         _reasoning_only_msg = "The model returned reasoning but no final answer. Try again or switch models."
+        if _cut_while_thinking(latest_ai_message):
+            _reasoning_only_msg = _friendly_api_error(THINKING_LIMIT_MESSAGE)
         _notify_api_error(_reasoning_only_msg)
         yield ("error", _reasoning_only_msg)
         return

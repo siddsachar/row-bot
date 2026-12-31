@@ -12,6 +12,7 @@ import type {
   ResourceChoice,
   ResourceChoicePage,
 } from '../../api/types';
+import { DialogFooterContext } from '../../ui/dialog-footer';
 import ResourceSetup, { type ResourceSetupEntry } from './ResourceSetup';
 import { SetupSessions, setupSessions } from './setup-state';
 
@@ -960,6 +961,58 @@ it('makes a design lost before it reached Row-Bot once it is asked again, under 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it('brings what went wrong into view, and says in plain words that a setup is open (U132)', async () => {
+  const seen = vi.fn<(element: Element) => void>();
+  const before = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    'scrollIntoView',
+  );
+  Element.prototype.scrollIntoView = function () {
+    seen(this);
+  };
+  onTestFinished(() => {
+    if (before)
+      Object.defineProperty(Element.prototype, 'scrollIntoView', before);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+  mock.status = 'ready';
+  mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
+  let answer!: (cause: unknown) => void;
+  mock.controller.receipt.mockReturnValue(
+    new Promise((_, reject) => (answer = reject)),
+  );
+  await act(async () => view(null, { kind: 'artifact', mode: 'create' }));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Create Deck' })),
+  );
+  expect(
+    await screen.findByText("Row-Bot hasn't confirmed this setup yet."),
+  ).toBeVisible();
+
+  // Asked by itself, a second after the line is back.
+  await vi.waitFor(
+    () => expect(mock.controller.receipt).toHaveBeenCalled(),
+    3_000,
+  );
+  await act(async () => answer({ code: 'not_found' }));
+
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('nothing was made');
+  expect(seen).toHaveBeenCalledWith(alert);
+});
+
+it('says only "Design ready" once a design whose answer was lost turns out made (U132)', async () => {
+  mock.status = 'ready';
+  mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
+  mock.controller.receipt.mockImplementation(async (id: string) => result(id));
+  await act(async () => view(null, { kind: 'artifact', mode: 'create' }));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Create Deck' })),
+  );
+  expect(await screen.findByText(/^(Design ready|Ready)$/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('lets a design be made when its press was lost and the page never saw the line go (U37)', async () => {
   mock.status = 'ready';
   mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
@@ -1835,4 +1888,43 @@ it('offers a document beside designs and code folders, in a chat only (H3)', asy
   expect(
     screen.queryByRole('radio', { name: 'Document' }),
   ).not.toBeInTheDocument();
+});
+
+it('puts its action in the dialog’s footer, off the fields, for every kind (U123)', async () => {
+  const host = document.body.appendChild(document.createElement('footer'));
+  onTestFinished(() => host.remove());
+  let claims = 0;
+  const slot = {
+    host,
+    claim: () => {
+      claims += 1;
+      return () => {
+        claims -= 1;
+      };
+    },
+  };
+  const { container } = render(
+    <MemoryRouter>
+      <DialogFooterContext.Provider value={slot}>
+        <ResourceSetup conversationId="conversation-a" onPanel={vi.fn()} />
+      </DialogFooterContext.Provider>
+    </MemoryRouter>,
+  );
+  await act(async () => {});
+  const footerButtons = () =>
+    [...host.querySelectorAll('button')].map((button) => button.textContent);
+  expect(footerButtons()).toEqual(['Create Deck']);
+  expect(container).not.toHaveTextContent('Create Deck');
+  expect(claims).toBe(1);
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Code folder' }));
+  expect(footerButtons()).toEqual(['Create draft code folder']);
+  expect(claims).toBe(1);
+
+  // A document's picker brings its own two.
+  await act(async () =>
+    fireEvent.click(screen.getByRole('radio', { name: 'Document' })),
+  );
+  expect(footerButtons()).toEqual(['Cancel', 'Add']);
+  expect(claims).toBe(1);
 });

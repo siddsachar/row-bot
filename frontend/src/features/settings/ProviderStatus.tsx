@@ -133,20 +133,25 @@ function cardState(card: ProviderLiveCard) {
       tone: plan.tone === 'success' ? 'enabled' : plan.tone,
     };
   }
-  if (needsReconnect(card)) return { label: 'Reconnect', tone: 'warning' };
+  if (needsReconnect(card))
+    return { label: 'Sign-in expired', tone: 'warning' };
   // The provider refused the saved key when Row-Bot last read its models.
   if (card.configured && card.key_refused)
     return { label: 'Check key', tone: 'warning' };
   if (card.configured && card.source === 'external_cli')
     return { label: 'Linked', tone: 'saved' };
-  if (card.configured) return { label: 'Connected', tone: 'enabled' };
+  // A subscription is an account: the same words as the accounts under Apps.
+  const account = card.group === 'subscription';
+  if (card.configured)
+    return { label: account ? 'Signed in' : 'Connected', tone: 'enabled' };
   // Signed in on this computer but not in Row-Bot: its hint says so, and its
-  // dialog says Not connected too (U4).
-  if (card.source === 'external_cli_detected')
-    return { label: 'Not connected', tone: 'unknown' };
+  // dialog says Not signed in too (U4).
   if (card.source === 'not_running')
     return { label: 'Not running', tone: 'warning' };
-  return { label: 'Not connected', tone: 'unknown' };
+  return {
+    label: account ? 'Not signed in' : 'Not connected',
+    tone: 'unknown',
+  };
 }
 function canConnect(card: ProviderLiveCard) {
   if (card.provider_id === 'codex')
@@ -193,7 +198,7 @@ function cardDetail(
       .join(' · ');
   const source =
     card.configured && card.provider_id === 'codex' && !card.runtime_enabled
-      ? 'Reconnect ChatGPT to use Codex models in chat'
+      ? 'Sign in again to use Codex models in chat'
       : card.configured &&
           card.provider_id === 'chatgpt_siwc' &&
           !card.runtime_enabled
@@ -201,14 +206,14 @@ function cardDetail(
         : card.configured &&
             card.provider_id === 'xai_oauth' &&
             !card.runtime_enabled
-          ? 'Reconnect xAI Grok to use its models in chat'
+          ? 'Sign in again to use its models in chat'
           : card.provider_id === 'xai_oauth' && !card.configured
             ? card.oauth_client_id_configured
               ? 'Ready to sign in with your xAI account'
               : 'Needs an xAI client ID first: Set up xAI sign-in'
             : sourceLabel(card, place) ||
               (card.configured
-                ? 'Connected'
+                ? cardState(card).label
                 : inKeyTab
                   ? ''
                   : notConnectedDetail(card));
@@ -295,6 +300,7 @@ export default function ProviderStatus({
   onAddServer,
   noServers = false,
   onDownload,
+  onTraceEngine,
   chatgptAccounts,
 }: {
   load: (
@@ -337,6 +343,8 @@ export default function ProviderStatus({
   onAddServer?: (profile?: string) => void;
   /** Add a provider › Download with Row-Bot: Local's Add, with Row-Bot's download open. */
   onDownload?: () => void;
+  /** Add a provider › Trace Engine: connect its app on this computer. */
+  onTraceEngine?: () => void;
   /** The ChatGPT accounts: the official sign-in's notices and its one-time plan notice (C1). */
   chatgptAccounts?: ChatGptAccountsIO;
 }) {
@@ -534,6 +542,14 @@ export default function ProviderStatus({
   const DOWNLOAD = 'Download with Row-Bot (llama.cpp)';
   const offerDownload = (id: string) =>
     id === 'local' && !hideLocal && !!onDownload && matches(DOWNLOAD);
+  // Approved in its own app, so only where that app's screen is.
+  const TRACE = 'Trace Engine';
+  const offerTrace = (id: string) =>
+    id === 'local' &&
+    !hideLocal &&
+    !!onTraceEngine &&
+    place.kind === 'this_computer' &&
+    matches(TRACE);
   const tabs = galleryTabs.filter((item) =>
     item.id === 'server'
       ? !!onAddServer
@@ -551,7 +567,8 @@ export default function ProviderStatus({
             ((item.id === 'server' && matches(SERVER)) ||
               found(item.id).length > 0 ||
               foundServers(item.id).length > 0 ||
-              offerDownload(item.id)),
+              offerDownload(item.id) ||
+              offerTrace(item.id)),
         )
       : [];
   // Links to a kind with nothing connected lead to Add a provider: its key goes there.
@@ -568,7 +585,7 @@ export default function ProviderStatus({
   const galleryTab = tabs.some((item) => item.id === tab)
     ? tab
     : (tabs[0]?.id ?? '');
-  // A link to either way in (the chat's Reconnect) opens ChatGPT's card.
+  // A link to either way in (the chat's Sign in again) opens ChatGPT's card.
   const current = isChatGptRoute(open)
     ? chatgptCard
     : cards.find((card) => card.provider_id === open);
@@ -593,7 +610,7 @@ export default function ProviderStatus({
       return actions;
     if (onSubscription && canConnect(card))
       actions.push({
-        label: `${card.configured ? 'Reconnect' : 'Connect'} ${card.display_name}`,
+        label: `${card.configured ? 'Sign in again to' : 'Connect'} ${card.display_name}`,
         icon: <LogIn size={16} aria-hidden />,
         onSelect: handOff(() =>
           onSubscription(
@@ -702,7 +719,7 @@ export default function ProviderStatus({
                 ) : (
                   <>
                     <LogIn size={16} aria-hidden />
-                    {card.configured ? 'Reconnect' : 'Connect'}
+                    {card.configured ? 'Sign in again' : 'Connect'}
                   </>
                 )}
               </Button>
@@ -800,7 +817,8 @@ export default function ProviderStatus({
           <>
             {!tiles.length && (
               <p className="settings-provider-empty">
-                Nothing is connected yet. Add a provider to choose its models.
+                No subscription or API key yet. Add a provider to choose its
+                models.
               </p>
             )}
             {(Object.keys(groups) as Array<keyof typeof groups>).map(
@@ -1021,7 +1039,8 @@ export default function ProviderStatus({
                   </ul>
                 ) : !found(item.id).length &&
                   !foundServers(item.id).length &&
-                  !offerDownload(item.id) ? (
+                  !offerDownload(item.id) &&
+                  !offerTrace(item.id) ? (
                   <div className="settings-provider-empty">
                     <p>No provider here matches “{find.trim()}”.</p>
                     {elsewhere(item.id).map((other) => (
@@ -1086,6 +1105,30 @@ export default function ProviderStatus({
                         </button>
                       </li>
                     ))}
+                    {offerTrace(item.id) && (
+                      <li>
+                        <button
+                          type="button"
+                          className="settings-provider-option"
+                          onClick={() => {
+                            setAdding(false);
+                            setFind('');
+                            onTraceEngine?.();
+                          }}
+                        >
+                          <span className="settings-provider-mark" aria-hidden>
+                            <Network size={16} aria-hidden />
+                          </span>
+                          <span className="settings-provider-copy">
+                            <strong>{TRACE}</strong>
+                            <small>
+                              Its app runs models on your computers, or online
+                            </small>
+                          </span>
+                          <ChevronRight size={16} aria-hidden />
+                        </button>
+                      </li>
+                    )}
                     {found(item.id).map((card) => (
                       <li key={card.provider_id}>
                         <button

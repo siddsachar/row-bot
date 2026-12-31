@@ -556,7 +556,7 @@ class BlobReader:
         from_editor: dict[str, str] | None = None
         held: list[dict[str, str]] = []
         kept_out: list[dict[str, str]] = []
-        approval_id = first_answer = ""
+        approval_id = refused = first_answer = ""
         chart_position, chart_label = None, ""
         if name == "ToolMessage" and "artifact" in fields:
             chart_position, chart_label = self.chart_artifact(fields["artifact"])
@@ -568,6 +568,7 @@ class BlobReader:
                     "platform_attachments",
                     "platform_media",
                     "platform_media_error",
+                    "platform_refused",
                     "platform_note",
                     "row_bot_ui",
                     "row_bot_turn_context",
@@ -628,8 +629,10 @@ class BlobReader:
                         sentence = self.fields(ui["backup_model"], {"text"})
                         if "text" in sentence and self.node(sentence["text"]).kind == "str":
                             note, content_position = "backup_model", sentence["text"]
-            if name == "AIMessage" and FINAL_CHECK_KEY in metadata and self.node(metadata[FINAL_CHECK_KEY]).kind == "str":
-                first_answer = self.text(metadata[FINAL_CHECK_KEY], MAX_FIRST_ANSWER_BYTES)
+            elif name == "AIMessage" and "platform_public_content" in metadata:
+                # A reply its provider's filter stopped: the chat keeps the words, no model is sent them again.
+                if self.node(metadata["platform_public_content"]).kind == "str":
+                    content_position = metadata["platform_public_content"]
             elif name == "AIMessage" and "row_bot_ui" in metadata:
                 # A delegated agent's approval notice in its parent (B162):
                 # the row names the approval, so React answers it in place.
@@ -651,6 +654,10 @@ class BlobReader:
                     candidate = self.text(metadata["platform_media_error"], 80)
                     if candidate in {"payload_too_large", "media_unavailable"}:
                         media_error = candidate
+                if "platform_refused" in metadata:
+                    refused = self.text(metadata["platform_refused"], 32)
+            if name == "AIMessage" and FINAL_CHECK_KEY in metadata and self.node(metadata[FINAL_CHECK_KEY]).kind == "str":
+                first_answer = self.text(metadata[FINAL_CHECK_KEY], MAX_FIRST_ANSWER_BYTES)
         cut_short = name == "AIMessage" and "response_metadata" in fields and self.cut_short(fields["response_metadata"])
         # Only the personal model's answer says so: never a step that calls a tool (a stuck run's).
         answered_by = ("personal_model" if name == "AIMessage" and not note and not tool_ids and not tool_ids_lazy
@@ -660,7 +667,7 @@ class BlobReader:
                 "tool_call_ids": tool_ids, "tool_calls": tool_calls,
                 "tool_calls_position": None if note else fields.get("tool_calls"), "tool_ids_lazy": tool_ids_lazy,
                 "tool_call_id": self.text(fields["tool_call_id"]) if "tool_call_id" in fields else "",
-                "attachments": attachments, "media": media, "media_error": media_error, "note": note,
+                "attachments": attachments, "media": media, "media_error": media_error, "refused": refused, "note": note,
                 "mid_turn": mid_turn,
                 "linked_from": linked_from, "from_editor": from_editor, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
@@ -705,10 +712,14 @@ class BlobReader:
         return False
 
     def cut_short(self, position: int) -> bool:
-        """Whether a reply's provider metadata says the output token limit ended it (F17)."""
-        from row_bot.providers.stop_reason import stop_reason, stopped_at_output_limit
+        """Whether a reply's provider metadata says the output token limit ended it (F17). Not when it cut off a tool
+        call: the words before one are whole, and the turn went on or said why it ended."""
+        from row_bot.providers.stop_reason import CUT_CALL_KEY, stop_reason, stopped_at_output_limit
 
-        keys = self.fields(position, {"stop_reason", "done_reason", "finish_reason", "status", "incomplete_details"})
+        keys = self.fields(position, {"stop_reason", "done_reason", "finish_reason", "status", "incomplete_details",
+                                      CUT_CALL_KEY})
+        if CUT_CALL_KEY in keys:
+            return False
         metadata: dict[str, Any] = {key: self.text(keys[key], 64)
                                     for key in keys.keys() - {"incomplete_details"}}
         if "incomplete_details" in keys:
@@ -881,6 +892,8 @@ class BlobReader:
             row["media"] = record["media"]
         if record.get("media_error"):
             row["media_error"] = record["media_error"]
+        if record.get("refused"):
+            row["refused"] = record["refused"]
         if record.get("note"):
             row["note"] = record["note"]
         if record.get("mid_turn"):

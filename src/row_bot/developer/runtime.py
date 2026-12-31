@@ -20,7 +20,7 @@ from row_bot.developer.change_ledger import FileChange
 from row_bot.developer.git_places import folder_prefix, own_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
-from row_bot.process_cancellation import run_cancellable_subprocess
+from row_bot.process_cancellation import run_cancellable_subprocess, signal_group
 
 
 @dataclass(frozen=True)
@@ -229,7 +229,7 @@ def _close_process_containment(state: TrackedProcess) -> bool:
             closed = state.job.close()
         elif os.name != "nt":
             try:
-                os.killpg(state.process.pid, signal.SIGKILL)
+                signal_group(state.process, signal.SIGKILL)
                 closed = True
             except ProcessLookupError:
                 closed = True
@@ -471,16 +471,18 @@ def launch_tracked_process(root: pathlib.Path, argv: list[str], command: str, *,
         env: dict[str, str] | None = None,
         on_output: Callable[[str, str], None] | None = None,
         release_on_exit: bool = False,
-        registry_key: str | None = None) -> TrackedProcess:
+        registry_key: str | None = None, contained: bool = True) -> TrackedProcess:
     """Start only after trusted bootstrap containment and current admission.
 
     ``env`` adds variables to the command's environment (Row-Bot's own, without its keys);
     ``on_output`` sees each piece of output as it arrives; ``release_on_exit`` lets what a
     command that ended on its own launched keep running (Stop still ends the whole tree);
     ``registry_key`` keeps the owner in its own bucket of the one registry (default: the folder).
+    ``contained=False`` does without Linux's supervised owner, for a caller whose contained launch this computer
+    refused (``process_containment_unavailable``): the process has its own group, as on a Mac, and Stop ends that.
     """
     identity = process_id or str(uuid.uuid4())
-    if bootstrap_argv is None and sys.platform.startswith("linux"):
+    if contained and bootstrap_argv is None and sys.platform.startswith("linux"):
         if verify_receipt is None:
             # Callers without a durable client command receipt use the same
             # supervised owner. No detached-child group fallback.
@@ -568,9 +570,12 @@ def launch_tracked_process(root: pathlib.Path, argv: list[str], command: str, *,
         finally:
             if not verify_receipt:
                 _close_owned_stream(process.stdin)
-    state.threads = [threading.Thread(target=target, args=args, daemon=True, name="row-bot-developer-process")
-                     for target, args in ((_read_process_frames, (state,)), (_read_bootstrap_errors, (state,)), (admit, ()))]
-    for thread in state.threads:
+    threads = tuple(threading.Thread(target=target, args=args, daemon=True, name="row-bot-developer-process")
+                    for target, args in ((_read_process_frames, (state,)), (_read_bootstrap_errors, (state,)), (admit, ())))
+    state.threads = list(threads)
+    # Not over state.threads: a stop adds its own thread there, even before this ends (output refused at once).
+    # Started twice, it raised here, the watcher below never ran and the process stayed on "stopping" for good.
+    for thread in threads:
         thread.start()
     threading.Thread(target=_watch_tracked_process, args=(state,), daemon=True,
                      name="row-bot-developer-lifetime").start()
@@ -631,7 +636,7 @@ def run_process_control_query(argv: list[str], payload: dict | None = None, *, t
                 overflow.set()
         elif os.name != "nt":
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                signal_group(process, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             except OSError:
@@ -683,13 +688,16 @@ def _workspace_environment(*, reads: bool, lookalike: bool) -> dict[str, str]:
 
 def command_environment() -> dict[str, str]:
     """A workspace command's environment (the agent's shell, Developer Studio): Row-Bot's, without saved keys
-    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself).
+    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself) or
+    browsers (a project's own Playwright is another version, and looked for its browsers among Row-Bot's).
     On a Mac without Apple's command-line tools, ``python3``/``pip3`` say there is no Python instead of opening
     the tools' install dialog (G17)."""
     from row_bot.api_keys import child_environment
     from row_bot.sandbox_places import github_variables
 
     env = {**child_environment(), **github_variables()}
+    if _is_own_browsers(env.get("PLAYWRIGHT_BROWSERS_PATH", "")):
+        del env["PLAYWRIGHT_BROWSERS_PATH"]
     key = next((name for name in env if name.upper() == "PATH"), "PATH")
     own = _own_python_folders()
     if own:
@@ -713,6 +721,19 @@ def _with_projects_python(env: dict[str, str], key: str) -> dict[str, str]:
     parts = [current, *folders] if python_runtime.on_path(current) else [*folders, current]
     env[key] = os.pathsep.join(part for part in parts if part)
     return env
+
+
+def _is_own_browsers(folder: str) -> bool:
+    """Whether *folder* is where Row-Bot keeps the Playwright browsers it uses itself: installed with it, in the
+    hosted image, or in its data folder. The launchers name it in Row-Bot's environment."""
+    if not folder:
+        return False
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    prefix = pathlib.Path(sys.prefix)  # The installed app's Python, or the image's venv beside its browsers.
+    named = os.path.normcase(os.path.realpath(folder))
+    return any(named == os.path.normcase(os.path.realpath(place / "playwright-browsers"))
+               for place in (prefix, prefix.parent, get_row_bot_data_dir()))
 
 
 def _own_python_folders() -> set[str]:

@@ -493,6 +493,19 @@ def image_present(binary: str, image: str) -> bool:
         return False
 
 
+def image_download_words(workspace: Any) -> str:
+    """What preparing would download first, for its card; "" when the container's image is here, or Docker isn't."""
+    from row_bot.developer.state import DEFAULT_SANDBOX_IMAGE
+
+    probe, image = _runtime(), str(workspace.sandbox_image)
+    if not getattr(probe, "available", False) or image_present(probe.binary, image):
+        return ""
+    size = f" ({DEFAULT_IMAGE_DOWNLOAD})" if image == DEFAULT_SANDBOX_IMAGE else ""
+    first = image.split("/", 1)[0]
+    registry = first if "/" in image and ("." in first or ":" in first or first == "localhost") else "Docker Hub"
+    return f"First Row-Bot downloads the container's image, {image}{size}, from {registry}. This happens once."
+
+
 def _container_gone(binary: str, name: str) -> bool:
     try:
         return _docker(binary, "inspect", "--type", "container", name, timeout=15).returncode != 0

@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
-from row_bot.data_paths import default_workspace_root
+from row_bot.data_paths import workspace_folder
 from row_bot.designer.preview import INTERACTIVE_MODES, render_page_html
 from row_bot.designer.state import DesignerProject
 
@@ -92,21 +92,30 @@ def _without_local_font_faces(html: str, families: list[str]) -> str:
     return _FONT_FACE_RE.sub(local, html)
 
 
+_GOOGLE_FONTS_CSS = 'fonts.googleapis.com/css'
+
+
+def _google_font_names(href: str) -> list[str]:
+    """The families a Google Fonts stylesheet asks for; none for any other address."""
+    from urllib.parse import parse_qs, urlsplit
+
+    url = urlsplit(href.strip())
+    if url.scheme != 'https' or url.hostname != 'fonts.googleapis.com' or not url.path.startswith('/css'):
+        return []
+    names = [part.split(':', 1)[0].strip()
+             for value in parse_qs(url.query).get('family', []) for part in value.split('|')]
+    return names if all(names) else []
+
+
 def _carried_font_link(href: str, families: list[str]) -> bool:
     """A Google Fonts stylesheet whose every family Row-Bot has offline, adding them to *families*.
 
     Those faces are embedded from Row-Bot's own files, so nothing from the web is missing (R19).
     """
-    from urllib.parse import parse_qs, urlsplit
-
     from row_bot.designer.fonts import available_offline
 
-    url = urlsplit(href.strip())
-    if url.scheme != 'https' or url.hostname != 'fonts.googleapis.com' or not url.path.startswith('/css'):
-        return False
-    names = [part.split(':', 1)[0].strip()
-             for value in parse_qs(url.query).get('family', []) for part in value.split('|')]
-    if not names or not all(names):
+    names = _google_font_names(href)
+    if not names:
         return False
     for name in names:
         if name in families:
@@ -172,8 +181,6 @@ def _export_context(browser, **options):
         context.set_default_navigation_timeout(10000)
         context.route('**/*', lambda route: route.abort())
     return context
-
-_WORKSPACE = default_workspace_root()
 
 
 def _launch_playwright_browser(playwright):
@@ -468,9 +475,8 @@ _RENDERED_DOM_EXPORT_SCRIPT = r"""
 
 
 def get_export_workspace() -> pathlib.Path:
-    """Return the default export workspace and ensure it exists."""
-    _WORKSPACE.mkdir(parents=True, exist_ok=True)
-    return _WORKSPACE
+    """Return the person's workspace folder, where a design's export goes."""
+    return workspace_folder()
 
 
 _NAME_PUNCTUATION = str.maketrans({"—": "-", "–": "-", "‒": "-", "―": "-", "‘": "'", "’": "'",
@@ -621,6 +627,24 @@ def _embedded_font_css(project: DesignerProject) -> str:
     return css
 
 
+def _without_embedded_font_links(html: str, embedded: str) -> str:
+    """Drop the Google Fonts links whose every font the file has itself, so opening it asks Google for nothing (U134)."""
+    from bs4 import BeautifulSoup
+
+    has = {name.strip().lower() for _quote, name in _FONT_FAMILY_RE.findall(embedded)} if "data:font/" in embedded else set()
+
+    def link(match: re.Match[str]) -> str:
+        tag = BeautifulSoup(match.group(0), "html.parser").find("link")
+        names = _google_font_names(str(tag.get("href") or "")) if tag else []
+        return "" if names and {name.lower() for name in names} <= has else match.group(0)
+
+    html = re.sub(r"<link\b[^>]*>", link, html, flags=re.IGNORECASE)
+    if _GOOGLE_FONTS_CSS in html.lower():
+        return html  # A font the file doesn't have still comes from there.
+    return re.sub(r"<link\b(?=[^>]*\bpreconnect\b)[^>]*\bfonts\.(?:googleapis|gstatic)\.com\b[^>]*>", "", html,
+                  flags=re.IGNORECASE)
+
+
 def _linked_screens_html(project: DesignerProject) -> bytes:
     """The screens as they work in Designer: one shows at a time, and a press goes on to the next. Screens no link
     leads to are in a small Screens menu."""
@@ -644,7 +668,9 @@ def _linked_screens_html(project: DesignerProject) -> bytes:
     # Only Designer's own script runs, whatever a page holds.
     head = f'<meta http-equiv="Content-Security-Policy" content="script-src {runtime_script_csp_source()}">'
     if _STRICT_EXPORT.get() is None:  # A strict export has its pages' fonts already.
-        head += f"<style>{_embedded_font_css(project)}</style>"
+        fonts = _embedded_font_css(project)
+        head += f"<style>{fonts}</style>"
+        html = _without_embedded_font_links(html, fonts)
     if "<meta charset" not in html.lower():
         head = '<meta charset="utf-8">' + head
     html = re.sub(r"<head\b[^>]*>", lambda match: match.group(0) + head, html, count=1, flags=re.IGNORECASE)

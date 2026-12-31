@@ -58,6 +58,19 @@ def read_saved_memory(text: str) -> SavedMemory | None:
     return SavedMemory(found.group(1), subject.group(1).strip() if subject else "", action)
 
 
+def read_updated_memory(text: str) -> SavedMemory | None:
+    """The memory an update_memory result rewrote, or None: nothing changed, or it is held for review and unnamed."""
+    if not isinstance(text, str):
+        return None
+    first, _newline, rest = text.partition("\n")
+    if first.startswith("Approval: "):
+        first, _newline, rest = rest.partition("\n")
+    found, subject = _ID_LINE.search(rest), _SUBJECT_LINE.search(rest)
+    if first != "Memory updated successfully." or found is None or subject is None:
+        return None
+    return SavedMemory(found.group(1), subject.group(1).strip(), "updated")
+
+
 @dataclass
 class _Held:
     entity: dict

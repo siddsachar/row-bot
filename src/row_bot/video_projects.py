@@ -171,6 +171,9 @@ class Version:
     narration: str = ""
     captions: bool = False
     voice_lines: bool = True
+    # Asked for with no sound at all: made without any, not even its clips' own. Its lines, voices, music and effects
+    # stay with it, to be heard again once this is off.
+    silent: bool = False
     # Its shape ("" keeps its first video's) and its other shapes or GIF, each an edit: shape -> edit id.
     aspect: str = ""
     exports: dict[str, str] = field(default_factory=dict)
@@ -298,7 +301,8 @@ def _load(path: Path) -> Project | None:
                 note=str(item.get("note") or ""), scenes=scenes, music=str(item.get("music") or ""),
                 music_volume=float(item.get("music_volume", 0.3)), narration=str(item.get("narration") or ""),
                 captions=bool(item.get("captions")),
-                voice_lines=bool(item.get("voice_lines", True)), status=str(item.get("status") or ""),
+                voice_lines=bool(item.get("voice_lines", True)), silent=bool(item.get("silent")),
+                status=str(item.get("status") or ""),
                 aspect=str(item.get("aspect") or ""), brand=bool(item.get("brand", True)),
                 voice=str(item.get("voice") or ""), voice_speed=float(item.get("voice_speed") or 0),
                 exports={str(key): str(value) for key, value in (item.get("exports") or {}).items()
@@ -871,11 +875,11 @@ def create(conversation_id: str, title: str, scenes: list[Any], *, music: str = 
            by: By = "row-bot", note: str = "", voice: str = "", voice_speed: float | None = None,
            logline: str = "", approvals: list[str] | None = None, cast: dict[str, Any] | None = None,
            music_mood: str = "", on_beat: bool = False, kept: list[str] | None = None,
-           look: dict[str, Any] | None = None) -> Project:
+           look: dict[str, Any] | None = None, silent: bool = False) -> Project:
     """A new project with its first version; the approval lines of reading files outside the workspace join
     *approvals*, and the characters whose voice was kept with them in Library › Media join *kept*. *look*: its
     recipe, grade, grain, letterbox, transitions and caption style (C5, C7), each left out for the recipe's; its
-    captions, None for the recipe's."""
+    captions, None for the recipe's. *silent*: made with no sound at all, whatever else it's given."""
     conversation = str(conversation_id or "").strip()
     if not conversation:
         raise ProjectError("Video projects belong to a conversation.")
@@ -896,7 +900,7 @@ def create(conversation_id: str, title: str, scenes: list[Any], *, music: str = 
         version = Version(number=1, at=time.time(), by=by, note=_text(note, MAX_NOTE) or "First version",
                           scenes=cleaned, music=_music(music),
                           music_volume=_volume(music_volume), narration=_text(narration, 200), captions=bool(captions),
-                          voice_lines=bool(voice_lines), aspect=_aspect(aspect), brand=bool(brand),
+                          voice_lines=bool(voice_lines), silent=bool(silent), aspect=_aspect(aspect), brand=bool(brand),
                           voice=chosen, voice_speed=_voice_speed(voice_speed),
                           logline=_text(logline, MAX_LOGLINE), music_mood=_mood(music_mood), on_beat=bool(on_beat),
                           cast=_cast(cleaned, cast, {}, chosen, kept), **finish)
@@ -939,12 +943,15 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
            brand: bool | None = None, voice: str | None = None, voice_speed: float | None = None,
            logline: str | None = None, approvals: list[str] | None = None, cast: dict[str, Any] | None = None,
            music_mood: str | None = None, on_beat: bool | None = None, kept: list[str] | None = None,
-           look: dict[str, Any] | None = None) -> Version:
+           look: dict[str, Any] | None = None, silent: bool | None = None) -> Version:
     """A new version with these changes; ``base`` is the version they were made on (refused when it isn't the
     latest, so two editors never overwrite each other). Row-Bot's scenes are refused when they were changed since the
     chat last saw them; anything else it changes lands on the latest version. Approval lines and kept voices join
-    *approvals* and *kept*, as in ``create``; *look* changes the choices it names (C5)."""
+    *approvals* and *kept*, as in ``create``; *look* changes the choices it names (C5). *silent* left out, giving the
+    video music, a narration or its voice lines is asking to hear them."""
     finish = _look(look or {})
+    if silent is None and (music or narration or voice_lines):
+        silent = False
     with _LOCK:
         fresh = get(project.project_id, project.conversation_id)
         if fresh is None:
@@ -968,6 +975,7 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
             narration=latest.narration if narration is None else _text(narration, 200),
             captions=latest.captions if captions is None else bool(captions),
             voice_lines=latest.voice_lines if voice_lines is None else bool(voice_lines),
+            silent=latest.silent if silent is None else bool(silent),
             aspect=latest.aspect if aspect is None else _aspect(aspect),
             brand=latest.brand if brand is None else bool(brand),
             voice=latest.voice if voice is None else _voice(voice),
@@ -997,7 +1005,7 @@ def restore(project: Project, number: int, *, by: By) -> Version:
         version = Version(number=fresh.latest.number + 1, at=time.time(), by=by, note=f"Back to version {number}",
                           scenes=[Scene(**asdict(scene)) for scene in old.scenes], music=old.music,
                           music_volume=old.music_volume, narration=old.narration, captions=old.captions,
-                          voice_lines=old.voice_lines,
+                          voice_lines=old.voice_lines, silent=old.silent,
                           aspect=old.aspect, exports=dict(old.exports), brand=old.brand, voice=old.voice,
                           voice_speed=old.voice_speed, logline=old.logline, cast=dict(old.cast),
                           music_mood=old.music_mood, on_beat=old.on_beat,
@@ -1377,8 +1385,15 @@ def stop_all(*, timeout: float | None = None) -> int:
 
 
 def _says_lines(version: Version) -> bool:
-    """Its scenes' lines are said one by one: voice lines on, and no narration said over the whole video."""
-    return version.voice_lines and not version.narration
+    """Its scenes' lines are said one by one: voice lines on, no narration said over the whole video, and not made
+    without sound."""
+    return version.voice_lines and not version.narration and not version.silent
+
+
+def _nothing_planned(version: Version) -> bool:
+    """No voice, music or effects: whatever is heard is its clips' own sound, when they have any."""
+    return not (_says_lines(version) and any(scene.line for scene in version.scenes)
+                or version.narration or version.music or any(scene.effects for scene in version.scenes))
 
 
 def export(project: Project, shape: str, number: int | None = None, *, download: bool = False) -> Version:
@@ -1735,6 +1750,10 @@ def _make_until_stopped(making: _Making, download: bool, cloud_agreed: bool) -> 
     version = project.version(number) if project is not None else None
     if project is None or version is None:
         return
+    muted = version.silent
+    if muted:  # As if it had none of them, in this make only.
+        version = replace(version, music="", narration="", on_beat=False, voice_lines=False, clean_voice=False,
+                          scenes=[replace(scene, effects=[]) for scene in version.scenes])
     reason = ""
     try:
         narrated = narrator(version)
@@ -1835,7 +1854,7 @@ def _make_until_stopped(making: _Making, download: bool, cloud_agreed: bool) -> 
         edit = video_edits.start(video_edits.Request(
             conversation_id=conversation_id, kind="video", sources=media, steps=steps,
             output_name=_file_name(project.title, ".mp4", shape.replace(":", "x")),
-            download=download, sounds=sounds, check=True,
+            download=download, sounds=sounds, check=True, mute=muted,
             silent=not (version.voice_lines or version.narration or version.music
                         or any(scene.effects for scene in version.scenes)),
             footage=[known.get(scene.source, Footage()) for scene in version.scenes],
@@ -2064,6 +2083,7 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
         "narration": version.narration,
         "captions": version.captions,
         "voice_lines": version.voice_lines,
+        "silent": version.silent,
         "status": _status(version, edit),
         "problem": version.problem or (edit.detail if edit is not None and edit.status == "failed" else ""),
         "edit": None if edit is None else video_edits.view(edit),
@@ -2236,7 +2256,15 @@ def summary(project: Project, number: int | None = None) -> str:
         drawn = makes.count("new")
         lines.append(f"Drew {drawn} changed scene{'s' if drawn != 1 else ''} again and reused "
                      f"{makes.count('reused')} unchanged.")
-    if data["narration"]:
+    if data["silent"]:
+        said = [str(number) for number, scene in enumerate(data["scenes"], start=1) if scene["line"]]
+        scenes = f"scene{'s' if len(said) > 1 else ''} {', '.join(said)}"
+        lines.append("Sound: none, as asked. Its lines, music and effects are kept, not heard; silent false brings "
+                     "them back." + (f" Tell the person that the words of {scenes} won't be heard." if said else ""))
+    elif data["status"] == "draft" and shown is not None and not freed and _nothing_planned(shown):
+        lines.append("Sound: no voice, music or effects planned. If the person asked for no sound, change it now with "
+                     "silent true; if they didn't, a video to watch needs lines or music.")
+    if data["narration"] and not data["silent"]:
         lines.append(f"Narration: {data['narration']}, said over the whole video (the lines above aren't said "
                      "one by one).")
     from row_bot import video_brand
@@ -2244,7 +2272,9 @@ def summary(project: Project, number: int | None = None) -> str:
     if data["cast"]:
         lines.append("Voices: " + ", ".join(f"{item['name']} {item['voice']}" for item in data["cast"])
                      + " (each character's lines in its own voice).")
-    if data["music"] == FIT:
+    if data["silent"]:
+        pass
+    elif data["music"] == FIT:
         lines.append(f"Music: made to fit the cut, {data['music_mood']}, its sections changing where the music cue does"
                      + (", with the cuts on its beat." if data["on_beat"] else "."))
     elif data["music"] and data["on_beat"]:

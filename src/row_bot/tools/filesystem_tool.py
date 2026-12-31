@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot import text_files
-from row_bot.data_paths import is_private_data_path
+from row_bot.data_paths import is_private_data_path, workspace_gone
 from row_bot.tools.base import BaseTool
 from row_bot.tools.workspace_delete import ONLY_THEM
 from row_bot.tools import file_change_text, registry
@@ -90,15 +90,13 @@ class FileSystemTool(BaseTool):
 
     # ── Build the toolkit tools ──────────────────────────────────────────────
     def _get_workspace_root(self) -> str:
-        import os
-        root = self.get_config("workspace_root", "")
-        if not root:
-            from row_bot.data_paths import default_workspace_root
+        """The turn's workspace folder. A default one is never saved as the person's choice: on another computer,
+        after a restore, that folder wouldn't be there."""
+        from row_bot.data_paths import workspace_folder
 
-            root = str(default_workspace_root())
-            self.set_config("workspace_root", root)
-        os.makedirs(root, exist_ok=True)
-        return root
+        folder = workspace_folder(create=False)
+        # One that has gone during the turn keeps its tools: each says so (``workspace_gone``) and makes nothing.
+        return str(folder if workspace_gone(folder) else workspace_folder())
 
     def _get_selected_operations(self) -> list[str]:
         ops = self.get_config("selected_operations", DEFAULT_OPERATIONS)
@@ -1059,6 +1057,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         return _move_taken(here, there, to)
 
     def _wrapped(**kwargs):
+        if gone := workspace_gone(root_dir):
+            return f"Error: {gone}"
         given_source = kwargs.get("source_path")
         whole = (_delete_refusal(kwargs, root_dir) if operation == "file_delete" else
                  _move_refusal(kwargs, root_dir) if operation == "move_file" else "")
@@ -1116,15 +1116,19 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, kwargs, (Path(root_dir) / target).resolve(), root_dir)
         return result
 
+    def gone_first() -> str:
+        gone = workspace_gone(root_dir)
+        return f"Error: {gone}" if gone else ""
+
     if operation == "file_delete":
         # Read by the approval gate before it asks: what can't be deleted gets no card (5.6 Shell-b), and a
         # workspace folder's card names it a folder and counts what goes with it.
-        _wrapped.row_bot_refuses_first = lambda kwargs: _delete_refusal(kwargs, root_dir)
+        _wrapped.row_bot_refuses_first = lambda kwargs: gone_first() or _delete_refusal(kwargs, root_dir)
         _wrapped.row_bot_card = lambda kwargs: _delete_card(kwargs, root_dir)
     elif operation in _WHOLE_WORKSPACE_REFUSALS:
         # Read by the approval gate before it asks: moving the whole workspace gets no card (5.6 Shell-b).
         # Nor does one onto a file in the workspace; elsewhere the tool says so only once it may look there.
-        _wrapped.row_bot_refuses_first = lambda kwargs: (_move_refusal(kwargs, root_dir) or _moves_git(kwargs)
+        _wrapped.row_bot_refuses_first = lambda kwargs: (gone_first() or _move_refusal(kwargs, root_dir) or _moves_git(kwargs)
                                                          or _moves_onto(kwargs))
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
@@ -1253,7 +1257,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
                 file_path = f"Received Files/{file_path}"
 
         if not resolved.exists():
-            return f"Error: file not found: {file_path}"
+            gone = workspace_gone(root_dir)  # A file of this chat's own is still read.
+            return f"Error: {gone}" if gone else f"Error: file not found: {file_path}"
 
         # ── Image files — what they are, never their bytes as text ────
         from row_bot.file_context import IMAGE_EXTENSIONS
@@ -1274,6 +1279,20 @@ def _make_pdf_aware_read_tool(root_dir: str):
                 return f"Image: {file_path} ({size_str}). {look}{show}."
             except Exception as exc:
                 return f"Error reading image '{file_path}': {exc}"
+
+        # ── Videos, by their content — what they are, never their bytes as text ────
+        from row_bot.media_sources import is_video
+        try:
+            with resolved.open("rb") as handle:
+                video = is_video(handle.read(64))
+        except OSError:
+            video = False  # Said below, as for any file that can't be read.
+        if video:
+            from row_bot.agent import tool_offered
+
+            watch = (f"watch_video shows it: video='{file_path}'" if tool_offered("watch_video", parent="vision") else
+                     "It can't be watched here, so nothing is known of what it shows or whether it plays well")
+            return f"Video: {file_path} ({max(1, round(resolved.stat().st_size / 1024)):,} KB), not text. {watch}."
 
         # ── Structured data files (CSV, Excel, JSON) ────────────────────
         from row_bot.data_reader import NotATable, can_read_data_files, is_data_file, read_table
@@ -1387,7 +1406,8 @@ def _make_export_to_pdf_tool(root_dir: str):
 
     def export_to_pdf(content: str, filename: str) -> str:
         """Render markdown/text content as a PDF in the workspace."""
-
+        if gone := workspace_gone(root_dir):
+            return f"Error: {gone}"
         fname = filename.strip()
         if not fname.lower().endswith(".pdf"):
             fname += ".pdf"

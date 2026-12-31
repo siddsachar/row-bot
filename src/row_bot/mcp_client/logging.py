@@ -56,8 +56,13 @@ def log_event(event: str, level: int = logging.INFO, **fields: Any) -> None:
 
 def redact(text: str, values: list[str] | tuple = ()) -> str:
     """``text`` with each secret value, as given or as an address carries it, replaced by ``…``."""
-    from urllib.parse import quote
-    for value in sorted(set(values), key=len, reverse=True):
+    from urllib.parse import quote, unquote
+    found = set(values)
+    for value in values:  # An address with a password in it (a database's): the password alone stays out too.
+        if password := re.match(r"[A-Za-z][A-Za-z0-9+.-]*://[^:/?#\s]*:(\S+)@", value):
+            found.add(":" + password[1] + "@")
+            found.update(form for form in (password[1], unquote(password[1])) if len(form) >= 4)
+    for value in sorted(found, key=len, reverse=True):
         for form in {value, quote(value, safe=""), quote(value, safe="-._~")}:
             text = text.replace(form, "…")
     return text

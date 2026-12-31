@@ -431,7 +431,7 @@ const EXACT: Record<string, Verb> = {
 // "Checked" is said only of a tool whose name reads: one that sends or deletes ("send_email") keeps its own words.
 const PATTERNS: Array<[RegExp, Verb]> = [
   [
-    /(^|_)web_search$|^(duckduckgo|tavily|brave|serp|google)(_|$)/,
+    /(^|_)web_search$|^(duckduckgo|youcom|searchapi|tavily|brave|serp|google)(_|$)/,
     verb('Searched the web', 'Searching the web', Globe),
   ],
   [/^browser_/, verb('Used the browser', 'Using the browser', Globe)],
@@ -541,6 +541,38 @@ export function skipReason(
 ): 'Denied' | 'Stopped' | null {
   if (step.status !== 'cancelled') return null;
   return DENIED.test(step.safe_summary) ? 'Denied' : 'Stopped';
+}
+
+const DENIED_BY_YOU = { why: 'you said no', tag: 'Denied' };
+
+/** Who refused a step, said after what it didn't do, and as its own tag. */
+const REFUSALS: Record<
+  NonNullable<TranscriptTraceItem['refused']>,
+  { why: string; tag: string }
+> = {
+  block: { why: 'this chat is on Block', tag: 'This chat is on Block' },
+  denied: DENIED_BY_YOU,
+  changed: {
+    why: 'it changed after it was approved',
+    tag: 'Changed after approval',
+  },
+  nobody: {
+    why: 'nobody was there to approve it',
+    tag: 'Nobody there to approve it',
+  },
+  policy: { why: 'not allowed', tag: 'Not allowed' },
+};
+
+/**
+ * Why a step was refused, so nothing was done (U69), or null for one that ran, failed or was stopped. Row-Bot says
+ * who refused it; a step saved before it did is read from its status and its approval line.
+ */
+export function refusalOf(
+  step: TranscriptTraceItem,
+): { why: string; tag: string } | null {
+  if (step.refused) return REFUSALS[step.refused];
+  if (step.status === 'blocked') return REFUSALS.policy;
+  return skipReason(step) === 'Denied' ? DENIED_BY_YOU : null;
 }
 
 /**
@@ -769,6 +801,10 @@ export type ActivitySummary = {
   failed: number;
   /** Steps that never ran: denied, blocked or cancelled. */
   skipped: number;
+  /** Those of them that were refused, by you, the chat's level or a rule (U69). */
+  refused?: number;
+  /** What the refused steps say when nothing else ran: "Didn't write a file · this chat is on Block". */
+  refusal?: string;
   pending: number;
   /** Distinct tool glyphs in call order, at most four. */
   icons: LucideIcon[];
@@ -819,6 +855,25 @@ export function isAttention(status: StepStatus) {
   return ATTENTION.has(status);
 }
 
+/** "Didn't write a file · this chat is on Block", or "3 tools refused · you said no" when they share why. */
+function refusalLine(steps: TranscriptTraceItem[]): string {
+  const reasons = steps.map((step) => refusalOf(step)!.why);
+  const why = reasons.every((reason) => reason === reasons[0])
+    ? reasons[0]
+    : '';
+  const [step] = steps;
+  const what =
+    steps.length > 1
+      ? `${steps.length} tools refused`
+      : [
+          step.app?.tool ? step.app.name : '',
+          stepVerb(step.canonical_name, step.status, step.app),
+        ]
+          .filter(Boolean)
+          .join(' · ');
+  return why ? `${what} · ${why}` : what;
+}
+
 export function summarizeActivity(
   groups: TranscriptTraceGroup[],
 ): ActivitySummary {
@@ -828,6 +883,7 @@ export function summarizeActivity(
     const icon = stepIcon(step.canonical_name);
     if (!icons.includes(icon) && icons.length < 4) icons.push(icon);
   }
+  const refused = steps.filter((step) => refusalOf(step));
   return {
     total: steps.length,
     failed: steps.filter(
@@ -838,6 +894,8 @@ export function summarizeActivity(
     skipped: steps.filter(
       (step) => step.status === 'blocked' || step.status === 'cancelled',
     ).length,
+    refused: refused.length,
+    refusal: refused.length ? refusalLine(refused) : '',
     pending: steps.filter((step) => step.status === 'pending').length,
     icons,
     current:
@@ -848,9 +906,13 @@ export function summarizeActivity(
   };
 }
 
-/** "Used 3 tools", "Used 2 tools · 1 failed · 1 skipped", "1 tool skipped". */
+/** "Used 3 tools", "Used 2 tools · 1 failed · 1 refused" (of three), "Didn't write a file · you said no", "1 tool skipped". */
 export function activityLabel(summary: ActivitySummary): string {
   const noun = summary.total === 1 ? 'tool' : 'tools';
+  const { refused = 0 } = summary;
+  // Every step was refused: the closed line says what wasn't done, and why (U69).
+  if (summary.total && refused === summary.total && summary.refusal)
+    return summary.refusal;
   // Nothing ran: every step was denied, blocked or cancelled.
   if (summary.total && summary.skipped === summary.total)
     return `${summary.total} ${noun} skipped`;
@@ -863,10 +925,13 @@ export function activityLabel(summary: ActivitySummary): string {
     !summary.pending
   )
     return summary.total === 1 ? 'Asked you a question' : 'Asked you questions';
+  // What was refused never ran, so it isn't among the tools used.
+  const used = summary.total - refused;
   return [
-    `Used ${summary.total} ${noun}`,
+    `Used ${used} ${used === 1 ? 'tool' : 'tools'}`,
     summary.failed ? `${summary.failed} failed` : '',
-    summary.skipped ? `${summary.skipped} skipped` : '',
+    refused ? `${refused} refused` : '',
+    summary.skipped > refused ? `${summary.skipped - refused} skipped` : '',
   ]
     .filter(Boolean)
     .join(' · ');

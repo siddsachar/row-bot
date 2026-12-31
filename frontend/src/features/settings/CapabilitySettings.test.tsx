@@ -225,6 +225,8 @@ it('confirms removing a server, then drops its row once the original command suc
   expect(props.review.mock.calls[0][0].intent).toEqual({
     operation: 'delete',
     server_id: serverId,
+    // Its question says that its keys go: they do (U146).
+    delete_credentials: true,
   });
   await waitFor(() => expect(onRemoved).toHaveBeenCalledWith(serverId));
   expect(
@@ -234,6 +236,52 @@ it('confirms removing a server, then drops its row once the original command suc
   expect(
     screen.getByText('Add a server to give Row-Bot new tools.'),
   ).toBeVisible();
+});
+
+it('says when a removed server’s key or connection stayed, and finishes it with one press (U146)', async () => {
+  const props = options();
+  const answer = props.execute.getMockImplementation();
+  props.execute.mockReset();
+  props.execute.mockImplementationOnce(async (command) => ({
+    command_id: command.command_id,
+    status: 'partial',
+    mcp_configuration: {
+      status: 'partial',
+      code: 'mcp_cleanup_incomplete',
+      revision: 'd'.repeat(64),
+    },
+  }));
+  props.execute.mockImplementation(answer!);
+  render(<CapabilitySettings {...props} />);
+  await chooseRow('Synthetic', 'Remove server…');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove server' }));
+  expect(
+    await screen.findByText(/keychain wouldn’t delete its key/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Finish removing' }));
+  await screen.findByText(/^Server removed\./);
+  expect(props.execute.mock.calls[1]).toEqual(props.execute.mock.calls[0]);
+});
+
+it('warns when a header’s key would go to a plain http:// address elsewhere (U147)', async () => {
+  const props = options();
+  render(<CapabilitySettings {...props} />);
+  const dialog = await openAdd();
+  const warning = () =>
+    within(dialog).queryByText(/your key travels unencrypted/);
+  fireEvent.click(within(dialog).getByRole('radio', { name: 'HTTP' }));
+  const address = within(dialog).getByLabelText('Address');
+  fireEvent.change(address, { target: { value: 'http://192.0.2.10/mcp' } });
+  expect(warning()).toBeNull(); // No key yet.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add header' }));
+  fireEvent.change(within(dialog).getByLabelText('Headers value 1'), {
+    target: { value: 'synthetic' },
+  });
+  expect(warning()).toBeVisible();
+  for (const own of ['http://127.0.0.1:9000/mcp', 'https://192.0.2.10/mcp']) {
+    fireEvent.change(address, { target: { value: own } });
+    expect(warning()).toBeNull();
+  }
 });
 
 it('opens the same Remove confirmation when the server details ask for it', async () => {
@@ -359,7 +407,10 @@ it('after a new sign-in keeps the typed server without its keys, and never repea
   render(<CapabilitySettings {...props} />);
   await rowMenu('Synthetic');
   const { session } = props;
-  const command = { command_id: 'lost' };
+  const command = {
+    command_id: 'lost',
+    payload: { intent: { operation: 'add' } },
+  };
   act(() =>
     session.update({
       draft: {
@@ -517,6 +568,35 @@ it('supports explicit rename and a pasted configuration without launch activity'
     import_json: '{"mcpServers":{"new":{"command":"synthetic"}}}',
   });
   await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(2));
+});
+
+it('names the variables a pasted setup asks for before it is added', async () => {
+  const props = options();
+  props.review.mockImplementation(async (payload) => ({
+    configuration_revision: payload.configuration_revision,
+    action_digest: 'c'.repeat(64),
+    nonce: 'synthetic',
+    asked_for: ['NOTES_TOKEN', 'OPENAI_API_KEY'],
+  }));
+  render(<CapabilitySettings {...props} />);
+  const dialog = await openAdd();
+  fireEvent.click(within(dialog).getByRole('radio', { name: 'Paste JSON' }));
+  fireEvent.change(screen.getByLabelText('Server configuration (JSON)'), {
+    target: { value: '{"mcpServers":{"new":{"command":"synthetic"}}}' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Add from JSON' }));
+  const names = await screen.findByRole('region', {
+    name: 'Variables this setup asks for',
+  });
+  expect(names.textContent?.split('\n')).toEqual([
+    'NOTES_TOKEN',
+    'OPENAI_API_KEY',
+  ]);
+  expect(screen.getByText(/under Environment variables/)).toBeVisible();
+  expect(props.execute).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Add without them' }));
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(1));
+  expect(props.review).toHaveBeenCalledTimes(2);
 });
 
 it('aborts cold reads on authentication disposal and ignores late saved rows', async () => {

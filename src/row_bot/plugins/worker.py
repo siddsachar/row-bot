@@ -93,18 +93,22 @@ def _worker_environment(directory: Path) -> dict[str, str]:
         "APPDATA": str(directory), "LOCALAPPDATA": str(directory), "TEMP": str(directory),
         "TMP": str(directory), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
         "PIP_CONFIG_FILE": os.devnull, "NETRC": str(directory / ".disabled-netrc")})
+    if directory.drive:  # Windows' older names for the same folder: the MCP SDK would add the person's own.
+        environment.update(HOMEDRIVE=directory.drive, HOMEPATH=str(directory)[len(directory.drive):])
     return environment
 
 
 def _run_directory() -> Path:
     """A fresh folder for one worker run, ``plugin_worker_runs/<12 hex>``: short, for Windows (see _check_path_length)."""
     from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.plugins import worker_runs
     from row_bot.plugins.sandbox import _checked_path
 
     root = get_row_bot_data_dir(create=False).absolute()
     _checked_path(Path(root.anchor), root)
+    worker_runs.hold()
     directory = root
-    for index, name in enumerate(("plugin_worker_runs", uuid4().hex[:_RUN_NAME_LENGTH])):
+    for index, name in enumerate((worker_runs.FOLDER, uuid4().hex[:_RUN_NAME_LENGTH])):
         directory /= name
         directory.mkdir(exist_ok=index < 1)
         _checked_path(root, directory)
@@ -368,7 +372,7 @@ class PluginWorker:
                 self._call_lock.release()
 
     def close(self) -> bool:
-        from row_bot.process_cancellation import request_process_stop
+        from row_bot.process_cancellation import request_process_stop, signal_group
 
         with self._lifecycle_lock:
             self._closed.set()
@@ -382,6 +386,7 @@ class PluginWorker:
             except RuntimeError:
                 pass  # A just-finished callback may already have closed its loop.
         if process is None:
+            self._leave_folder()
             return not callbacks
         # A timed-out call and the peer watcher close at once: the second waits for the first's verdict (the job
         # may take 10 s to empty and the process 10 s to be signalled on a busy machine) and then reuses it.
@@ -395,7 +400,7 @@ class PluginWorker:
                 # start_new_session creates this owned process group. Kill the
                 # group even when the direct child has already exited.
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    signal_group(process, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 except OSError:
@@ -414,9 +419,21 @@ class PluginWorker:
             with self._lifecycle_lock:
                 if tree_stopped and process.poll() is not None:
                     self._process_quiesced.set()
-                return self._process_quiesced.is_set() and not self._callbacks
+                quiesced, idle = self._process_quiesced.is_set(), not self._callbacks
+            if quiesced:
+                self._leave_folder()
+            return quiesced and idle
         finally:
             self._close_lock.release()
+
+
+    def _leave_folder(self) -> None:
+        """Its program has ended, or never started: its folder goes."""
+        from row_bot.plugins import worker_runs
+
+        directory, self.directory = self.directory, None
+        if directory is not None:
+            worker_runs.remove(directory)
 
 
 def _text(value: Any, maximum: int, *, name: bool = False) -> str:

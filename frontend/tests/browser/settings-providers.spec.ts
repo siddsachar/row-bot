@@ -164,6 +164,31 @@ test('A provider’s API key is replaced in its sheet', async ({ page }) => {
   );
 });
 
+test('A provider’s API key is removed after one question, asked above its sheet (U135)', async ({
+  page,
+}, info) => {
+  await fixture(page, 'provider-credentials');
+  await page.goto('/app-v2/settings/models');
+  const sheet = await openProvider(page, 'OpenAI API');
+  await sheet.locator('summary', { hasText: 'API key' }).click();
+  await sheet.getByRole('button', { name: 'Remove key' }).click();
+  const question = page.getByRole('dialog', {
+    name: 'Remove the OpenAI API key?',
+  });
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  const layer = (dialog: Locator) =>
+    dialog.evaluate((node) => Number(getComputedStyle(node).zIndex));
+  // Not in reach of the screen reader’s tree while the question is open.
+  const under = page.locator('.settings-provider-sheet');
+  expect(await layer(question)).toBeGreaterThan(await layer(under));
+  await screenshot(page, info, 'remove-key-question');
+  await question.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(sheet).toContainText('API key removed.');
+  await expect(sheet.getByRole('button', { name: 'Remove key' })).toHaveCount(
+    0,
+  );
+});
+
 test('A keyed custom endpoint opens its credential dialog after Save', async ({
   page,
 }, info) => {
@@ -266,7 +291,7 @@ test.describe('ChatGPT sign-in page', () => {
     await expect(dialog.getByRole('button', { name: 'Check now' })).toHaveCount(
       0,
     );
-    await expect(dialog.getByText('Not connected')).toHaveCount(0);
+    await expect(dialog.getByText('Not signed in')).toHaveCount(0);
     // Connected, the dialog closes by itself and the sheet no longer offers Connect (#1707).
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     await expect(
@@ -275,7 +300,7 @@ test.describe('ChatGPT sign-in page', () => {
   });
 });
 
-test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, as Home does (R1)', async ({
+test('A ChatGPT sign-in that can’t be read here says Not signed in in its dialog too (R1)', async ({
   page,
 }, info) => {
   // 5.4.1 real-user test: a copied profile folder showed “Connected · Expires …” in Manage.
@@ -296,13 +321,13 @@ test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, 
     const sheet = await openProvider(page, 'ChatGPT');
     await sheet
       .getByRole('region', { name: 'ChatGPT (Codex)', exact: true })
-      .getByRole('button', { name: /^(Re)?[Cc]onnect$/ })
+      .getByRole('button', { name: /^(Connect|Sign in again)$/ })
       .click();
     const dialog = page.getByRole('dialog', {
       name: 'ChatGPT / Codex',
     });
-    await expect(dialog.getByText('Not connected')).toBeVisible();
-    await expect(dialog.getByText(/^Connected/)).toHaveCount(0);
+    await expect(dialog.getByText('Not signed in')).toBeVisible();
+    await expect(dialog.getByText(/^Signed in/)).toHaveCount(0);
     await expect(dialog.getByText(/Expires/)).toHaveCount(0);
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });
@@ -451,7 +476,7 @@ test('Signed in to Codex only, the official way in offers Continue with ChatGPT 
   const sheet = page.getByRole('dialog', { name: 'ChatGPT' });
   const official = sheet.getByRole('region', { name: 'ChatGPT (official)' });
   const codex = sheet.getByRole('region', { name: 'ChatGPT (Codex)' });
-  await expect(codex).toContainText('Connected');
+  await expect(codex).toContainText('Signed in');
   await expect(
     codex.getByRole('button', { name: 'Continue with ChatGPT' }),
   ).toHaveCount(0);

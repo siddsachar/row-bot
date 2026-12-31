@@ -36,6 +36,8 @@ import {
   StatusLine,
 } from './anatomy';
 import { mcpRevision, reviewFresh } from './mcp-revision';
+import { plainHttpElsewhere } from './plain-http';
+import { PlainHttpWarning } from './PlainHttpWarning';
 
 export type McpConfigurationPage = {
   schema_version: 1;
@@ -68,10 +70,13 @@ export type McpConfigurationIntent = {
   server_id?: string;
   fields?: Record<string, unknown>;
   import_json?: string;
+  /** With `delete`: its saved keys and sign-ins go too. */
+  delete_credentials?: boolean;
 };
 export type McpConfigurationReview = {
   configuration_revision: string;
   action_digest: string;
+  asked_for?: string[];
   nonce?: string;
 };
 export type McpConfigurationCommand = {
@@ -536,7 +541,7 @@ function ServerRow({
 /**
  * Settings › MCP › Servers (B262): the saved servers first, each with one
  * action by state and the rest in its ⋯; Add server opens one dialog
- * (Browse, Manual, Paste JSON) that ends by opening the new server's
+ * (Manual, Paste JSON) that ends by opening the new server's
  * details. Every save is the same reviewed configuration command as before.
  */
 export default function CapabilitySettings({
@@ -551,6 +556,8 @@ export default function CapabilitySettings({
 }: CapabilitySettingsProps) {
   const place = usePlace();
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  // The variables a pasted setup asked for, once its review said so: adding it then takes a second press.
+  const [askedFor, setAskedFor] = useState({ imported: '', names: '' });
   const [dialogOpen, setDialogOpen] = useState(false);
   const [mode, setMode] = useState<AddMode>(() =>
     session.getSnapshot().draft.operation === 'import' ? 'json' : 'manual',
@@ -684,6 +691,10 @@ export default function CapabilitySettings({
       reviewed: null,
       message: '',
     });
+  const asked =
+    askedFor.imported && askedFor.imported === draft.imported
+      ? askedFor.names
+      : '';
   const requestReview = async (
     override?: McpConfigurationIntent,
     origin = 'editor',
@@ -728,7 +739,16 @@ export default function CapabilitySettings({
         result.configuration_revision !== command.payload.configuration_revision
       )
         throw Error();
-      if (!abort.signal.aborted) {
+      const names = (result.asked_for ?? []).join('\n');
+      const imported = intent.import_json ?? '';
+      if (
+        !abort.signal.aborted &&
+        names &&
+        (askedFor.imported !== imported || askedFor.names !== names)
+      ) {
+        setAskedFor({ imported, names });
+        session.update({ busy: '' });
+      } else if (!abort.signal.aborted) {
         const attempt = { command, review: result };
         session.update({
           reviewed: attempt,
@@ -818,7 +838,7 @@ export default function CapabilitySettings({
           busy: '',
           page: page ? { ...page, revision: null } : null,
           message:
-            'Server settings were deleted, but connection cleanup is incomplete. Retry the original command.',
+            'The server is off the list, but not everything is gone: its connection didn’t stop, or your computer’s keychain wouldn’t delete its key. Unlock the keychain if it’s locked, then press Finish removing.',
         });
       } else if (result.status === 'rejected')
         session.update({
@@ -864,7 +884,9 @@ export default function CapabilitySettings({
             disabled={Boolean(busy) || !state.active}
             onClick={() => void save(pending)}
           >
-            Check original save
+            {pending.command.payload.intent.operation === 'delete'
+              ? 'Finish removing'
+              : 'Check original save'}
           </Button>
         )}
       </div>
@@ -1159,7 +1181,7 @@ export default function CapabilitySettings({
         description={
           editing
             ? 'Saving leaves it turned off until you connect it again.'
-            : 'Browse a directory, fill in the details, or paste a configuration.'
+            : 'Fill in the details, or paste a configuration.'
         }
         className="settings-mcp-add-dialog"
       >
@@ -1202,13 +1224,30 @@ export default function CapabilitySettings({
               A standard mcpServers block. Each server in it is added turned
               off.
             </small>
+            {asked && (
+              <div role="status" className="settings-mcp-asked">
+                <p>
+                  This setup asks for variables that Row-Bot doesn’t pass on. It
+                  is added without them. If you trust the app, add them
+                  afterwards in its Advanced settings, under Environment
+                  variables:
+                </p>
+                <pre
+                  role="region"
+                  aria-label="Variables this setup asks for"
+                  tabIndex={0}
+                >
+                  {asked}
+                </pre>
+              </div>
+            )}
             <div className="action-cluster">
               <Button
                 variant="primary"
                 disabled={incomplete}
                 onClick={() => void requestReview()}
               >
-                Add from JSON
+                {asked ? 'Add without them' : 'Add from JSON'}
               </Button>
             </div>
             {note('editor')}
@@ -1312,6 +1351,9 @@ export default function CapabilitySettings({
                       : 'Values stay hidden; use them for keys and tokens.'
                   }
                 />
+                {draft.transport !== 'stdio' &&
+                  draft.headers.some((row) => row.value) &&
+                  plainHttpElsewhere(draft.launch) && <PlainHttpWarning />}
                 <details className="settings-mcp-preview">
                   <summary>More settings</summary>
                   <Field label="Additional settings (JSON)">
@@ -1358,6 +1400,7 @@ export default function CapabilitySettings({
         onOpenChange={(open) => {
           if (!open) session.update({ removing: null });
         }}
+        className="alert-dialog"
         title={`Remove ${state.removing?.name ?? 'server'}?`}
         description="This deletes its saved settings and keys and stops its connection."
       >
@@ -1373,7 +1416,11 @@ export default function CapabilitySettings({
               if (!target) return;
               session.update({ removing: null });
               void requestReview(
-                { operation: 'delete', server_id: target.server_id },
+                {
+                  operation: 'delete',
+                  server_id: target.server_id,
+                  delete_credentials: true,
+                },
                 'list',
               );
             }}

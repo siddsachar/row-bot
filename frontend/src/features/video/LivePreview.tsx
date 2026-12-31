@@ -105,6 +105,7 @@ export function LivePreview({
   scenes,
   shown,
   captions,
+  silent = false,
   shape,
   storyboard = false,
   projectId,
@@ -113,6 +114,8 @@ export function LivePreview({
   scenes: VideoSceneWrite[];
   shown: VideoScene[];
   captions: boolean;
+  /** Made with no sound: nothing is heard here either. */
+  silent?: boolean;
   /** The video's width over its height: the preview's frame has it too. */
   shape: number;
   /** Nothing is made yet, so no line is said. */
@@ -200,7 +203,7 @@ export function LivePreview({
 
   const piece = list[Math.min(index, list.length - 1)];
   const source = piece?.ref ? urls[piece.ref] : '';
-  const voiceUrl = piece?.voice ? urls[piece.voice] : '';
+  const voiceUrl = piece?.voice && !silent ? urls[piece.voice] : '';
   const picture = piece?.frame ? frames[frameKey(piece.frame)] : '';
 
   function next() {
@@ -261,7 +264,7 @@ export function LivePreview({
             <video
               ref={video}
               src={source}
-              muted={Boolean(piece.voice)}
+              muted={silent || Boolean(piece.voice)}
               playsInline
               style={placed(piece.zoom, clip ?? shape, shape)}
               onLoadedMetadata={(event) => {

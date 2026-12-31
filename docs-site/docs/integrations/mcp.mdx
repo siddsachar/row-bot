@@ -15,6 +15,18 @@ Most apps in [Settings › Apps](/docs/settings/apps) connect in one of two ways
 
 Use separate connections with their own names for separate accounts, such as Work and Personal. Keys are kept in your system keychain. **Apps › Advanced** has **Use apps**, which stops every app at once, and shows the shared Node.js and uv runtimes under **On this computer**.
 
+## What An App On This Computer Gets
+
+An app that runs on this computer starts with the settings and keys you gave it, and never with Row-Bot's saved keys. Of your computer's own environment variables:
+
+- **An app from a catalog, a link or a bundle** gets the basics: your user and temporary folders, `PATH` and language.
+- **An app you add by its settings** also gets the system's standard folders, your time zone, and how your computer reaches the network (its proxy and certificates). Any other variable, such as a token set in your terminal, stays out. So does a proxy address with a password in it; an app that needs that proxy must be given it. If the app runs on the Node.js or uv that Row-Bot downloaded, it gets your other variables too.
+- **A package's own Python app** gets a folder of its own in place of your user folder.
+
+If an app says a variable is missing, add it in its **⋯ › Advanced settings** under **Environment variables**, or in the `env` of a setup you paste into **Add a custom connection**. A setup you paste or add from elsewhere never takes variables from Row-Bot's own environment (`inherit_env`); if it asks for some, Row-Bot names them before you add it, and you can add them the same way.
+
+If you run Row-Bot on your own server and want to pass on a variable from its environment without saving the value in the app, quit Row-Bot and add its name to that app in `mcp_servers.json` in the data folder, such as `"inherit_env": ["NOTES_TOKEN"]`. Row-Bot's own secrets are never passed on.
+
 ## Which Actions Ask First
 
 When you choose what an app can do, Row-Bot groups its actions by effect:

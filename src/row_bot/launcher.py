@@ -118,6 +118,10 @@ _RESTART_QUESTION_LOCK_FILENAME = "restart_question.lock"
 # How long a second start waits for the running launcher to answer or to finish
 # quitting (an update relaunch starts the new launcher before the old one exits).
 _INSTANCE_WAIT_SECONDS = 30.0
+# How long a window that an older Row-Bot just opened gets to come up, and then to load the page that hears what it
+# is asked, before it can say that an install link was refused.
+_NEW_WINDOW_SECONDS = 20.0
+_NEW_WINDOW_PAGE_SECONDS = 5.0
 _held_instance_locks: dict[Path, "_InstanceLock"] = {}
 # Set by quit_for_relaunch() in direct mode; main() exits with this code.
 _EXIT_REQUESTED = threading.Event()
@@ -347,6 +351,9 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
     wants_server = bool(args.server or args.no_open)
     # An install link (EC-M1) waits for a launcher that is still starting, so the link isn't lost.
     link = getattr(args, "open_link", None) if not wants_server else None
+    link_page = _install_link_page(link)
+    if link_page == REFUSED_PAGE:
+        link = ""  # The running launcher says it was refused; the link itself, maybe with a key in it, goes no further.
     if getattr(args, "compact_chats", False):
         print(IN_USE_MESSAGE)
         return 1
@@ -386,7 +393,11 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
                 logger.info("%s is already running; showing it.", APP_DISPLAY_NAME)
                 return 0
             if answer is LauncherControlStatus.UNAVAILABLE:
-                _open_in_browser(port, _install_link_page(link))
+                _open_in_browser(port, link_page)
+                return 0
+            if answer is LauncherControlStatus.LINK_REFUSED:
+                # A Row-Bot from before U150, or one that doesn't know this link: it shows nothing itself.
+                _say_link_refused(port, control_port, open_token)
                 return 0
         if _claim_instance():
             return None
@@ -400,6 +411,33 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
         logger.error("%s is already running on this data folder but did not answer; quit it and try again.",
                      APP_DISPLAY_NAME)
     return 1
+
+
+def _say_link_refused(port: int, control_port: int, open_token: str) -> None:
+    """Have a running Row-Bot whose launcher only refuses an install link say so (U150): its window, opened first
+    when there is none, or else the browser."""
+    logger.info("%s is already running and refused the install link; showing that.", APP_DISPLAY_NAME)
+
+    def shown() -> bool:
+        state = _read_json_file(_launcher_state_path()) or {}
+        try:
+            window = int(state.get("window_control_port") or 0)
+        except (TypeError, ValueError):
+            return False
+        return _ask_window(window, "/main/add-app?page=" + quote(REFUSED_PAGE))
+
+    if shown():
+        return
+    if request_open_window(control_port, open_token) is LauncherControlStatus.ACCEPTED:
+        deadline, answered = time.monotonic() + _NEW_WINDOW_SECONDS, False
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            if shown() and not answered:
+                # It answers before its page listens: asked a few times more, which changes nothing once it has.
+                answered, deadline = True, time.monotonic() + _NEW_WINDOW_PAGE_SECONDS
+        if answered:
+            return
+    _open_in_browser(port, REFUSED_PAGE)
 
 
 def _replace_older_instance(pid: int) -> bool | None:
@@ -478,6 +516,34 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+# struct proc_bsdinfo (sys/proc_info.h): it ends with the start's seconds and microseconds.
+_PROC_PIDTBSDINFO = 3
+_PROC_BSDINFO_SIZE = 136
+
+
+def _start_macos_keeps(pid: int) -> str | None:
+    """When process *pid* started, as macOS keeps it; None off the Mac or when it is gone.
+
+    The Mac app compares it word for word before it signals a process launcher_state.json names (RowBotStartOf in
+    RowBotTrayHost.m). psutil's ``create_time`` won't do: it moves with the clock on a Mac."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    import struct
+
+    try:
+        info = ctypes.create_string_buffer(_PROC_BSDINFO_SIZE)
+        read = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo(
+            ctypes.c_int(pid), _PROC_PIDTBSDINFO, ctypes.c_uint64(0), info, _PROC_BSDINFO_SIZE)
+        if read != _PROC_BSDINFO_SIZE:
+            return None
+        seconds, microseconds = struct.unpack_from("=QQ", info, _PROC_BSDINFO_SIZE - 16)
+        return f"{seconds}.{microseconds:06d}"
+    except (OSError, AttributeError):
+        logger.debug("Could not read when process %s started", pid, exc_info=True)
+        return None
+
+
 def _write_launcher_state(
     *,
     port: int,
@@ -513,6 +579,9 @@ def _write_launcher_state(
         payload["window_control_port"] = int(window_control_port)
     if window_pid:
         payload["window_pid"] = int(window_pid)
+    for name in ("pid", "window_pid"):
+        if name in payload and (start := _start_macos_keeps(payload[name])):
+            payload[f"{name}_start"] = start
     if launcher_control is not None and launcher_control.port:
         # How a second start of Row-Bot asks this launcher to show itself.
         payload["control_port"] = int(launcher_control.port)
@@ -1445,6 +1514,17 @@ def _log_startup_failure_context(
     tail = _read_log_tail(server._log_file, max_lines=200)
     if tail:
         _log_startup_failure_hints(server._log_file, python_executable=sys.executable)
+
+
+def _refusal(server: "_RowBotProcess | None") -> str:
+    """What the server said as it ended without starting ("Row-Bot didn't start: …"), or "": starting it again
+    at once would only end the same way."""
+    if server is None or server.is_alive:
+        return ""
+    for line in reversed(_read_log_tail(getattr(server, "_log_file", None), max_lines=20).splitlines()):
+        if line.startswith(f"{APP_DISPLAY_NAME} didn't start: "):
+            return line.strip()
+    return ""
 
 
 def _log_startup_failure_hints(
@@ -3469,6 +3549,10 @@ class RowBotTray:
                         except Exception:
                             pass
                         _log_startup_failure_hints(self._server._log_file)
+                if (self._owns_server and not self._quitting and not self._restart_lock.locked()
+                        and (refusal := _refusal(self._server))):
+                    self._say_why_and_quit(refusal)
+                    return
                 # A server that stopped on its own starts again, so the window reconnects (G2).
                 if (self._owns_server and not self._quitting and not self._restart_lock.locked()
                         and self._crash_restarts.allow()):
@@ -3477,6 +3561,13 @@ class RowBotTray:
                                      name="row-bot-server-again").start()
 
             self._stop_event.wait(_POLL_INTERVAL)
+
+    def _say_why_and_quit(self, refusal: str) -> None:
+        """The server didn't start and said why: that shows in a window, then Row-Bot closes."""
+        from row_bot import older_running
+
+        older_running.tell(refusal)
+        self._on_quit()
 
     # ── Entry point ──────────────────────────────────────────────────────
 
@@ -3591,6 +3682,8 @@ class RowBotTray:
                     fallback_reason=fallback_reason,
                     launcher_control=self._launcher_control,
                 )
+        elif _refusal(self._server):
+            _stop_launcher_helper(splash_proc, name="splash_tk")  # The poller says why and quits.
         elif not self._no_open:
             logger.warning("Server did not start in time — opening browser as fallback")
             webbrowser.open(
@@ -3658,7 +3751,10 @@ def _block_until_interrupted(
     *,
     restart_in_progress: Callable[[], bool] | None = None,
     restart: Callable[[], None] | None = None,
+    refused: Callable[[str], None] | None = None,
 ) -> None:
+    """Until a stop. A server that stopped on its own is started again (*restart*), but for one that said why it
+    didn't start: *refused* tells the person and ends."""
     stop_requested = threading.Event()
     previous_handlers: dict[int, object] = {}
 
@@ -3681,6 +3777,8 @@ def _block_until_interrupted(
             if owns_server and server is not None and not server.is_alive:
                 if restart_in_progress is not None and restart_in_progress():
                     continue
+                if refused is not None and (refusal := _refusal(server)):
+                    refused(refusal)
                 if restart is not None and crashes.allow():
                     logger.warning("%s server stopped on its own; starting it again", APP_DISPLAY_NAME)
                     restart()
@@ -4330,6 +4428,16 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
         finally:
             restart_lock.release()
 
+    def _end_refused(refusal: str) -> None:
+        """The server didn't start and said why: on a desktop that shows in a window, for `row-bot serve` it is the
+        last line and the exit is an error."""
+        if args.server or args.no_open:
+            raise SystemExit(refusal)
+        from row_bot import older_running
+
+        older_running.tell(refusal)
+        raise SystemExit(0)  # Said already: no error exit, which an updated version is started again after.
+
     server_started = time.perf_counter()
     launcher_control = LauncherControlServer(
         _restart_direct_child,
@@ -4388,6 +4496,9 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
             else "readiness probe timed out"
         )
         _log_startup_failure_context(server, port, reason)
+        if refusal := _refusal(server):
+            _clear_launcher_state()
+            _end_refused(refusal)
         raise RuntimeError(
             f"{APP_DISPLAY_NAME} server did not become ready on port {port}"
         )
@@ -4507,6 +4618,7 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
                 owns_server=True,
                 restart_in_progress=restart_lock.locked,
                 restart=_restart_direct_child,
+                refused=_end_refused,
             )
         finally:
             with window_lock:
@@ -4528,10 +4640,15 @@ def _timestamp() -> str:
     return f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
 
+# A database, and what SQLite keeps beside it: moved together, or its last writes end up in the database that
+# takes its place.
+_DATABASE_FILES = ("", "-wal", "-shm", "-journal")
+
+
 def _backup_family(path: Path, backup_dir: Path) -> list[tuple[Path, Path]]:
     backup_dir.mkdir(parents=True, exist_ok=True)
     moved: list[tuple[Path, Path]] = []
-    for suffix in ("", "-wal", "-shm"):
+    for suffix in _DATABASE_FILES:
         src = Path(str(path) + suffix)
         if not src.exists():
             continue
@@ -4621,8 +4738,12 @@ def _size_words(size: int) -> str:
 def _compact_chats_at_start() -> None:
     """A chat database left large by an older version gives its space back once, before the server opens it
     (S9); the start-up window says what it's doing, and launcher.log what came of it (T1)."""
-    from row_bot import chat_compact
+    from row_bot import chat_compact, profile_restore
 
+    if profile_restore.pending(_row_bot_data_dir()) is not None:
+        # The server restores a backup first, or finishes one that was stopped: these aren't the chats it opens.
+        _launch_event("compact_chats", status="skipped", reason="restore_pending")
+        return
     status = _helper_artifact_path("splash", "status")
 
     def say() -> None:
@@ -4691,44 +4812,28 @@ def _restore_data(selector: str | None = None) -> int:
 
     pre_restore = recovery_root / f"pre-restore-{_timestamp()}"
     try:
-        with _data_folder_alone([data_dir / name for name in _RESTORED_FILES if name.endswith(".db")]):
+        with _data_folder_alone([data_dir / name for name in _RESTORED_DATABASES]):
             return _restore_from(source_dir, data_dir, pre_restore)
     except FolderInUse as exc:
         print(exc)
         return 1
 
 
-_RESTORED_FILES = (
-    "tasks.db",
-    "tasks.db-wal",
-    "tasks.db-shm",
-    "memory.db",
-    "memory.db-wal",
-    "memory.db-shm",
-    "threads.db",
-    "threads.db-wal",
-    "threads.db-shm",
-    "mobile.db",
-    "mobile.db-wal",
-    "mobile.db-shm",
-    "usage.db",
-    "usage.db-wal",
-    "usage.db-shm",
-)
+_RESTORED_DATABASES = ("tasks.db", "memory.db", "threads.db", "mobile.db", "usage.db")
 
 
 def _restore_from(source_dir: Path, data_dir: Path, pre_restore: Path) -> int:
     restored: list[tuple[Path, Path]] = []
-    for name in _RESTORED_FILES:
-        src = source_dir / name
-        if not src.exists():
+    for name in _RESTORED_DATABASES:
+        if not (source_dir / name).exists():
             continue
-        dst = data_dir / name
-        if dst.exists():
-            pre_restore.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(dst), str(pre_restore / name))
-        shutil.copy2(src, dst)
-        restored.append((src, dst))
+        if any((data_dir / f"{name}{suffix}").exists() for suffix in _DATABASE_FILES):
+            _backup_family(data_dir / name, pre_restore)
+        for suffix in _DATABASE_FILES:
+            src, dst = source_dir / f"{name}{suffix}", data_dir / f"{name}{suffix}"
+            if src.exists():
+                shutil.copy2(src, dst)
+                restored.append((src, dst))
     if not restored:
         print(f"No SQLite backup files found in {source_dir}")
         return 1

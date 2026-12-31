@@ -254,7 +254,7 @@ def test_a_headless_run_leaves_the_server_its_task_started_running_after_it(laun
     released: list[FakeTracked] = []
     monkeypatch.setattr(runtime, "release_tracked_process", lambda state: released.append(state) or True)
 
-    def drive(_thread_id, _model_ref, _options, result):
+    def drive(_thread_id, _model_ref, _options, result, _scope):
         _start("run", tmp_path, "pip install .")
         launched[-1].exit(0)
         _start("run", tmp_path, "python -m http.server 8000")
@@ -347,3 +347,52 @@ def test_without_process_containment_a_command_still_runs_in_the_turn(launched, 
     result = shell_tool.ShellSession(str(tmp_path)).run_command("echo plain")
 
     assert (result["exit_code"], result["output"]) == (0, "plain")
+
+
+def _refuses_containment(monkeypatch):
+    """This computer can't contain a process: the owner refuses before the command runs, as on an old kernel."""
+    real_launch = runtime.launch_tracked_process
+
+    def launch(*args, contained=True, **kwargs):
+        tracked = real_launch(*args, **kwargs)
+        if contained:
+            tracked.code = "process_containment_unavailable"
+            tracked.exit(126)
+        return tracked
+
+    monkeypatch.setattr(runtime, "launch_tracked_process", launch)
+
+
+@pytest.mark.parametrize("kind", ["process", "command"])
+def test_without_process_containment_a_background_process_runs_plainly_and_says_so(launched, tmp_path, monkeypatch,
+                                                                                    kind):
+    """It ended at once with exit code 126 and "No output", and nothing said why."""
+    from row_bot.tools import shell_tool
+
+    _refuses_containment(monkeypatch)
+
+    record = _start("conversation-a", tmp_path, "python -m http.server", kind=kind)
+    launched[-1].emit("Serving on http://localhost:8000\n")
+
+    assert record.running and len(launched) == 2 and launched[-1].argv == ["python -m http.server"]
+    assert [found.process_id for found in processes.list_processes()] == [record.process_id]
+    text = shell_tool.process_text(record, lines=40, conversation_id="conversation-a")
+    assert "running" in text.splitlines()[0] and "http://localhost:8000" in text
+    assert shell_tool.NOT_ISOLATED in text
+    processes.stop(record.process_id)
+    assert record.status == "stopped"
+
+
+def test_a_contained_background_process_says_nothing_about_isolation(launched, tmp_path):
+    from row_bot.tools import shell_tool
+
+    text = shell_tool.process_text(_start("conversation-a", tmp_path), lines=40, conversation_id="conversation-a")
+
+    assert len(launched) == 1 and shell_tool.NOT_ISOLATED not in text
+
+
+def test_a_process_that_only_fails_with_126_is_not_started_twice(launched, tmp_path):
+    record = _start("conversation-a", tmp_path)
+    launched[0].exit(126)
+
+    assert len(launched) == 1 and (record.status, record.exit_code) == ("failed", 126)

@@ -269,7 +269,8 @@ def list_apps(query: str = "") -> dict:
     if len(query) > 256:
         raise ClientPlatformError("invalid_integration_query")
     wanted = query.casefold().strip()
-    known = sorted((app for app in apps.catalog()[0].values() if catalog.matches(query, apps.text(app))),
+    known = sorted((app for app in apps.catalog()[0].values()
+                    if not app.company and catalog.matches(query, apps.text(app))),
                    key=lambda app: (wanted != app.name.casefold(), app.featured_rank or 1_000_000, app.name.casefold()))
     return {"schema_version": 1, "items": [app.view() for app in known]}
 
@@ -594,7 +595,7 @@ def read_item(*, owner_id: str, item_id: str, revision: str = "", intent: str = 
         current = plans.open_plan(context, row["id"])
     if current is None and (current := plans.open_plan_of(context, row)) is not None:
         row, reference = _resolve(owner_id, item_id, revision, validate)  # Reading it may have settled something.
-    if current is not None:
+    if current is not None and not plans.gives_way(current, intent):
         return {"entry": entry(row), "plan": current, "about": _about(row, validate, current, reference.get("cfg"))}, None
     subject, wanted, replaces = _switch(row, reference, intent)
     plan = plans.compute(subject, wanted, intent=intent, cleanup=cleanup, remote=context.remote, replaces=replaces)

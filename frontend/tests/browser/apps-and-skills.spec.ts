@@ -24,6 +24,13 @@ test.beforeEach(({ page: _page }, info) => {
   );
 });
 
+// Also after a failure: the specs that follow share this server, and an app left on that can't connect any more
+// would be one more thing that needs the person on their Home.
+test.afterEach(async ({ page }, info) => {
+  if (info.status !== 'skipped')
+    await seed(page, '/__p5_fixture/apps/put-away');
+});
+
 /** Phase 3 journeys: every network effect is a local fake; clicks and dialogs are counted. */
 function headers() {
   const origin = new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin;

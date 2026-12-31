@@ -5,6 +5,7 @@ import {
   composer,
   fixtureState,
   newConversation,
+  nothingNeedsYou,
   releaseProducer,
 } from './unified-helpers';
 
@@ -64,6 +65,20 @@ async function thenSends(page: Page, sent: number) {
   await expect(composer(page)).toHaveValue('');
   await expect(page.locator('.message-user')).toHaveCount(sent + 1);
 }
+
+// The fixture holds an answer until it is released, or for 45 seconds: into the next tests, where Buddy says so.
+test.afterEach(async ({ page }) => {
+  await expect
+    .poll(async () => {
+      const going = (await fixtureState(page)).calls.filter(
+        (call) => !call.quiesced,
+      );
+      for (const call of going) await releaseProducer(page, call);
+      // A message just sent has no answer yet, but its Stop is there.
+      return going.length + (await button(page, 'Stop').count());
+    })
+    .toBe(0);
+});
 
 function stopTurnsIntoSend() {
   test('a press begun on Stop never sends the draft', async ({ page }) => {
@@ -199,6 +214,7 @@ test('a press in the sidebar counts though a row arrives above it meanwhile', as
   page,
 }) => {
   test.skip(onPhoneWidth(page), 'A phone has no sidebar.');
+  await nothingNeedsYou(page);
   // What needs the person is read after the first screen; here, in the middle of a press.
   let arrive = () => {};
   const pressed = new Promise<void>((resolve) => {
@@ -238,4 +254,6 @@ test('a press in the sidebar counts though a row arrives above it meanwhile', as
   expect((await agents.boundingBox())!.y).toBeGreaterThan(y);
   await page.mouse.up();
   await expect(page.getByRole('dialog', { name: 'Agents' })).toBeVisible();
+  // A read still under way has nobody left to answer it.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

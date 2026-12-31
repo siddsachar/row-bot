@@ -6,6 +6,10 @@ the search index, set a whole index aside beside the one in use. Each such folde
 and the record, and the person can do it sooner in Settings › Storage. A folder without a record, kept by an earlier
 version or by a removal cut short, gets one at the next sweep: its 30 days start then.
 
+With it go the document's other copies in ``document_ingestion``, whatever made them (``document_copies.of_document``):
+a second name of its source an interrupted finish needed, an unfinished upload, a processing copy, also one set aside
+by hand. A document whose only copies left are such ones has a record like any other.
+
 Only a folder with one of Row-Bot's own names for these is ever deleted, found from the record's name and never from
 what the record says. Of a source's folder only the files Row-Bot put there go. A folder stays while its removal
 isn't finished, while a document in the library reads from it, while the list of documents can't be read, while it
@@ -48,7 +52,6 @@ _INDEX = re.compile(r"vector_store\.(?:retired-(?P<removal>[a-f0-9]{32})|(?:reti
                     r"|document_index\.(?:retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})")
 _DAMAGED = re.compile(r"jobs\.corrupt-\d{8}T\d{6}(?:-[a-f0-9]{8})?")  # A file, with ".db" after it.
 _REMOVED_INDEX = re.compile(r".+-([a-f0-9]{32})")
-_STORED_NAME = re.compile(r".+-[a-zA-Z0-9_-]{10}(?:\.[^.]*)?", re.DOTALL)  # document_jobs.collision_safe_stored_name
 _RECORD = re.compile(rf"{_SOURCE.pattern}|{_INDEX.pattern}|{_DAMAGED.pattern}|{removed_vault_copies.RECORD.pattern}")
 
 
@@ -65,10 +68,13 @@ class Copy:
 @dataclass
 class _Library:
     removals: dict[str, str | None] = field(default_factory=dict)  # Each removal and how far it got.
+    targets: dict[str, str] = field(default_factory=dict)  # Each removal's document.
     names: dict[str, tuple[str, str]] = field(default_factory=dict)  # Its document's name, and its file's.
     documents: set[str] = field(default_factory=set)
     sources: set[tuple[str, str]] = field(default_factory=set)  # The last two folders of each saved source.
+    kept: dict[str, Path] = field(default_factory=dict)  # A finished document's own file.
     vault_copies: dict[str, dict[str, str]] = field(default_factory=dict)  # What each removal set aside in a vault.
+    folders: dict[str, list[Path]] | None = None  # Every document's folders, listed once.
     there: bool = False  # Whether there is a list at all.
     reading: bool = False  # Whether a document is being read now.
 
@@ -124,14 +130,22 @@ def _library(removal_id: str = "") -> _Library | None:
             found.there = True
             found.reading = conn.execute("SELECT EXISTS(SELECT 1 FROM document_jobs WHERE status IN "
                                          "('indexing','extracting'))").fetchone()[0] == 1
-            for document_id, staged_path in conn.execute("SELECT document_id, staged_path FROM document_records "
-                                                          "WHERE ?='' OR document_id=? OR instr(staged_path, ?)",
-                                                          (removal_id,) * 3):
+            for document_id, stored_name, staged_path in conn.execute(
+                    "SELECT document_id, stored_name, staged_path FROM document_records "
+                    "WHERE ?='' OR document_id=? OR instr(staged_path, ?) OR "
+                    "document_id=(SELECT target FROM document_removals WHERE id=?)", (removal_id,) * 4):
                 found.documents.add(str(document_id))
-                found.sources.add(tuple(re.split(r"[\\/]", str(staged_path))[-3:-1]))
-            for removal_id, snapshot, result in conn.execute("SELECT id, snapshot, result FROM document_removals "
-                                                             "WHERE ?='' OR id=?", (removal_id,) * 2):
+                home = tuple(re.split(r"[\\/]", str(staged_path))[-3:-1])
+                found.sources.add(home)
+                if home == ("completed", str(document_id)) and Path(str(stored_name)).name == stored_name:
+                    found.kept[str(document_id)] = path.parent.joinpath(*home, stored_name)
+            for removal_id, target, snapshot, result in conn.execute(
+                    "SELECT id, target, snapshot, result FROM document_removals WHERE ?='' OR id=? OR "
+                    "target=(SELECT target FROM document_removals WHERE id=?) ORDER BY created_at, rowid",
+                    (removal_id,) * 3):
                 found.removals[removal_id] = _of(result).get("status")
+                if target != "*":
+                    found.targets[removal_id] = str(target)
                 record = _of(_of(snapshot).get("record"))
                 found.names[removal_id] = (str(record.get("original_name") or ""), str(record.get("stored_name") or ""))
                 if in_vault := removed_vault_copies.about(removal_id, _of(result), record):
@@ -165,7 +179,10 @@ def _needed(copy_id: str, library: _Library) -> bool:
         if not (_data() / "document_index" / CORPUS_MANIFEST_NAME).is_file():
             return True
     removal = named["removal"] if named else copy_id
+    target = library.targets.get(removal)
     return (library.removals.get(removal, "complete") != "complete" or copy_id in library.documents
+            or (target is not None and (target in library.documents or any(
+                library.removals[other] != "complete" for other, its in library.targets.items() if its == target)))
             or ("retired", copy_id) in library.sources)
 
 
@@ -176,7 +193,7 @@ def _own_files(copy_id: str, place: Path, library: _Library) -> list[str]:
     def own(name: str) -> bool:
         if stored_name:
             return name == stored_name or (name.startswith(f".{stored_name}.") and name.endswith(".retiring"))
-        return bool(_STORED_NAME.fullmatch(name))  # Its removal isn't known any more.
+        return bool(document_copies.STORED_NAME.fullmatch(name))  # Its removal isn't known any more.
 
     return sorted(path.name for path in place.iterdir()
                   if own(path.name) and path.is_file() and not document_copies._linked(path))
@@ -186,10 +203,10 @@ def _about(copy_id: str, place: Path, library: _Library, *, before_update: bool 
     """What the record of a folder says, or ``None`` when nothing in the folder is Row-Bot's to delete."""
     source = bool(_SOURCE.fullmatch(copy_id))
     try:
-        files = _own_files(copy_id, place, library) if source else []
+        files = _own_files(copy_id, place, library) if source and _there(place) else []
     except OSError:  # Can't be read now: it is listed all the same, and looked into when it goes.
         files = None
-    if source and files == []:
+    if source and files == [] and not _others(copy_id, library):
         return None
     return {"schema_version": 1, "copy_id": copy_id, "files": files,
             "name": document_copies._shown(library.names.get(copy_id, ("", ""))[0]) if source else "",
@@ -224,10 +241,29 @@ def _decide(copy_id: str, place: Path, held: dict[str, Any], *, thorough: bool =
     return False
 
 
-def _set_aside() -> Iterator[tuple[str, Path]]:
-    for path in document_copies._children(_data() / "document_ingestion" / "retired"):
-        if _SOURCE.fullmatch(path.name):
-            yield path.name, path
+def _others(copy_id: str, library: _Library) -> list[Path]:
+    """The other files Row-Bot made for the document of a removal, whatever made them, or a link in their place. One
+    set aside by hand is listed as such, not here."""
+    target = library.targets.get(copy_id) if _SOURCE.fullmatch(copy_id) else None
+    if not target:
+        return []
+    if library.folders is None:
+        library.folders = document_copies.by_document()
+    stored_name = library.names.get(copy_id, ("", ""))[1]
+    return [path for folder in library.folders.get(target, ())
+            for path in ([folder] if _linked(folder) else document_copies.own_files(folder, stored_name))]
+
+
+def _set_aside(library: _Library | None) -> Iterator[tuple[str, Path]]:
+    sources = {path.name: path for path in document_copies._children(_data() / "document_ingestion" / "retired")
+               if _SOURCE.fullmatch(path.name)}
+    yield from sources.items()
+    # A document whose saved source is gone, or never was, can have other copies left: its last removal dates them.
+    targets = library.targets if library is not None else {}
+    dated = {targets[copy_id] for copy_id in sources if copy_id in targets}
+    for copy_id in {target: copy_id for copy_id, target in targets.items() if target not in dated}.values():
+        if (place := _place(copy_id)) is not None and _others(copy_id, library):
+            yield copy_id, place
     for path in document_copies._children(_data()):
         if _INDEX.fullmatch(path.name):
             yield path.name, path
@@ -246,7 +282,8 @@ def _write(record: Path, about: dict[str, Any]) -> None:
 
 
 def _date(copy_id: str, place: Path, library: _Library, *, before_update: bool = False) -> None:
-    kind = place.is_file() if _DAMAGED.fullmatch(copy_id) else place.is_dir()
+    kind = (place.is_file() if _DAMAGED.fullmatch(copy_id)
+            else place.is_dir() or (not _there(place) and bool(_others(copy_id, library))))
     if _record(copy_id).exists() or _linked(place) or not kind or _needed(copy_id, library):
         return
     if earlier_indexes.REBUILT.fullmatch(copy_id):
@@ -279,9 +316,10 @@ def keep(removal_id: str) -> None:
         library = _library(removal_id)
         for copy_id in (removal_id, f"vector_store.retired-{removal_id}"):
             place = _place(copy_id)
-            if library is not None and place is not None and _there(place):
+            if library is not None and place is not None:
                 _date(copy_id, place, library)
         if library is not None:
+            _drop_second_names(library)
             _date_vault_copy(removal_id, library)
     except Exception as error:
         logger.warning("A removed document's copy isn't dated yet (%s)", type(error).__name__)
@@ -293,8 +331,9 @@ def sweep() -> None:
     if library is None:
         return
     _delete_left_indexes(library)
+    _drop_second_names(library)
     first = not _records().is_dir()  # Everything found by the first sweep was kept by a version before this one.
-    for copy_id, place in _set_aside():
+    for copy_id, place in _set_aside(library):
         try:
             _date(copy_id, place, library, before_update=first)
         except OSError as error:
@@ -304,6 +343,27 @@ def sweep() -> None:
             _date_vault_copy(removal_id, library, before_update=first)
         except OSError as error:
             logger.warning("A removed document's copy in the vault isn't dated yet (%s)", type(error).__name__)
+
+
+def _drop_second_names(library: _Library) -> None:
+    """Finishing a document gave its saved source a second name, which earlier versions never took away. It goes while
+    the same file is there under its own name: of a document in the library, or as what a removal keeps."""
+    removed = {target: copy_id for copy_id, target in library.targets.items()
+               if library.removals.get(copy_id) == "complete" and (_place(copy_id) or Path()).is_dir()}
+    for folder in document_copies._children(_data() / "document_ingestion" / "recovery_orphans"):
+        document_id = folder.name.removeprefix("finalize-")
+        if document_id == folder.name:
+            continue
+        kept = library.kept.get(document_id)
+        if kept is None and document_id in removed:
+            place, stored_name = _place(removed[document_id]), library.names[removed[document_id]][1]
+            kept = place / stored_name if stored_name and Path(stored_name).name == stored_name else None
+        try:
+            if kept is not None and not _linked(kept):
+                document_copies.drop_second_names(document_id, kept)
+        except OSError as error:
+            logger.warning("A document's second name is still there (%s): the next sweep tries again",
+                           type(error).__name__)
 
 
 def _delete_left_indexes(library: _Library) -> None:
@@ -328,8 +388,12 @@ def redate(record: Path, held: dict[str, Any] | None) -> bool:
         _write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
         return False
     place = _place(record.stem)
-    if place is None or not _there(place):
+    if place is None:
         return True
+    if not _there(place):
+        library = _library(record.stem) if _SOURCE.fullmatch(record.stem) else _Library()
+        if library is None or not _others(record.stem, library):
+            return library is not None
     if earlier_indexes.REBUILT.fullmatch(record.stem):
         library = _library()
         if library is not None and not _linked(place) and not _needed(record.stem, library):
@@ -362,7 +426,7 @@ def delete_files(record: Path) -> bool:
         return (library is not None and not _needed(removal_id, library)
                 and removed_vault_copies.delete(removal_id, kept_copies.read(record) or {}))
     copy_id, place = record.stem, _place(record.stem)
-    if place is None or not _there(place):
+    if place is None or not (_there(place) or _SOURCE.fullmatch(copy_id)):
         return True
     named = _INDEX.fullmatch(copy_id)
     library = _library((named["removal"] or "") if named else copy_id)
@@ -373,14 +437,15 @@ def delete_files(record: Path) -> bool:
         return False
     if _SOURCE.fullmatch(copy_id):
         # Only names in the folder itself: what the record says never leads out of it.
-        listed = (kept_copies.read(record) or {}).get("files")
-        ours = listed if isinstance(listed, list) else _own_files(copy_id, place, library)
-        for path in list(place.iterdir()):
-            if path.name in ours and path.is_file() and not document_copies._linked(path):
-                file_replace.unlink(path)
-        with contextlib.suppress(OSError):  # Something that isn't Row-Bot's is in it: that stays.
-            place.rmdir()
-        return True
+        if _there(place):
+            listed = (kept_copies.read(record) or {}).get("files")
+            ours = listed if isinstance(listed, list) else _own_files(copy_id, place, library)
+            for path in list(place.iterdir()):
+                if path.name in ours and path.is_file() and not document_copies._linked(path):
+                    file_replace.unlink(path)
+            with contextlib.suppress(OSError):  # Something that isn't Row-Bot's is in it: that stays.
+                place.rmdir()
+        return _delete_others(copy_id, library)
     if _DAMAGED.fullmatch(copy_id):
         file_replace.unlink(place)
         return True
@@ -395,10 +460,28 @@ def delete_files(record: Path) -> bool:
     return True
 
 
+def _delete_others(copy_id: str, library: _Library) -> bool:
+    """The document's other copies; False while one is left, so its page doesn't say they are deleted."""
+    left, target = False, library.targets.get(copy_id)
+    removals = {removal_id for removal_id, its in library.targets.items() if its == target}
+    for place in document_copies.of_document(target, removals) if target else []:
+        if not document_copies.delete_own_files(place, library.names.get(copy_id, ("", ""))[1]):
+            logger.warning("A removed document's other copy stays: a link is in it, or on the way to it")
+            left = True
+    return not left
+
+
 def places() -> list[Path]:
     """Every folder and vault file kept now, for the size of its Storage area."""
-    return ([place for copy_id, place in _set_aside() if _record(copy_id).is_file() and not _linked(place)]
+    library = _library()
+    return ([path for copy_id, place in _set_aside(library) if _record(copy_id).is_file()
+             for path in _folders(copy_id, place, library)]
             + [path for _removal_id, _held, paths in _vault_kept() for path in paths])
+
+
+def _folders(copy_id: str, place: Path, library: _Library | None) -> list[Path]:
+    others = _others(copy_id, library) if library is not None else []
+    return [path for path in (place, *others) if _there(path) and not _linked(path)]
 
 
 def _vault_kept() -> Iterator[tuple[str, dict[str, Any], list[Path]]]:
@@ -433,10 +516,11 @@ def kept() -> list[Copy]:
     from row_bot import storage_areas
 
     held_by_id: dict[str, tuple[dict[str, Any], int]] = {}
-    for copy_id, place in _set_aside():
+    library = _library()
+    for copy_id, place in _set_aside(library):
         held = _said(_record(copy_id))
-        if held is not None and not _linked(place):
-            held_by_id[copy_id] = held, storage_areas.size_of([place], [])
+        if held is not None and (folders := _folders(copy_id, place, library)):
+            held_by_id[copy_id] = held, storage_areas.size_of(folders, [])
     for removal_id, held, paths in _vault_kept():
         size = storage_areas.size_of(paths, [])
         other, other_size = held_by_id.get(removal_id, (held, 0))

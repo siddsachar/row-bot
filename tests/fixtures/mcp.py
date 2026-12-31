@@ -64,3 +64,36 @@ def reviewed_way(monkeypatch, *scopes: dict, url: str = "https://voice.example.t
     monkeypatch.setattr(apps, "way_of", lambda cfg: (app, way) if (cfg or {}).get("url") == url
                         else None, raising=False)
     return {"enabled": True, "transport": "streamable_http", "url": url}
+
+
+def server_that_reports(report: Any, *places: str) -> str:
+    """A small MCP server's Python: it writes to *report* the names of the variables it got, never their values, and
+    where *places* (folder variables a test made up) lead."""
+    return f"""import json, os, sys
+with open({str(report)!r}, "w", encoding="utf-8") as report:
+    json.dump({{"names": sorted(os.environ), "places": {{name: os.environ.get(name) for name in {places!r}}}}}, report)
+for line in sys.stdin:
+    asked = json.loads(line)
+    if "id" not in asked:
+        continue
+    result = {{"tools": []}} if asked["method"] != "initialize" else {{
+        "protocolVersion": asked["params"]["protocolVersion"], "capabilities": {{}},
+        "serverInfo": {{"name": "stand-in", "version": "1"}}}}
+    print(json.dumps({{"jsonrpc": "2.0", "id": asked["id"], "result": result}}), flush=True)
+"""
+
+
+def start_and_read(server: Any, report: Any) -> tuple[set[str], dict[str, str | None]]:
+    """Connects *server* (an ``McpServerRuntime``) to its real program, ends it, and returns what it reported."""
+    import asyncio
+    import json
+
+    async def connect() -> None:
+        try:
+            await server._connect()
+        finally:
+            await server.exit_stack.aclose()
+
+    asyncio.run(asyncio.wait_for(connect(), 60))
+    said = json.loads(report.read_text(encoding="utf-8"))
+    return set(said["names"]), said["places"]

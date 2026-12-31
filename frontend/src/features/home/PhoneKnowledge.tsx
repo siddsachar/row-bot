@@ -47,6 +47,7 @@ import {
 import { PhonePlaceActions } from '../shell/PhonePlace';
 import PhoneMemoryGraph from './PhoneMemoryGraph';
 import PhoneMemorySheet from './PhoneMemorySheet';
+import { useLinkedMemory } from './linked-memory';
 import { scopeTotals } from './knowledge-scope';
 
 const NO_NAMES: Readonly<Record<string, string>> = {};
@@ -143,6 +144,10 @@ export default function PhoneKnowledge(
   // Memories open as a list; the graph is one tap away.
   const [graph, setGraph] = useState(false);
   const [opened, setOpened] = useState<MemorySummary | null>(null);
+  useLinkedMemory(props, (memory) => {
+    if (view !== 'memories') setView('memories');
+    setOpened(memory);
+  });
   const available = snapshot?.availability === 'available';
   const nodes = snapshot?.nodes ?? NO_NODES;
   const shown = useMemo(

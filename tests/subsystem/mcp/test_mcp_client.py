@@ -355,7 +355,8 @@ class McpClientFoundationTests(unittest.TestCase):
         executable.write_text("@echo off\n" if os.name == "nt" else "#!/bin/sh\n", encoding="utf-8")
         executable.chmod(0o755)
 
-        resolved = runtime._resolve_stdio_command(command_name, {"PATH": self._tmp.name})
+        resolved, _env, downloaded = runtime._resolve_stdio_command(command_name, {"PATH": self._tmp.name})
+        self.assertFalse(downloaded)
         self.assertEqual(Path(resolved).name.lower(), executable_name.lower())
 
         with self.assertRaises(runtime.McpStdioCommandNotFound) as caught:
@@ -370,10 +371,13 @@ class McpClientFoundationTests(unittest.TestCase):
         managed_npx.chmod(0o755)
         requirements._write_manifest("node", {"version": "test", "bin_dir": str(managed_bin), "root": str(managed_bin)})
 
-        env = {"PATH": ""}
-        resolved = runtime._resolve_stdio_command("npx", env)
+        env = {"PATH": "", "SERVER_OWN": "kept"}
+        resolved, found_with, downloaded = runtime._resolve_stdio_command("npx", env)
+        self.assertTrue(downloaded)
+        self.assertEqual(env, {"PATH": "", "SERVER_OWN": "kept"})
+        self.assertEqual(found_with["SERVER_OWN"], "kept")
         self.assertEqual(Path(resolved).name.lower(), managed_npx.name.lower())
-        self.assertIn(str(managed_bin), env["PATH"])
+        self.assertIn(str(managed_bin), found_with["PATH"])
 
     def test_runtime_requirements_infer_non_curated_and_install_known_runtimes(self) -> None:
         self._reload_config()

@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.agent_output import break_before_tool, take_back_if_withdrawn
 from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import (
     Channel,
@@ -360,6 +360,8 @@ def _run_agent_sync(user_text: str, config: dict,
             interrupt_data = payload
         elif event_type == "reasoning_fallback":
             reasoning_notices.append(str((payload or {}).get("message") or "Provider default reasoning was used."))
+        elif event_type == "provider_refusal":
+            take_back_if_withdrawn(full_answer, payload)
         elif event_type == "error":
             full_answer.append(f"⚠️ Error: {payload}")
         elif event_type == "done":
@@ -442,6 +444,8 @@ def _resume_agent_sync(
             interrupt_data = payload
         elif event_type == "reasoning_fallback":
             reasoning_notices.append(str((payload or {}).get("message") or "Provider default reasoning was used."))
+        elif event_type == "provider_refusal":
+            take_back_if_withdrawn(full_answer, payload)
         elif event_type == "error":
             full_answer.append(f"⚠️ Error: {payload}")
         elif event_type == "done":

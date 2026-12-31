@@ -128,6 +128,23 @@ def test_repeated_turn_refreshes_same_resource_only_and_keeps_start_context(serv
     assert len(seen) == 2
 
 
+def test_talk_starts_with_the_design_the_person_just_edited(service, monkeypatch):
+    from row_bot import conversation_resources as resources
+    adapter, owner, lease = setup(service)
+    binding = resources.ResourceBinding('binding-one', 'artifact', 'artifact-one', 'primary', '1')
+    there = [True]
+    monkeypatch.setattr(resources, 'list_bindings', lambda conversation: resources.ResourceSnapshot(conversation, '0', '1', (binding,)))
+    monkeypatch.setattr(resources, 'describe', lambda value: resources.ResourceDescriptor(value, 'Synthetic', 'edited', there[0]))
+    context = {'conversation_revision': lease.chat_context['conversation_revision'],
+               'model_selection': lease.chat_context['model_selection'],
+               'write_targets': [{'kind': 'artifact', 'binding_id': 'binding-one', 'resource_id': 'artifact-one',
+                                  'binding_revision': '1', 'resource_revision': 'as the page last read it'}]}
+    assert adapter.prepare_context(owner, context, lambda: None)['write_targets'][0]['resource_revision'] == 'edited'
+    there[0] = False
+    with pytest.raises(DictationError, match='resource_unavailable'):
+        adapter.prepare_context(owner, context, lambda: None)
+
+
 def test_private_policy_digest_rejects_global_profile_edit_without_metadata_revision(service, monkeypatch):
     from row_bot.application import profile_controls
     profile = ['original']

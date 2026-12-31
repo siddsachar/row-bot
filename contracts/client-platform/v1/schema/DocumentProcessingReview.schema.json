@@ -73,6 +73,11 @@
       "title": "Action",
       "type": "string"
     },
+    "asks": {
+      "default": true,
+      "title": "Asks",
+      "type": "boolean"
+    },
     "batch_id": {
       "pattern": "^[A-Za-z0-9_-]{1,128}$",
       "title": "Batch Id",

@@ -186,7 +186,7 @@ it('follows a waiting ChatGPT sign-in, which the server checks itself, until it 
     vi.useRealTimers();
   }
 });
-it('a saved sign-in that expired says so and offers Reconnect (B342)', async () => {
+it('a saved sign-in that expired says so and offers Sign in again (B342)', async () => {
   const saved = {
     ...snapshot,
     accounts: snapshot.accounts.map((account) =>
@@ -208,12 +208,12 @@ it('a saved sign-in that expired says so and offers Reconnect (B342)', async () 
   });
   render(<SubscriptionAccounts {...p} />);
   expect(
-    await screen.findByRole('button', { name: 'Reconnect' }),
+    await screen.findByRole('button', { name: 'Sign in again' }),
   ).toBeVisible();
   expect(screen.getByText(/Sign-in expired/)).toBeVisible();
   expect(screen.queryByText(/Expires/)).toBeNull();
 });
-it('a saved sign-in its card says is not connected says Not connected, as Home does (R1)', async () => {
+it('a saved sign-in its card says is not signed in says Not signed in too (R1)', async () => {
   // 5.4.1 real-user test: an unreadable ChatGPT sign-in (a copied profile folder) showed Connected · Expires.
   const saved = {
     ...snapshot,
@@ -235,11 +235,11 @@ it('a saved sign-in its card says is not connected says Not connected, as Home d
     load: vi.fn().mockResolvedValue(saved),
   });
   render(<SubscriptionAccounts {...p} />);
-  expect(await screen.findByText('Not connected')).toBeVisible();
-  expect(screen.queryByText(/^Connected/)).toBeNull();
+  expect(await screen.findByText('Not signed in')).toBeVisible();
+  expect(screen.queryByText(/^Signed in/)).toBeNull();
   expect(screen.queryByText(/Expires/)).toBeNull();
 });
-it('a sign-in that connects in the dialog says Connected, not the card’s Not connected (S11)', async () => {
+it('a sign-in that connects in the dialog says Signed in, not the card’s Not signed in (S11)', async () => {
   // 5.5.1 real-user test: right after a ChatGPT sign-in, "Signed in … / Not connected" until the dialog closed.
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
@@ -259,8 +259,10 @@ it('a sign-in that connects in the dialog says Connected, not the card’s Not c
       load: vi.fn().mockResolvedValue(saved),
     });
     render(<SubscriptionAccounts {...p} />);
-    expect(await screen.findByText('Not connected')).toBeVisible();
-    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    expect(await screen.findByText('Not signed in')).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Sign in again' }),
+    );
     await screen.findByText('Waiting for you to sign in');
     const started = (await vi.mocked(p.apply).mock.results[0].value).flow;
     vi.mocked(p.readFlow).mockResolvedValue({
@@ -274,13 +276,13 @@ it('a sign-in that connects in the dialog says Connected, not the card’s Not c
     expect(
       await screen.findByText('Signed in to ChatGPT / Codex.'),
     ).toBeVisible();
-    expect(screen.getByText('Connected')).toBeVisible();
-    expect(screen.queryByText('Not connected')).toBeNull();
+    expect(screen.getByText('Signed in')).toBeVisible();
+    expect(screen.queryByText('Not signed in')).toBeNull();
   } finally {
     vi.useRealTimers();
   }
 });
-it('an expired Grok sign-in that reconnects closes on Connected, with pasting only a fallback and no Expires hour', async () => {
+it('an expired Grok sign-in that is renewed closes on Signed in, with pasting only a fallback and no Expires hour', async () => {
   // The owner's 5.5.2 report: "it shows Reconnect again, but it actually connects". Grok's loopback page
   // finishes the sign-in by itself, and the dialog kept the card's "Sign-in expired" from when it opened.
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -322,7 +324,9 @@ it('an expired Grok sign-in that reconnects closes on Connected, with pasting on
     });
     render(<SubscriptionAccounts {...p} />);
     expect(await screen.findByText('Sign-in expired')).toBeVisible();
-    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Sign in again' }),
+    );
     await screen.findByText('Waiting for you to sign in');
     // One thing to press, and one way out while it waits: Cancel sign-in, no Close beside it.
     expect(screen.getByRole('link', { name: /Open sign-in page/ })).toHaveClass(
@@ -352,12 +356,12 @@ it('an expired Grok sign-in that reconnects closes on Connected, with pasting on
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5100);
     });
-    // Signed in: the dialog closes, and the card behind it says Connected.
+    // Signed in: the dialog closes, and the card behind it says Signed in.
     await waitFor(() => expect(p.onClose).toHaveBeenCalledOnce());
-    expect(screen.getByText('Connected')).toBeVisible(); // No hour: the sign-in renews itself.
+    expect(screen.getByText('Signed in')).toBeVisible(); // No hour: the sign-in renews itself.
     expect(screen.queryByText(/Expires/)).toBeNull();
     expect(screen.queryByText('Sign-in expired')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull();
   } finally {
     vi.useRealTimers();
   }
@@ -376,7 +380,7 @@ it('Check now appears on a ChatGPT sign-in only once its own checking stops, and
     // Row-Bot checks by itself: one status line, nothing to press but Cancel.
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
     expect(screen.queryByText(/sign-in started/)).toBeNull();
-    expect(screen.queryByText('Not connected')).toBeNull();
+    expect(screen.queryByText('Not signed in')).toBeNull();
     const flow = (await vi.mocked(p.apply).mock.results[0].value).flow;
     vi.mocked(p.readFlow).mockRejectedValueOnce({
       code: 'dependency_unavailable',

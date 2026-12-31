@@ -21,7 +21,7 @@ from typing import Any
 
 from langchain_core.documents import Document
 
-from row_bot import file_replace, removed_copies
+from row_bot import file_replace, memory_origins, removed_copies
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import (
     DocumentCancelled,
@@ -369,6 +369,8 @@ def index_document_job(job: DocumentJob, service: DocumentJobService, *,
     )
     work_document_dir = service.work_root / job.id / "index" / "document"
     embedding_config = deepcopy(embedding_config) if embedding_config is not None else get_embedding_config()
+    if embedding is None and embedding_config.get("provider") == "cloud":
+        raise PermissionError("document_reading_asks")  # Nobody was asked whether its text may go there.
     manifest = build_unpublished_document(
         document_id=job.id,
         original_name=job.original_name,
@@ -517,8 +519,16 @@ _removal_lock = threading.RLock()
 
 def _removal_result(removal_id: str, document_id: str) -> dict:
     return {"removal_id": removal_id, "document_id": document_id,
-            "status": "pending", "removed": False, "derived_entities_removed": 0,
+            "status": "pending", "removed": False, "derived_entities_removed": 0, "kept_memory_ids": [],
             "stages": {}, "retained_copies": [], "failures": []}
+
+
+def _still_saved(memory_ids: Iterable[str]) -> list[str]:
+    from row_bot import knowledge_graph as kg
+
+    ids = list(dict.fromkeys(map(str, memory_ids)))
+    saved = kg.still_saved(ids)
+    return [key for key in ids if key in saved]
 
 
 def _retained(result: dict, kind: str, path: pathlib.Path) -> None:
@@ -656,9 +666,18 @@ def _legacy_index_revision(path: pathlib.Path) -> dict | None:
     return {"device": identity.st_dev, "inode": identity.st_ino, "files": files}
 
 
+def _captured(entity: dict) -> dict:
+    """What a removal remembers of a memory it is about to delete."""
+    from row_bot import wiki_vault
+
+    return {**{key: entity.get(key, "") for key in ("id", "entity_type", "subject", "description")},
+            "own_entry": memory_origins.is_document_entry(entity),
+            "wiki_revision": wiki_vault._source_revision(entity)}
+
+
 def _removal_snapshot(document_id: str, service: DocumentJobService, *, bulk: bool) -> dict:
     from dataclasses import asdict
-    from row_bot import knowledge_graph as kg, wiki_vault
+    from row_bot import knowledge_graph as kg
     from row_bot.document_index import read_corpus_manifest
 
     records = {str(record["document_id"]): record for record in service.list_document_records()}
@@ -680,16 +699,18 @@ def _removal_snapshot(document_id: str, service: DocumentJobService, *, bulk: bo
     index_entry = next((entry for entry in entries if str(entry.get("document_id")) == document_id), None)
     legacy = record is None and not indexed
     source = f"document:{document_id}"
-    entities = [dict({key: entity.get(key, "") for key in ("id", "entity_type", "subject", "description")},
-                     wiki_revision=wiki_vault._source_revision(entity))
-                for entity in kg.iter_entities_snapshot() if entity.get("source") == source]
+    entities, owned = [], False
+    for entity in kg.iter_entities_snapshot():
+        owned = owned or entity.get("source") == source
+        if memory_origins.holds(entity, source):
+            entities.append(_captured(entity))
     names = _strict_names(PROCESSED_FILES_PATH)
     # A vault file with the name of a document that has a record is the person's own: that document's has another.
     by_name = legacy and document_id in names and document_id not in service.recorded_names()
     return {"record": record, "legacy": legacy, "source": source, "entities": entities,
             "index_entry": index_entry, "retire_raw": True, "keep_edited_raw": bulk,
             "by_name": by_name, "vault_name": _vault_name(document_id, names) if by_name else None,
-            "known": bool(registered or indexed or active or document_id in names or entities)}
+            "known": bool(registered or indexed or active or document_id in names or owned)}
 
 
 def _vault_name(name: str, names: Iterable[str]) -> str | None:
@@ -852,7 +873,6 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
             if not snapshot.get("entities_captured"):
                 # Extraction can finish a write before acknowledging cancellation.
                 # Freeze that complete work set durably before SQL/projection cleanup.
-                from row_bot import wiki_vault
                 stage = "derived_snapshot"
                 if snapshot.get("index_entry") is None:
                     # A worker may publish its first generation after its last
@@ -866,11 +886,8 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                             snapshot["record"] = current.get("record")
                 entities = {str(entity["id"]): entity for entity in snapshot["entities"]}
                 for entity in kg.iter_entities_snapshot():
-                    if entity.get("source") == snapshot["source"]:
-                        entities[str(entity["id"])] = dict(
-                            {key: entity.get(key, "") for key in ("id", "entity_type", "subject", "description")},
-                            wiki_revision=wiki_vault._source_revision(entity),
-                        )
+                    if memory_origins.holds(entity, snapshot["source"]):
+                        entities[str(entity["id"])] = _captured(entity)
                 snapshot["entities"] = list(entities.values())
                 snapshot["entities_captured"] = True
                 snapshot["known"] = bool(snapshot["known"] or entities)
@@ -892,6 +909,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                 document_reading.forget_document(document_id)
                 result["status"] = "complete"
                 service.save_removal_result(result["removal_id"], result)
+                removed_copies.keep(result["removal_id"])  # What was uploaded of one that couldn't be read.
                 return result
 
             for stage in ("index", "source", "raw_copy", "derived_knowledge", "markers", "record"):
@@ -938,8 +956,12 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                     _retire_raw_copy(service, snapshot, result, **checks)
                 elif stage == "derived_knowledge":
                     kg.delete_entities_by_source(snapshot["source"], retry_entities=snapshot["entities"], **checks)
-                    result["derived_entities_removed"] = sum(
-                        kg.get_entity(str(entity["id"])) is None for entity in snapshot["entities"])
+                    # Something else is in these too, or may be, so they stay.
+                    result["kept_memory_ids"] = _still_saved(entity["id"] for entity in snapshot["entities"])
+                    # The document's own entry stands for the document: it is no memory taken from it.
+                    result["derived_entities_removed"] = len(
+                        {str(entity["id"]) for entity in snapshot["entities"] if not entity.get("own_entry")}
+                        - set(result["kept_memory_ids"]))
                     # User-edited/unowned markdown remains intentionally recoverable.
                     from row_bot import wiki_vault
                     wiki = wiki_vault.get_vault_path() / "wiki"
@@ -1057,7 +1079,7 @@ def clear_documents_details(*, removal_id: str | None = None,
                 except KeyError:
                     pass
             result["failures"] = []
-            result["derived_entities_removed"] = 0
+            result["derived_entities_removed"], result["kept_memory_ids"] = 0, []
             pending = False
             for identifier in intent["snapshot"]["documents"]:
                 child_id = uuid.uuid5(uuid.UUID(result["removal_id"]), identifier).hex
@@ -1067,6 +1089,7 @@ def clear_documents_details(*, removal_id: str | None = None,
                                                    validate_snapshot=validate_snapshot)
                 result["stages"][identifier] = child["status"]
                 result["derived_entities_removed"] += child["derived_entities_removed"]
+                result["kept_memory_ids"] = _still_saved((*result["kept_memory_ids"], *child.get("kept_memory_ids", ())))
                 for retained in child["retained_copies"]:
                     if retained not in result["retained_copies"]:
                         result["retained_copies"].append(retained)
@@ -1213,6 +1236,83 @@ def _indexed_chunks(chunks: Iterable[Document], metadata: dict[str, Any]) -> Ite
         raise _UnreadableCopy(str(metadata.get("stored_name"))) from exc
 
 
+def _left_by_a_removal(path: pathlib.Path, left_behind: dict[str, tuple[float, str | None, bool]],
+                       by_copy: dict[str, str]) -> bool:
+    """Whether this is the copy a removal left in the vault's ``raw`` (``removed_names``), and not one the person has
+    put there since. *by_copy*: the listed documents known only by name, by the copy each would have."""
+    asked, content_hash, shared = left_behind.get(path.name.casefold(), (0.0, None, False))
+    if path.name in by_copy and not shared:
+        return False  # The one listed document with this name; a file moved here keeps its old dates.
+    if content_hash and _hash_file(path) != content_hash:
+        return False
+    info = path.stat()
+    return max(getattr(info, "st_birthtime", info.st_ctime), info.st_mtime) < asked
+
+
+def _raw_details(path: pathlib.Path) -> pathlib.Path:
+    """What Row-Bot saved about a file in the vault's ``raw``."""
+    return path.parent / ".metadata" / f"{path.name}.json"
+
+
+def _marked_removed(path: pathlib.Path) -> bool:
+    """Whether the backup this file came from says a removal held it back (``vault_copies_for_a_backup``)."""
+    try:
+        saved = json.loads(_raw_details(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(saved, dict) or saved.get("removed") is not True:
+        return False
+    return not saved.get("removed_sha256") or saved["removed_sha256"] == _hash_file(path)
+
+
+def vault_copies_for_a_backup(raw_dirs: Iterable[pathlib.Path]) -> tuple[set[pathlib.Path], dict[pathlib.Path, bytes]]:
+    """What a backup does with files in the vault's ``raw`` whose document the person removed.
+
+    The list of removals (``document_ingestion``) isn't in a backup, so on another computer nothing else could keep
+    them out of search. First what isn't written: a copy that still is the document's, and what Row-Bot saved about a
+    removed document. Then files that are, each with the details to write for it: one the person edited, or one that
+    may be another's, is theirs to keep, and a rebuild leaves it out by those details (``_marked_removed``)."""
+    service = DocumentJobService(DATA_DIR)
+    removed, removed_ids = service.removed_hashes(), service.removed_document_ids()
+    listed: dict[str, set[str]] = {}
+    for row in service.list_document_records():
+        if str(row["document_id"]) not in removed_ids:
+            listed.setdefault(str(row["stored_name"]), set()).add(str(row["content_sha256"]))
+    _unfinished, left_behind = service.removed_names()
+    try:
+        names = _strict_names(PROCESSED_FILES_PATH)
+    except ValueError:
+        names = set()  # Damaged: a copy that may be a removed document's is then marked, never left out.
+    by_copy = {copy: name for name in names if (copy := _vault_name(name, names))}
+    left_out: set[pathlib.Path] = set()
+    marked: dict[pathlib.Path, bytes] = {}
+    for raw_dir in raw_dirs:
+        for path in raw_dir.iterdir() if raw_dir.is_dir() else ():
+            if path.is_symlink() or not path.is_file():
+                continue
+            details: dict[str, Any] = {"stored_name": path.name, "removed": True}
+            try:
+                if path.name in removed:
+                    content_hash = _hash_file(path)
+                    if content_hash in listed.get(path.name, ()):
+                        continue  # Another document's, which has the same stored name.
+                    if content_hash in removed[path.name]:
+                        left_out.add(path)
+                        continue
+                elif path.name not in listed and (_marked_removed(path)
+                                                  or _left_by_a_removal(path, left_behind, by_copy)):
+                    details["removed_sha256"] = _hash_file(path)
+                else:
+                    continue
+            except OSError:  # In use, say. The backup may still get it, so it is marked, whatever it holds.
+                logger.warning("A removed document's copy in the vault couldn't be compared for the backup")
+            marked[path] = json.dumps(details, ensure_ascii=False).encode("utf-8")
+        for name in removed.keys() - listed.keys():
+            if raw_dir / name not in marked:
+                left_out.add(_raw_details(raw_dir / name))
+    return left_out, marked
+
+
 def rebuild_vector_store_from_vault() -> int:
     """Rebuild the index of every document in the library, and of the person's own files in the vault's ``raw``.
 
@@ -1225,7 +1325,8 @@ def rebuild_vector_store_from_vault() -> int:
     crash leaves the old one in use.
 
     Each keeps its document's id, so removing the document finds it. The copy of a document the person removed is
-    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there. A document added
+    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there. So is one that came
+    with a backup and is marked as such (``vault_copies_for_a_backup``). A document added
     while this runs stays in search. Returns how many documents the index has: 0 when there are none at all."""
     from row_bot import earlier_indexes
     from row_bot.document_index import (
@@ -1256,20 +1357,11 @@ def rebuild_vector_store_from_vault() -> int:
     names = _strict_names(PROCESSED_FILES_PATH) - {str(row["original_name"]) for row in everything} - unfinished
     by_copy = {copy: name for name in names if (copy := _vault_name(name, names))}
 
-    def was_removed(path: pathlib.Path) -> bool:
-        """Whether this is the copy a removal left here, and not one the person has put here since."""
-        asked, content_hash, shared = left_behind.get(path.name.casefold(), (0.0, None, False))
-        if path.name in by_copy and not shared:
-            return False  # The one listed document with this name; a file moved here keeps its old dates.
-        if content_hash and _hash_file(path) != content_hash:
-            return False
-        info = path.stat()
-        return max(getattr(info, "st_birthtime", info.st_ctime), info.st_mtime) < asked
-
     own_files = [path for path in sorted(raw_dir.iterdir() if raw_dir.is_dir() else (),
                                          key=lambda item: item.name.casefold())
                  if path.is_file() and path.suffix.lower() in DocumentLoader.supported_file_types
-                 and path.name not in recorded and path.name not in removed and not was_removed(path)]
+                 and path.name not in recorded and path.name not in removed
+                 and not _left_by_a_removal(path, left_behind, by_copy) and not _marked_removed(path)]
     # In search without a record: read from the vault by a rebuild on another computer, say.
     known = {str(row["document_id"]) for row in records} | {job.id for job in service.list_jobs()}
     entries = read_corpus_manifest(DOCUMENT_INDEX_DIR)["documents"]
@@ -1419,7 +1511,7 @@ def rebuild_vector_store_from_vault() -> int:
         for path in own_files:
             content_hash = _hash_file(path)
             try:
-                metadata = json.loads((raw_dir / ".metadata" / f"{path.name}.json").read_text(encoding="utf-8"))
+                metadata = json.loads(_raw_details(path).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 metadata = None
             called = metadata.get("original_name") if isinstance(metadata, dict) else None

@@ -9,6 +9,7 @@ import {
   Trash2,
   ListChecks,
   KeyRound,
+  Link,
   MoreHorizontal,
   ShieldAlert,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import type {
   ProviderEndpointFields,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
+import { usePlace } from '../../api/place';
 import { readFirst } from '../../api/read-place';
 import {
   Button,
@@ -36,6 +38,9 @@ import { OWN_MODEL_SERVER_GUIDE } from '../shell/hosted-links';
 import { isPublicAddress } from './endpoint-address';
 import { localServer } from './local-servers';
 import { useInDocker } from '../local-runtime/useInDocker';
+import { isTraceEngine } from './trace-engine';
+import { plainHttpElsewhere } from './plain-http';
+import { PlainHttpWarning } from './PlainHttpWarning';
 
 type Operation =
   | 'provider.endpoint.create'
@@ -330,6 +335,8 @@ export type ProviderConfigurationProps = {
   onCredentials: (providerId?: string) => void;
   /** The company hosting this Row-Bot, when one is known. */
   hostName?: string | null;
+  /** Connect Trace Engine again, for a new key: on the computer it runs on. */
+  onReconnectTraceEngine?: () => void;
 };
 
 export default function ProviderConfiguration(
@@ -341,6 +348,7 @@ export default function ProviderConfiguration(
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // In Docker, a server's usual address is on the computer that runs Docker.
   const inDocker = useInDocker();
+  const place = usePlace();
   const [probeDetails, setProbeDetails] = useState<
     ProviderConfigurationPage['items'][number] | null
   >(null);
@@ -865,6 +873,16 @@ export default function ProviderConfiguration(
       } else void load();
     } catch (cause) {
       const failure = clientError(cause);
+      if (failure.code === 'provider_key_not_removed') {
+        session.update({
+          pending: null,
+          busy: '',
+          notice:
+            'Nothing was removed: your computer’s keychain wouldn’t delete the saved key. Unlock it, then choose Remove again.',
+        });
+        void load();
+        return;
+      }
       if (ENDPOINT_PROBLEMS.has(failure.code)) {
         session.update({
           pending: null,
@@ -987,6 +1005,31 @@ export default function ProviderConfiguration(
             {type.label}
           </option>
         ))}
+      </Select>
+    </Field>
+  );
+  // Decides what Row-Bot treats as private: the person's word, and theirs to change.
+  const whereItRuns = (
+    <Field
+      label="Where it runs"
+      hint={
+        state.existing
+          ? 'If it can pass messages on to another service, choose Over the internet.'
+          : undefined
+      }
+    >
+      <Select
+        value={fields.execution_location}
+        disabled={locked}
+        onChange={(event) =>
+          field(
+            'execution_location',
+            event.target.value as ProviderEndpointFields['execution_location'],
+          )
+        }
+      >
+        <option value="local">On your own network</option>
+        <option value="remote">Over the internet</option>
       </Select>
     </Field>
   );
@@ -1131,6 +1174,18 @@ export default function ProviderConfiguration(
                       reviewed: null,
                     }),
                 },
+                ...(props.onReconnectTraceEngine &&
+                place.kind === 'this_computer' &&
+                isTraceEngine(item.fields)
+                  ? [
+                      {
+                        label: `Reconnect ${item.fields.display_name}`,
+                        icon: <Link size={16} />,
+                        disabled: locked,
+                        onSelect: props.onReconnectTraceEngine,
+                      },
+                    ]
+                  : []),
                 ...(item.fields.auth_required
                   ? [
                       {
@@ -1216,8 +1271,9 @@ export default function ProviderConfiguration(
         {removing && (
           <ModalTask
             open
+            className="alert-dialog"
             title={`Remove ${removing.fields.display_name}?`}
-            description="Row-Bot forgets this endpoint and its saved key. Models it served disappear from pickers."
+            description="Row-Bot forgets this endpoint and deletes its saved key. Models it served disappear from pickers. This can’t be undone."
             ariaLabel={`Remove ${removing.fields.display_name}`}
             onOpenChange={(open) => {
               if (!open) setRemoving(null);
@@ -1329,6 +1385,9 @@ export default function ProviderConfiguration(
                   Row-Bot asks for the key after you save.
                 </p>
               )}
+              {fields.auth_required && plainHttpElsewhere(fields.base_url) && (
+                <PlainHttpWarning />
+              )}
               <details open={showVision || undefined}>
                 <summary>Advanced</summary>
                 <div className="stack">
@@ -1344,26 +1403,12 @@ export default function ProviderConfiguration(
                     Enable endpoint
                   </label>
                   {keyHeader}
+                  {state.existing && whereItRuns}
                   {!state.existing && (
                     <>
                       {apiFormat}
                       {!speaksAnthropic(fields) && serverType}
-                      <Field label="Where it runs">
-                        <Select
-                          value={fields.execution_location}
-                          disabled={locked}
-                          onChange={(event) =>
-                            field(
-                              'execution_location',
-                              event.target
-                                .value as ProviderEndpointFields['execution_location'],
-                            )
-                          }
-                        >
-                          <option value="local">On your own network</option>
-                          <option value="remote">Over the internet</option>
-                        </Select>
-                      </Field>
+                      {whereItRuns}
                       <Field label="Endpoint id">
                         <Input
                           value={fields.endpoint_id}
@@ -1835,7 +1880,7 @@ export default function ProviderConfiguration(
                   {!speaksAnthropic(fields) && serverType}
                   <Field label="Execution location">
                     <Select
-                      disabled={locked || state.existing}
+                      disabled={locked}
                       value={fields.execution_location}
                       onChange={(event) =>
                         field(
@@ -1979,9 +2024,9 @@ export default function ProviderConfiguration(
             )}
             {operation === 'provider.endpoint.delete' && (
               <p>
-                Removes this endpoint and its models from the model lists.
-                Credential recovery bytes and global model selections are
-                retained; unavailable selections require an explicit new choice.
+                Row-Bot forgets this endpoint and deletes its saved key. This
+                can’t be undone. A model of it that you use somewhere needs a
+                new choice there.
               </p>
             )}
             {networkAction && (

@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   IntegrationDetail,
@@ -631,7 +631,7 @@ it('shows what a server wrote when it failed to start (F22)', async () => {
     plan_id: 'b1b1b1b1-0000-4000-8000-000000000009',
     state: 'failed',
     current_step: 'test',
-    message: "It didn't start. What it wrote last is below.",
+    message: "It didn't start. What it wrote says why.",
     steps: [
       step('consent', 'done'),
       step('test', 'failed', { log: ['Could not reach the database'] }),
@@ -770,7 +770,7 @@ it('shows a waiting sign-in again when the person comes back, with Stop in the m
   );
   const stop = await screen.findByRole('menuitem', { name: 'Stop' });
   // What it does once it is set up waits until then.
-  expect(screen.queryByRole('menuitem', { name: 'Remove…' })).toBeNull();
+  expect(screen.queryByRole('menuitem', { name: 'Turn off' })).toBeNull();
   fireEvent.click(stop);
   await waitFor(() =>
     expect(cancelInstallPlan).toHaveBeenCalledWith(waiting.plan_id),
@@ -1576,6 +1576,153 @@ it('removes only with a danger confirmation, and cleanup is part of what is agre
   );
 });
 
+describe('Remove while a setup is not finished (U71)', () => {
+  const setup = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000071',
+    state: 'paused',
+    pause: 'resume',
+    current_step: 'enable',
+    steps: [step('test', 'done'), step('enable', 'waiting')],
+  });
+  const remove = plan({
+    intent: 'remove',
+    item_id: 'mcp:abc',
+    steps: [step('consent', 'pending'), step('enable', 'pending')],
+  });
+  const page = (answer: InstallPlan) => ({
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:abc',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+        }),
+        plan: setup,
+        about: { ...detail().about, actions: ['turn_off', 'remove'] },
+      }),
+    ),
+    reviewInstallPlan: vi.fn(async ({ intent }: { intent?: string }) =>
+      intent === 'remove' ? answer : setup,
+    ),
+  });
+  const choose = async () => {
+    await screen.findByRole('button', { name: 'Continue' });
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'More for Notion' }),
+      { button: 0 },
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove…' }));
+  };
+
+  it('opens its box while the setup waits, and closing that leaves the setup waiting', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', page(remove));
+    await choose();
+    const dialog = await screen.findByRole('dialog', { name: 'Remove Notion' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(
+      await screen.findByRole('button', { name: 'Continue' }),
+    ).toBeEnabled();
+  });
+
+  it('says why not when another change is still under way', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', page(setup));
+    await choose();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Notion has a change that isn't finished yet. Finish or stop it, then try again.",
+    );
+  });
+});
+
+it('says how many packages there are when its list leaves some out (U73)', async () => {
+  const waiting = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000073',
+    state: 'paused',
+    pause: 'digest_changed',
+    current_step: 'runtime',
+    steps: [
+      step('runtime', 'waiting', {
+        review: {
+          summary: 'fixture-mcp 1.0.0',
+          lines: ['1,235 npm packages.'],
+          items: [{ name: 'dep-a', version: '1.0.0', integrity: 'sha512-x' }],
+          total: 1235,
+          digest: 'sha256:' + '0'.repeat(64),
+        },
+      }),
+    ],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: waiting })),
+    reviewInstallPlan: vi.fn(async () => waiting),
+  });
+  const summary = await screen.findByText('Exactly what will be installed');
+  expect(summary.closest('details, div')).toHaveTextContent('1,235');
+  fireEvent.click(summary);
+  expect(
+    await screen.findByText('And 1,234 more, checked the same way'),
+  ).toBeVisible();
+});
+
+it('asks for a database address as a setting, kept like a key (U70)', async () => {
+  const connect = plan({
+    steps: [
+      step('consent', 'pending'),
+      step('inputs', 'pending', {
+        title: 'Add your settings',
+        inputs: [
+          {
+            key: 'dsn',
+            label: 'Database address',
+            secret: true,
+            required: true,
+            target: 'env',
+            name: 'DSN',
+            template: '',
+            default: '',
+            choices: [],
+            help_url: '',
+            description: '',
+            format: 'string',
+          },
+        ],
+      }),
+    ],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: connect })),
+    reviewInstallPlan: vi.fn(async () => connect),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  expect(
+    await screen.findByText(
+      'You add its database address. It is kept in your system keychain.',
+    ),
+  ).toBeVisible();
+});
+
+it('names an app in its steps as its page does', async () => {
+  setPlace({ kind: 'server' });
+  onTestFinished(() => setPlace(null));
+  const waiting = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000074',
+    name: 'Files on this computer',
+    state: 'paused',
+    pause: 'resume',
+    current_step: 'enable',
+    steps: [
+      step('enable', 'waiting', { title: 'Turn on Files on this computer' }),
+    ],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: waiting })),
+    reviewInstallPlan: vi.fn(async () => waiting),
+  });
+  expect(
+    await screen.findByText('Turn on Files on your Row-Bot server'),
+  ).toBeVisible();
+});
+
 it('renders a step type it has never seen as title, state and message', async () => {
   const future = plan({
     plan_id: 'b1b1b1b1-0000-4000-8000-000000000003',
@@ -2182,7 +2329,7 @@ it('after an abandoned sign-in, Retry leads back to one clear way to finish conn
   expect(
     // What is left, in words (G33).
     screen.getByText(
-      'Setup stopped before it finished. Test the connection and accept its tools. Anything already done is kept.',
+      'Setup isn’t finished yet. Test the connection and accept its tools. Anything already done is kept.',
     ),
   ).toBeVisible();
   expect(screen.getByText('Finish setup')).toBeVisible();
@@ -2997,6 +3144,7 @@ it.each([
   [false, 'ready', false, 'Not signed in'],
   [true, 'ready', false, 'Signed in'],
   [true, 'ready', true, 'Not checked yet'],
+  [true, 'needs_setup', true, 'Not checked yet'],
   [true, 'needs_sign_in', false, 'Sign-in expired'],
 ] as const)(
   'an account’s page uses its settings’ words: installed %s, %s, unchecked %s reads %s',
@@ -3627,4 +3775,28 @@ describe("an app Row-Bot is starting, whose files it's checking", () => {
     expect(screen.getByText('Stopped')).toBeVisible(); // Not "Needs attention".
     expect(stopIntegration).toHaveBeenCalledWith({ item_id: 'mcp:notion' });
   });
+});
+
+it.each([
+  ['http://127.0.0.1:8931', 'On this computer'],
+  ['http://192.168.1.20:8931', 'At 192.168.1.20:8931'],
+  ['http://nas.local:8931', 'At nas.local:8931'],
+  ['https://mcp.notion.com', 'Hosted by its publisher'],
+])('says where an app at %s runs', async (destination, runs) => {
+  show('/settings/apps/item?id=mcp%3Anotes', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:notes',
+          name: 'Notes',
+          lifecycle: 'installed',
+          installed: true,
+        }),
+        plan: null,
+        about: { ...detail().about, destination },
+      }),
+    ),
+  });
+  const label = await screen.findByText('Runs');
+  expect(label.parentElement).toHaveTextContent(`Runs${runs}`);
 });

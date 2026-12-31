@@ -38,6 +38,8 @@ export type DocumentProcessingReview = {
   embedding: { provider: string; execution_location: string };
   /** Memory is off, so the depth is "search" whatever was asked. */
   memory_off?: boolean;
+  /** False when nothing is left to ask: it stays on this computer, or the person already said yes to these models. */
+  asks?: boolean;
   review_id: string;
 };
 export type DocumentProcessingCommand = {
@@ -242,12 +244,13 @@ export function createDocumentProcessingSession(
     },
     /**
      * The queue moved on: a batch that was cancelled, finished or cleared has
-     * nothing left to start. One started here keeps what it was told, and
-     * Check processing, until another batch is chosen.
+     * nothing left to start or to check (U87). One whose start isn't
+     * confirmed keeps Check processing.
      */
     settle(queue: Pick<DocumentQueuePage, 'items' | 'next_cursor'>) {
       const selected = state.selection;
-      if (!selected || state.original || state.busy || state.pending) return;
+      if (!selected || state.busy || state.pending) return;
+      if (state.original && state.receipt?.status !== 'completed') return;
       const batch = queue.items.find((item) => item.id === selected.batchId);
       if (batch ? !finishedBatch(batch) : queue.next_cursor) return;
       notifiedCommand = null;

@@ -111,7 +111,7 @@ Some ways to connect are part of Row-Bot itself, so their cards and pages say **
 
 A built-in way is set up and changed in its own settings, not with a setup sheet. Its **Set up** (or **Open** once it is set up), and **⋯ › Open its settings**, open those settings for that one account, channel or tool only, with **Back** to the app page. When the built-in way is the only way to an app and isn't set up yet (Google, Telegram), opening the app goes straight to those settings, and **Back** returns to Apps:
 
-- an account opens its step-by-step guide, **Check**, **Reconnect** and **Disconnect**, and what Row-Bot may do with it. See [Accounts And Authorisation](/docs/integrations/accounts).
+- an account opens its step-by-step guide, **Check**, **Sign in again** and **Disconnect**, and what Row-Bot may do with it. See [Accounts And Authorisation](/docs/integrations/accounts).
 - a channel opens its connect steps, **Start** and **Stop**, pairing and paired accounts. See [Channels](/docs/integrations/channels).
 - a key tool opens its switch and its key, which stays in your system keychain.
 
@@ -126,9 +126,9 @@ Old links to the Accounts and Channels settings pages open the matching app, for
 
 ### What A Setup Can Ask For
 
-- **Add your key** or **Add your settings**: a key or token is kept in your system keychain; a setting such as a workspace, region or folder is saved with the app. **Where do I get this?** opens the service's own page for it. Optional settings can be left empty.
+- **Add your key** or **Add your settings**: a key or token is kept in your system keychain; a setting such as a workspace, region or folder is saved with the app. An address that can hold a password, such as the database address DBHub asks for, is kept in the keychain too. **Where do I get this?** opens the service's own page for it. Optional settings can be left empty.
 - **Sign in to _app_**: when Row-Bot first connects, it checks whether the service asks you to sign in, so an app whose listing doesn't say can still sign in. Row-Bot signs in through your browser with its own published details, or registers itself with the service. A few services, such as GitHub, accept only your own OAuth app: Row-Bot asks for its **Client ID** and, if it has one, **Client secret (optional)**, both kept in the keychain, and shows the callback address to register, `http://127.0.0.1/api/v1/settings/mcp/auth/callback`. If a sign-in expires and can't be renewed, the app says **Sign in needed**.
-- **Get ready to run _app_** and **Install what _app_ needs**: an app that runs on this computer may need Node.js or uv, which Row-Bot sets up for its own use, and an npm package, Python package, container image or bundle, which is installed into its own folder, never system-wide. Before anything installs, Row-Bot shows **Exactly what will be installed**: each package's exact version and checksum, checked again when it installs. If one package isn't exactly the one shown, nothing is installed. **Stop** ends it while it installs and leaves nothing half-installed. Install scripts never run. Python apps use Row-Bot's own uv and Python. Container images need Docker Desktop, already installed, and never get access to your folders, ports or network. If what an app would install changes after you agreed, Row-Bot shows it again and waits.
+- **Get ready to run _app_** and **Install what _app_ needs**: an app that runs on this computer may need Node.js or uv, which Row-Bot sets up for its own use, and an npm package, Python package, container image or bundle, which is installed into its own folder, never system-wide. Before anything installs, Row-Bot shows **Exactly what will be installed**: each package's exact version and checksum, checked again when it installs. For an app with many packages the list shows the first 200 and says how many more there are. If one package isn't exactly the one shown, nothing is installed. **Stop** ends it while it installs and leaves nothing half-installed. Install scripts never run. Python apps use Row-Bot's own uv and Python. Container images need Docker Desktop, already installed, and never get access to your folders, ports or network. If what an app would install changes after you agreed, Row-Bot shows it again and waits.
 - **Open _program_**: apps that work with a program on this computer, such as Blender, check that it is running. Open it, then choose **Check again**.
 
 Searching and reading an app's page never install or run anything; nothing installs until you agree and choose **Install**.
@@ -143,7 +143,7 @@ On the Row-Bot desktop app, an app's sign-in opens the browser on the computer R
 
 A pasted address works once, for the sign-in that gave it. Row-Bot says plainly when it isn't the address, comes from a different sign-in, was already used, or the sign-in has ended; start again for a new link.
 
-**Stop** cancels a setup and keeps what was already done. A setup left waiting for more than 30 minutes stops by itself, also keeping what was done. If Row-Bot can't confirm that a change finished, the page shows **Finishing your last change…** with **Retry**; it checks the result and never repeats the change blindly.
+**Stop** cancels a setup and keeps what was already done. **⋯ › Remove…** works while a setup waits for you too: agreeing to it ends the setup and removes the app. A setup left waiting for more than 30 minutes stops by itself, also keeping what was done. If Row-Bot can't confirm that a change finished, the page shows **Finishing your last change…** with **Retry**; it checks the result and never repeats the change blindly.
 
 ## Choose What An App Can Do
 
@@ -276,4 +276,4 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 Each status has one fix: the main action on the app's page. An app that is on but needs a sign-in, a key or attention is also listed in Overview's **Needs you**, with the same fix. [Troubleshooting](/docs/troubleshooting/#apps-and-skills) lists every status, and catalog, proxy, Windows connector and app view problems.
 
 - If an app's tools are missing in chat, check that it is **Ready**, that it is checked in that chat's **+ › Apps**, that **Use apps** is on in **Apps › Advanced**, and that the chat's agent profile allows it.
-- A built-in account or channel that won't work: choose **Open** on its app page and use its own **Check**, **Reconnect** or **Start**.
+- A built-in account or channel that won't work: choose **Open** on its app page and use its own **Check**, **Sign in again** or **Start**.

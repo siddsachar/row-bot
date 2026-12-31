@@ -690,12 +690,12 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             {account.saved_state === 'saved' && expired
               ? 'Sign-in expired'
               : account.saved_state === 'saved' && savedButUnread
-                ? 'Not connected'
+                ? 'Not signed in'
                 : account.saved_state === 'saved'
-                  ? 'Connected'
+                  ? 'Signed in'
                   : account.saved_state === 'metadata_only'
                     ? 'CLI login referenced'
-                    : 'Not connected'}
+                    : 'Not signed in'}
             {/* No "Expires": the access token renews itself, so its hour asks nothing of the person. */}
           </p>
         )}
@@ -840,7 +840,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
                 : flow?.state === 'expired' && provider === 'codex'
                   ? 'Get a new code'
                   : account?.saved_state === 'saved'
-                    ? 'Reconnect'
+                    ? 'Sign in again'
                     : 'Connect'}
             </Button>
           )}

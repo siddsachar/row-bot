@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 import base64
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import re
 
@@ -46,6 +46,15 @@ class QueueItem:
     document_count: int | None = None
     # How many of a batch's documents failed: a failure pauses the rest (B330).
     failed_count: int | None = None
+    # Why it doesn't go on (``STOP_REASONS``) or, with "other_process", what a queued one waits for.
+    reason: str | None = None
+    # Who a waiting batch would be sent to, when that isn't this computer.
+    sends_to: str | None = None
+
+
+STOP_REASONS = frozenset({"restarted", "changed", "approval", "saving", "asks"})
+# Stops that only the person ends: their words name who gets the documents.
+WAITS_FOR_PERSON = STOP_REASONS - {"saving"}
 
 
 @dataclass(frozen=True)
@@ -77,6 +86,7 @@ def _item(row):
     # Display-only batch columns stay out of the reviewed revision.
     display_name, count = value.pop("display_name", None), value.pop("display_count", None)
     failed = value.pop("failed_count", None)
+    reason = value.pop("stop_reason", None)
     job = "batch_id" in value
     if value["status"] not in (JOB_STATUSES if job else BATCH_STATUSES):
         raise ValueError("Unknown document state")
@@ -101,6 +111,9 @@ def _item(row):
             name = display_name
     else:
         count = failed = None
+    if job or value["status"] != "paused" or reason not in STOP_REASONS:
+        from row_bot.document_jobs import queue_waits_for_another_process
+        reason = "other_process" if value["status"] == "queued" and queue_waits_for_another_process() else None
     for key in ("pause_requested","cancel_requested"):
         flag = value.get(key,0)
         if type(flag) is not int or flag not in {0,1}:
@@ -112,7 +125,7 @@ def _item(row):
         value["status"],value.get("stage"),bool(value.get("pause_requested")),bool(value["cancel_requested"]),
         number("attempt"),number("index_progress_current"),number("index_progress_total"),
         number("extraction_progress_current"),number("extraction_progress_total"),code,common._digest(value),count,
-        failed)
+        failed,reason)
 
 
 def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
@@ -146,16 +159,21 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
             (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id AND j.status='failed') failed_count,
             1 matched FROM document_batches b WHERE {where} ORDER BY b.created_at,b.id"""
 
-        def leave_out_removed(_conn: Connection, tables: set[str]) -> str:
+        def leave_out_removed(conn: Connection, tables: set[str]) -> str:
+            # A store from before Row-Bot kept why it stopped a batch has no such column.
+            told = "document_batch_admissions" in tables and "stop_reason" in {
+                row[1] for row in conn.execute("PRAGMA table_info(document_batch_admissions)")}
+            shown = sql if not told else sql.replace("1 matched", """(SELECT a.stop_reason
+                FROM document_batch_admissions a WHERE a.batch_id=b.id) stop_reason, 1 matched""", 1)
             # A batch whose every document was removed is no longer being added (S5): its rows stay for the
             # removal's history, but it doesn't list as Completed. A store without removals has none.
             if "document_removals" not in tables:
-                return sql
+                return shown
             removed = """j.status='completed'
                 AND NOT EXISTS (SELECT 1 FROM document_records r WHERE r.document_id=j.id)
                 AND EXISTS (SELECT 1 FROM document_removals d WHERE d.target=j.id
                             AND json_extract(d.result,'$.status')='complete')"""
-            return sql.replace(f"WHERE {where} ORDER BY", f"""WHERE {where}
+            return shown.replace(f"WHERE {where} ORDER BY", f"""WHERE {where}
                 AND NOT (EXISTS (SELECT 1 FROM document_jobs j WHERE j.batch_id=b.id)
                          AND NOT EXISTS (SELECT 1 FROM document_jobs j WHERE j.batch_id=b.id AND NOT ({removed})))
                 ORDER BY""", 1)
@@ -165,8 +183,38 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
         sql = f"SELECT *,1 matched FROM document_jobs WHERE {where} ORDER BY created_at,id"
     page = knowledge_views._read(_path(),required,leave_out_removed if kind == "batches" else sql,
         (batch_id,) if batch_id else (),_item,QueuePage,key,offset,expected,limit)
+    if any(item.reason in WAITS_FOR_PERSON for item in page.items):
+        from row_bot.application.document_processing import who_gets_documents
+        try:
+            name = who_gets_documents() or None
+        except Exception:
+            name = None  # Its question still names it.
+        page = replace(page,items=tuple(
+            replace(item,sends_to=name) if item.reason in WAITS_FOR_PERSON else item for item in page.items))
     validate()
     return page
+
+
+def all_agreed(batch_id: str, sent_to: dict[str, str], depth: str) -> bool:
+    """Whether nothing is left to ask before a batch goes on: the person already said yes to sending each of its
+    unfinished documents to these models, and didn't choose to only make them searchable before."""
+    from row_bot.document_jobs import unagreed_documents
+    left = None
+    def select(conn: Connection, _tables: set[str]) -> str:
+        nonlocal left
+        left = unagreed_documents(conn,batch_id,sent_to)
+        if depth == "read":
+            left += conn.execute("SELECT count(*) FROM document_batch_admissions WHERE batch_id=? AND read_depth='search'",
+                                 (batch_id,)).fetchone()[0]
+        return "SELECT 1 matched"
+    try:
+        knowledge_views.read_for_command(lambda: knowledge_views._read(
+            _path(),{"document_jobs":"id batch_id status content_sha256","document_reading_agreements":"document_id",
+                     "document_batch_admissions":"batch_id read_depth"},
+            select,(),lambda row:common._Row("read"),common._Page,"document-control",0,None,1))
+    except Exception:
+        return False
+    return left == 0
 
 
 def _find(kind, identifier):

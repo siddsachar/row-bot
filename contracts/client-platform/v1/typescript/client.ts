@@ -798,6 +798,7 @@ export type BuddyUpdatePayload = {
 };
 export type CachedModelRow = {
   "categories": Array<string>;
+  "check"?: "" | "waiting" | "running" | "failed";
   "configured": boolean;
   "context_window"?: number | null;
   "display_name": string;
@@ -952,6 +953,7 @@ export type ClientQueueItem = {
   "removable": boolean;
   "revision": string;
   "state": "queued" | "dispatching" | "consumed" | "cancelled" | "paused" | "steered";
+  "stopped"?: QueueStopped | null;
   "submission_id": string;
   "text": string;
 };
@@ -1261,6 +1263,7 @@ export type ConversationLinkStartCommand = {
 };
 export type ConversationLinkView = {
   "conversation_id": string | null;
+  "folder_wait"?: boolean;
   "last"?: string;
   "link_id": string;
   "mode": "fresh" | "fork";
@@ -1308,7 +1311,7 @@ export type ConversationQueueDispatchCommand = {
   "client_session_id": string;
   "command_id": string;
   "expected_revision": string;
-  "payload": QueueItemCommand;
+  "payload": QueueDispatchPayload;
   "type": "conversation.queue.dispatch";
 };
 export type ConversationQueueEditCommand = {
@@ -1410,11 +1413,13 @@ export type ConversationView = {
   "activity_phase"?: string;
   "activity_state"?: "active" | "attention" | "terminal" | null;
   "category"?: "chat" | "designer" | "code" | "workflow";
+  "folder_wait"?: boolean;
   "forked_from"?: ForkOrigin | null;
   "generation_state"?: Array<GenerationState>;
   "id": string;
   "incognito"?: boolean;
   "keep_going"?: ConversationKeepGoing | null;
+  "last_turn"?: "stopped" | "failed" | null;
   "parent_conversation_id"?: string | null;
   "pinned": boolean;
   "project_id"?: string | null;
@@ -1422,6 +1427,7 @@ export type ConversationView = {
   "revision": string;
   "started_from"?: string | null;
   "title": string;
+  "unsent"?: boolean;
   "updated_at"?: string;
 };
 export type ConversationWorkspace = {
@@ -1563,10 +1569,12 @@ export type DataRestorePending = {
 };
 export type DataRestoreResult = {
   "applied_at"?: string | null;
+  "documents_left_out"?: boolean;
   "kept_aside"?: string | null;
   "sign_in_again": Array<DataBackupSignIn>;
   "source_created_at": string;
   "status": "applied" | "failed";
+  "workspace_missing"?: DataRestoreWorkspace | null;
 };
 export type DataRestoreReview = {
   "app_version": string;
@@ -1578,6 +1586,10 @@ export type DataRestoreReview = {
   "sign_in_again": Array<DataBackupSignIn>;
   "source_name": string;
   "turns_memory_on"?: boolean;
+};
+export type DataRestoreWorkspace = {
+  "folder": string;
+  "in_use": string;
 };
 export type DeckSetupPayload = {
   "aspect_ratio"?: string;
@@ -2049,7 +2061,9 @@ export type DocumentQueueItem = {
   "index_total": number | null;
   "name": string;
   "pause_requested": boolean;
+  "reason"?: "restarted" | "changed" | "approval" | "saving" | "asks" | "other_process" | null;
   "revision": string;
+  "sends_to"?: string | null;
   "stage": string | null;
   "status": string;
 };
@@ -2060,9 +2074,11 @@ export type DocumentReader = {
   "provider_id": string;
 };
 export type DocumentRemovalOutcome = {
+  "derived_entities_kept"?: number;
   "derived_entities_removed": number;
   "document_id": string | null;
   "failure_codes": Array<string>;
+  "kept_memory_ids"?: Array<string>;
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
@@ -2105,7 +2121,7 @@ export type DocumentRemoveCommand = {
 };
 export type DocumentRuntimeStatus = {
   "detail": string;
-  "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "failed" | "not_checked" | "unavailable";
+  "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "updating" | "failed" | "not_checked" | "unavailable";
 };
 export type DocumentSection = {
   "index": number;
@@ -2273,7 +2289,7 @@ export type GenerationActivityEvent = {
   "type": "generation.activity";
 };
 export type GenerationError = {
-  "code": "generation_failed" | "sign_in_required" | "provider_unavailable";
+  "code": "generation_failed" | "sign_in_required" | "provider_unavailable" | "reply_withdrawn";
   "message"?: string;
   "provider"?: string;
 };
@@ -2307,6 +2323,7 @@ export type GenerationState = {
   "revision": string;
   "segment_id"?: string | null;
   "status": "running" | "stopping" | "stopped" | "waiting_approval" | "completed" | "interrupted";
+  "withdrawn"?: boolean;
 };
 export type GenerationStateEvent = {
   "conversation_id": string;
@@ -2324,7 +2341,7 @@ export type GenerationStateEvent = {
   "type": "generation.state";
 };
 export type GenerationWait = {
-  "phase": "checking" | "loading" | "reading";
+  "phase": "memories" | "checking" | "loading" | "reading" | "model";
 };
 export type GenerationWaitEvent = {
   "conversation_id": string;
@@ -2743,6 +2760,12 @@ export type KnowledgeForgetCopy = {
   "keep_until": string | null;
   "link_count": number;
 };
+export type KnowledgeForgetKept = {
+  "called_before"?: string;
+  "entity_id": string;
+  "put_back": boolean;
+  "subject": string;
+};
 export type KnowledgeForgetSource = {
   "id": string;
   "kind": "chat" | "document";
@@ -2943,6 +2966,11 @@ export type KnowledgeTypeCount = {
   "count": number;
   "kind": string;
 };
+export type KnowledgeUnaskedChange = {
+  "change_id": string;
+  "now": string;
+  "said": string;
+};
 export type KnowledgeVaultLeaves = {
   "away": Array<string>;
   "away_count": number;
@@ -3009,6 +3037,7 @@ export type LearningChangeTest = {
 };
 export type LearningChangeView = {
   "agent_saved"?: boolean;
+  "can_turn_on"?: boolean;
   "change": "lesson" | "way_of_working" | "skill";
   "created_at": string;
   "diff"?: string;
@@ -3280,6 +3309,7 @@ export type LearningLessonView = {
   "status": "not_tested" | "testing" | "tested_better" | "tested_not_better" | "in_use" | "off" | "removed";
   "text": string;
   "title": string;
+  "turn_on"?: "yes" | "source_gone" | null;
   "updated_at": string;
   "used"?: number;
 };
@@ -4578,6 +4608,7 @@ export type PlanReview = {
   "items": Array<PlanReviewItem>;
   "lines": Array<string>;
   "summary": string;
+  "total"?: number | null;
 };
 export type PlanReviewItem = {
   "integrity": string;
@@ -5265,6 +5296,12 @@ export type ProviderSubscriptionSubmitCommand = {
   "payload": SubscriptionActionPayload;
   "type": "provider.subscription.submit";
 };
+export type QueueChange = {
+  "before": string;
+  "folder": string;
+  "now": string;
+  "part": "folder" | "leads_to" | "repository" | "runs" | "network" | "image" | "environment" | "trusted" | "level";
+};
 export type QueueChanged = {
   "generation_id": string;
   "submission_ids": Array<string>;
@@ -5284,6 +5321,11 @@ export type QueueChangedEvent = {
   "topic": string;
   "type": "queue.changed";
 };
+export type QueueDispatchPayload = {
+  "expected_queue_revision": string;
+  "shown"?: string;
+  "submission_id": string;
+};
 export type QueueEditPayload = {
   "expected_queue_revision": string;
   "submission_id": string;
@@ -5292,6 +5334,12 @@ export type QueueEditPayload = {
 export type QueueItemCommand = {
   "expected_queue_revision": string;
   "submission_id": string;
+};
+export type QueueStopped = {
+  "changes"?: Array<QueueChange>;
+  "kind": "workspace" | "artifact";
+  "reason": "another" | "deleted" | "missing" | "unknown" | "untrusted" | "changed";
+  "shown"?: string;
 };
 export type QueueUpdated = {
   "revision": string;
@@ -5484,6 +5532,7 @@ export type ResourceView = {
   "resource_ref": string;
   "resource_revision": string;
   "title": string;
+  "write_scope"?: string;
 };
 export type ResumePayload = {
   "model_selection": ModelSelection;
@@ -5707,6 +5756,8 @@ export type SettingsCredentialField = {
   "fingerprint": string;
   "label": string;
   "name": string;
+  "optional"?: boolean;
+  "refused"?: boolean;
   "source": string;
 };
 export type SettingsCredentialState = {
@@ -5836,6 +5887,7 @@ export type SettingsTunnelSnapshot = {
 export type SettingsWorkspaceSnapshot = {
   "configured": boolean;
   "exists": boolean;
+  "in_use": string;
   "label": string;
 };
 export type SetupContinuePayload = {
@@ -6136,8 +6188,8 @@ export type StopPayload = {
   "generation_id"?: string | null;
 };
 export type StorageAreaView = {
-  "action": "free_up" | "move" | "open" | "learning" | "sandboxes";
-  "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
+  "action": "free_up" | "move" | "open" | "apps" | "learning" | "sandboxes";
+  "area_id": "chats" | "models" | "apps" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "explanation": string;
   "folder": string;
   "label": string;
@@ -6160,6 +6212,12 @@ export type StorageRemovedCopy = {
   "last_text"?: boolean;
   "size_bytes": number;
   "words": string;
+};
+export type StorageRestoredDamage = {
+  "holds": Array<string>;
+  "in_the_backup": boolean;
+  "restored_at": string;
+  "source_name": string;
 };
 export type SubmitPayload = {
   "attachment_refs"?: Array<string>;
@@ -6532,6 +6590,7 @@ export type ToolActivity = {
   "item_id"?: string;
   "message_id"?: string;
   "pass_id"?: string | null;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "runtime_tool"?: string;
   "safe_input"?: string;
   "safe_summary"?: string;
@@ -6601,10 +6660,12 @@ export type TraceAgentReference = {
 };
 export type TraceAppRef = {
   "allow_changes"?: boolean;
+  "community"?: boolean;
   "icon": string;
   "item_id": string;
   "name": string;
   "no_app_from"?: string;
+  "not_made_by"?: string;
   "publisher"?: string;
   "tool"?: string;
   "view"?: boolean;
@@ -6634,7 +6695,7 @@ export type TraceSpecialization = {
   "evicted_skill_id"?: string;
   "hold_id"?: string;
   "job_id"?: string;
-  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved" | "file_deleted";
+  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved" | "memory_updated" | "file_deleted";
   "link_id"?: string;
   "media"?: Array<TraceMediaReference>;
   "media_kind"?: string;
@@ -6799,6 +6860,7 @@ export type TranscriptTraceItem = {
   "group_name": string;
   "group_order": number;
   "item_id": string;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "result_message_id"?: string;
   "safe_input"?: string;
   "safe_summary": string;
@@ -7674,6 +7736,7 @@ export type ApprovalView = {
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
   "changes"?: Array<string>;
+  "covers"?: string;
   "cut"?: boolean;
   "expires_at"?: string | null;
   "file_changes"?: boolean;
@@ -8679,6 +8742,7 @@ export type DocumentProcessingReceipt = {
 };
 export type DocumentProcessingReview = {
   "action": "document.batch.process";
+  "asks"?: boolean;
   "batch_id": string;
   "chat": DocumentProcessingChat;
   "conversation_id": string;
@@ -9179,8 +9243,12 @@ export type KnowledgeMaintenanceReview = {
   "action_digest": string;
   "catalog_revision": string;
   "entity_count": number;
+  "kept"?: Array<KnowledgeForgetKept>;
   "kept_elsewhere_count"?: number;
   "link_count"?: number;
+  "put_back_elsewhere"?: Array<KnowledgeForgetKept>;
+  "returning"?: Array<string>;
+  "returning_count"?: number;
   "review_id": string;
   "schema_version": 1;
   "side_effects": Array<"entities" | "relations" | "lexical_index" | "vector_index" | "managed_wiki_files">;
@@ -9272,6 +9340,21 @@ export type KnowledgeReviewRequest = {
   "action": "knowledge.create" | "knowledge.edit" | "knowledge.archive" | "knowledge.restore" | "knowledge.resolve" | "knowledge.make_general";
   "payload": KnowledgeDraftInput;
 };
+export type KnowledgeUnaskedChanges = {
+  "call_id": string;
+  "changes": Array<KnowledgeUnaskedChange>;
+  "conversation_id": string;
+  "entity_id": string;
+  "schema_version": 1;
+};
+export type KnowledgeUnaskedRequest = {
+  "action": "put_back" | "undo";
+  "change_id": string;
+};
+export type KnowledgeUnaskedResult = {
+  "message": string;
+  "status": "put_back" | "undone" | "gone" | "changed";
+};
 export type LazyContent = {
   "checkpoint_revision": string;
   "content_ref": string;
@@ -9283,7 +9366,7 @@ export type LazyContent = {
   "next_cursor": string | null;
 };
 export type LearningCommand = {
-  "action": "turn_on" | "turn_off" | "pause" | "resume" | "delete_data" | "opt_out" | "opt_in" | "teach" | "undo_teach" | "answer_download" | "train_now" | "stop_training" | "continue_training" | "discard_training" | "use_recommended" | "start_download" | "stop_download" | "cancel_download" | "remove_engine" | "delete_starting_model" | "make_ready" | "choose_runtime" | "compare_version" | "stop_compare" | "use_version" | "keep_version" | "keep_not_now" | "undo_use" | "export_version" | "delete_version" | "save_advanced" | "reset_advanced" | "retrain_without" | "dismiss" | "review_version" | "use_smaller_model" | "change_starting_model" | "test_change" | "use_change" | "undo_change" | "not_now_change" | "dont_suggest_change" | "edit_change" | "test_lesson" | "delete_lesson" | "undo_method" | "answer_question" | "dismiss_question" | "close_intro" | "hf_sign_in" | "hf_cancel_sign_in" | "hf_sign_out" | "hf_choose_model" | "hf_choose_flavor" | "hf_set_cap" | "hf_start" | "hf_cancel" | "check_model" | "stop_model_check" | "forget_model" | "hf_check_now";
+  "action": "turn_on" | "turn_off" | "pause" | "resume" | "delete_data" | "opt_out" | "opt_in" | "teach" | "undo_teach" | "answer_download" | "train_now" | "stop_training" | "continue_training" | "discard_training" | "use_recommended" | "start_download" | "stop_download" | "cancel_download" | "remove_engine" | "delete_starting_model" | "make_ready" | "choose_runtime" | "compare_version" | "stop_compare" | "use_version" | "keep_version" | "keep_not_now" | "undo_use" | "export_version" | "delete_version" | "save_advanced" | "reset_advanced" | "retrain_without" | "dismiss" | "review_version" | "use_smaller_model" | "change_starting_model" | "test_change" | "use_change" | "undo_change" | "not_now_change" | "dont_suggest_change" | "edit_change" | "turn_on_change" | "test_lesson" | "delete_lesson" | "undo_method" | "answer_question" | "dismiss_question" | "close_intro" | "hf_sign_in" | "hf_cancel_sign_in" | "hf_sign_out" | "hf_choose_model" | "hf_choose_flavor" | "hf_set_cap" | "hf_start" | "hf_cancel" | "check_model" | "stop_model_check" | "forget_model" | "hf_check_now";
   "advanced"?: LearningAdvancedValues | null;
   "answer"?: string;
   "cap_usd"?: number | null;
@@ -9476,6 +9559,7 @@ export type McpConfigurationPage = {
 };
 export type McpConfigurationReview = {
   "action_digest": string;
+  "asked_for"?: Array<string>;
   "configuration_revision": string;
   "nonce": string;
   "operation": "add" | "edit" | "rename" | "import" | "delete";
@@ -9718,6 +9802,14 @@ export type ModelCatalogSummary = {
   "revision": string;
   "schema_version"?: 1;
   "surface": "chat" | "vision" | "image" | "video" | "voice";
+};
+export type ModelCheckRequest = {
+  "model_ref": string;
+};
+export type ModelCheckState = {
+  "check"?: "running";
+  "model_ref": string;
+  "schema_version"?: 1;
 };
 export type ModelContextMutation = {
   "cap"?: number | null;
@@ -10427,6 +10519,7 @@ export type RowBotSandboxPage = {
   "available": boolean;
   "items": Array<RowBotSandboxView>;
   "sign_ins": Array<RowBotSignInView>;
+  "stayed"?: string;
 };
 export type RuntimeInstallationReceipt = {
   "code"?: string | null;
@@ -10660,7 +10753,7 @@ export type SpeechModelsView = {
   "talk_engine": string;
 };
 export type StorageFreeUp = {
-  "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
+  "area_id": "chats" | "models" | "apps" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "deleted_on"?: string;
   "edited_in_vault"?: Array<string>;
   "goes": Array<StorageFreeUpItem>;
@@ -10689,6 +10782,7 @@ export type StorageView = {
   "drive": string;
   "free_bytes": number;
   "open_available": boolean;
+  "restored_damage"?: StorageRestoredDamage | null;
   "summing": boolean;
 };
 export type StreamReset = {
@@ -10889,6 +10983,15 @@ export type ToolCatalogPage = {
   "total": number;
   "truncated": boolean;
 };
+export type TraceEngineSignIn = {
+  "execution_location"?: "local" | "remote" | null;
+  "flow_id": string;
+  "message": string;
+  "model_count"?: number | null;
+  "phase": "starting" | "waiting" | "saving" | "done" | "missing" | "denied" | "expired" | "failed" | "cancelled";
+  "schema_version": 1;
+  "user_code"?: string | null;
+};
 export type TrackerEntryPage = {
   "items": Array<TrackerEntry>;
   "schema_version": 1;
@@ -10981,6 +11084,7 @@ export type VideoProjectChange = {
   "music_volume"?: number | null;
   "note"?: string;
   "scenes": Array<VideoSceneWrite>;
+  "silent"?: boolean | null;
   "title"?: string;
   "transitions"?: "cut" | "crossfade" | null;
   "voice"?: string | null;
@@ -11031,6 +11135,7 @@ export type VideoProjectView = {
   "recipe"?: "" | "film" | "youtube" | "vlog" | "montage" | "explainer" | "demo" | "short";
   "review_sheet"?: string;
   "scenes": Array<VideoScene>;
+  "silent"?: boolean;
   "status": "draft" | "voicing" | "rendering" | "made" | "failed" | "stopped";
   "title": string;
   "transitions"?: "cut" | "crossfade";
@@ -12765,6 +12870,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "categories": {"items":{"maxLength":80,"type":"string"},"maxItems":32,"title":"Categories","type":"array"},
+"check": {"default":"","enum":["","failed","running","waiting"],"title":"Check","type":"string"},
 "configured": {"title":"Configured","type":"boolean"},
 "context_window": {"anyOf":[{"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
 "display_name": {"maxLength":256,"title":"Display Name","type":"string"},
@@ -13018,6 +13124,7 @@ const wireDefs: Record<string, any> = {
 "removable": {"title":"Removable","type":"boolean"},
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "state": {"enum":["cancelled","consumed","dispatching","paused","queued","steered"],"title":"State","type":"string"},
+"stopped": {"anyOf":[{"$ref":"#/$defs/QueueStopped"},{"type":"null"}],"default":null},
 "submission_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Submission Id","type":"string"},
 "text": {"maxLength":16000,"title":"Text","type":"string"},
 },
@@ -13587,6 +13694,7 @@ const wireDefs: Record<string, any> = {
 "description": "A conversation another one started, proposed or messaged, as its card and the Chats list show it.",
 "properties": {
 "conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"title":"Conversation Id"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "last": {"default":"","maxLength":240,"title":"Last","type":"string"},
 "link_id": {"pattern":"^[0-9a-f]{32}$","title":"Link Id","type":"string"},
 "mode": {"enum":["fork","fresh"],"title":"Mode","type":"string"},
@@ -13665,7 +13773,7 @@ const wireDefs: Record<string, any> = {
 "client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "expected_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Revision","type":"string"},
-"payload": {"$ref":"#/$defs/QueueItemCommand"},
+"payload": {"$ref":"#/$defs/QueueDispatchPayload"},
 "type": {"const":"conversation.queue.dispatch","title":"Type","type":"string"},
 },
 "required": ["client_session_id","command_id","expected_revision","payload","type"],
@@ -13858,11 +13966,13 @@ const wireDefs: Record<string, any> = {
 "activity_phase": {"default":"","maxLength":64,"title":"Activity Phase","type":"string"},
 "activity_state": {"anyOf":[{"enum":["active","attention","terminal"],"type":"string"},{"type":"null"}],"default":null,"title":"Activity State"},
 "category": {"default":"chat","enum":["chat","code","designer","workflow"],"title":"Category","type":"string"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "forked_from": {"anyOf":[{"$ref":"#/$defs/ForkOrigin"},{"type":"null"}],"default":null},
 "generation_state": {"items":{"$ref":"#/$defs/GenerationState"},"maxItems":32,"title":"Generation State","type":"array"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "incognito": {"default":false,"title":"Incognito","type":"boolean"},
 "keep_going": {"anyOf":[{"$ref":"#/$defs/ConversationKeepGoing"},{"type":"null"}],"default":null},
+"last_turn": {"anyOf":[{"enum":["failed","stopped"],"type":"string"},{"type":"null"}],"default":null,"title":"Last Turn"},
 "parent_conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Parent Conversation Id"},
 "pinned": {"title":"Pinned","type":"boolean"},
 "project_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
@@ -13870,6 +13980,7 @@ const wireDefs: Record<string, any> = {
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "started_from": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Started From"},
 "title": {"maxLength":256,"title":"Title","type":"string"},
+"unsent": {"default":false,"title":"Unsent","type":"boolean"},
 "updated_at": {"default":"","maxLength":80,"title":"Updated At","type":"string"},
 },
 "required": ["id","pinned","revision","title"],
@@ -14115,10 +14226,12 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "applied_at": {"anyOf":[{"maxLength":40,"type":"string"},{"type":"null"}],"default":null,"title":"Applied At"},
+"documents_left_out": {"default":false,"title":"Documents Left Out","type":"boolean"},
 "kept_aside": {"anyOf":[{"maxLength":120,"type":"string"},{"type":"null"}],"default":null,"title":"Kept Aside"},
 "sign_in_again": {"items":{"$ref":"#/$defs/DataBackupSignIn"},"maxItems":100,"title":"Sign In Again","type":"array"},
 "source_created_at": {"maxLength":40,"title":"Source Created At","type":"string"},
 "status": {"enum":["applied","failed"],"title":"Status","type":"string"},
+"workspace_missing": {"anyOf":[{"$ref":"#/$defs/DataRestoreWorkspace"},{"type":"null"}],"default":null},
 },
 "required": ["sign_in_again","source_created_at","status"],
 "title": "DataRestoreResult",
@@ -14139,6 +14252,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["app_version","bytes","created_at","files","left_out","review_id","sign_in_again","source_name"],
 "title": "DataRestoreReview",
+"type": "object",
+},
+"DataRestoreWorkspace": {
+"additionalProperties": false,
+"description": "The restored settings' workspace folder isn't on this computer (U119).",
+"properties": {
+"folder": {"maxLength":200,"title":"Folder","type":"string"},
+"in_use": {"maxLength":255,"title":"In Use","type":"string"},
+},
+"required": ["folder","in_use"],
+"title": "DataRestoreWorkspace",
 "type": "object",
 },
 "DeckSetupPayload": {
@@ -15016,7 +15140,9 @@ const wireDefs: Record<string, any> = {
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "pause_requested": {"title":"Pause Requested","type":"boolean"},
+"reason": {"anyOf":[{"enum":["approval","asks","changed","other_process","restarted","saving"],"type":"string"},{"type":"null"}],"default":null,"title":"Reason"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"sends_to": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Sends To"},
 "stage": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Stage"},
 "status": {"maxLength":64,"minLength":1,"title":"Status","type":"string"},
 },
@@ -15039,9 +15165,11 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalOutcome": {
 "additionalProperties": false,
 "properties": {
+"derived_entities_kept": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Kept","type":"integer"},
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
 "document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
+"kept_memory_ids": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":20,"title":"Kept Memory Ids","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
@@ -15126,7 +15254,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "detail": {"maxLength":512,"title":"Detail","type":"string"},
-"state": {"enum":["cached","current","failed","idle","inactive","loading","missing","not_checked","partial","pending","ready","stale","unavailable"],"title":"State","type":"string"},
+"state": {"enum":["cached","current","failed","idle","inactive","loading","missing","not_checked","partial","pending","ready","stale","unavailable","updating"],"title":"State","type":"string"},
 },
 "required": ["detail","state"],
 "title": "DocumentRuntimeStatus",
@@ -15446,7 +15574,7 @@ const wireDefs: Record<string, any> = {
 "GenerationError": {
 "additionalProperties": false,
 "properties": {
-"code": {"enum":["generation_failed","provider_unavailable","sign_in_required"],"title":"Code","type":"string"},
+"code": {"enum":["generation_failed","provider_unavailable","reply_withdrawn","sign_in_required"],"title":"Code","type":"string"},
 "message": {"default":"","maxLength":400,"title":"Message","type":"string"},
 "provider": {"default":"","maxLength":64,"title":"Provider","type":"string"},
 },
@@ -15492,6 +15620,7 @@ const wireDefs: Record<string, any> = {
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "segment_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Segment Id"},
 "status": {"enum":["completed","interrupted","running","stopped","stopping","waiting_approval"],"title":"Status","type":"string"},
+"withdrawn": {"default":false,"title":"Withdrawn","type":"boolean"},
 },
 "required": ["approval_id","can_stop","cancel_requested","cleanup_complete","conversation_id","execution_id","external_outcome","generation_id","pass_id","quiesced","revision","status"],
 "title": "GenerationState",
@@ -15520,9 +15649,9 @@ const wireDefs: Record<string, any> = {
 },
 "GenerationWait": {
 "additionalProperties": false,
-"description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
+"description": "Before a reply's first word: Row-Bot looks through the memories, or a local model is being checked, loading into\nmemory, or reading the message (P1-6c, U128). ``model``: the look is over, and its server tells nothing more.",
 "properties": {
-"phase": {"enum":["checking","loading","reading"],"title":"Phase","type":"string"},
+"phase": {"enum":["checking","loading","memories","model","reading"],"title":"Phase","type":"string"},
 },
 "required": ["phase"],
 "title": "GenerationWait",
@@ -16250,6 +16379,19 @@ const wireDefs: Record<string, any> = {
 "title": "KnowledgeForgetCopy",
 "type": "object",
 },
+"KnowledgeForgetKept": {
+"additionalProperties": false,
+"description": "A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,\nuntil this forget. ``called_before``: its name until a chat gave it another.",
+"properties": {
+"called_before": {"default":"","maxLength":256,"title":"Called Before","type":"string"},
+"entity_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Entity Id","type":"string"},
+"put_back": {"title":"Put Back","type":"boolean"},
+"subject": {"maxLength":256,"title":"Subject","type":"string"},
+},
+"required": ["entity_id","put_back","subject"],
+"title": "KnowledgeForgetKept",
+"type": "object",
+},
 "KnowledgeForgetSource": {
 "additionalProperties": false,
 "description": "One chat or one document whose memories are forgotten (5.6 F2).",
@@ -16618,6 +16760,17 @@ const wireDefs: Record<string, any> = {
 "title": "KnowledgeTypeCount",
 "type": "object",
 },
+"KnowledgeUnaskedChange": {
+"additionalProperties": false,
+"properties": {
+"change_id": {"pattern":"^[a-f0-9]{32}$","title":"Change Id","type":"string"},
+"now": {"maxLength":2000,"title":"Now","type":"string"},
+"said": {"maxLength":2000,"title":"Said","type":"string"},
+},
+"required": ["change_id","now","said"],
+"title": "KnowledgeUnaskedChange",
+"type": "object",
+},
 "KnowledgeVaultLeaves": {
 "additionalProperties": false,
 "description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it\ngoes with them.",
@@ -16738,6 +16891,7 @@ const wireDefs: Record<string, any> = {
 "description": "A change Learning drafted (UX \u00a74, \u00a77): waiting to be tested, testing, ready, edited (test again before\nusing), in use (with Undo) or not used.",
 "properties": {
 "agent_saved": {"default":false,"title":"Agent Saved","type":"boolean"},
+"can_turn_on": {"default":false,"title":"Can Turn On","type":"boolean"},
 "change": {"enum":["lesson","skill","way_of_working"],"title":"Change","type":"string"},
 "created_at": {"maxLength":64,"title":"Created At","type":"string"},
 "diff": {"default":"","maxLength":6000,"title":"Diff","type":"string"},
@@ -17188,6 +17342,7 @@ const wireDefs: Record<string, any> = {
 "status": {"enum":["in_use","not_tested","off","removed","tested_better","tested_not_better","testing"],"title":"Status","type":"string"},
 "text": {"maxLength":600,"title":"Text","type":"string"},
 "title": {"maxLength":200,"title":"Title","type":"string"},
+"turn_on": {"anyOf":[{"enum":["source_gone","yes"],"type":"string"},{"type":"null"}],"default":null,"title":"Turn On"},
 "updated_at": {"maxLength":64,"title":"Updated At","type":"string"},
 "used": {"default":0,"minimum":0,"title":"Used","type":"integer"},
 },
@@ -19501,6 +19656,7 @@ const wireDefs: Record<string, any> = {
 "items": {"items":{"$ref":"#/$defs/PlanReviewItem"},"maxItems":200,"title":"Items","type":"array"},
 "lines": {"items":{"maxLength":256,"type":"string"},"maxItems":8,"title":"Lines","type":"array"},
 "summary": {"maxLength":256,"title":"Summary","type":"string"},
+"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Total"},
 },
 "required": ["digest","items","lines","summary"],
 "title": "PlanReview",
@@ -20721,6 +20877,18 @@ const wireDefs: Record<string, any> = {
 "title": "ProviderSubscriptionSubmitCommand",
 "type": "object",
 },
+"QueueChange": {
+"additionalProperties": false,
+"properties": {
+"before": {"maxLength":512,"title":"Before","type":"string"},
+"folder": {"maxLength":256,"title":"Folder","type":"string"},
+"now": {"maxLength":512,"title":"Now","type":"string"},
+"part": {"enum":["environment","folder","image","leads_to","level","network","repository","runs","trusted"],"title":"Part","type":"string"},
+},
+"required": ["before","folder","now","part"],
+"title": "QueueChange",
+"type": "object",
+},
 "QueueChanged": {
 "additionalProperties": false,
 "properties": {
@@ -20752,6 +20920,17 @@ const wireDefs: Record<string, any> = {
 "title": "QueueChangedEvent",
 "type": "object",
 },
+"QueueDispatchPayload": {
+"additionalProperties": false,
+"properties": {
+"expected_queue_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Queue Revision","type":"string"},
+"shown": {"default":"","maxLength":64,"title":"Shown","type":"string"},
+"submission_id": {"format":"uuid","title":"Submission Id","type":"string"},
+},
+"required": ["expected_queue_revision","submission_id"],
+"title": "QueueDispatchPayload",
+"type": "object",
+},
 "QueueEditPayload": {
 "additionalProperties": false,
 "properties": {
@@ -20771,6 +20950,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["expected_queue_revision","submission_id"],
 "title": "QueueItemCommand",
+"type": "object",
+},
+"QueueStopped": {
+"additionalProperties": false,
+"description": "Why a waiting message can't go as it was written: what it may write to changed (U113).",
+"properties": {
+"changes": {"items":{"$ref":"#/$defs/QueueChange"},"maxItems":64,"title":"Changes","type":"array"},
+"kind": {"enum":["artifact","workspace"],"title":"Kind","type":"string"},
+"reason": {"enum":["another","changed","deleted","missing","unknown","untrusted"],"title":"Reason","type":"string"},
+"shown": {"default":"","maxLength":64,"title":"Shown","type":"string"},
+},
+"required": ["kind","reason"],
+"title": "QueueStopped",
 "type": "object",
 },
 "QueueUpdated": {
@@ -21114,6 +21306,7 @@ const wireDefs: Record<string, any> = {
 "resource_ref": {"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Resource Ref","type":"string"},
 "resource_revision": {"maxLength":128,"title":"Resource Revision","type":"string"},
 "title": {"maxLength":256,"title":"Title","type":"string"},
+"write_scope": {"default":"","maxLength":64,"title":"Write Scope","type":"string"},
 },
 "required": ["available","binding","conversation_revision","resource_ref","resource_revision","title"],
 "title": "ResourceView",
@@ -21539,6 +21732,8 @@ const wireDefs: Record<string, any> = {
 "fingerprint": {"maxLength":128,"title":"Fingerprint","type":"string"},
 "label": {"maxLength":128,"title":"Label","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
+"optional": {"default":false,"title":"Optional","type":"boolean"},
+"refused": {"default":false,"title":"Refused","type":"boolean"},
 "source": {"maxLength":64,"title":"Source","type":"string"},
 },
 "required": ["configured","fingerprint","label","name","source"],
@@ -21774,9 +21969,10 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "configured": {"title":"Configured","type":"boolean"},
 "exists": {"title":"Exists","type":"boolean"},
+"in_use": {"maxLength":255,"title":"In Use","type":"string"},
 "label": {"maxLength":255,"title":"Label","type":"string"},
 },
-"required": ["configured","exists","label"],
+"required": ["configured","exists","in_use","label"],
 "title": "SettingsWorkspaceSnapshot",
 "type": "object",
 },
@@ -22295,8 +22491,8 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "One area of Settings \u203a Storage (S1); ``size_bytes`` is None until its first sum finishes.",
 "properties": {
-"action": {"enum":["free_up","learning","move","open","sandboxes"],"title":"Action","type":"string"},
-"area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
+"action": {"enum":["apps","free_up","learning","move","open","sandboxes"],"title":"Action","type":"string"},
+"area_id": {"enum":["apps","backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "explanation": {"maxLength":300,"title":"Explanation","type":"string"},
 "folder": {"maxLength":4096,"title":"Folder","type":"string"},
 "label": {"maxLength":80,"title":"Label","type":"string"},
@@ -22342,6 +22538,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["copy_id","size_bytes","words"],
 "title": "StorageRemovedCopy",
+"type": "object",
+},
+"StorageRestoredDamage": {
+"additionalProperties": false,
+"description": "Data an earlier Row-Bot's restore damaged (U108), until it is sound again or the person dismisses it.",
+"properties": {
+"holds": {"items":{"maxLength":40,"type":"string"},"maxItems":20,"minItems":1,"title":"Holds","type":"array"},
+"in_the_backup": {"title":"In The Backup","type":"boolean"},
+"restored_at": {"maxLength":40,"title":"Restored At","type":"string"},
+"source_name": {"maxLength":200,"title":"Source Name","type":"string"},
+},
+"required": ["holds","in_the_backup","restored_at","source_name"],
+"title": "StorageRestoredDamage",
 "type": "object",
 },
 "SubmitPayload": {
@@ -22999,6 +23208,7 @@ const wireDefs: Record<string, any> = {
 "item_id": {"default":"","maxLength":256,"title":"Item Id","type":"string"},
 "message_id": {"default":"","maxLength":256,"title":"Message Id","type":"string"},
 "pass_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Pass Id"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "runtime_tool": {"default":"","maxLength":64,"pattern":"^(designer_[a-z_]{1,55})?$","title":"Runtime Tool","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"default":"","maxLength":512,"title":"Safe Summary","type":"string"},
@@ -23117,10 +23327,12 @@ const wireDefs: Record<string, any> = {
 "description": "An app a Connect card offers, or the app behind a step or approval: its catalog id, name and logo,\nre-read from local data, and for a step the tool's readable title in that app (\"Delete page\").",
 "properties": {
 "allow_changes": {"default":false,"title":"Allow Changes","type":"boolean"},
+"community": {"default":false,"title":"Community","type":"boolean"},
 "icon": {"maxLength":128,"title":"Icon","type":"string"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
 "no_app_from": {"default":"","maxLength":128,"title":"No App From","type":"string"},
+"not_made_by": {"default":"","maxLength":128,"title":"Not Made By","type":"string"},
 "publisher": {"default":"","maxLength":160,"title":"Publisher","type":"string"},
 "tool": {"default":"","maxLength":128,"title":"Tool","type":"string"},
 "view": {"default":false,"title":"View","type":"boolean"},
@@ -23169,7 +23381,7 @@ const wireDefs: Record<string, any> = {
 "evicted_skill_id": {"default":"","maxLength":180,"title":"Evicted Skill Id","type":"string"},
 "hold_id": {"default":"","maxLength":16,"pattern":"^(del-[0-9a-f]{12})?$","title":"Hold Id","type":"string"},
 "job_id": {"default":"","maxLength":64,"pattern":"^(prep-[0-9a-f]{8})?$","title":"Job Id","type":"string"},
-"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","file_deleted","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
+"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","file_deleted","linked_conversation","media","memory_saved","memory_updated","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
 "link_id": {"default":"","maxLength":32,"pattern":"^([0-9a-f]{32})?$","title":"Link Id","type":"string"},
 "media": {"items":{"$ref":"#/$defs/TraceMediaReference"},"maxItems":8,"title":"Media","type":"array"},
 "media_kind": {"default":"","maxLength":64,"title":"Media Kind","type":"string"},
@@ -23412,6 +23624,7 @@ const wireDefs: Record<string, any> = {
 "group_name": {"maxLength":180,"minLength":1,"title":"Group Name","type":"string"},
 "group_order": {"maximum":255,"minimum":0,"title":"Group Order","type":"integer"},
 "item_id": {"maxLength":256,"minLength":1,"title":"Item Id","type":"string"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "result_message_id": {"default":"","maxLength":256,"title":"Result Message Id","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"maxLength":512,"title":"Safe Summary","type":"string"},
@@ -25081,6 +25294,7 @@ const wireSchemas: Record<string, any> = {
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
 "changes": {"items":{"maxLength":1100000,"type":"string"},"maxItems":5000,"title":"Changes","type":"array"},
+"covers": {"default":"","maxLength":400,"title":"Covers","type":"string"},
 "cut": {"default":false,"title":"Cut","type":"boolean"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Expires At"},
 "file_changes": {"default":false,"title":"File Changes","type":"boolean"},
@@ -27040,6 +27254,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "action": {"const":"document.batch.process","title":"Action","type":"string"},
+"asks": {"default":true,"title":"Asks","type":"boolean"},
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
 "chat": {"$ref":"#/$defs/DocumentProcessingChat"},
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
@@ -28012,8 +28227,12 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
 "entity_count": {"maximum":9007199254740991,"minimum":0,"title":"Entity Count","type":"integer"},
+"kept": {"items":{"$ref":"#/$defs/KnowledgeForgetKept"},"maxItems":20,"title":"Kept","type":"array"},
 "kept_elsewhere_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Kept Elsewhere Count","type":"integer"},
 "link_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
+"put_back_elsewhere": {"items":{"$ref":"#/$defs/KnowledgeForgetKept"},"maxItems":20,"title":"Put Back Elsewhere","type":"array"},
+"returning": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Returning","type":"array"},
+"returning_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Returning Count","type":"integer"},
 "review_id": {"maxLength":256,"minLength":1,"title":"Review Id","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "side_effects": {"items":{"enum":["entities","lexical_index","managed_wiki_files","relations","vector_index"],"type":"string"},"maxItems":5,"title":"Side Effects","type":"array"},
@@ -28169,6 +28388,40 @@ const wireSchemas: Record<string, any> = {
 "title": "KnowledgeReviewRequest",
 "type": "object",
 },
+"KnowledgeUnaskedChanges": {
+"additionalProperties": false,
+"description": "What a chat's last update of a memory changed though the person said nothing of it; no changes: nothing.",
+"properties": {
+"call_id": {"maxLength":256,"title":"Call Id","type":"string"},
+"changes": {"items":{"$ref":"#/$defs/KnowledgeUnaskedChange"},"maxItems":20,"title":"Changes","type":"array"},
+"conversation_id": {"maxLength":256,"title":"Conversation Id","type":"string"},
+"entity_id": {"pattern":"^[A-Za-z0-9:_-]{0,128}$","title":"Entity Id","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["call_id","changes","conversation_id","entity_id","schema_version"],
+"title": "KnowledgeUnaskedChanges",
+"type": "object",
+},
+"KnowledgeUnaskedRequest": {
+"additionalProperties": false,
+"properties": {
+"action": {"enum":["put_back","undo"],"title":"Action","type":"string"},
+"change_id": {"pattern":"^[a-f0-9]{32}$","title":"Change Id","type":"string"},
+},
+"required": ["action","change_id"],
+"title": "KnowledgeUnaskedRequest",
+"type": "object",
+},
+"KnowledgeUnaskedResult": {
+"additionalProperties": false,
+"properties": {
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"status": {"enum":["changed","gone","put_back","undone"],"title":"Status","type":"string"},
+},
+"required": ["message","status"],
+"title": "KnowledgeUnaskedResult",
+"type": "object",
+},
 "LazyContent": {
 "additionalProperties": false,
 "properties": {
@@ -28188,7 +28441,7 @@ const wireSchemas: Record<string, any> = {
 "LearningCommand": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["answer_download","answer_question","cancel_download","change_starting_model","check_model","choose_runtime","close_intro","compare_version","continue_training","delete_data","delete_lesson","delete_starting_model","delete_version","discard_training","dismiss","dismiss_question","dont_suggest_change","edit_change","export_version","forget_model","hf_cancel","hf_cancel_sign_in","hf_check_now","hf_choose_flavor","hf_choose_model","hf_set_cap","hf_sign_in","hf_sign_out","hf_start","keep_not_now","keep_version","make_ready","not_now_change","opt_in","opt_out","pause","remove_engine","reset_advanced","resume","retrain_without","review_version","save_advanced","start_download","stop_compare","stop_download","stop_model_check","stop_training","teach","test_change","test_lesson","train_now","turn_off","turn_on","undo_change","undo_method","undo_teach","undo_use","use_change","use_recommended","use_smaller_model","use_version"],"title":"Action","type":"string"},
+"action": {"enum":["answer_download","answer_question","cancel_download","change_starting_model","check_model","choose_runtime","close_intro","compare_version","continue_training","delete_data","delete_lesson","delete_starting_model","delete_version","discard_training","dismiss","dismiss_question","dont_suggest_change","edit_change","export_version","forget_model","hf_cancel","hf_cancel_sign_in","hf_check_now","hf_choose_flavor","hf_choose_model","hf_set_cap","hf_sign_in","hf_sign_out","hf_start","keep_not_now","keep_version","make_ready","not_now_change","opt_in","opt_out","pause","remove_engine","reset_advanced","resume","retrain_without","review_version","save_advanced","start_download","stop_compare","stop_download","stop_model_check","stop_training","teach","test_change","test_lesson","train_now","turn_off","turn_on","turn_on_change","undo_change","undo_method","undo_teach","undo_use","use_change","use_recommended","use_smaller_model","use_version"],"title":"Action","type":"string"},
 "advanced": {"anyOf":[{"$ref":"#/$defs/LearningAdvancedValues"},{"type":"null"}],"default":null},
 "answer": {"default":"","maxLength":2000,"title":"Answer","type":"string"},
 "cap_usd": {"anyOf":[{"maximum":1000,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Cap Usd"},
@@ -28570,6 +28823,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "action_digest": {"maxLength":128,"minLength":1,"title":"Action Digest","type":"string"},
+"asked_for": {"items":{"pattern":"^[A-Za-z_][A-Za-z0-9_]{0,127}$","type":"string"},"maxItems":64,"title":"Asked For","type":"array"},
 "configuration_revision": {"pattern":"^[0-9a-f]{64}$","title":"Configuration Revision","type":"string"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
 "operation": {"enum":["add","delete","edit","import","rename"],"title":"Operation","type":"string"},
@@ -29086,6 +29340,27 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["providers","revision","surface"],
 "title": "ModelCatalogSummary",
+"type": "object",
+},
+"ModelCheckRequest": {
+"additionalProperties": false,
+"description": "Check one model of a server the person added.",
+"properties": {
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckRequest",
+"type": "object",
+},
+"ModelCheckState": {
+"additionalProperties": false,
+"properties": {
+"check": {"const":"running","default":"running","title":"Check","type":"string"},
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+"schema_version": {"const":1,"default":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckState",
 "type": "object",
 },
 "ModelContextMutation": {
@@ -30649,6 +30924,7 @@ const wireSchemas: Record<string, any> = {
 "available": {"title":"Available","type":"boolean"},
 "items": {"items":{"$ref":"#/$defs/RowBotSandboxView"},"maxItems":500,"title":"Items","type":"array"},
 "sign_ins": {"items":{"$ref":"#/$defs/RowBotSignInView"},"maxItems":64,"title":"Sign Ins","type":"array"},
+"stayed": {"default":"","maxLength":512,"title":"Stayed","type":"string"},
 },
 "required": ["available","items","sign_ins"],
 "title": "RowBotSandboxPage",
@@ -31179,7 +31455,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;\n``outcome`` says how a Put back or a delete went.",
 "properties": {
-"area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
+"area_id": {"enum":["apps","backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
 "edited_in_vault": {"items":{"maxLength":400,"type":"string"},"maxItems":20,"title":"Edited In Vault","type":"array"},
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},
@@ -31234,6 +31510,9 @@ const wireSchemas: Record<string, any> = {
 "title": "StorageRemovedRequest",
 "type": "object",
 },
+"StorageRestoredDamage": {
+"$ref": "#/$defs/StorageRestoredDamage",
+},
 "StorageView": {
 "additionalProperties": false,
 "description": "Settings \u203a Storage: each area with its size, and the free space on the data folder's disk.",
@@ -31242,6 +31521,7 @@ const wireSchemas: Record<string, any> = {
 "drive": {"maxLength":300,"title":"Drive","type":"string"},
 "free_bytes": {"minimum":0,"title":"Free Bytes","type":"integer"},
 "open_available": {"title":"Open Available","type":"boolean"},
+"restored_damage": {"anyOf":[{"$ref":"#/$defs/StorageRestoredDamage"},{"type":"null"}],"default":null},
 "summing": {"title":"Summing","type":"boolean"},
 },
 "required": ["areas","drive","free_bytes","open_available","summing"],
@@ -31672,6 +31952,22 @@ const wireSchemas: Record<string, any> = {
 "title": "ToolCatalogPage",
 "type": "object",
 },
+"TraceEngineSignIn": {
+"additionalProperties": false,
+"description": "Connecting Trace Engine on this computer and where it stands (trace_engine_sign_in).",
+"properties": {
+"execution_location": {"anyOf":[{"enum":["local","remote"],"type":"string"},{"type":"null"}],"default":null,"title":"Execution Location"},
+"flow_id": {"maxLength":36,"minLength":36,"title":"Flow Id","type":"string"},
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"model_count": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Model Count"},
+"phase": {"enum":["cancelled","denied","done","expired","failed","missing","saving","starting","waiting"],"title":"Phase","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"user_code": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"default":null,"title":"User Code"},
+},
+"required": ["flow_id","message","phase","schema_version"],
+"title": "TraceEngineSignIn",
+"type": "object",
+},
 "TrackerEntryPage": {
 "additionalProperties": false,
 "description": "One tracker's newest entries, newest first; `total` counts them all.",
@@ -31880,6 +32176,7 @@ const wireSchemas: Record<string, any> = {
 "music_volume": {"anyOf":[{"maximum":1,"minimum":0,"type":"number"},{"type":"null"}],"default":null,"title":"Music Volume"},
 "note": {"default":"","maxLength":200,"title":"Note","type":"string"},
 "scenes": {"items":{"$ref":"#/$defs/VideoSceneWrite"},"maxItems":200,"minItems":1,"title":"Scenes","type":"array"},
+"silent": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Silent"},
 "title": {"default":"","maxLength":80,"title":"Title","type":"string"},
 "transitions": {"anyOf":[{"enum":["crossfade","cut"],"type":"string"},{"type":"null"}],"default":null,"title":"Transitions"},
 "voice": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Voice"},
@@ -31963,6 +32260,7 @@ const wireSchemas: Record<string, any> = {
 "recipe": {"default":"","enum":["","demo","explainer","film","montage","short","vlog","youtube"],"title":"Recipe","type":"string"},
 "review_sheet": {"default":"","maxLength":200,"title":"Review Sheet","type":"string"},
 "scenes": {"items":{"$ref":"#/$defs/VideoScene"},"maxItems":200,"title":"Scenes","type":"array"},
+"silent": {"default":false,"title":"Silent","type":"boolean"},
 "status": {"enum":["draft","failed","made","rendering","stopped","voicing"],"title":"Status","type":"string"},
 "title": {"maxLength":80,"minLength":1,"title":"Title","type":"string"},
 "transitions": {"default":"cut","enum":["crossfade","cut"],"title":"Transitions","type":"string"},
@@ -32662,7 +32960,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   if (!proof) return;
   // What the person is looking at never waits behind background reads. The server counts exactly these as
   // views too (VIEW_READS and VIEW_POSTS in the generator).
-  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/[^\/?]+\/earlier|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
+  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/[^\/?]+\/earlier|\/knowledge\/entities\/[^\/?]+\/unasked|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
     || method === 'POST' && /^(?:\/conversations\/[^\/?]+\/surface\-data|\/conversations\/[^\/?]+\/composer\/query|\/conversations\/[^\/?]+\/composer\/command|\/conversations\/[^\/?]+\/attachments\/fit|\/conversations\/[^\/?]+\/files\/delete\-plan|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/document\-import\-preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/review\-draft|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preset\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/sharing\-review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/commands\/[^\/?]+\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/commands\/[^\/?]+\/review)(?:\?|$)/.test(path);
   const read = method === 'GET' || method === 'POST' && /^(?:\/approval\-rules\/dry\-run|\/storage\/downloads\/plan|\/tasks\/[^\/?]+\/settings\-review)(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
@@ -33291,6 +33589,10 @@ export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: 
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
 export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
+export const getUnaskedMemoryChanges = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeUnaskedChanges> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedChanges', proof, 'GET', undefined, undefined, signal);
+export const putBackMemoryChange = (base: string, proof: SessionProof, entity: string, body: KnowledgeUnaskedRequest, signal?: AbortSignal): Promise<KnowledgeUnaskedResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedResult', proof, 'POST', validateWire<KnowledgeUnaskedRequest>('KnowledgeUnaskedRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
@@ -33410,6 +33712,8 @@ export const reloadLocalModelInLmStudio = (base: string, proof: SessionProof, bo
   jsonRequest(base, '/settings/models/local-model/reload', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
 export const updateModelVisibility = (base: string, proof: SessionProof, body: ModelVisibilityMutation, signal?: AbortSignal): Promise<ModelVisibilityState> =>
   jsonRequest(base, '/settings/models/visibility', 'ModelVisibilityState', proof, 'POST', body, undefined, signal);
+export const checkModel = (base: string, proof: SessionProof, body: ModelCheckRequest, signal?: AbortSignal): Promise<ModelCheckState> =>
+  jsonRequest(base, '/settings/models/check', 'ModelCheckState', proof, 'POST', body, undefined, signal);
 export const getAgentRuntimeSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
   jsonRequest(base, '/settings/models/agents', 'AgentRuntimeSettingsState', proof, 'GET', undefined, undefined, signal);
 export const saveAgentRuntimeSettings = (base: string, proof: SessionProof, body: AgentRuntimeSettingsState, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
@@ -33528,6 +33832,9 @@ export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+/** The person read what an earlier restore damaged (U108): it stays away until another restore does. */
+export const dismissRestoredDamage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage/restored-damage', 'StorageView', proof, 'DELETE', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
 export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
@@ -34106,6 +34413,12 @@ export const getOpenRouterSignIn = (base: string, proof: SessionProof, flow: str
   jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}`, 'OpenRouterSignIn', proof, 'GET', undefined, undefined, signal);
 export const cancelOpenRouterSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<OpenRouterSignIn> =>
   jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}/cancel`, 'OpenRouterSignIn', proof, 'POST', {}, undefined, signal);
+export const startTraceEngineSignIn = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, '/settings/providers/trace-engine/sign-in', 'TraceEngineSignIn', proof, 'POST', {}, undefined, signal);
+export const getTraceEngineSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, `/settings/providers/trace-engine/sign-in/${id(flow)}`, 'TraceEngineSignIn', proof, 'GET', undefined, undefined, signal);
+export const cancelTraceEngineSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, `/settings/providers/trace-engine/sign-in/${id(flow)}/cancel`, 'TraceEngineSignIn', proof, 'POST', {}, undefined, signal);
 export const revokeSubscriptionFlows = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SubscriptionQuiescence> =>
   jsonRequest(base, '/settings/providers/subscriptions/flows', 'SubscriptionQuiescence', proof, 'DELETE', undefined, undefined, signal, true);
 export const getDefaultModel = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DefaultModelSnapshot> =>
@@ -34125,7 +34438,7 @@ export const reviewProviderSettings = (base: string, proof: SessionProof, provid
 export const getProviderSettingsReceipt = (base: string, proof: SessionProof, provider: string, command: string, signal?: AbortSignal): Promise<ProviderSettingsReceipt> =>
   jsonRequest(base, `/settings/providers/${id(provider)}/receipts/${id(command)}`, 'ProviderSettingsReceipt', proof, 'GET', undefined, undefined, signal);
 export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal, whole = false): Promise<ApprovalView> =>
-  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
+  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true&covers=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
 export const getResource = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ResourceView> =>
   jsonRequest(base, `/resources/${id(reference)}`, 'ResourceView', proof, 'GET', undefined, undefined, signal);
 export const subscribe = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SubscriptionView> =>

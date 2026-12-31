@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import threading
+from typing import Any
 from urllib.parse import urlparse
 import urllib.error
 import urllib.request
@@ -177,6 +178,8 @@ _OPENAI_SKIP_SUBSTRINGS = ("dall-e", "whisper", "tts", "embedding", "davinci",
 # ── Dynamic cloud model cache ───────────────────────────────────────────────
 _cloud_model_cache: dict[str, dict] = {}   # model_id → {label, ctx, provider}
 _cloud_cache_lock = threading.Lock()
+# Set while a refresh of every provider runs: it has asked models.dev itself, once.
+_models_dev_asked: contextvars.ContextVar[bool] = contextvars.ContextVar("models_dev_asked", default=False)
 _opencode_registry_refresh_state: contextvars.ContextVar[dict[str, object] | None] = contextvars.ContextVar(
     "opencode_registry_refresh_state",
     default=None,
@@ -2212,173 +2215,82 @@ def fetch_context_catalog() -> int:
     return count
 
 
-def validate_openrouter_key(api_key: str) -> bool:
-    """Validate an OpenRouter API key by hitting the auth endpoint.
+# Google and xAI answer 400 to a key they don't know.
+_KEY_REFUSED = frozenset({400, 401, 403, 422})
 
-    Returns True if the key is accepted, False otherwise.
-    """
+
+def _key_accepted(response: Any) -> bool:
+    """Whether a provider took the key it was asked about. Any other answer (busy, down, a proxy's own page) says nothing
+    about the key and raises, as a provider that can't be reached does (U152)."""
+    if response.status_code in _KEY_REFUSED:
+        return False
+    if response.status_code != 200:
+        response.raise_for_status()
+    return True
+
+
+# Each asks the provider whether a key works: True or False is its answer, an exception means that nobody answered.
+
+
+def validate_openrouter_key(api_key: str) -> bool:
     import httpx
 
-    try:
-        resp = httpx.get(
-            f"{OPENROUTER_BASE_URL}/auth/key",
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=10,
-        )
-        return resp.status_code == 200
-    except Exception:
-        return False
+    return _key_accepted(httpx.get(f"{OPENROUTER_BASE_URL}/auth/key", headers={"Authorization": f"Bearer {api_key}"},
+                                   timeout=10))
 
 
 def validate_requesty_key(api_key: str) -> bool:
-    """Validate a Requesty API key by listing OpenAI-compatible models."""
     import httpx
     from row_bot.providers.requesty import requesty_models_url
 
-    try:
-        resp = httpx.get(
-            requesty_models_url(),
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=10,
-        )
-        if resp.status_code != 200:
-            logger.warning("Requesty key validation: %d - %s", resp.status_code, resp.text[:200])
-            return False
-        try:
-            body_json = resp.json()
-        except Exception:
-            body_json = {}
-        return isinstance(body_json.get("data"), list)
-    except Exception as exc:
-        logger.warning("Requesty key validation error: %s", exc)
-        return False
+    response = httpx.get(requesty_models_url(), headers={"Authorization": f"Bearer {api_key}"}, timeout=10)
+    return _key_accepted(response) and isinstance(response.json().get("data"), list)
 
 
 def validate_anthropic_key(api_key: str) -> bool:
-    """Validate an Anthropic API key by listing models.
-
-    Returns True if the key is accepted, False otherwise.
-    """
     import httpx
 
-    try:
-        resp = httpx.get(
-            f"{ANTHROPIC_BASE_URL}/models",
-            headers={
-                "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
-            },
-            params={"limit": 1},
-            timeout=10,
-        )
-        return resp.status_code == 200
-    except Exception:
-        return False
+    return _key_accepted(httpx.get(
+        f"{ANTHROPIC_BASE_URL}/models", headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        params={"limit": 1}, timeout=10))
 
 
 def validate_google_key(api_key: str) -> bool:
-    """Validate a Google AI API key by listing models.
-
-    Returns True if the key is accepted, False otherwise.
-    """
     import httpx
 
-    try:
-        resp = httpx.get(
-            f"{GOOGLE_GENAI_BASE_URL}/models",
-            params={"key": api_key, "pageSize": 1},
-            timeout=10,
-        )
-        return resp.status_code == 200
-    except Exception:
-        return False
+    return _key_accepted(httpx.get(f"{GOOGLE_GENAI_BASE_URL}/models", params={"key": api_key, "pageSize": 1}, timeout=10))
 
 
 def validate_xai_key(api_key: str) -> bool:
-    """Validate an xAI API key by attempting to list models.
-
-    Returns True if the key is accepted, False otherwise.
-    Uses the same ``_fetch_xai_models`` path to validate: if at least one
-    model can be fetched, the key is valid.
-    """
     import httpx
 
-    try:
-        resp = httpx.get(
-            f"{XAI_BASE_URL}/language-models",
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            return True
-        logger.warning("xAI key validation: %d — %s", resp.status_code, resp.text[:200])
-        return False
-    except Exception as exc:
-        logger.warning("xAI key validation error: %s", exc)
-        return False
+    return _key_accepted(httpx.get(f"{XAI_BASE_URL}/language-models", headers={"Authorization": f"Bearer {api_key}"},
+                                   timeout=10))
 
 
 def validate_minimax_key(api_key: str) -> bool:
-    """Validate a MiniMax API key with the Anthropic-compatible models API.
-
-    MiniMax reports a
-    valid key with no available balance as ``insufficient balance (1008)``;
-    treat that as accepted credentials so the UI does not mislabel the key as
-    invalid.
-    """
+    """MiniMax puts its own code in the message, whatever the status: a key without balance (1008) is a good key, one
+    that it doesn't know (1004, 2049) isn't."""
     import httpx
 
-    try:
-        resp = httpx.get(
-            f"{MINIMAX_ANTHROPIC_BASE_URL}/v1/models",
-            headers={"x-api-key": api_key},
-            params={"limit": 1},
-            timeout=15,
-        )
-        if resp.status_code == 200:
-            try:
-                body_json = resp.json()
-            except Exception:
-                body_json = {}
-            return isinstance(body_json.get("data"), list)
-        body = resp.text[:500]
-        lower_body = body.lower()
-        if "insufficient balance" in lower_body or "1008" in lower_body:
-            logger.warning(
-                "MiniMax key validation accepted credentials but account is not billable: %d — %s",
-                resp.status_code,
-                resp.text[:200],
-            )
+    response = httpx.get(f"{MINIMAX_ANTHROPIC_BASE_URL}/v1/models", headers={"x-api-key": api_key}, params={"limit": 1},
+                         timeout=15)
+    if response.status_code != 200:
+        body = response.text[:500].lower()
+        if "insufficient balance" in body or "(1008)" in body:
+            logger.warning("MiniMax accepted the key, but the account has no balance (%d)", response.status_code)
             return True
-        logger.warning("MiniMax key validation: %d — %s", resp.status_code, resp.text[:200])
-        return False
-    except Exception as exc:
-        logger.warning("MiniMax key validation error: %s", exc)
-        return False
+        if "(1004)" in body or "(2049)" in body:
+            return False
+    return _key_accepted(response) and isinstance(response.json().get("data"), list)
 
 
 def validate_atlascloud_key(api_key: str) -> bool:
-    """Validate an Atlas Cloud API key by listing OpenAI-compatible models."""
     import httpx
     from row_bot.providers.atlascloud import atlascloud_models_url
 
-    try:
-        resp = httpx.get(
-            atlascloud_models_url(),
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            try:
-                body_json = resp.json()
-            except Exception:
-                body_json = {}
-            return isinstance(body_json.get("data"), list)
-        logger.warning("Atlas Cloud key validation: %d - %s", resp.status_code, resp.text[:200])
-        return False
-    except Exception as exc:
-        logger.warning("Atlas Cloud key validation error: %s", exc)
-        return False
+    response = httpx.get(atlascloud_models_url(), headers={"Authorization": f"Bearer {api_key}"}, timeout=10)
+    return _key_accepted(response) and isinstance(response.json().get("data"), list)
 
 
 def _catalog_or_heuristic(provider_id: str, model_id: str) -> int:
@@ -3657,7 +3569,8 @@ def refresh_cloud_provider_models(provider_id: str) -> ProviderCatalogRefreshRes
     provider = str(provider_id or "").strip()
     before_stamp = _provider_catalog_cache_stamp(provider)
     # What models.dev says fills gaps in lists that only name their models (at most hourly).
-    capability_catalog.refresh()
+    if not _models_dev_asked.get():
+        capability_catalog.refresh()
     refused: list[int] = []
     refusals = _key_refused.set(refused)
     try:
@@ -3734,6 +3647,8 @@ def refresh_cloud_models_detailed() -> dict[str, ProviderCatalogRefreshResult]:
     cache, keep the user's saved choice instead of rewriting it to a local
     fallback.
     """
+    from row_bot.providers import capability_catalog
+
     global _current_model, _llm_instance
     # Remember the current model so a refresh gap cannot rewrite its default.
     _prev_model = _current_model
@@ -3741,6 +3656,9 @@ def refresh_cloud_models_detailed() -> dict[str, ProviderCatalogRefreshResult]:
 
     # Fetch context catalog first so OpenAI models get accurate sizes
     fetch_context_catalog()
+    # Once for all providers, also when it fails: without a connection, asking for each took over a minute.
+    capability_catalog.refresh()
+    asked_token = _models_dev_asked.set(True)
     registry_token = _opencode_registry_refresh_state.set({})
     try:
         results = {
@@ -3749,6 +3667,7 @@ def refresh_cloud_models_detailed() -> dict[str, ProviderCatalogRefreshResult]:
         }
     finally:
         _opencode_registry_refresh_state.reset(registry_token)
+        _models_dev_asked.reset(asked_token)
     _save_cloud_cache()
 
     # Do not rewrite the user's default just because a provider refresh missed

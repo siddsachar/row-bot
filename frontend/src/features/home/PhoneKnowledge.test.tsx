@@ -401,7 +401,7 @@ describe('a memory’s sheet on a phone', () => {
       await within(sheet).findByText(/^Learned in Launch and Garden/),
     ).toBeVisible();
     expect(
-      await within(sheet).findByRole('button', {
+      await within(sheet).findByRole('link', {
         name: 'Open the chat “Planning Alpha”',
       }),
     ).toBeVisible();
@@ -971,6 +971,28 @@ describe('Knowledge’s other parts on a phone', () => {
     expect(screen.getByText('Nothing learned in Garden yet.')).toBeVisible();
     // The way out is beside it.
     await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(phoneRows()).toHaveLength(3);
+  });
+});
+
+describe('a link to one memory on a phone (U99)', () => {
+  it('opens its sheet over Memories, and closing it leaves the list', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const onMemoryOpened = vi.fn();
+    const { rerender } = render(
+      <KnowledgeHome {...props({ initialView: 'activity' })} />,
+    );
+    rerender(
+      <KnowledgeHome {...props({ initialMemory: 'alpha', onMemoryOpened })} />,
+    );
+    expect(
+      await screen.findByRole('dialog', { name: 'Alpha project' }),
+    ).toBeVisible();
+    expect(onMemoryOpened).toHaveBeenCalledTimes(1);
+    rerender(<KnowledgeHome {...props()} />);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(phoneRows()).toHaveLength(3);
   });
 });

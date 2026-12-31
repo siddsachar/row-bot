@@ -14,7 +14,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { BookOpen, FileText, FolderOpen } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import type { DocumentSummaryPage } from '../../api/types';
@@ -24,23 +24,32 @@ import { usePhone } from '../../ui/on-your-computer';
 import { useNotify, useOptionalOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 import { plural } from './home-format';
+import { DocumentProcessingPanel } from '../knowledge/DocumentProcessingPanel';
+import { waitsForYou, type DocumentQueueItem } from '../knowledge/DocumentJobs';
 import {
-  DocumentProcessingPanel,
-  SETTINGS_PROCESSING_SCOPE,
-  type DocumentProcessingOwner,
-} from '../knowledge/DocumentProcessingPanel';
+  goOnOrAsk,
+  selectBatch,
+  useAddAndRead,
+  type ReadableBatch,
+} from '../knowledge/add-and-read';
 import { DocumentQueuePanel } from '../knowledge/DocumentQueuePanel';
 import UnfinishedRemovals, {
   type DocumentRemoved,
 } from '../knowledge/DocumentRemovals';
+import { ForgetReviewDetails } from '../knowledge/forget-by-source';
+import {
+  readRemovedMemories,
+  removedMemoriesWords,
+  StayedMemories,
+} from '../knowledge/RemovedDocumentMemories';
 import { DocumentUploadPanel } from '../knowledge/DocumentUploadPanel';
 import DocumentsCatalog, {
   documentState,
   listOnlyDocument,
+  type DocumentRetry,
 } from '../knowledge/DocumentsCatalog';
 import DocumentPage, { citedPlace } from './DocumentPage';
 import {
-  batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
   SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
@@ -80,18 +89,45 @@ type QueueOwner = NonNullable<
   >
 >;
 
+/** Where a Retry pressed on each document stands: under way, or why it didn't happen. */
+type Retries = Readonly<Record<string, DocumentRetry>>;
+
 /**
- * Read a document again from its row: its upload's files are opened in the
- * queue above (where its progress then shows), and its job's reviewed retry
- * runs. A failure says why in the queue.
+ * Read a document again from its row. Its upload comes back when it waits for
+ * the person: a model that isn't on this computer gets nothing before. While
+ * it is under way, and when it can't happen, the row says so.
  */
-async function retryDocument(queue: QueueOwner, item: Summary) {
-  try {
-    if (item.batch_id) await queue.session.openBatch(item.batch_id);
-    await queue.session.start('document.job.retry', item.id);
-  } catch {
-    /* The queue shows the recoverable error. */
-  }
+function useRetryDocument() {
+  const [retries, setRetries] = useState<Retries>({});
+  const say = (id: string, retry?: DocumentRetry) =>
+    setRetries(({ [id]: _, ...others }) =>
+      retry ? { ...others, [id]: retry } : others,
+    );
+  const retry = async ({ session }: QueueOwner, item: Summary) => {
+    say(item.id, { busy: true });
+    const { receipt: before } = session.getSnapshot();
+    let problem: string;
+    try {
+      await session.retry(item.id, item.batch_id);
+      problem = "It wasn't tried again.";
+    } catch (error) {
+      problem = `It wasn't tried again. ${clientError(error).message}`;
+    }
+    const { pending, revoked, batches, receipt } = session.getSnapshot();
+    // Done, also when only reading the queue again afterwards failed.
+    const done = receipt !== before && receipt?.status === 'completed';
+    if (revoked || done) problem = '';
+    else if (pending)
+      problem =
+        "Row-Bot couldn't confirm your last change to the uploads. Press Check again in Documents, then Retry.";
+    say(item.id, problem ? { problem } : undefined);
+    return problem
+      ? undefined
+      : batches?.items.find(
+          (batch) => batch.id === item.batch_id && waitsForYou(batch),
+        );
+  };
+  return { retries, say, retry };
 }
 
 /** Where the vault's copy of a document from before 4.6.0 goes: Row-Bot can't tell if it was edited, so it never deletes it. */
@@ -103,6 +139,10 @@ function removedWords({ label, outcome }: DocumentRemoved) {
     return `${label} had nothing to remove: it never reached search.`;
   const memories = outcome.derived_entities_removed;
   const all = outcome.document_id === null;
+  const kept = outcome.derived_entities_kept ?? 0;
+  const stay = !kept
+    ? ''
+    : ` ${plural(kept, 'memory stays', 'memories stay')}: something else may be in ${kept === 1 ? 'it' : 'them'} too.`;
   const aside = !outcome.retained_kinds.includes('unverified_raw_copy')
     ? ''
     : all
@@ -113,9 +153,10 @@ function removedWords({ label, outcome }: DocumentRemoved) {
     : all
       ? " Some wiki vault copies may be another document's, so they stay in the vault's raw folder."
       : " Its wiki vault copy may be another document's, so it stays in the vault's raw folder.";
-  return `Removed ${label}${memories ? ` and ${plural(memories, 'memory', 'memories')} from ${all ? 'them' : 'it'}` : ''}.${aside}${shared}`;
+  return `Removed ${label}${memories ? ` and ${plural(memories, 'memory', 'memories')} from ${all ? 'them' : 'it'}` : ''}.${stay}${aside}${shared}`;
 }
 
+const REMOVE_KEY = 'remove-document';
 const showList = () =>
   document
     .querySelector('[data-documents-list]')
@@ -158,42 +199,6 @@ function DocumentsIntro({ memoryOff }: { memoryOff: boolean }) {
       </ul>
     </div>
   );
-}
-
-/**
- * "Add and read" (C1): the press is the person's go-ahead, so once the check
- * of the upload it named says everything stays on this computer, reading
- * starts without a second press. A cloud model, or any other upload, still
- * waits for Start reading. Set `.current` to the upload's id to arm it once.
- */
-export function useStartWhenLocal(
-  processing: DocumentProcessingOwner | undefined,
-) {
-  const armed = useRef('');
-  useEffect(() => {
-    if (!processing) return;
-    const check = () => {
-      const snapshot = processing.getSnapshot();
-      const review = snapshot.review;
-      if (
-        !armed.current ||
-        !review ||
-        review.batch_id !== armed.current ||
-        snapshot.busy ||
-        snapshot.original
-      )
-        return;
-      armed.current = '';
-      if (
-        !review.memory_off && // It won't be read, so the person is told first.
-        review.chat.execution_location === 'local' &&
-        review.embedding.execution_location === 'local'
-      )
-        void processing.confirm().catch(() => undefined);
-    };
-    return processing.subscribe(check);
-  }, [processing]);
-  return armed;
 }
 
 export default function KnowledgeDocuments({
@@ -302,7 +307,13 @@ export default function KnowledgeDocuments({
         ?.items.map((item) => `${item.id}:${item.status}`)
         .join();
     let last = states();
-    return queue.session.subscribe(() => {
+    // A short text may be read before its start is confirmed: the queue then has nothing more to say.
+    const stop = processing?.subscribe(() => {
+      const batches = read();
+      if (batches && processing.getSnapshot().receipt)
+        processing.settle(batches);
+    });
+    const leave = queue.session.subscribe(() => {
       const batches = read();
       const next = states();
       if (!batches || next === last) return;
@@ -310,30 +321,72 @@ export default function KnowledgeDocuments({
       if (last !== undefined) queueMoved();
       last = next;
     });
+    return () => {
+      stop?.();
+      leave();
+    };
   }, [queue, processing]);
   const loadQueue = () => {
     if (queue && !queue.hasRetained())
       void queue.session.load().catch(() => undefined);
   };
 
-  const startWhenLocal = useStartWhenLocal(processing);
-
-  const remove = (id: string, label: string, listOnly: boolean) =>
+  const asking = useRef(false);
+  const remove = async (id: string, label: string, listOnly: boolean) => {
+    if (asking.current) return;
+    asking.current = true;
+    // Its memories go for good, so the question names them, and those that stay. One from before 4.6.0 has no id to ask by.
+    const known = !listOnly && !id.startsWith('legacy:');
+    const review = known ? await readRemovedMemories(controller, id) : null;
+    asking.current = false;
+    if (!mounted.current) return;
+    const words = removedMemoriesWords(review);
     overlay?.open({
+      key: REMOVE_KEY,
       kind: 'alert',
       title: `Remove ${label}?`,
       description: listOnly
         ? 'It never reached search, so it only leaves this list. If Row-Bot has a copy of the file, it keeps it for 30 days, then deletes it.'
         : id.startsWith('legacy:') // The list's id for one from before 4.6.0.
-          ? `It leaves search, and the memories Row-Bot took from it are deleted. If your wiki vault has a copy of the file, Row-Bot moves it to the vault's ${OLD_COPIES} folder, where it stays until you delete it.`
-          : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.',
+          ? `${words} If your wiki vault has a copy of the file, Row-Bot moves it to the vault's ${OLD_COPIES} folder, where it stays until you delete it.`
+          : `${words} Row-Bot keeps a copy of the file for 30 days, then deletes it. Settings › Storage can delete it sooner.`,
+      content: review ? (
+        <ForgetReviewDetails
+          review={review}
+          gone="deleted"
+          onOpen={() => overlay.dismiss(REMOVE_KEY)}
+        />
+      ) : undefined,
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
     });
+  };
+  const showStayed = (ids: readonly string[], count: number) =>
+    overlay?.open({
+      key: REMOVE_KEY,
+      kind: 'dialog',
+      title:
+        count === 1
+          ? '1 memory stays'
+          : `${count.toLocaleString()} memories stay`,
+      description: `What was in the document may still be in ${count === 1 ? 'it. Open it' : 'them. Open one'} to edit or delete it.`,
+      content: (
+        <StayedMemories
+          ids={ids}
+          count={count}
+          onOpen={() => overlay.dismiss(REMOVE_KEY)}
+        />
+      ),
+    });
+  const { retries, retry: retryDocument } = useRetryDocument();
   const retry = (item: Summary) => {
     if (!queue) return;
-    void retryDocument(queue, item).then(() => {
-      loadQueue();
+    void retryDocument(queue, item).then((waiting) => {
+      if (waiting) {
+        // Its question is on the list's page.
+        if (openDocument) closeDocument();
+        processBatch(waiting);
+      } else loadQueue();
       readAgain();
     });
   };
@@ -368,13 +421,11 @@ export default function KnowledgeDocuments({
       title: `Remove ${label}?`,
       description: [
         changed && 'Your documents changed, so nothing was removed yet.',
-        count === 1
-          ? 'It leaves search, and the memories Row-Bot took from it are deleted.'
-          : 'They leave search, and the memories Row-Bot took from them are deleted.',
+        removedMemoriesWords(null, count),
         old < count &&
           (count === 1
-            ? 'Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.'
-            : 'Row-Bot keeps copies for 30 days, then deletes them. Settings › Storage can delete them sooner.'),
+            ? 'Row-Bot keeps a copy of the file for 30 days, then deletes it. Settings › Storage can delete it sooner.'
+            : 'Row-Bot keeps copies of the files for 30 days, then deletes them. Settings › Storage can delete them sooner.'),
         old > 0 &&
           `${old === count ? (count === 1 ? 'It is' : 'They are') : old === 1 ? 'One is' : `${old} are`} from before version 4.6.0: ${old === 1 ? 'a copy' : 'copies'} in your wiki vault ${old === 1 ? 'moves' : 'move'} to the vault's ${OLD_COPIES} folder and ${old === 1 ? 'stays' : 'stay'} there until you delete ${old === 1 ? 'it' : 'them'}.`,
       ]
@@ -389,15 +440,20 @@ export default function KnowledgeDocuments({
   };
   // The library processes on its own, never through whichever chat was open last.
   const processBatch = (
-    batch: Parameters<typeof batchTitle>[0] & { revision: string },
+    batch: ReadableBatch & Partial<Pick<DocumentQueueItem, 'reason'>>,
   ) => {
     try {
-      processing?.select(
-        SETTINGS_PROCESSING_SCOPE,
-        batch.id,
-        batch.revision,
-        batchTitle(batch),
-      );
+      if (processing) {
+        selectBatch(processing, batch);
+        // They asked for this one before: only a question it still has holds it.
+        if (batch.reason)
+          void goOnOrAsk(processing).then((asks) => {
+            if (asks && mounted.current)
+              root.current
+                ?.querySelector('.document-processing')
+                ?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          });
+      }
       setProcessingSelectionError('');
     } catch {
       setProcessingSelectionError(
@@ -405,50 +461,7 @@ export default function KnowledgeDocuments({
       );
     }
   };
-  // "Add and read" (F26): once the queue lists the new batch, open its
-  // processing review. The queue is already being read again for the upload,
-  // so wait for that read rather than starting a second one.
-  const processWhenListed = (batchId: string) => {
-    if (!queue) return;
-    // What the button said when it was pressed. "Add and make searchable" is no
-    // go-ahead to read, also when memory came on elsewhere since: it only asks.
-    const mayRead = !settings.memoryOff;
-    const listed = () =>
-      queue.session
-        .getSnapshot()
-        .batches?.items.find((item) => item.id === batchId);
-    let done = false;
-    let again: number | undefined;
-    let stop = () => {};
-    const finish = () => {
-      done = true;
-      window.clearTimeout(again);
-      stop();
-    };
-    const open = () => {
-      if (done) return true;
-      const batch = listed();
-      if (!batch) return false;
-      // A batch still staging gets a new revision when it settles, so its
-      // review would be refused as "the documents list changed" (B421). The
-      // queue doesn't poll a staging batch, so read it again until it settles.
-      if (batch.status === 'staging') {
-        again ??= window.setTimeout(() => {
-          again = undefined;
-          if (!done) void queue.session.load().catch(() => undefined);
-        }, 1_000);
-        return false;
-      }
-      finish();
-      if (mayRead) startWhenLocal.current = batch.id;
-      processBatch(batch);
-      return true;
-    };
-    if (open()) return;
-    stop = queue.session.subscribe(() => void open());
-    void queue.session.load().catch(() => undefined);
-    window.setTimeout(finish, 30_000);
-  };
+  const addAndRead = useAddAndRead(queue, processing, processBatch);
   // The list in scope; the intro follows the whole library, unfiltered.
   const load = useCallback(
     (
@@ -493,7 +506,19 @@ export default function KnowledgeDocuments({
       owner={removals}
       onRemoveAll={() => void removeAll()}
       onRemoved={(removed) => {
-        notify(removedWords(removed));
+        const { kept_memory_ids: ids = [], derived_entities_kept: kept = 0 } =
+          removed.outcome;
+        notify(
+          removedWords(removed),
+          undefined,
+          ids.length > 0
+            ? {
+                label: 'Show',
+                title: 'Show the memories that stay',
+                onAction: () => showStayed(ids, kept),
+              }
+            : undefined,
+        );
         loadQueue();
         readAgain();
       }}
@@ -511,10 +536,12 @@ export default function KnowledgeDocuments({
           onBack={phone ? undefined : closeDocument}
           onRemove={
             removals
-              ? (item) => remove(item.id, item.name, listOnlyDocument(item))
+              ? (item) =>
+                  void remove(item.id, item.name, listOnlyDocument(item))
               : undefined
           }
           onRetry={queue ? retry : undefined}
+          retry={retries[openDocument]}
         />
       </div>
     );
@@ -532,7 +559,13 @@ export default function KnowledgeDocuments({
           onStaged={loadQueue}
           // One list, one action (F26): the model that reads them sits beside "Add and read".
           modelControl={modelControl}
-          onAddAndProcess={processing && queue ? processWhenListed : undefined}
+          onAddAndProcess={
+            // What the button said when it was pressed: "Add and make searchable" is no
+            // go-ahead to read, also when memory came on elsewhere since.
+            processing && queue
+              ? (id) => addAndRead(id, !settings.memoryOff)
+              : undefined
+          }
           onView={showList}
           compact={phone && !empty}
           memoryOff={settings.memoryOff}
@@ -577,8 +610,11 @@ export default function KnowledgeDocuments({
             load={load}
             changes={changes}
             onLoaded={loaded}
-            onRemove={(id, label, { listOnly }) => remove(id, label, listOnly)}
+            onRemove={(id, label, { listOnly }) =>
+              void remove(id, label, listOnly)
+            }
             onRetry={queue ? retry : undefined}
+            retries={retries}
             pageOf={pageOf}
             searchModel={
               <AppLink className="settings-link" to={SEARCH_MODEL_HREF}>
@@ -621,8 +657,29 @@ export function KnowledgeDocumentsReview({
   /** Show Documents in place; without it, a link does. */
   onOpen?: () => void;
 }) {
-  const { controller, documentQueueOwner } = useRuntime();
+  const { controller, documentQueueOwner, documentProcessingOwner } =
+    useRuntime();
+  const navigate = useNavigate();
   const queue = documentQueueOwner?.get();
+  const processing = documentProcessingOwner?.get();
+  const { retries, say, retry: retryDocument } = useRetryDocument();
+  const retry = async (owner: QueueOwner, item: Summary) => {
+    const waiting = await retryDocument(owner, item);
+    setReads((value) => value + 1);
+    if (!waiting || !processing) return;
+    try {
+      selectBatch(processing, waiting);
+    } catch {
+      say(item.id, {
+        problem:
+          'Another upload is being started. Finish that in Documents, then start this one there.',
+      });
+      return;
+    }
+    // Its question is in Documents.
+    if (await goOnOrAsk(processing))
+      (onOpen ?? (() => void navigate(KNOWLEDGE_DOCUMENTS_HREF)))();
+  };
   const [failed, setFailed] = useState<readonly Summary[]>([]);
   // Those past the first page: Documents lists them all.
   const [more, setMore] = useState(0);
@@ -654,17 +711,18 @@ export function KnowledgeDocumentsReview({
             <span>
               <strong>{item.name}</strong>
               <small>{documentState(item)}</small>
+              {retries[item.id]?.problem && (
+                <small role="alert">{retries[item.id]?.problem}</small>
+              )}
             </span>
             {queue && (
               <Button
                 variant="ghost"
                 className="settings-link"
                 aria-label={`Retry ${item.name}`}
-                onClick={() =>
-                  void retryDocument(queue, item).then(() =>
-                    setReads((value) => value + 1),
-                  )
-                }
+                disabled={retries[item.id]?.busy}
+                aria-busy={retries[item.id]?.busy || undefined}
+                onClick={() => void retry(queue, item)}
               >
                 Retry
               </Button>

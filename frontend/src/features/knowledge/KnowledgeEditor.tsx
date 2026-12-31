@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { MAY_BE_SAVED } from '../../api/behind-page';
+import { clientError } from '../../api/errors';
 import { Button, ErrorState, Field, Input, Select } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 
@@ -71,11 +72,15 @@ const empty: KnowledgeFields = {
   aliases: '',
   tags: '',
 };
+const CHANGED_MEANWHILE =
+  'This memory changed meanwhile, so nothing was saved. What you typed is still here. To see the memory as it is now, discard it and load again.';
 type State = {
   saved: KnowledgeEditorState | null;
   draft: KnowledgeFields;
   review: KnowledgeReview | null;
   receipt: KnowledgeReceipt | null;
+  /** What the receipt is for. */
+  done: KnowledgeAction | null;
   busy: boolean;
   pending: boolean;
   revoked: boolean;
@@ -95,6 +100,7 @@ export function createKnowledgeEditorSession(
     draft: { ...empty },
     review: null,
     receipt: null,
+    done: null,
     busy: false,
     pending: false,
     revoked: false,
@@ -136,7 +142,10 @@ export function createKnowledgeEditorSession(
     } catch (error) {
       if (ticket === epoch)
         emit({
-          error: "Row-Bot couldn't confirm that. Your draft is kept.",
+          error:
+            clientError(error).code === 'knowledge_changed'
+              ? CHANGED_MEANWHILE
+              : "Row-Bot couldn't confirm that. Your draft is kept.",
         });
       throw error;
     } finally {
@@ -154,22 +163,38 @@ export function createKnowledgeEditorSession(
           (target !== null && result.entity_id !== target)))
     )
       throw new Error('knowledge_receipt_changed');
+    const { saved, draft } = state;
     if (result.status === 'completed') target = result.entity_id!;
     // Saved: the entry is at the receipt's revision now, so the next change saves too (it was refused as
-    // changed elsewhere). Its fields are what was saved; the draft stays as typed.
-    const entity = state.saved?.entity;
+    // changed elsewhere). Its fields are what was saved; the draft stays as typed. One just added has an
+    // entry from here on (U143); one Row-Bot already had may say more, so it is read before a change.
+    const entity: KnowledgeEntity | null =
+      saved?.entity ??
+      (result.reused
+        ? null
+        : {
+            id: result.entity_id ?? '',
+            revision: '',
+            fields: draft,
+            status: 'active',
+            created_at: '',
+            updated_at: '',
+            saved_state: 'saved',
+            projection_state: 'unknown',
+          });
     emit({
       receipt: result,
+      done: command.type,
       pending: result.status === 'partial',
       review: null,
-      ...(result.status === 'completed' && state.saved && entity
+      ...(result.status === 'completed' && saved
         ? {
             saved: {
-              ...state.saved,
-              entity: {
+              ...saved,
+              entity: entity && {
                 ...entity,
                 revision: result.revision!,
-                fields: { ...state.draft },
+                fields: { ...draft },
               },
             },
             dirty: false,
@@ -178,6 +203,9 @@ export function createKnowledgeEditorSession(
     });
     // Keep draft until an explicit load; an event/read response cannot overwrite it.
   }
+  /** "Saved." is said of the last change only: it goes when the next begins (U143). */
+  const settled = (): Partial<State> =>
+    state.receipt?.status === 'partial' ? {} : { receipt: null };
   const session = {
     getSnapshot: () => state,
     subscribe(notify: () => void) {
@@ -195,12 +223,14 @@ export function createKnowledgeEditorSession(
         draft: { ...state.draft, [name]: value },
         dirty: true,
         review: null,
+        ...settled(),
       });
     },
     load: (discardDraft = false) =>
       run(async () => {
         if (state.pending || (state.dirty && !discardDraft))
           throw new Error('knowledge_draft_retained');
+        emit(settled());
         const value = await read(() => transport.load(target));
         if ((value.entity?.id ?? null) !== target)
           throw new Error('knowledge_target_changed');
@@ -210,6 +240,7 @@ export function createKnowledgeEditorSession(
           draft: { ...(value.entity?.fields ?? empty) },
           dirty: false,
           review: null,
+          receipt: null,
         });
       }),
     review: (action: KnowledgeAction) =>
@@ -218,6 +249,14 @@ export function createKnowledgeEditorSession(
           throw new Error('knowledge_review_unavailable');
         if ((action === 'knowledge.create') !== (target === null))
           throw new Error('knowledge_target_changed');
+        emit(settled());
+        // A change always names the version it is for: without one, the memory is read first.
+        if (target !== null && !state.saved.entity?.revision) {
+          const value = await read(() => transport.load(target));
+          if (value.entity?.id !== target || !value.entity.revision)
+            throw new Error('knowledge_target_changed');
+          emit({ saved: value });
+        }
         const payload: Record<string, unknown> = {
           entity_id: target,
           revision: state.saved.entity?.revision ?? '',
@@ -319,86 +358,137 @@ export type KnowledgeEditorSession = ReturnType<
 export default function KnowledgeEditor({
   session,
   heading = true,
+  summaryOnly = false,
 }: {
   session: KnowledgeEditorSession;
   /** False inside a dialog whose title already names the editor. */
   heading?: boolean;
+  /** A document's summary: its text alone, in one box (U87). */
+  summaryOnly?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const perform = (call: () => Promise<unknown>) => {
     void call().catch(() => {});
   };
+  // Why nothing was saved is said beside Save: both are scrolled to, the words first if the window is too low.
+  const said = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const refused = state.error || state.receipt?.status === 'rejected';
+  useEffect(() => {
+    if (!refused) return;
+    actions.current?.scrollIntoView?.({ block: 'nearest' });
+    said.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [refused]);
   if (state.revoked) return <p>Sign in again to open knowledge.</p>;
   const locked = state.busy || state.pending;
+  const outcome = (state.receipt || state.pending || state.error) && (
+    <div className="stack" ref={said}>
+      {state.receipt?.status === 'completed' && (
+        <p role="status">
+          {state.receipt.reused ? 'Row-Bot already had this memory.' : 'Saved.'}{' '}
+          {state.receipt.projection_state === 'pending' &&
+            'Search and the wiki vault catch up in a moment.'}
+        </p>
+      )}
+      {state.receipt?.status === 'rejected' && (
+        <p role="status">{CHANGED_MEANWHILE}</p>
+      )}
+      {state.pending && (
+        <p role="status">
+          Row-Bot couldn&apos;t confirm the change. Check again before changing
+          anything else.
+        </p>
+      )}
+      {(state.pending || state.receipt) && (
+        <Button disabled={state.busy} onClick={() => perform(session.refresh)}>
+          Check again
+        </Button>
+      )}
+      {state.error && (
+        <ErrorState title="That didn’t work">{state.error}</ErrorState>
+      )}
+    </div>
+  );
   return (
     <section
       className="stack"
       aria-label="Knowledge editor"
       aria-busy={state.busy}
     >
-      {heading && (
-        <h2>{session.getTarget() ? 'Edit knowledge' : 'Add memory'}</h2>
-      )}
+      {heading && <h2>{session.getTarget() ? 'Edit memory' : 'Add memory'}</h2>}
       {!state.saved && (
         <Button disabled={locked} onClick={() => perform(() => session.load())}>
           Open editor
         </Button>
       )}
+      {!state.saved && outcome}
       {state.saved && (
         <>
-          <Field label="Subject">
-            <Input
-              required
-              maxLength={256}
-              value={state.draft.subject}
-              disabled={locked}
-              onChange={(e) => session.setField('subject', e.target.value)}
-            />
-          </Field>
-          <Field label="Type">
-            <Select
-              value={state.draft.entity_type}
-              disabled={locked}
-              onChange={(e) => session.setField('entity_type', e.target.value)}
-            >
-              {state.saved.entity_types.map((type) => (
-                <option key={type} value={type}>
-                  {humanizeToken(type)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Description">
+          {!summaryOnly && (
+            <>
+              <Field label="Subject">
+                <Input
+                  required
+                  maxLength={256}
+                  value={state.draft.subject}
+                  disabled={locked}
+                  onChange={(e) => session.setField('subject', e.target.value)}
+                />
+              </Field>
+              <Field label="Type">
+                <Select
+                  value={state.draft.entity_type}
+                  disabled={locked}
+                  onChange={(e) =>
+                    session.setField('entity_type', e.target.value)
+                  }
+                >
+                  {state.saved.entity_types.map((type) => (
+                    <option key={type} value={type}>
+                      {humanizeToken(type)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </>
+          )}
+          <Field label={summaryOnly ? 'Summary' : 'Description'}>
             <textarea
               className="input"
-              rows={5}
+              rows={summaryOnly ? 10 : 5}
               maxLength={32768}
               value={state.draft.description}
               disabled={locked}
               onChange={(e) => session.setField('description', e.target.value)}
             />
           </Field>
-          <Field label="Aliases (comma-separated)">
-            <Input
-              maxLength={4096}
-              value={state.draft.aliases}
-              disabled={locked}
-              onChange={(e) => session.setField('aliases', e.target.value)}
-            />
-          </Field>
-          <Field label="Tags (comma-separated)">
-            <Input
-              maxLength={4096}
-              value={state.draft.tags}
-              disabled={locked}
-              onChange={(e) => session.setField('tags', e.target.value)}
-            />
-          </Field>
-          {state.saved.entity && (
-            <p>Status: {humanizeToken(state.saved.entity.status)}.</p>
+          {!summaryOnly && (
+            <>
+              <Field label="Aliases (comma-separated)">
+                <Input
+                  maxLength={4096}
+                  value={state.draft.aliases}
+                  disabled={locked}
+                  onChange={(e) => session.setField('aliases', e.target.value)}
+                />
+              </Field>
+              <Field label="Tags (comma-separated)">
+                <Input
+                  maxLength={4096}
+                  value={state.draft.tags}
+                  disabled={locked}
+                  onChange={(e) => session.setField('tags', e.target.value)}
+                />
+              </Field>
+              {state.saved.entity && (
+                <p>Status: {humanizeToken(state.saved.entity.status)}.</p>
+              )}
+            </>
           )}
-          <div className="field-row">
+          {outcome}
+          <div className="button-row" ref={actions}>
             <Button
+              variant="primary"
               disabled={locked || !state.draft.subject.trim()}
               onClick={() =>
                 perform(() =>
@@ -408,9 +498,9 @@ export default function KnowledgeEditor({
                 )
               }
             >
-              Save knowledge
+              Save
             </Button>
-            {state.saved.entity && (
+            {state.saved.entity && !summaryOnly && (
               <>
                 <Button
                   disabled={locked || state.dirty}
@@ -435,7 +525,7 @@ export default function KnowledgeEditor({
                       perform(() => session.save('knowledge.resolve'))
                     }
                   >
-                    Resolve review
+                    Mark as reviewed
                   </Button>
                 )}
               </>
@@ -445,45 +535,11 @@ export default function KnowledgeEditor({
                 disabled={locked}
                 onClick={() => perform(() => session.load(true))}
               >
-                {state.dirty
-                  ? 'Discard draft and reload saved entry'
-                  : 'Reload saved entry'}
+                {state.dirty ? 'Discard changes and load again' : 'Load again'}
               </Button>
             )}
           </div>
         </>
-      )}
-      {state.receipt?.status === 'completed' && (
-        <p role="status">
-          {state.receipt.reused
-            ? 'Existing knowledge reused.'
-            : 'Knowledge saved.'}{' '}
-          {state.receipt.projection_state === 'pending'
-            ? 'Search and the wiki catch up in a moment.'
-            : ''}{' '}
-          Reload the saved entry to continue.
-        </p>
-      )}
-      {state.receipt?.status === 'rejected' && (
-        <p role="status">
-          The saved entry changed. Your draft is kept, so you can compare them.
-        </p>
-      )}
-      {state.pending && (
-        <p role="status">
-          Row-Bot couldn&apos;t confirm the change. Check again before changing
-          anything else.
-        </p>
-      )}
-      {(state.pending || state.receipt) && (
-        <Button disabled={state.busy} onClick={() => perform(session.refresh)}>
-          Check again
-        </Button>
-      )}
-      {state.error && (
-        <ErrorState title="Knowledge action unavailable">
-          {state.error}
-        </ErrorState>
       )}
     </section>
   );

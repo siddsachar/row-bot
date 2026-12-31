@@ -9,6 +9,7 @@ string format accepted is size-limited JSON.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -28,13 +29,13 @@ TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
     "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
-    "row_bot_sandbox", "sandbox_reply", "memory_saved", "file_deleted",
+    "row_bot_sandbox", "sandbox_reply", "memory_saved", "memory_updated", "file_deleted",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
     "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply", "memory_saved",
-    "file_deleted",
+    "memory_updated", "file_deleted",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -212,6 +213,7 @@ class TraceSpecialization:
     # sandbox_reply: what the sandbox said, quoted on its card under its name (display_name).
     reply: str = ""
     # memory_saved (G1): the memory a save_memory step saved (re-read by id) and what the save did.
+    # memory_updated (U92): the memory an update_memory step rewrote.
     memory_id: str = ""
     memory_action: str = ""
     # file_deleted (5.6): what was deleted (its title in display_name), which Undo brings back by this id.
@@ -239,6 +241,8 @@ class TraceItem:
     specialization: TraceSpecialization | None
     # The app the tool belongs to ({item_id, name, icon}), or None for Row-Bot's own tools.
     app: dict | None = None
+    # Who refused the call, so nothing was done ("" when it ran): a key of REFUSED_STATUS.
+    refused: str = ""
 
 
 @dataclass(frozen=True)
@@ -479,6 +483,13 @@ _DENIED_RESULTS = frozenset(
         "install cancelled.",
     }
 )
+
+
+# How a refused call's step stands, by who refused it (``approval_gate.refused_by``): the chat's Block, a policy, the
+# person's no, a change after their yes, or a run with nobody to ask. Nothing was done, whatever its result says.
+REFUSED_STATUS: dict[str, TraceStatus] = {
+    "block": "blocked", "policy": "blocked", "denied": "cancelled", "changed": "cancelled", "nobody": "cancelled",
+}
 
 
 def classify_tool_result(
@@ -917,6 +928,19 @@ def _memory_saved_specialization(name: str, content: Any) -> TraceSpecialization
                                memory_id=saved.memory_id, memory_action=saved.action)
 
 
+def _memory_updated_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    """The memory an update_memory step rewrote (U92): its card shows only what the person said nothing of, if anything."""
+    if name != "update_memory" or not isinstance(content, str):
+        return None
+    from row_bot.application.saved_memory_undo import read_updated_memory
+
+    updated = read_updated_memory(content)
+    if updated is None:
+        return None
+    return TraceSpecialization(kind="memory_updated", display_name=_clean_text(updated.subject, 180),
+                               memory_id=updated.memory_id)
+
+
 def _file_deleted_specialization(name: str, content: Any) -> TraceSpecialization | None:
     if name != "media_delete" or not isinstance(content, str):
         return None
@@ -997,6 +1021,7 @@ def specialize_tool_result(result: Any, media_prompt: str = "") -> TraceSpeciali
         or _setting_change_specialization(name, _content(result))
         or _sandbox_specialization(name, _content(result))
         or _memory_saved_specialization(name, _content(result))
+        or _memory_updated_specialization(name, _content(result))
         or _file_deleted_specialization(name, _content(result))
         or _skill_specialization(name, payload)
         or _agent_specialization(name, payload)
@@ -1023,6 +1048,7 @@ def build_trace_item(
     app: dict | None = None,
     media_prompt: str = "",
     args: Any = None,
+    refused: str = "",
 ) -> TraceItem:
     """Build one bounded item while retaining caller-owned identity/order."""
 
@@ -1050,7 +1076,7 @@ def build_trace_item(
         canonical_name=canonical,
         group_name=group_name,
         group_kind=group_kind,
-        status="failed" if corrected else classify_tool_result(
+        status="failed" if corrected else REFUSED_STATUS.get(refused) or classify_tool_result(
             result, pending=pending, external_outcome=external_outcome
         ),
         safe_input=_clean_text(safe_input, 1024),
@@ -1059,6 +1085,7 @@ def build_trace_item(
         content_ref="" if corrected else _identifier(content_ref, "content_ref", required=False),
         specialization=specialization,
         app=app,
+        refused=refused if refused in REFUSED_STATUS else "",
     )
 
 
@@ -1163,8 +1190,8 @@ def _public_specialization(
             **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
             **({"hold_id": specialization.hold_id} if specialization.hold_id else {}),
             **({"reply": specialization.reply} if specialization.reply else {}),
-            **({"memory_id": specialization.memory_id, "memory_action": specialization.memory_action}
-               if specialization.memory_id else {}),
+            **({"memory_id": specialization.memory_id} if specialization.memory_id else {}),
+            **({"memory_action": specialization.memory_action} if specialization.memory_action else {}),
             **({"setting_change": dict(specialization.setting_change)} if specialization.setting_change else {}),
             **({"outcome": specialization.outcome,
                 "answers": [dict(answer) for answer in specialization.answers]}
@@ -1230,6 +1257,7 @@ def public_trace_group(group: TraceGroup) -> dict[str, Any]:
                 "content_ref": item.content_ref,
                 "specialization": _public_specialization(item.specialization),
                 **({"app": dict(item.app)} if item.app else {}),
+                **({"refused": item.refused} if item.refused else {}),
             }
             for item in group.items
         ],
@@ -1269,14 +1297,16 @@ def project_assistant_row_traces(
     user or assistant row) never ran and is cancelled, as histories recorded
     before B234 left denied calls.  Orphan result rows stay untouched.
 
-    Caller-supplied call IDs are the stable item identities.  A canonical
+    Caller-supplied call IDs are the stable item identities.  An older chat may
+    have used one twice, or left one out: such a call gets an identity from its
+    place, and a result belongs to the nearest call before it.  A canonical
     group uses the first matching call ID as its stable group identity unless
     that call supplies ``group_id`` explicitly.  Numeric call/group order is
     derived from the supplied list order and emitted explicitly.
     """
 
     output: list[dict[str, Any]] = []
-    calls: dict[str, dict[str, Any]] = {}
+    calls: dict[str, list[dict[str, Any]]] = {}
     parent_calls: dict[str, list[dict[str, Any]]] = {}
     known_apps: dict[str, dict | None] = {}
 
@@ -1299,9 +1329,9 @@ def project_assistant_row_traces(
         for raw_call in raw_calls:
             if not isinstance(raw_call, dict):
                 raise ValueError("trace_tool_call_invalid")
-            call_id = _identifier(raw_call.get("id"), "call_id")
-            if call_id in calls:
-                raise ValueError("duplicate_trace_call_id")
+            saved_id = _identifier(raw_call.get("id"), "call_id", required=False)
+            call_id = saved_id if saved_id and saved_id not in calls else "call-" + hashlib.sha256(
+                f"{parent_id}\0{call_order}".encode()).hexdigest()[:24]
             # A discovered tool runs through tool_invoke: its step is the tool it ran, as it was live, so
             # its card (a video edit, a video project) still shows after a reload.
             raw_name, args = raw_call.get("name"), raw_call.get("args")
@@ -1338,11 +1368,10 @@ def project_assistant_row_traces(
                 "result": None,
                 "result_row": None,
             }
-            calls[call_id] = projected
+            calls.setdefault(saved_id, []).append(projected)
             parent_calls.setdefault(parent_id, []).append(projected)
             call_order += 1
 
-    matched_results: set[str] = set()
     for record_index, (record, row) in enumerate(zip(records, output)):
         if str(row.get("role") or "") != "tool":
             continue
@@ -1352,13 +1381,13 @@ def project_assistant_row_traces(
         # window, so the closed wire record never fails validation on reload.
         carried = {field_name: row.pop(field_name)
                    for field_name in ("status", "error", "ok", "media", "media_error") if field_name in row}
+        refused = str(row.pop("refused", "") or "")
         call_id = str(row.get("tool_call_id") or "").strip()
-        call = calls.get(call_id)
-        if call is None or int(call["record_index"]) >= record_index:
+        before = [call for call in calls.get(call_id, []) if int(call["record_index"]) < record_index]
+        call = next((call for call in before if call["record_index"] == before[-1]["record_index"]
+                     and call["result"] is None), None)
+        if call is None:
             continue
-        if call_id in matched_results:
-            raise ValueError("duplicate_trace_result")
-        matched_results.add(call_id)
         row["trace_parent_id"] = call["parent_id"]
         result: dict[str, Any] = {
             "name": call["tool_name"],
@@ -1367,6 +1396,7 @@ def project_assistant_row_traces(
         }
         call["result"] = result
         call["result_row"] = row
+        call["refused"] = refused
 
     later_turns = [
         index for index, row in enumerate(output)
@@ -1397,6 +1427,7 @@ def project_assistant_row_traces(
                     app=call["app"],
                     media_prompt=call["media_prompt"],
                     args=call["args"],
+                    refused=call.get("refused", ""),
                 )
             )
         parent_index = int(projected_calls[0]["parent_output_index"])

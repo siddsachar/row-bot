@@ -29,6 +29,7 @@ def quiet_retry():
     """Saves that wait wake the retry; the app starts its loop, a test never leaves one running."""
     from row_bot import memory_index_retry
 
+    memory_index_retry._stop.clear()
     yield
     memory_index_retry.stop()
     memory_index_retry._wake.clear()
@@ -49,7 +50,6 @@ def recorded(kg):
 def test_a_save_the_search_model_could_not_take_waits_and_is_added_to_search_by_itself(projection_stack,
                                                                                        monkeypatch):
     from row_bot import memory_index_retry
-    from row_bot.application.settings_snapshot import DEFERRED_INDEX
 
     kg, embedding, _fingerprint, _config = projection_stack
     add(kg, "Built before")
@@ -61,7 +61,8 @@ def test_a_save_the_search_model_could_not_take_waits_and_is_added_to_search_by_
     # Saved, and it waits: not "failed", and nothing for the person to press.
     assert kg.get_entity(entity["id"])["subject"] == "Saved while it was busy"
     assert recorded(kg) == "upsert_incomplete:timed_out"
-    assert status(kg, {"state": "ready"}) == {"state": "pending", "detail": DEFERRED_INDEX}
+    assert status(kg, {"state": "ready"}) == {"state": "pending", "detail": (
+        "New memories are waiting to be added to search: the search model took too long. Row-Bot tries again by itself.")}
     assert kg.deferred_search_work()
     assert memory_index_retry._wake.is_set()  # the retry was told
 
@@ -152,8 +153,8 @@ def test_the_retry_waits_longer_each_time_and_never_loads_a_model_that_is_not_he
     repairs = []
     here = {"model": False}
     retrier = Retrier(pending=lambda: True, model_here=lambda: here["model"], repair=lambda: repairs.append(1))
-    assert retrier.first_delay() == 60.0
-    assert [retrier.step() for _ in range(6)] == [120.0, 240.0, 480.0, 900.0, 900.0, 900.0]
+    assert retrier.first_delay() == 5.0
+    assert [retrier.step() for _ in range(7)] == [60.0, 120.0, 240.0, 480.0, 900.0, 900.0, 900.0]
     assert repairs == []  # its files aren't here: nothing to load
     here["model"] = True
     assert retrier.step() == BACKOFF_SECONDS[-1]
@@ -179,7 +180,7 @@ def test_a_finished_download_adds_waiting_memories_at_once_and_a_save_does_not()
     assert memory_index_retry.start(retrier=retrier, clock=time.monotonic)
     assert memory_index_retry.start(retrier=retrier, clock=time.monotonic)  # one per process
     assert [t.name for t in threading.enumerate()].count("row-bot-memory-index-retry") == 1
-    assert not tried.wait(0.3)  # work waiting at start-up, or a save that waited: the first try is a minute away
+    assert not tried.wait(0.3)  # work waiting at start-up, or a save that waited: the first try is seconds away
     memory_index_retry.wake(now=True)  # the search model was downloaded
     assert tried.wait(5)
     # Shutdown leaves no thread behind.

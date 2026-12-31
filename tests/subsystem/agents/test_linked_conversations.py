@@ -14,6 +14,7 @@ from tests.contracts.client_platform.test_headless_lifecycle import command, pla
 from tests.subsystem.workflows.test_workflow_runs_as_chat import Recording, reply
 
 pytestmark = pytest.mark.subsystem
+AFTER_A_NO = "You said no, so Row-Bot stopped there."
 
 
 @pytest.fixture
@@ -235,13 +236,14 @@ def long_chain(linked, platform, monkeypatch):  # noqa: F811
     pauses at "Keep going?": its waiting cards, as a function."""
     from row_bot import agent, threads
     from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
-    from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+    from tests.helpers.learning_turns import AgentTurns, ChatModels, asks, call, says
 
     monkeypatch.setattr(linked, "origin", linked.real_origin)
     tools = [tool for tool in LinkedConversationsTool().as_langchain_tools() if tool.name == "conversation_send"]
-    model = ScriptedModel(responses=[asks(call("conversation_send", "c1", conversation="conversation-b",
-                                               message="And again.", reply=False)), says("That's where it stands."),
-                                     says("Okay."), says("Okay.")], seen=[])
+    model = ChatModels(responses=[], seen=[], asked={}, replies={
+        "conversation-a": [asks(call("conversation_send", "c1", conversation="conversation-b", message="And again.",
+                                     reply=False)), says("That's where it stands."), says("Okay."), says("Okay.")],
+        "conversation-b": [says("Okay."), says("Okay.")]})
     AgentTurns(monkeypatch, model, tools, thread_id="conversation-a")
     threads._set_thread_model_override("conversation-a", "fixture/model")
     platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
@@ -275,7 +277,8 @@ def test_the_persons_answer_to_a_long_chain_holds_when_the_turn_goes_on_and_its_
 
     got = said(platform, "conversation-b")
     assert any("And again." in text for text in got) is approved
-    assert any("That's where it stands." in text for text in got), "its answer still goes back to who asked"
+    answer = "That's where it stands." if approved else AFTER_A_NO
+    assert any(answer in text for text in got), "its answer still goes back to who asked"
 
 
 @pytest.mark.parametrize("ends", ["stop", "a day without an answer"])
@@ -316,7 +319,7 @@ def test_an_answer_whose_turn_could_not_start_can_be_given_again_and_the_chain_h
     platform._resolve_approval(asked, {"decision": "reject"})
     settle(platform, "conversation-a", "conversation-b")
     assert not any("And again." in text for text in said(platform, "conversation-b")), "only the answer used counts"
-    assert any("That's where it stands." in text for text in said(platform, "conversation-b"))
+    assert any(AFTER_A_NO in text for text in said(platform, "conversation-b"))
 
 
 def test_a_turn_starts_at_most_five_conversations_and_proposes_the_rest(linked, platform):  # noqa: F811

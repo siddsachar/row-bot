@@ -500,7 +500,7 @@ def test_a_headless_run_says_where_a_video_that_couldnt_be_saved_is(chat, monkey
 
     conversation = chat(asks(call("record_page", "c1")), says("Recorded."))
     monkeypatch.setattr(attachments, "register_attachment", fail)
-    monkeypatch.setattr(run_module, "_forget", lambda _data_dir: None)  # It closes the database the tests share.
+    monkeypatch.setattr(run_module, "_forget", lambda *_args: None)  # It closes the database the tests share.
     result = _headless(conversation, monkeypatch, tmp_path, throwaway=throwaway)
 
     said = capsys.readouterr().err

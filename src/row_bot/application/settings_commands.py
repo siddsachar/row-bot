@@ -24,12 +24,12 @@ from typing import Any
 from uuid import UUID
 
 from row_bot import file_replace, google_mcp, learning
-from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.data_paths import get_row_bot_data_dir, in_program_folder
 from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
 
 from . import settings_downloads
-from .settings_snapshot import read_settings_snapshot
+from .settings_snapshot import read_settings_snapshot, same_revision
 
 _PAGES = {
     "voice",
@@ -60,6 +60,8 @@ _SEARCH_MODEL_FIELDS = {
 _TOOL_IDS = {
     "web_search",
     "duckduckgo",
+    "youcom_search",
+    "searchapi_search",
     "wolfram_alpha",
     "arxiv",
     "wikipedia",
@@ -83,6 +85,8 @@ _SECRET_FIELDS = {
     ("system", "computer_use.system_binary_verify"): "CUA_SYSTEM_BINARY_PATH",
     ("tools", "web_search.credential"): "TAVILY_API_KEY",
     ("tools", "wolfram_alpha.credential"): "WOLFRAM_ALPHA_APPID",
+    ("tools", "youcom_search.credential"): "YDC_API_KEY",
+    ("tools", "searchapi_search.credential"): "SEARCHAPI_API_KEY",
     ("accounts", "github.credential"): "GITHUB_TOKEN",
     ("accounts", "x.client_id"): "X_CLIENT_ID",
     ("accounts", "x.client_secret"): "X_CLIENT_SECRET",
@@ -201,6 +205,7 @@ _ACTION_FIELDS = {
     ("system", "tunnel.stop_main"),
     ("system", "logging.open"),
     ("system", "tools.reset_unreadable"),
+    ("system", "workspace.use_default"),
     ("documents", "vectors.rebuild"),
     ("documents", "memory_index.rebuild"),
     ("documents", "local_model.retry"),
@@ -492,12 +497,14 @@ def review_settings_update(
     # The review names the page that asked; the change is the saving page's, on either page.
     requested_page, page = page, intent["page"]
     current = read_settings_snapshot(validate=validate)
-    if current["revision"] != settings_revision:
+    deletes_trackers = page == "tracker" and field in {"delete_all", "delete_tracker"}
+    if not same_revision(current["revision"], settings_revision, trackers=deletes_trackers):
         raise SettingsCommandError("settings_changed", current["revision"])
     if (page, field) == ("system", "workspace.folder_grant"):
         if resolve_folder_grant is None:
             raise SettingsCommandError("settings_action_unavailable")
-        resolve_folder_grant(intent["value"])
+        if in_program_folder(Path(resolve_folder_grant(intent["value"]))):
+            raise SettingsCommandError("workspace_in_program_folder")
     if page == "preferences" and field in {
         "dream_cycle.window_start",
         "dream_cycle.window_end",
@@ -540,6 +547,8 @@ def review_settings_update(
         )
     elif (page, field) == ("system", "workspace.folder_grant"):
         summary = "Use the explicitly selected local folder as the filesystem workspace"
+    elif (page, field) == ("system", "workspace.use_default"):
+        summary = "Use Row-Bot's own workspace folder instead of the one chosen before"
     elif (page, field) == ("learning", "enabled"):
         summary = (
             "Turn on Learning: Row-Bot keeps a private record of how it handled your "
@@ -866,7 +875,7 @@ def _delete_tracker(
         connection.execute("BEGIN IMMEDIATE")
         validate()
         current = read_settings_snapshot(validate=validate)
-        if current["revision"] != settings_revision:
+        if not same_revision(current["revision"], settings_revision, trackers=True):
             raise SettingsCommandError("settings_changed", current["revision"])
         _saved_tracker(current, tracker_id)
         connection.execute("DELETE FROM entries WHERE tracker_id = ?", (tracker_id,))
@@ -905,7 +914,7 @@ def _clear_tracker_data(
         connection.execute("BEGIN IMMEDIATE")
         validate()
         current = read_settings_snapshot(validate=validate)
-        if current["revision"] != settings_revision:
+        if not same_revision(current["revision"], settings_revision, trackers=True):
             raise SettingsCommandError("settings_changed", current["revision"])
         tables = {
             str(row[0])
@@ -1244,6 +1253,8 @@ def _apply(
             raise SettingsCommandError("settings_action_unavailable")
         selected = resolve_folder_grant(value)
         _write_tool_setting(root, "system", "workspace.path", selected)
+    elif (page, field) == ("system", "workspace.use_default"):
+        _write_tool_setting(root, "system", "workspace.path", "")
     elif page == "voice" and (page, field) in _ACTION_FIELDS:
         with settings_downloads.running(field):
             action_result = _run_voice_action(field)
@@ -1260,9 +1271,13 @@ def _apply(
 
         name = _SECRET_FIELDS[(page, field)]
         if value is None:
-            api_keys.delete_key(name)
+            try:
+                api_keys.remove_key(name)
+            except api_keys.secret_store.SecretStoreError:
+                raise _KeyNotRemoved from None
         else:
             api_keys.set_key(name, value)
+        _forget_cached_key(name)
     elif (
         page in {"tools", "tracker", "knowledge", "utilities"}
         or page == "system"
@@ -1394,6 +1409,18 @@ def execute_settings_update(
                 "action_result": {"code": "failed", "message": search_model.detail,
                                   "remediation": fallback_next_action(search_model.code)},
             }
+        elif isinstance(exc, _KeyNotRemoved):
+            _LOG.warning("Secure storage refused to delete the key of %s.%s", intent["page"], intent["field"])
+            result = {
+                "command_id": command_id,
+                "status": "rejected",
+                "code": "settings_action_failed",
+                "settings_revision": None,
+                "snapshot": None,
+                "action_result": {"code": "failed",
+                                  "message": "The key couldn’t be removed. It’s still saved and in use.",
+                                  "remediation": "Unlock your computer’s keychain, then try again."},
+            }
         elif (refused := _rebuild_refused(exc)) is not None:
             result = {
                 "command_id": command_id,
@@ -1437,6 +1464,18 @@ def execute_settings_update(
                 },
             }
     return admissions.complete_command(owner_id, key, result)
+
+
+class _KeyNotRemoved(Exception):
+    """Secure storage refused to delete a key: nothing changed, and it is still saved and used."""
+
+
+def _forget_cached_key(name: str) -> None:
+    """What this process keeps of a key that was just replaced or removed."""
+    if name == "GITHUB_TOKEN" and (github := sys.modules.get("row_bot.github_account")) is not None:
+        github.clear_github_caches()
+    if name == "NGROK_AUTHTOKEN" and (tunnel := sys.modules.get("row_bot.tunnel")) is not None:
+        tunnel.forget_authtoken()
 
 
 def _rebuild_refused(exc: BaseException):

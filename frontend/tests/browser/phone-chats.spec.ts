@@ -247,13 +247,27 @@ for (const phone of PHONES)
       await choice.tap();
       await expect(choice).toHaveAttribute('aria-pressed', 'true');
       await expect(bar.getByText('1 selected')).toBeVisible();
-      for (const name of ['Unpin', 'Rename', 'Export', 'Delete…'])
-        await expect(
-          bar.getByRole('button', { name, exact: true }),
-        ).toBeVisible();
+      // Each inside the bar, also Delete at its end.
+      const holds = async (names: string[]) => {
+        const box = (await bar.boundingBox())!;
+        for (const name of names) {
+          const button = bar.getByRole('button', { name, exact: true });
+          await expect(button).toBeVisible();
+          const at = (await button.boundingBox())!;
+          expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        }
+      };
+      await holds(['Unpin', 'Rename', 'Export', 'Delete…']);
       await expect(page.getByRole('checkbox')).toHaveCount(0);
       await assertNoOverflow(page);
       await screenshot(page, info, `phone-chats-select-${width}`);
+      // Another type chosen: the chat stays ticked, and the bar says it isn't in view.
+      const types = page.getByRole('radiogroup', { name: 'Conversation type' });
+      await types.getByRole('radio', { name: 'Workflows' }).tap();
+      await expect(bar.getByText('1 hidden')).toBeVisible();
+      await holds(['Unpin', 'Rename', 'Export', 'Delete…']);
+      await types.getByRole('radio', { name: 'All' }).tap();
+      await expect(bar.getByText('1 hidden')).toHaveCount(0);
       await bar.getByRole('button', { name: 'Done' }).tap();
       await expect(bar).toHaveCount(0);
       await expect(row(page, 'Book club questions')).toBeVisible();

@@ -215,8 +215,9 @@ def review_provider_configuration(operation: str, expected_revision: str, payloa
             raise ProviderConfigError("not_found")
         if old:
             normalized = custom.normalize_custom_endpoint(old)
-            if (fields.profile != normalized["profile"] or fields.execution_location != normalized["execution_location"]
-                    or fields.api_format != _api_format(normalized)):
+            # Where it runs is the person's word, which they may change; a server Row-Bot runs itself is where it is.
+            moved = bool(normalized.get("managed")) and fields.execution_location != normalized["execution_location"]
+            if fields.profile != normalized["profile"] or moved or fields.api_format != _api_format(normalized):
                 raise ProviderConfigError("provider_endpoint_identity_conflict")
     elif operation in {"provider.endpoint.delete", "provider.endpoint.probe", "provider.endpoint.refresh"}:
         if set(payload) != {"endpoint_id"} or not any(isinstance(item, dict) and item.get("id") == payload["endpoint_id"] for item in cfg["custom_endpoints"]):
@@ -274,7 +275,13 @@ def execute_provider_configuration(*, owner_id: str, key: str, command: dict,
             old = next((item for item in cfg["custom_endpoints"] if isinstance(item, dict) and item.get("id") == endpoint["id"]), {})
             custom.save_custom_endpoint({**old, **endpoint}, expected_revision=revision, validate=authority, record_commit=committed, manage_secret=False)
         elif operation == "provider.endpoint.delete":
-            custom.delete_custom_endpoint_configuration(fields["endpoint_id"], expected_revision=revision, validate=authority, record_commit=committed)
+            from row_bot.providers.auth_store import KeyNotRemoved
+
+            try:
+                custom.delete_custom_endpoint_configuration(fields["endpoint_id"], expected_revision=revision, validate=authority, record_commit=committed)
+            except KeyNotRemoved:  # Nothing changed: the endpoint and its key are still there.
+                admissions.reject_command(owner_id, key, "provider_key_not_removed")
+                raise ProviderConfigError("provider_key_not_removed") from None
         else:
             # Network operations are deliberately outside the writer below.
             raise ProviderConfigError("provider_probe_requires_separate_admission")

@@ -136,11 +136,6 @@ def first_answer_alone(messages: Sequence[Any]) -> int | None:
     return None
 
 
-def went_on_from(message: Any) -> bool:
-    """Whether a check began from this closing."""
-    return bool(_mark(message))
-
-
 def put_back(message: AIMessage) -> AIMessage:
     """The folded closing as the answer again. Its mark stays, so the job isn't checked a second time."""
     whole = _with_its_words(message)

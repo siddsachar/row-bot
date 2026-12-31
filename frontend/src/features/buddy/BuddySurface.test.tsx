@@ -197,15 +197,38 @@ it('says Reconnecting on the sidebar Buddy while Row-Bot isn’t answering, and 
   });
   surface.globalBuddyPack.mockResolvedValue(pack);
   try {
-    surface.state.status = 'reconnecting';
     const view = render(<BuddySurface />);
     await screen.findByRole('button', { name: 'Open Buddy' });
+    surface.state.status = 'reconnecting';
+    view.rerender(<BuddySurface />);
     const card = screen.getByRole('complementary', { name: 'Buddy companion' });
     expect(within(card).getByRole('status')).toHaveTextContent('Reconnecting…');
     expect(card).not.toHaveTextContent('Ready');
     surface.state.status = 'ready';
     view.rerender(<BuddySurface />);
     expect(within(card).getByRole('status')).toHaveTextContent('Ready');
+  } finally {
+    surface.state.status = 'ready';
+  }
+});
+
+it('reads the sidebar Buddy as soon as Row-Bot answers again, not at the next try', async () => {
+  surface.state.selectedConversationId = null;
+  surface.globalBuddy.mockRejectedValueOnce(new Error('lost'));
+  surface.globalBuddy.mockResolvedValue({ ...snapshot, conversation_id: null });
+  surface.globalBuddyPack.mockResolvedValue(pack);
+  try {
+    const view = render(<BuddySurface />);
+    await screen.findByRole('button', { name: 'Retry Buddy' });
+    surface.state.status = 'reconnecting';
+    view.rerender(<BuddySurface />);
+    expect(surface.globalBuddy).toHaveBeenCalledTimes(1);
+    surface.state.status = 'ready';
+    view.rerender(<BuddySurface />);
+    expect(
+      await screen.findByRole('button', { name: 'Open Buddy' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry Buddy' })).toBeNull();
   } finally {
     surface.state.status = 'ready';
   }

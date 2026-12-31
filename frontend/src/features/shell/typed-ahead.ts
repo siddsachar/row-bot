@@ -64,7 +64,9 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
   finish();
   const field = document.createElement('textarea');
   field.className = 'visually-hidden';
-  field.style.cssText = 'position:fixed;top:0;left:0';
+  // Its spaces must not collapse, as the class has it: Safari then writes a space at the end, or a
+  // second one, as a no-break space, and the message kept it.
+  field.style.cssText = 'position:fixed;top:0;left:0;white-space:pre-wrap';
   field.tabIndex = -1;
   // Read out as it takes the focus, once: coming back to it is only a message field.
   field.setAttribute('aria-label', 'The chat is opening');

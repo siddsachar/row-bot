@@ -48,7 +48,9 @@ class ClientVoiceAdmission:
         """Capture private policy once; wire input cannot supply frozen controls."""
         with _COMMAND_LOCK:
             result = {key: deepcopy(context[key]) for key in ("conversation_revision", "model_selection", "write_targets")}
-            self.validate_context(owner, result, validate)
+            # A hand edit just saved can be newer than what the page read: Talk starts with the design as it is.
+            # A code folder's version moves with where and how it runs, so that one has to be as it was shown.
+            self.validate_context(owner, result, validate, refresh_designs=True)
             policy = self._policy(owner, result)
             result["_policy"] = policy
             result["_policy_digest"] = admissions.keyed_digest(policy)
@@ -56,7 +58,7 @@ class ClientVoiceAdmission:
             return result
 
     def validate_context(self, owner: DictationOwner, context: dict, validate: Callable[[], None], *,
-                         refresh_resources: bool = False) -> None:
+                         refresh_resources: bool = False, refresh_designs: bool = False) -> None:
         validate()
         if owner.server_epoch != self.service.server_epoch:
             raise DictationError("voice_session_expired")
@@ -74,9 +76,12 @@ class ClientVoiceAdmission:
                     binding.resource_id != target["resource_id"] or binding.revision != target["binding_revision"]):
                 raise DictationError("resource_binding_revoked")
             descriptor = describe(binding)
-            if not descriptor.available or (not refresh_resources and descriptor.resource_revision != target["resource_revision"]):
+            if not descriptor.available:
+                raise DictationError("resource_unavailable")
+            refresh = refresh_resources or (refresh_designs and binding.kind == "artifact")
+            if not refresh and descriptor.resource_revision != target["resource_revision"]:
                 raise DictationError("resource_revision_conflict")
-            if refresh_resources:
+            if refresh:
                 target["resource_revision"] = descriptor.resource_revision
             seen.add(binding.kind)
         if context.get("_policy_digest") is not None:

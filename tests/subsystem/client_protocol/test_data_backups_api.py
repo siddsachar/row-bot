@@ -460,3 +460,31 @@ def test_a_refused_cancelled_or_expired_upload_leaves_nothing_behind(places, mon
         data.expire_uploads()
         assert list(staging.iterdir()) == []
         assert client.get(f"{UPLOADS}/{upload}", headers=headers).json()["code"] == "upload_expired"
+
+
+def test_a_restore_names_the_workspace_folder_that_is_not_here_and_the_documents_it_does_not_hold(
+        places, monkeypatch, tmp_path):
+    """U119 and U120: the backup came from another computer, whose Knowledge had a document."""
+    from row_bot.tools import registry
+
+    saved = {"root": "/Users/previousowner/Documents/Row-Bot"}
+    monkeypatch.setattr(registry, "get_tool_config", lambda *_args: saved["root"])
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(tmp_path / "Documents" / "Row-Bot"))
+    profile, backups = places
+    (profile / "processed_files.json").write_text('["handbook.pdf"]', encoding="utf-8")
+    client, _service, _active = client_app()
+    with client:
+        proof, headers = _native_proof(client)
+        archive = _backed_up(client, headers, backups)
+        assert profile_backup.LEFT_OUT_DOCUMENTS in _settled(client, headers)["job"]["left_out"]
+        review = _command(client, headers, "inspect_restore",
+                          file_grant=_pick(client, proof, archive)).json()["review"]
+        _command(client, headers, "restore", review_id=review["review_id"])
+        _settled(client, headers)
+        profile_restore.apply_pending(profile)
+
+        result = _settled(client, headers)["restore_result"]
+        assert result["workspace_missing"] == {"folder": saved["root"], "in_use": "Documents › Row-Bot"}
+        assert result["documents_left_out"] is True
+        saved["root"] = str(tmp_path)  # Another folder was chosen since.
+        assert _settled(client, headers)["restore_result"]["workspace_missing"] is None

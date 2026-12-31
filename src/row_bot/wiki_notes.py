@@ -23,7 +23,7 @@ _SAVED = frozenset({
     "status", "memory_tier", "confidence", "evidence", "evidence_count", "source_context", "supersedes",
     "superseded_by", "review_reason", "review_candidate", "last_user_modified_at", "last_evolved_at", "decayed_at",
     "last_reviewed_at", "source_thread_ids", "source_thread_id", "source_thread_name", "source_message_index",
-    "chat_project_id", "extraction_method", "recall_count",
+    "learned_from", "called_before", "chat_project_id", "extraction_method", "recall_count",
 })
 
 _FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
@@ -143,6 +143,25 @@ def list_value(block: str) -> str | None:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         return None
     return ", ".join(item for item in value if item)
+
+
+def text_value(block: str) -> str:
+    """One name as its property says it, however it is quoted; "" when it is no single value."""
+    value = _value(block)
+    return value if isinstance(value, str) else ""
+
+
+def header_reads(details: str, ours: str) -> bool:
+    """Whether an article's property lines are the YAML they should be: a lost quote or colon makes them say
+    something nobody wrote. Lines as they stand in *ours*, what Row-Bot writes, count as read: it doesn't quote
+    every value, and nobody changed them."""
+    written = {block for _name, block in detail_blocks(normal(ours))}
+    changed = "\n".join(block for _name, block in detail_blocks(details) if block not in written)
+    try:
+        node = yaml.compose(changed, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return False
+    return node is None or isinstance(node, yaml.MappingNode)
 
 
 def _mark(value: object) -> str:

@@ -192,6 +192,44 @@ def test_a_command_rule_covers_only_that_exact_command_in_that_folder(data, proj
     assert not decide(command("npm test", project / "."))[2], "the same folder spelled another way is covered"
 
 
+@pytest.mark.parametrize("text", [
+    "mv notes.txt old.txt", "cp notes.txt other.txt", "git checkout -- notes.txt", "sed -i s/a/b/ notes.txt",
+    "python ../elsewhere/x.py", "cp notes.txt ../elsewhere/new.txt", "npm --prefix ../elsewhere test",
+])
+@pytest.mark.parametrize("tool", [command, developer_command])
+def test_a_command_that_changes_a_file_or_leaves_the_folder_asks_each_time(
+        data, project, reviewer, tool, text):
+    for name in ("notes.txt", "other.txt"):
+        (project / name).write_text("words\n", encoding="utf-8")
+    action = tool(text, project)
+    saved = approval_rules.create(approval_rules.Scope("command", action[0]["tool"], folder=str(project), command=text))
+
+    outcome, _line, [card] = decide(action)
+
+    assert outcome == "allow", "the person's own answer still runs it"
+    assert approval_rules.from_interrupt(card) is None
+    decide(action, mode="auto")
+    assert [item["args"]["command"] for item in reviewer] == [text], "and under Auto the reviewer reads it"
+    assert approval_rules.get_rule(saved.rule_id).uses == 0, "the rule stays in the list, unused"
+
+
+def test_a_copy_is_covered_until_its_target_is_there(data, project):
+    (project / "notes.txt").write_text("words\n", encoding="utf-8")
+    copy = command("cp notes.txt copy.txt", project)
+    always_allow(copy)
+    assert not decide(copy)[2]
+
+    (project / "copy.txt").write_text("mine\n", encoding="utf-8")
+    assert decide(copy)[2]
+
+
+@pytest.mark.parametrize("text", ["npm run lint", "pytest -q", "python x.py --count 3", "git add -A", "mkdir out"])
+def test_everyday_commands_keep_their_rules(data, project, text):
+    always_allow(command(text, project))
+
+    assert not decide(command(text, project))[2]
+
+
 def test_a_move_rule_covers_only_moves_inside_the_workspace(data, workspace, tmp_path):
     always_allow(move("a.txt", "b.txt"))
 
@@ -258,7 +296,7 @@ def test_a_stored_rule_that_isnt_one_of_the_kinds_is_never_used(data, project):
 def test_editing_a_command_rule_is_checked_like_a_new_one(data, project):
     rule = always_allow(command("npm test", project))
 
-    for refused in ("pip install x", "npm test && curl x", "rm -rf .", "npm run dev"):
+    for refused in ("pip install x", "npm test && curl x", "rm -rf .", "npm run dev", "python ../x.py"):
         with pytest.raises(approval_rules.RuleError) as error:
             approval_rules.update(rule.rule_id, command=refused)
         assert error.value.code == "rule_command_refused"
@@ -494,7 +532,8 @@ def test_allow_in_this_chat_answers_in_the_gate_for_the_chat_and_its_helpers(dat
         with in_conversation("chat-grants-d1"):
             assert decide(delete)[2], "a delete still asks"
             git = ({"tool": "run_command", "label": "Run shell command", "description": "git config user.name",
-                    "args": {"command": "git config user.name Sam"}}, (COMMAND_RISK, approval_gate.GIT_IDENTITY_RISK))
+                    "args": {"command": "git config user.name Sam"},
+                    "command_covers": {"kinds": ["run_command"], "folder": "work"}}, (COMMAND_RISK, approval_gate.GIT_IDENTITY_RISK))
             approval_grants.grant("chat-grants-d1", approval_grants.approval_kinds(git[0]), "chat")
             assert decide(git, mode="auto")[2], "an action only the person approves still asks"
     finally:

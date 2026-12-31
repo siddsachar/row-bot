@@ -76,7 +76,7 @@ export const settingsKeywords: Record<SettingsLeafId, string> = {
     'knowledge memory memories remember documents files upload pdf library embedding index search model wiki graph vault obsidian markdown',
   tracker: 'habits tracking health',
   tools:
-    'utilities built-in search web research custom tools api key tavily wolfram',
+    'utilities built-in search web research custom tools api key tavily you.com searchapi wolfram',
   skills: 'skill library slash commands instructions clawhub create import',
   payments:
     'pay buy purchase checkout card link stripe allowance monthly limit spend pause receipts',
@@ -664,7 +664,8 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'tools',
     anchor: 'search-tools',
     label: 'Search and knowledge tools',
-    keywords: 'web search tavily arxiv duckduckgo wolfram',
+    keywords:
+      'web search tavily arxiv duckduckgo you.com youcom searchapi wolfram',
   },
   {
     leaf: 'tools',
@@ -677,6 +678,18 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'wolfram_alpha.credential',
     label: 'Wolfram Alpha App ID',
     keywords: 'api key credential',
+  },
+  {
+    leaf: 'tools',
+    anchor: 'youcom_search.credential',
+    label: 'You.com API key',
+    keywords: 'web search credential youcom',
+  },
+  {
+    leaf: 'tools',
+    anchor: 'searchapi_search.credential',
+    label: 'SearchApi API key',
+    keywords: 'web search credential google',
   },
   {
     leaf: 'tools',
@@ -912,6 +925,12 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'storage-areas',
     label: 'What Row-Bot keeps',
     keywords: 'free up space size backups logs caches chats videos sandboxes',
+  },
+  {
+    leaf: 'storage',
+    anchor: 'restored-data',
+    label: 'Restored data',
+    keywords: 'damaged restore backup check repair broken database',
   },
   {
     leaf: 'data',

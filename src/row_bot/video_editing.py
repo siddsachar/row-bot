@@ -1508,6 +1508,8 @@ class Plan:
     # What's said in it, word by word in time on the finished video (C10's subtitles): each voiced line's words, as
     # its captions time them, or one narration's.
     spoken: list[Word] = field(default_factory=list)
+    # Made with no sound at all, as asked.
+    muted: bool = False
 
 
 def overlay_sheet(pictures: list[bytes]) -> tuple[bytes, list[tuple[int, int, int, int]]]:
@@ -2212,10 +2214,11 @@ def build_plan(
     sounds: dict[str, str] | None = None,
     loudness: float | None = None,
     covers: dict[str, InputVideo] | None = None,
+    mute: bool = False,
 ) -> Plan:
     """One ffmpeg run that makes the whole edit's picture: arguments, filter graph and overlay pictures; and, for a
     video given sound, its mix (``Plan.mix``, at *loudness* LUFS, -14 by default), the run then writing
-    ``PICTURE``. *covers*: the b-roll its steps and scenes name (C4), by name.
+    ``PICTURE``. *covers*: the b-roll its steps and scenes name (C4), by name. *mute*: made with no sound at all.
 
     The overlay sheet, the graph file and the output are relative to the working folder ffmpeg runs in.
     """
@@ -2252,7 +2255,16 @@ def build_plan(
         audio = builder.label("a")  # The footage's own speech cleaned (C4), then brought to one loudness in the mix.
         builder.add(f"{builder.audio}{VOICE_CLEANUP}{audio}")
         builder.audio = audio
-    builder.mix(steps, sounds, LOUDNESS if loudness is None else loudness)
+    own = [step.volume for step in steps if step.op == "sound" and step.role == "original"]
+    if own and own[-1] == 0 and not builder.voice_cues and not builder.effect_cues \
+            and all(step.role == "original" for step in steps if step.op == "sound"):
+        mute = True  # Its sound taken out and nothing put in: no empty track is left.
+    if mute:  # Its footage's own sound goes nowhere, and nothing is laid: the file has no sound at all.
+        if builder.audio:
+            builder.add(f"{builder.audio}anullsink")
+        builder.audio, builder.has_audio = None, False
+    else:
+        builder.mix(steps, sounds, LOUDNESS if loudness is None else loudness)
     mixed = builder.mixed
     if mixed is not None:
         output = PICTURE
@@ -2289,7 +2301,7 @@ def build_plan(
                 marks=builder.marks, narrated=builder.narrated, review=builder.review, overlay_sheet=sheet,
                 voices=[(moment, sounds[name]) for moment, name in builder.voice_cues], texts=builder.texts,
                 enlarged=builder.enlarged, mix=mixed, sections=builder.sections, effects=builder.effects,
-                spoken=builder.spoken)
+                spoken=builder.spoken, muted=mute)
 
 
 def final_arguments(picture: str, mixed: str, output: str) -> list[str]:

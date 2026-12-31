@@ -76,6 +76,7 @@ import { useSmallServer } from '../../api/server-memory';
 import { webPage } from '../shell/hosted-links';
 import { RuntimeContext } from '../../runtime';
 import SpeechModels, { useSpeechModels } from '../voice/SpeechModels';
+import { RemoveKeyQuestion } from './RemoveKeyQuestion';
 import { DeviceSettings, HotkeySetting } from '../voice/VoiceDevices';
 import SayToRunList from '../voice/SayToRunList';
 import { appPwaClient } from '../../pwa/client';
@@ -513,6 +514,7 @@ export function SavedSetting({
   row,
   savedMessage,
   onDraftChange,
+  onSaved,
   resettable = true,
   anchor,
   children,
@@ -547,6 +549,8 @@ export function SavedSetting({
   /** An outward choice asks first (decision 19): the question, or ''. */
   confirm?: (value: SettingsValue) => string;
   onDraftChange?: (value: SettingsValue) => void;
+  /** Once the change is saved: a write-only form closes. */
+  onSaved?: () => void;
   children: (state: {
     value: SettingsValue;
     setValue: (value: SettingsValue) => void;
@@ -668,8 +672,7 @@ export function SavedSetting({
       const receipt = await mutation.execute(request, result, commandId);
       if (receipt.status === 'completed' && receipt.snapshot) {
         setPendingCommand('');
-        mutation.drafts.discard(mutation.page, field);
-        if (field === 'computer_use.system_binary_verify') setDraft('');
+        finished();
         mutation.onSnapshot(receipt.snapshot);
         if (receipt.action_result)
           setNotice(
@@ -732,8 +735,7 @@ export function SavedSetting({
       }
       setPendingCommand('');
       if (receipt.status === 'completed' && receipt.snapshot) {
-        mutation.drafts.discard(mutation.page, field);
-        if (field === 'computer_use.system_binary_verify') setDraft('');
+        finished();
         mutation.onSnapshot(receipt.snapshot);
         setNotice(
           receipt.action_result
@@ -758,6 +760,13 @@ export function SavedSetting({
     } finally {
       setBusy('');
     }
+  }
+  /** The change is saved: nothing typed stays here, least of all a key. */
+  function finished() {
+    mutation.drafts.discard(mutation.page, field);
+    if (commit === 'explicit' || field === 'computer_use.system_binary_verify')
+      setDraft('');
+    onSaved?.();
   }
   const modifiedDot = modified ? (
     <span
@@ -936,12 +945,14 @@ export function ReviewedSettingsAction({
   showSize = false,
   icon,
   onRunning,
+  onDone,
+  question,
   value = true,
 }: {
   mutation: SettingsMutationIO;
   field: string;
   /** What the action sends: true, or what it acts on (computer use's restart: the waiting chat). */
-  value?: true | string;
+  value?: true | string | null;
   /** The action's accessible name (and its text unless `text` is given). */
   label: string;
   description: string;
@@ -962,6 +973,10 @@ export function ReviewedSettingsAction({
   icon?: ReactNode;
   /** Told when it starts and ends, also when another page started it: the row's other actions step aside. */
   onRunning?: (running: boolean) => void;
+  /** Told once it is done, instead of the words beside it (the row may be gone by then). */
+  onDone?: () => void;
+  /** Its own question in place of `confirm`'s. */
+  question?: (open: boolean, close: () => void, start: () => void) => ReactNode;
 }) {
   const tunnelRecovery =
     field === 'tunnel.start_main' || field === 'tunnel.stop_main';
@@ -997,6 +1012,8 @@ export function ReviewedSettingsAction({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const running = useRef(false);
+  // "Settings changed after you opened them": the next press reads them again first, as a setting's Retry does.
+  const stale = useRef(false);
   useEffect(() => () => abort.current?.abort(), []);
   // "Check again" is for an outcome Row-Bot doesn't know, never for one it is waiting for.
   const unconfirmed = Boolean(pendingCommand) && !sending;
@@ -1023,6 +1040,13 @@ export function ReviewedSettingsAction({
     setMessage('');
     let submitted = false;
     try {
+      if (stale.current && mutation.refreshSnapshot) {
+        const current = await mutation.refreshSnapshot();
+        if (abort.current.signal.aborted) return;
+        mutation.onSnapshot(current);
+        next.settings_revision = current.revision;
+        stale.current = false;
+      }
       const result = await mutation.review(next, abort.current.signal);
       if (
         result.settings_revision !== next.settings_revision ||
@@ -1041,11 +1065,13 @@ export function ReviewedSettingsAction({
         storePending('');
         setPendingCommand('');
         mutation.onSnapshot(receipt.snapshot);
-        setMessage(
-          receipt.action_result
-            ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
-            : `${label}: done.`,
-        );
+        if (onDone) onDone();
+        else
+          setMessage(
+            receipt.action_result
+              ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
+              : `${label}: done.`,
+          );
       } else if (receipt.status === 'partial') {
         setMessage("Row-Bot couldn't confirm that. Check again.");
       } else {
@@ -1059,7 +1085,9 @@ export function ReviewedSettingsAction({
       }
     } catch (cause) {
       if (!abort.current.signal.aborted) {
-        setError(clientError(cause).message);
+        const failure = clientError(cause);
+        stale.current = failure.code === 'settings_changed';
+        setError(failure.message);
         if (submitted)
           setMessage("Row-Bot couldn't confirm that. Check again.");
       }
@@ -1083,11 +1111,13 @@ export function ReviewedSettingsAction({
         setPendingCommand('');
         if (receipt.status === 'completed' && receipt.snapshot) {
           mutation.onSnapshot(receipt.snapshot);
-          setMessage(
-            receipt.action_result
-              ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
-              : `${label} confirmed.`,
-          );
+          if (onDone) onDone();
+          else
+            setMessage(
+              receipt.action_result
+                ? `${receipt.action_result.message} ${receipt.action_result.remediation}`.trim()
+                : `${label} confirmed.`,
+            );
         } else
           setError(
             receipt.action_result
@@ -1108,7 +1138,8 @@ export function ReviewedSettingsAction({
     }
   }
 
-  const start = () => (confirm ? setConfirmOpen(true) : void runAction());
+  const start = () =>
+    confirm || question ? setConfirmOpen(true) : void runAction();
   const glyph =
     icon ??
     (/\.(install|download)$/.test(field) ? (
@@ -1187,8 +1218,13 @@ export function ReviewedSettingsAction({
       )}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
+      {question?.(
+        confirmOpen,
+        () => setConfirmOpen(false),
+        () => void runAction(),
+      )}
       <ModalTask
-        open={confirmOpen}
+        open={confirmOpen && !question}
         onOpenChange={setConfirmOpen}
         title={label}
         description={confirm || ''}
@@ -1763,6 +1799,10 @@ function GroupedOperationSetting({
   );
 }
 
+/**
+ * A key, token or password: what is saved, and how to replace or remove it. Remove asks once and then removes it
+ * from Row-Bot and the keychain. A saved one is never shown again, so the form closes, empty, once it is saved.
+ */
 function SecretSetting({
   mutation,
   field,
@@ -1770,6 +1810,7 @@ function SecretSetting({
   configured,
   source,
   fingerprint,
+  removeEffect,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -1777,7 +1818,10 @@ function SecretSetting({
   configured: boolean;
   source?: string | null;
   fingerprint?: string | null;
+  /** What else stops, or goes on, once it is removed: said in the question. */
+  removeEffect?: string;
 }) {
+  const notify = useNotify();
   const [editing, setEditing] = useState(() =>
     mutation.drafts.has(mutation.page, field),
   );
@@ -1792,7 +1836,9 @@ function SecretSetting({
     source,
     place.kind === 'this_computer' ? undefined : place.name,
   );
-  const saved = /key|token|credential/i.test(label) ? 'Key saved' : 'Saved';
+  const isKey = /key|token|credential/i.test(label);
+  // A key the computer's environment gives is changed there, not here.
+  const ours = !['environment', 'secret_file'].includes(source ?? '');
   return (
     <div className="settings-secret-control" data-setting-anchor={field}>
       <div className="settings-secret-summary">
@@ -1801,7 +1847,7 @@ function SecretSetting({
           <span className="settings-secret-state">
             {configured ? (
               <>
-                {saved}
+                {isKey ? 'Key saved' : 'Saved'}
                 {tail && (
                   <>
                     {' · '}
@@ -1811,20 +1857,44 @@ function SecretSetting({
                 {where && ` · ${where}`}
               </>
             ) : (
-              'Not set'
+              <>{isKey ? 'No key saved' : 'Not set'}</>
             )}
           </span>
         </div>
         {!editing && (
-          <Button
-            variant={configured ? 'ghost' : 'secondary'}
-            aria-label={
-              configured ? `Replace or remove ${label}` : `Add ${label}`
-            }
-            onClick={() => setEditing(true)}
-          >
-            {configured ? 'Replace' : 'Add'}
-          </Button>
+          <>
+            <Button
+              variant={configured ? 'ghost' : 'secondary'}
+              aria-label={configured ? `Replace ${label}` : `Add ${label}`}
+              onClick={() => setEditing(true)}
+            >
+              {configured ? 'Replace' : 'Add'}
+            </Button>
+            {configured && ours && (
+              <ReviewedSettingsAction
+                mutation={mutation}
+                field={field}
+                value={null}
+                label={`Remove ${label}`}
+                text="Remove"
+                busyText="Removing…"
+                description=""
+                presentation="button"
+                variant="ghost"
+                icon={<Trash2 size={14} aria-hidden />}
+                onDone={() => notify(`${label} removed`)}
+                question={(open, onClose, onRemove) => (
+                  <RemoveKeyQuestion
+                    open={open}
+                    name={`the ${label}`}
+                    effect={removeEffect}
+                    onClose={onClose}
+                    onRemove={onRemove}
+                  />
+                )}
+              />
+            )}
+          </>
         )}
       </div>
       {editing && (
@@ -1833,9 +1903,10 @@ function SecretSetting({
           field={field}
           label={label}
           value=""
-          hint="Write-only. The saved value is never returned to this client."
+          hint="Once it’s saved, Row-Bot never shows it in full again."
           group
           commit="explicit"
+          onSaved={() => setEditing(false)}
         >
           {({ value, setValue, disabled }) => (
             <div className="settings-secret-input-row">
@@ -1845,20 +1916,9 @@ function SecretSetting({
                 value={value == null ? '' : String(value)}
                 disabled={disabled}
                 autoComplete="new-password"
-                placeholder={
-                  configured ? 'Enter a replacement' : 'Enter a value'
-                }
+                placeholder={configured ? 'Paste the new one' : 'Paste it here'}
                 onChange={(event) => setValue(event.target.value)}
               />
-              {configured && value !== null && (
-                <Button
-                  variant="danger"
-                  disabled={disabled}
-                  onClick={() => setValue(null)}
-                >
-                  Remove saved credential
-                </Button>
-              )}
               <Button
                 variant="ghost"
                 disabled={disabled}
@@ -1867,7 +1927,7 @@ function SecretSetting({
                   setEditing(false);
                 }}
               >
-                Cancel credential edit
+                Cancel
               </Button>
             </div>
           )}
@@ -2831,15 +2891,13 @@ export function VoiceSnapshotPanel({
         title="Read aloud"
         anchor="read-aloud"
         note={
-          cloudSpeak?.key_saved ? (
-            <span className="settings-note-sentences">{`Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
-              cloudSpeak.id === 'elevenlabs'
-                ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
-                : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
-            }`}</span>
-          ) : (
-            `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
-          )
+          cloudSpeak?.key_saved
+            ? `Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
+                cloudSpeak.id === 'elevenlabs'
+                  ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
+                  : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
+              }`
+            : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
         }
       >
         {snapshot.speech_output_providers.length > 1 && (
@@ -3302,6 +3360,7 @@ export function SystemSnapshotPanel({
               <SecretSetting
                 mutation={mutation}
                 field="tunnel.credential"
+                removeEffect="A public link that is on stays on until you stop it."
                 label="Tunnel credential"
                 configured={snapshot.tunnel.credential.configured}
                 source={snapshot.tunnel.credential.source}
@@ -3370,6 +3429,7 @@ export function SystemSnapshotPanel({
           configured={snapshot.workspace.configured}
           currentName={snapshot.workspace.label}
           exists={snapshot.workspace.exists}
+          inUse={snapshot.workspace.in_use}
           pickFolder={pickFolder}
         />
       </SettingsGroup>
@@ -4397,12 +4457,15 @@ function WorkspaceFolderSetting({
   configured,
   currentName,
   exists,
+  inUse,
   pickFolder,
 }: {
   mutation: SettingsMutationIO;
   configured: boolean;
   currentName: string;
   exists?: boolean;
+  /** The folder Row-Bot works in now: the chosen one, else its own. */
+  inUse: string;
   pickFolder?: SettingsFolderPicker;
 }) {
   const [selectedName, setSelectedName] = useState('');
@@ -4424,7 +4487,20 @@ function WorkspaceFolderSetting({
           pickError || selectedName || (configured && exists === false) ? (
             <>
               {configured && exists === false && (
-                <StatusLine tone="warning">Folder not found</StatusLine>
+                <>
+                  <StatusLine tone="warning">
+                    Folder not found. Row-Bot works in {inUse} for now and goes
+                    back to yours once it’s there.
+                  </StatusLine>
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="workspace.use_default"
+                    label={`Keep using ${inUse}`}
+                    description="Works in Row-Bot’s own folder and forgets the one that isn’t there."
+                    presentation="button"
+                    icon={<Folder size={16} aria-hidden />}
+                  />
+                </>
               )}
               {selectedName && (
                 <span role="status" className="settings-row-status-line">
@@ -4450,7 +4526,7 @@ function WorkspaceFolderSetting({
               <span>{currentName || 'Selected local folder'}</span>
             </span>
           ) : (
-            <span className="muted">No folder chosen</span>
+            <span className="muted">{inUse}</span>
           )}
           <Button
             aria-label={
@@ -6901,11 +6977,22 @@ export function ToolConfigurationSnapshot({
     web_search: Globe2,
     wikipedia: BookOpen,
     wolfram_alpha: Sigma,
+    youcom_search: Search,
+    searchapi_search: Search,
     youtube: Play,
   };
   const toolPresentation: Record<
     string,
-    { label: string; order: number; description: string; setupUrl?: string }
+    {
+      label: string;
+      order: number;
+      description: string;
+      setupUrl?: string;
+      /** Said before it is turned on: where it goes while its optional key isn't saved. */
+      withoutKey?: string;
+      /** Without its key web searches fail: no other service is asked instead. */
+      searchesStop?: boolean;
+    }
   > = {
     arxiv: {
       label: 'arXiv',
@@ -6935,10 +7022,24 @@ export function ToolConfigurationSnapshot({
       description: 'Run advanced computation and scientific queries.',
       setupUrl: 'https://developer.wolframalpha.com/',
     },
+    youcom_search: {
+      label: 'You.com search',
+      order: 5,
+      description: 'Search the live web with You.com.',
+      setupUrl: 'https://you.com/platform',
+      withoutKey: "Without a key, your searches go to You.com's free service.",
+    },
     youtube: {
       label: 'YouTube',
-      order: 5,
+      order: 6,
       description: 'Search videos and retrieve available transcripts.',
+    },
+    searchapi_search: {
+      label: 'SearchApi search',
+      order: 7,
+      description: 'Search the live web with your own SearchApi key.',
+      setupUrl: 'https://www.searchapi.io/',
+      searchesStop: true,
     },
   };
   const [keysOpen, setKeysOpen] = useState<ReadonlySet<string>>(
@@ -6952,6 +7053,8 @@ export function ToolConfigurationSnapshot({
         toolPresentation[tool.tool_id]?.description ??
         'Saved research capability.',
       setupUrl: toolPresentation[tool.tool_id]?.setupUrl,
+      withoutKey: toolPresentation[tool.tool_id]?.withoutKey,
+      searchesStop: toolPresentation[tool.tool_id]?.searchesStop,
     }))
     .filter((tool) => !only || tool.tool_id === only)
     .sort(
@@ -6960,14 +7063,41 @@ export function ToolConfigurationSnapshot({
           (toolPresentation[right.tool_id]?.order ?? Number.MAX_SAFE_INTEGER) ||
         left.displayLabel.localeCompare(right.displayLabel),
     );
+  // The web is asked one service at a time, and Tavily comes first while it can answer.
+  const tavilyFirst = snapshot.items.some(
+    (tool) =>
+      tool.tool_id === 'web_search' &&
+      tool.available &&
+      tool.enabled &&
+      tool.credentials.every((credential) => credential.configured),
+  );
+  const youcomOn = snapshot.items.some(
+    (tool) =>
+      tool.tool_id === 'youcom_search' && tool.available && tool.enabled,
+  );
   const toolList = (expanded = false) => (
     <>
       {tools.map((tool) => {
         // A tool that needs a key says so before it is turned on (U50); its
         // key field opens on Add key rather than standing open (audit).
-        const missingKey =
-          tool.credentials.length > 0 &&
-          tool.credentials.some((credential) => !credential.configured);
+        const unsaved = tool.credentials.filter(
+          (credential) => !credential.configured,
+        );
+        const missingKey = unsaved.length > 0;
+        const needsKey = unsaved.some((credential) => !credential.optional);
+        const refusedKey = tool.credentials.some(
+          (credential) => credential.refused,
+        );
+        const askedFirst = !['youcom_search', 'searchapi_search'].includes(
+          tool.tool_id,
+        )
+          ? undefined
+          : tavilyFirst
+            ? 'Tavily web search'
+            : tool.tool_id === 'searchapi_search' && youcomOn
+              ? 'You.com search'
+              : undefined;
+        const searchesFail = tool.searchesStop && !askedFirst;
         const keysShown = expanded || keysOpen.has(tool.tool_id);
         const showKeys = (open: boolean) =>
           setKeysOpen((current) => {
@@ -6990,16 +7120,33 @@ export function ToolConfigurationSnapshot({
             icon={<ToolIcon size={16} aria-hidden />}
             tone="neutral"
             label={tool.displayLabel}
-            help={`${tool.description}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            help={`${tool.description}${tool.enabled && askedFirst ? ` ${askedFirst} is on too, and Row-Bot asks it first.` : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
             status={
               !tool.available ? (
                 <StatusLine tone="warning">Unavailable</StatusLine>
+              ) : refusedKey && !missingKey ? (
+                <StatusLine tone="warning">
+                  {!tool.enabled || askedFirst
+                    ? 'This key was refused when it was last used: replace it'
+                    : tool.searchesStop
+                      ? 'This key was refused: web searches fail until you replace it or turn this off'
+                      : 'This key was refused: searches fail until you replace or remove it'}
+                </StatusLine>
               ) : missingKey ? (
-                <span className="settings-tool-needs-key">
-                  <StatusLine tone="warning">
-                    {tool.enabled
-                      ? 'On, but it has no key yet: it fails until you add one'
-                      : 'Needs a key'}
+                <span
+                  className="settings-tool-needs-key"
+                  data-optional={!needsKey || undefined}
+                >
+                  <StatusLine tone={needsKey ? 'warning' : undefined}>
+                    {!needsKey
+                      ? (tool.withoutKey ?? 'Works without a key')
+                      : tool.enabled
+                        ? searchesFail
+                          ? 'On, but it has no key yet: web searches fail until you add one'
+                          : 'On, but it has no key yet: it fails until you add one'
+                        : searchesFail
+                          ? 'Needs a key: web searches fail if you turn it on without one'
+                          : 'Needs a key'}
                   </StatusLine>
                   {!keysShown && (
                     <Button
@@ -7051,7 +7198,9 @@ export function ToolConfigurationSnapshot({
                   )}
                   {tool.credentials.map((credential) =>
                     tool.tool_id === 'web_search' ||
-                    tool.tool_id === 'wolfram_alpha' ? (
+                    tool.tool_id === 'wolfram_alpha' ||
+                    tool.tool_id === 'youcom_search' ||
+                    tool.tool_id === 'searchapi_search' ? (
                       <SecretSetting
                         key={credential.name}
                         mutation={mutation}
@@ -7060,6 +7209,11 @@ export function ToolConfigurationSnapshot({
                         configured={credential.configured}
                         source={credential.source}
                         fingerprint={credential.fingerprint}
+                        removeEffect={
+                          tool.enabled && searchesFail
+                            ? `Web searches then fail until you save a key again or turn ${tool.displayLabel} off.`
+                            : undefined
+                        }
                       />
                     ) : (
                       <div
@@ -7177,11 +7331,14 @@ export function PreferencesSnapshotPanel({
   part = 'preferences',
   host = null,
   onImportMemories,
+  memoriesWaiting = '',
 }: {
   snapshot: SettingsSnapshot['preferences'];
   mutation: SettingsMutationIO;
   /** Data: opens Import memories (ChatGPT, Claude, Gemini), beside the full import. */
   onImportMemories?: () => void;
+  /** Data: the imported memories Import memories still has to check, in words. */
+  memoriesWaiting?: string;
   showUpdateControls?: boolean;
   /** Preferences, or the Updates / Data pages that share its snapshot. */
   part?: 'preferences' | 'updates' | 'data';
@@ -7332,6 +7489,9 @@ export function PreferencesSnapshotPanel({
                   What they know about you, from their export or an answer you
                   paste. You check each one before it is saved.
                 </span>
+                {memoriesWaiting && (
+                  <StatusLine tone="info">{memoriesWaiting}</StatusLine>
+                )}
               </span>
               <ChevronRight size={16} aria-hidden />
             </button>
@@ -7344,6 +7504,11 @@ export function PreferencesSnapshotPanel({
               tone="neutral"
               label="Memories from ChatGPT, Claude or Gemini"
               help="Import them on your computer, where you check each one before it is saved."
+              status={
+                memoriesWaiting ? (
+                  <StatusLine tone="info">{memoriesWaiting}</StatusLine>
+                ) : undefined
+              }
               anchor="import-memories"
             />
           )}
@@ -7368,6 +7533,7 @@ export function PreferencesSnapshotPanel({
               tone="neutral"
               label={`Everything from ${snapshot.migration.sources.join(' or ')}`}
               help="Importing reads another assistant’s folder, so it’s on your computer."
+              anchor="import-everything"
             />
           )}
           {showUpdateControls && !phone && (

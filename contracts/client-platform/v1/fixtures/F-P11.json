@@ -233,7 +233,8 @@
             "state": "queued",
             "editable": true,
             "removable": true,
-            "attachments": []
+            "attachments": [],
+            "stopped": null
           }
         ],
         "next_cursor": null,
@@ -255,7 +256,8 @@
             "state": "dispatching",
             "editable": false,
             "removable": false,
-            "attachments": []
+            "attachments": [],
+            "stopped": null
           }
         ],
         "next_cursor": null,
@@ -277,7 +279,8 @@
             "state": "consumed",
             "editable": false,
             "removable": false,
-            "attachments": []
+            "attachments": [],
+            "stopped": null
           }
         ],
         "next_cursor": null,

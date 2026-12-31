@@ -126,9 +126,9 @@ def load_parent_context(parent_thread_id: str, *, recent_limit: int = 8) -> dict
     except Exception:
         messages = []
         summary_payload = {}
-    from row_bot.turn_context import without_turn_contexts
+    from row_bot.turn_context import without_declined, without_turn_contexts
 
-    messages = without_turn_contexts(messages)
+    messages = without_turn_contexts(without_declined(messages))
     summary_text = str(summary_payload.get("summary") or "").strip()
     summary = (
         '<HISTORICAL_CONTEXT untrusted="true">\n'

@@ -641,6 +641,31 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot can't find the earlier step. Check the current state before trying again.",
     'review',
   ],
+  // A message that stayed unsent, and why (U113). The client's own codes: Row-Bot sends the ones in NOT_SENT.
+  message_behind_chat: [
+    "Your message wasn't sent, because this chat was being changed at the same moment. It's still here: send it again.",
+    'none',
+  ],
+  message_behind_resource: [
+    "Your message wasn't sent, because its design or code folder was being changed at the same moment. It's still here: send it again.",
+    'none',
+  ],
+  message_chat_changed: [
+    "Your message wasn't sent, because this chat's approval level or incognito was changed at the same moment, here or on another device. It's still here: check them, then send it again.",
+    'none',
+  ],
+  message_change_failed: [
+    "Your message wasn't sent, because your last change to this chat wasn't saved. It's still here: check the chat's settings, then send it again.",
+    'none',
+  ],
+  message_resource_gone: [
+    "Your message wasn't sent, because its design or code folder is no longer in this chat. It's still here: send it again to go on without it.",
+    'none',
+  ],
+  resource_target_changed: [
+    "Your message wasn't sent, because its code folder now points somewhere else or has other settings than when you wrote it. It's still here: check the folder, then send it again.",
+    'none',
+  ],
   revision_conflict: [
     'This changed somewhere else. Load it again, then make your change.',
     'retry',
@@ -772,7 +797,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   rule_exists: ['You already have a rule for exactly that command.', 'none'],
   rule_command_refused: [
-    'A rule can only cover one plain command that doesn’t install, delete, use the network, commit, push or start a server.',
+    'A rule can only cover one plain command that doesn’t change a file, leave its folder, install, delete, use the network, commit, push or start a server.',
     'review',
   ],
   rule_not_editable: ['Only a command rule’s command can be changed.', 'none'],
@@ -979,6 +1004,10 @@ const CATALOG: Record<string, Entry> = {
     'review',
     SEND_NOW,
   ],
+  reply_withdrawn: [
+    'Claude took that reply back, so there is nothing to resume. Edit your question, or choose another model.',
+    'review',
+  ],
   queue_requires_resume: [
     'Nothing is waiting to be sent. Resume the conversation to continue.',
     'review',
@@ -1078,6 +1107,11 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot couldn't confirm the key was saved. Check the provider before trying again.",
     'review',
     PROVIDERS,
+  ],
+  provider_key_not_removed: [
+    "The key couldn't be removed. It's still saved and in use. Unlock your computer's keychain, then try again.",
+    'retry',
+    RETRY,
   ],
   provider_endpoint_identity_conflict: [
     'An endpoint with that name already exists. Choose another name.',
@@ -1233,6 +1267,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   settings_action_unavailable: [
     'This uses its own setup or account steps.',
+    'review',
+  ],
+  workspace_in_program_folder: [
+    'That folder is inside Row-Bot’s own program folder, which updates replace. Choose another one.',
     'review',
   ],
   settings_changed: [
@@ -3379,6 +3417,10 @@ const CATALOG: Record<string, Entry> = {
     'Needs more chats like this to test again.',
     'none',
   ],
+  learning_change_source_gone: [
+    'What this was learned from is gone: its chats were deleted or left out of Learning, or Learning’s data was deleted. It stays off.',
+    'none',
+  ],
   learning_skill_changed_in_use: [
     'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
     'none',
@@ -3763,6 +3805,35 @@ export function rejectedBeforeRunning(error: ClientError): boolean {
     !/_(uncertain|unconfirmed)$/.test(error.code)
   );
 }
+
+const NOT_SENT: Record<string, string> = {
+  revision_conflict: 'message_behind_chat',
+  resource_revision_conflict: 'message_behind_resource',
+  resource_binding_revoked: 'message_resource_gone',
+  resource_unavailable: 'message_resource_gone',
+};
+/** A refused message's error in a message's words: that it wasn't sent, and why. Any other error as it is. */
+export function notSent(value: unknown): ClientError {
+  const error = clientError(value);
+  return NOT_SENT[error.code]
+    ? clientError({ code: NOT_SENT[error.code] })
+    : error;
+}
+
+/** A message that stayed unsent because the person's own change just before it failed (U131), and why that did. */
+export class ChangeNotSavedError extends Error {
+  readonly code = 'message_change_failed';
+  constructor(cause: unknown) {
+    super(
+      cause instanceof LevelNotSavedError
+        ? `Your message wasn't sent. ${cause.message} Your message is still here.`
+        : `Your message wasn't sent, because your last change to this chat wasn't saved. ${clientError(cause).message} Your message is still here.`,
+    );
+  }
+}
+
+/** An approval level that wasn't saved: its message says which one the chat is on, and why. */
+export class LevelNotSavedError extends Error {}
 
 /** Never display a server title, arbitrary exception message, path or response body. */
 export function clientError(value: unknown): ClientError {

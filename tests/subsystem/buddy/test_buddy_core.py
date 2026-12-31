@@ -75,6 +75,33 @@ def test_buddy_brain_decays_transient_actions_back_to_idle(monkeypatch):
     assert idle.message == "Idle"
 
 
+def test_a_reply_that_ended_stays_ended_when_two_pages_read_buddy_at_once(monkeypatch):
+    """One page takes in the reply's start as the other takes in its end."""
+    from row_bot.buddy import brain as brain_mod
+    from row_bot.buddy.events import BuddyEvent, BuddyEventType
+
+    monkeypatch.setattr(brain_mod, "get_buddy_config",
+                        lambda: {"enabled": True, "mode": "sidebar", "pack_id": "glyph"})
+    brain = brain_mod.BuddyBrain()
+    started, done = (BuddyEvent(kind, source="client_platform", payload={"thread_id": "chat"}, id=number)
+                     for number, kind in ((1, BuddyEventType.GENERATION_STARTED), (2, BuddyEventType.GENERATION_DONE)))
+    second = threading.Thread(target=brain.resolve, args=(done,))
+    take_in = brain._apply_event_to_activities
+
+    def slowly(event_type, *args):
+        if event_type is BuddyEventType.GENERATION_STARTED:
+            second.start()
+            second.join(0.3)  # It goes first if anything lets it.
+        take_in(event_type, *args)
+
+    monkeypatch.setattr(brain, "_apply_event_to_activities", slowly)
+    brain.resolve(started)
+    second.join(15)
+
+    assert not second.is_alive()
+    assert "generation" not in brain._active
+
+
 def test_buddy_brain_returns_to_active_generation_after_tool_finishes(monkeypatch):
     import row_bot.buddy.brain as brain_mod
     from row_bot.buddy.brain import BuddyBrain

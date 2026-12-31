@@ -120,6 +120,7 @@ export const FIT = 'fit';
 
 /** What plays under the video: "Made to fit · calm", a file's name, or "" for none. */
 export function musicWords(view: VideoProjectView): string {
+  if (view.silent) return '';
   if (view.music !== FIT) return view.music;
   return view.music_mood ? `Made to fit · ${view.music_mood}` : 'Made to fit';
 }
@@ -202,6 +203,8 @@ export type VideoDraft = {
   captions: boolean;
   brand: boolean;
   voice: string;
+  /** Made with no sound at all; its lines, music and effects stay with it. */
+  silent?: boolean;
   /** Its music: a sound file by name, `FIT`, or '' none. */
   music: string;
   /** The person's track from another chat, by reference: copied into this one when saved. */
@@ -242,6 +245,7 @@ export function draftOf(view: VideoProjectView): VideoDraft {
     brand: view.brand,
     look: lookOf(view),
     voice: view.voice ?? '',
+    silent: view.silent ?? false,
     music: view.music,
     cast: Object.fromEntries(
       (view.cast ?? []).map((member) => [member.name, member.voice]),
@@ -289,6 +293,8 @@ export function changeWords(was: VideoDraft, now: VideoDraft): string[] {
   };
   if (!same(order(was, now), order(now, was)))
     words.push('The order of the scenes');
+  if (was.silent !== now.silent)
+    words.push(now.silent ? 'No sound' : 'Sound again');
   if (was.music !== now.music || now.musicFrom) words.push('The music');
   if (was.voice !== now.voice || !same(was.cast, now.cast))
     words.push('The voices');

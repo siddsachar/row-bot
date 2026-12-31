@@ -291,6 +291,17 @@ def workspace_target(root: Path, value: str) -> tuple[Path, str, bool]:
     return target, "/".join(parts), target.exists()
 
 
+def is_video(head: bytes) -> bool:
+    """Whether a file's first bytes are those of a video ``watch_video`` opens (MP4, MOV, WebM, MKV, AVI), whatever
+    its name says: a text file named .mp4 isn't one. Pictures and sound in the same kind of box aren't either."""
+    if head[:1] == b"\0" and head[4:8] == b"ftyp":
+        return head[8:12] not in {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif",
+                                  b"avis", b"M4A ", b"M4B ", b"M4P ", b"crx "}
+    if head[:4] == b"\x1aE\xdf\xa3":
+        return b"webm" in head[:64] or b"matroska" in head[:64]
+    return head[:4] == b"RIFF" and head[8:12] == b"AVI "
+
+
 # ── Outputs: the files made in this chat ────────────────────────────────────
 
 

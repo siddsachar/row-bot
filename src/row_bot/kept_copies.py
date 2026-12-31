@@ -273,6 +273,10 @@ def sweep() -> int:
     from row_bot import knowledge_graph, memory_traces
 
     memory_traces.clean_up()  # Last: what the copies that just went held is gone now.
+    try:
+        knowledge_graph.retire_deleted_vectors()
+    except Exception as error:
+        logger.warning("Memory search keeps deleted memories' numbers until the next sweep (%s)", type(error).__name__)
     knowledge_graph.compact_once()
     memory_traces.tidy_files()
     return removed
@@ -341,3 +345,19 @@ def schedule(scheduler: Any) -> None:
     it wakes (no grace time), rather than being skipped."""
     scheduler.add_job(sweep, trigger="interval", hours=SWEEP_HOURS, id="kept_copies_sweep", replace_existing=True,
                       coalesce=True, max_instances=1, misfire_grace_time=None, next_run_time=datetime.now())
+
+
+def schedule_vault_work(scheduler: Any) -> None:
+    """Look every minute whether the vault's folder is back, while something waits for it."""
+    scheduler.add_job(_write_waiting_vault_work, trigger="interval", minutes=1, id="vault_waiting_work",
+                      replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=None)
+
+
+def _write_waiting_vault_work() -> None:
+    """A vault folder on a drive just connected, or chosen again after a move, gets what waited for it."""
+    try:
+        from row_bot import knowledge_graph
+
+        knowledge_graph.write_waiting_vault_work()
+    except Exception as error:
+        logger.warning("The vault's waiting work couldn't be checked (%s)", type(error).__name__)

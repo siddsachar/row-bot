@@ -126,6 +126,7 @@ class McpServerStatus:
     tools_more: int = 0
     title: str = ""  # What the server calls itself, cleaned; only ever a name to show.
     start_problem: str = ""  # Why its last start ended, when Row-Bot knows (START_PROBLEMS).
+    untried: bool = False  # Turned on since this was written, and not started again yet: an old failure says nothing.
 
 
 # Its files aren't as reviewed; one couldn't be read; checking them took too long; the person stopped it; it
@@ -433,15 +434,15 @@ def sdk_problem() -> str:
             "missing": "Python package 'mcp' is not installed"}.get(sdk_state(), "")
 
 
-def _resolve_stdio_command(command: str, env: dict[str, str]) -> str:
+def _resolve_stdio_command(command: str, env: dict[str, str]) -> tuple[str, dict[str, str], bool]:
+    """The program to start, the environment it was found with, and whether Row-Bot downloaded it (its Node.js or uv)
+    rather than finding it on this computer. *env* itself stays as it is."""
     expanded = os.path.expandvars(os.path.expanduser(command.strip()))
     if not expanded:
         raise RuntimeError("stdio MCP server requires a command")
     resolved, resolved_env, missing = resolve_command(expanded, env)
     if resolved:
-        env.clear()
-        env.update(resolved_env)
-        return resolved
+        return resolved, dict(resolved_env), resolved_env is not env
     raise McpStdioCommandNotFound(missing_command_message(command, missing))
 
 
@@ -510,7 +511,28 @@ def _future_result_with_generation_cancellation(
 
 def _problem(status: McpServerStatus) -> tuple:
     """What an app's Monitor and Apps problems are read from: on, its state, why it failed, changed tools."""
-    return status.enabled, status.status, status.last_error, dict(status.tools_changed)
+    return status.enabled, status.status, status.last_error, status.untried, dict(status.tools_changed)
+
+
+_FAILURES = {"failed", "error", "sdk_missing", "dependency_missing"}
+
+
+def _told(status: McpServerStatus, *, on: bool = True) -> dict[str, Any]:
+    """An app's last status as it is told now: one that failed before it was turned off, or on again, hasn't failed
+    since. What it left running (``cleanup_incomplete``) is still said."""
+    told = status.__dict__.copy()
+    if (told.get("untried") or not on) and str(told.get("status")) in _FAILURES:
+        told.update(status="not_started" if on else "disabled", last_error="", start_problem="")
+    return told
+
+
+def turned_on(names: Iterable[str] = (), *, plugin_id: str = "") -> None:
+    """The person turned these apps (or this package's) on: how they failed before no longer counts. This takes no
+    lock: the one saving holds the settings' or the packages' lock, and the runtime's comes before those."""
+    wanted = set(names)
+    for name, status in list(_statuses.items()):
+        if name in wanted or (plugin_id and status.source.get("plugin_id") == plugin_id):
+            status.untried = True
 
 
 # A list (tools, resources, prompts) a server pages with nextCursor is read to its end, within these bounds: the
@@ -567,6 +589,8 @@ def _update_status(name: str, **updates: Any) -> None:
                 source=dict(server.get("source") or {}),
             )
             _statuses[name] = status
+        if "status" in updates:
+            status.untried = False
         for key, value in updates.items():
             if hasattr(status, key):
                 setattr(status, key, value)
@@ -775,6 +799,17 @@ def _schema_to_model(tool_info: McpToolInfo) -> type[BaseModel]:
         return _GenericArgs
 
 
+def _leave_run_folder(directory: Path) -> Callable[..., Any]:
+    """For a connection's exit stack, below its program: delete that run's folder once the program has ended. When the
+    end isn't sure (an error closing it), the folder stays for a later start."""
+    async def leave(kind: type[BaseException] | None, *_error: Any) -> bool:
+        if kind is None:
+            from row_bot.plugins import worker_runs
+            await asyncio.to_thread(worker_runs.remove, directory)
+        return False
+    return leave
+
+
 def _own_folder(server_name: str) -> str:
     """Where a server that names no folder starts: one of its own in the data folder, made when first needed. Never
     the install, where what it writes would land, nor the home folder, which a server given "." would then serve.
@@ -837,6 +872,7 @@ class McpServerRuntime:
         self._release_inflight = False
         self._release_epoch = 0
         self._child_pid: int | None = None  # The local program this connection started, if any.
+        self._noting: asyncio.Task | None = None  # Writes down what that program turns into while it connects.
         self._exit_error: Exception | None = None  # How the connection ended, when it ended with an error.
         self._ending, self._ended = asyncio.Event(), asyncio.Event()  # Its session is over; its close has finished.
         self.checking: tuple[int, int] | None = None  # While its files are checked: how many of how many are done.
@@ -972,6 +1008,19 @@ class McpServerRuntime:
             if limit is not None and not limit.expired():
                 limit.reschedule(loop.time() + float(self.cfg.get("connect_timeout", 30)))
 
+    def _environment_here(self, env: dict[str, str], launch_cfg: dict[str, Any]) -> dict[str, str]:
+        """What this server's program, found on this computer, gets of *env*."""
+        from row_bot import sandbox_places
+        from row_bot.mcp_client.launch_environment import for_this_computers_program
+        inherited = {str(name).upper() for name in self.cfg.get("inherit_env") or ()}
+        env, left_out = for_this_computers_program(
+            env, own={*map(str, launch_cfg.get("env") or {}), *sandbox_places.kept(os.environ)}, inherited=inherited)
+        # What it asked for may be a key: out of its errors, like its own variables.
+        self._redact += tuple(value for name, value in env.items() if name.upper() in inherited and len(value) >= 4)
+        if left_out:
+            log_event("mcp.server.proxy_left_out", level=logging.WARNING, server=self.name, variables=len(left_out))
+        return env
+
     async def _connect(self) -> None:
         from row_bot.mcp_client.auth import transport_options
         launch_cfg, auth_options = transport_options(self.name, self.cfg, validate=self._validate_launch)
@@ -990,12 +1039,14 @@ class McpServerRuntime:
             self._prepared_plugin_launch = launch
             if launch is not None:
                 from row_bot.plugins.worker import _run_directory, _worker_environment
-                env = _worker_environment(_run_directory(launch.plugin_id))
+                directory = _run_directory()
+                self.exit_stack.push_async_exit(_leave_run_folder(directory))
+                env = _worker_environment(directory)
                 env.update(launch.declared_env)
             else:
                 from row_bot import sandbox_places
                 from row_bot.api_keys import child_environment
-                # Row-Bot's saved keys and own secrets stay out unless this server names them in inherit_env;
+                # Row-Bot's saved keys stay out unless this server names them in inherit_env, its own secrets always;
                 # a key it needs is normally given explicitly, in its own variables.
                 env = ({**{key: value for key, value in os.environ.items() if key.upper() in
                            {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}},
@@ -1029,7 +1080,9 @@ class McpServerRuntime:
                     root = packages.bundle_root(self.cfg)
                     env = {key: value.replace("{bundle}", root) for key, value in env.items()}
             else:
-                command = _resolve_stdio_command(command, env)
+                command, env, downloaded = _resolve_stdio_command(command, env)
+                if launch is None and not downloaded and self.cfg.get("environment_mode") != "minimal":
+                    env = self._environment_here(env, launch_cfg)
             if launch is not None:
                 # Prepared workers retain their isolated HOME and runtime paths.
                 # Only explicitly reviewed credential bindings augment that environment.
@@ -1081,6 +1134,7 @@ class McpServerRuntime:
         session_type = _AppsSession if ClientSession is _SDK_SESSION and _AppsSession is not None else ClientSession
         self.session = await self.exit_stack.enter_async_context(session_type(read_stream, write_stream))
         opened = await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        await self._note_program()  # It answered, so what the program became and started is all there now.
         said = getattr(opened, "serverInfo", None)
         self.title = server_title(getattr(said, "title", None)) or server_title(getattr(said, "name", None))
         self._status(status="connected", last_connected_at=_now(), last_error="", title=self.title)
@@ -1092,6 +1146,28 @@ class McpServerRuntime:
             host = f"{address.scheme}://{address.hostname}" if address.hostname else ""
         log_event("mcp.server.connected", server=self.name, transport=transport, host=host,
                   args=len(self.cfg.get("args") or []))
+
+    async def _note_program(self) -> None:
+        """Write down again what the program this connection started is now, and what it started itself."""
+        self._stop_noting()
+        if self._child_pid is not None:
+            from row_bot import owned_processes
+            await asyncio.to_thread(owned_processes.note, owned_processes.ledger_path(APP_PROCESSES), self._child_pid)
+
+    async def _note_while_connecting(self, path: Path, pid: int) -> None:
+        """A script becomes its interpreter within moments, and a download can keep its connection waiting for minutes:
+        a Row-Bot that ends meanwhile leaves a record of what runs, not of what was started."""
+        from row_bot import owned_processes
+        wait = 0.02
+        while True:
+            await asyncio.sleep(wait)
+            await asyncio.to_thread(owned_processes.note, path, pid)
+            wait = min(wait * 2, 1.0)
+
+    def _stop_noting(self) -> None:
+        if self._noting is not None:
+            self._noting.cancel()
+            self._noting = None
 
     async def _discover_tools(self) -> None:
         if not self.session:
@@ -1298,6 +1374,7 @@ class McpServerRuntime:
         self._connected_admitted = False
         self.session = None
         self._ending.set()
+        self._stop_noting()
         if self.exit_stack:
             try:
                 await self.exit_stack.aclose()
@@ -1368,7 +1445,10 @@ def _record_app_processes() -> None:
         if server is not None and isinstance(pid, int):
             from row_bot import owned_processes
             server._child_pid = pid
-            if not owned_processes.record(owned_processes.ledger_path(APP_PROCESSES), pid, server=server.name):
+            path = owned_processes.ledger_path(APP_PROCESSES)
+            if owned_processes.record(path, pid, server=server.name):
+                server._noting = asyncio.create_task(server._note_while_connecting(path, pid))
+            else:
                 log_event("mcp.server.unrecorded_process", level=logging.WARNING, server=server.name)
         return process
     create.row_bot_records = True  # type: ignore[attr-defined]
@@ -1419,7 +1499,7 @@ def discover_enabled_servers() -> None:
         with _runtime_lock:
             running = name in _servers
             status = _statuses.get(name)
-            failed_until_refresh = status is not None and status.status == "failed"
+            failed_until_refresh = status is not None and status.status == "failed" and not status.untried
             if failed_until_refresh or running:
                 continue
             runtime = McpServerRuntime(name, server_cfg)
@@ -2270,19 +2350,20 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
             if status is None:
                 continue
             count, changed = status.tool_count, getattr(status, "tools_changed", None)
+            told = _told(status)
             result[name] = {
-                "status": status.status if type(status.status) is str and status.status in states else "unknown",
+                "status": told["status"] if type(told["status"]) is str and told["status"] in states else "unknown",
                 "tool_count": count if type(count) is int and 0 <= count <= 10000 else None,
                 "connection_present": name in _servers,
                 # A refused or expired account; the error text itself never leaves.
-                "sign_in_failed": any(code in str(getattr(status, "last_error", "")) for code in _SIGN_IN_FAILURES),
+                "sign_in_failed": any(code in str(told.get("last_error", "")) for code in _SIGN_IN_FAILURES),
                 "tools_changed": {key: min(value, 10000) for key, value in changed.items()
                                   if key in {"added", "removed", "changed"} and type(value) is int and value > 0}
                                  if type(changed) is dict else {},
                 "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
                 "title": server_title(getattr(status, "title", "")),
                 "checking": getattr(_servers.get(name), "checking", None),
-                "start_problem": problem if (problem := getattr(status, "start_problem", "")) in START_PROBLEMS else "",
+                "start_problem": problem if (problem := told.get("start_problem", "")) in START_PROBLEMS else "",
             }
         return result
 
@@ -2291,7 +2372,13 @@ def get_status_summary() -> dict[str, Any]:
     cfg = _get_effective_config()
     _sync_catalog_from_config(cfg)
     with _runtime_lock:
-        statuses = {name: status.__dict__.copy() for name, status in _statuses.items()}
+        # A status outlives its app being turned off or removed. Whether an app is on is what's saved now, and one
+        # that was removed is listed only while it still runs.
+        configured = cfg.get("servers", {})
+        on = {name for name, server in configured.items() if server.get("enabled")}
+        statuses = {name: {**_told(status, on=name in on), "enabled": name in on}
+                    for name, status in _statuses.items()
+                    if name in configured or name in _servers or name in _catalog}
         catalog = {
             server: [info.__dict__.copy() for info in tools.values()]
             for server, tools in _catalog.items()

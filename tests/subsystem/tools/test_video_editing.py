@@ -247,6 +247,14 @@ def test_voice_lines_and_ducked_music_are_mixed_on_the_made_picture_at_one_loudn
     assert final[-1] == "file:output.mp4" and "aac" in final
 
 
+def test_a_muted_video_is_made_with_no_sound_track_not_even_its_own():
+    plan = build_plan([InputVideo(path="input-1.mp4", info=HD)], parse_steps([{"op": "trim", "start": 1}]),
+                      "output.mp4", mute=True)
+    assert HD.has_audio and not plan.has_audio and plan.mix is None
+    assert "-an" in plan.args and plan.args.count("-map") == 1
+    assert plan.graph.rstrip("\n").count("anullsink") == 1, "its own sound is read and dropped"
+
+
 def test_a_projects_scenes_are_cut_in_order_with_speed_zoom_card_caption_and_their_voice_at_each_start():
     """5.3.1 B3: a video project renders in one run; each scene is a piece of one of the inputs."""
     from row_bot.video_editing import SceneCut, Step
@@ -479,17 +487,18 @@ def test_a_title_card_scene_needs_no_video_and_shows_its_card_on_the_brand_colou
 
 
 def test_turning_the_videos_own_sound_off_keeps_only_the_voice_or_leaves_no_sound():
-    """A video's own sound at volume 0 once broke the edit, alone or under a voice."""
+    """A video's own sound at volume 0 once broke the edit, alone or under a voice; alone, it leaves no track."""
     from row_bot.video_sound import Track
 
     muted = _plan([{"op": "sound", "role": "original", "volume": 0}])
-    assert muted.mix.tracks == (Track("picture.mkv", volume=0.0, bus="original"),) and _every_stream_is_used(muted)
+    assert muted.muted and muted.mix is None and not muted.has_audio and "-an" in muted.args
+    assert _every_stream_is_used(muted)
 
     voiced = build_plan([InputVideo(path="input-1.mp4", info=HD)],
                         parse_steps([{"op": "sound", "role": "original", "volume": 0},
                                      {"op": "sound", "source": "line.wav"}]), "output.mp4",
                         sounds={"line.wav": "sound-1.wav"})
-    assert voiced.has_audio and Track("sound-1.wav") in voiced.mix.tracks and _every_stream_is_used(voiced)
+    assert voiced.has_audio and not voiced.muted and Track("sound-1.wav") in voiced.mix.tracks and _every_stream_is_used(voiced)
 
 
 def test_a_silent_video_gets_its_narration_and_sounds_are_checked():

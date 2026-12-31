@@ -6,6 +6,9 @@ export type DocumentRemovalOutcome = {
   status: 'complete' | 'pending' | 'partial';
   removed: boolean;
   derived_entities_removed: number;
+  /** Its memories that something else is in too, or may be, which stay; the first of them by id. */
+  derived_entities_kept?: number;
+  kept_memory_ids?: string[];
   retained_copy_count: number;
   retained_kinds: string[];
   stages: { stage: string; status: string }[];

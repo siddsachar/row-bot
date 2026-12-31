@@ -19,6 +19,7 @@ def workspace(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     monkeypatch.setattr(conversation_resources, "current_execution_context", lambda: None)
     monkeypatch.setattr(registry, "get_tool_config", lambda *args: str(root))
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(root))
     monkeypatch.setattr(media, "_INBOX_DIR", tmp_path / "inbox")
     return root
 
@@ -119,6 +120,7 @@ def test_trusted_ancestor_alias_is_canonicalized_without_accepting_managed_root_
         alias.symlink_to(actual_parent, target_is_directory=True)
     monkeypatch.setattr(media, "_INBOX_DIR", alias / "inbox")
     monkeypatch.setattr(registry, "get_tool_config", lambda *args: str(alias / "workspace"))
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(alias / "workspace"))
     source = media.save_inbound_file(b"fixture", "fixture.txt")
     assert source.parent == actual_parent / "inbox"
     relative = media.copy_to_workspace(source, "fixture.txt")
@@ -146,3 +148,21 @@ def test_changed_opened_file_identity_copies_no_bytes(workspace, tmp_path, monke
     assert media.copy_to_workspace(source, "same.txt") is None
     assert writes == []
     assert (workspace / "Received Files" / "same.txt").read_bytes() == b""
+
+
+def test_a_chats_missing_code_folder_is_not_made_anew_for_a_received_file(workspace, tmp_path, monkeypatch):
+    """After a restore from another computer, or with the folder's disk not connected."""
+    from types import SimpleNamespace
+
+    from row_bot import conversation_resources
+    from row_bot.developer import storage
+
+    code = tmp_path / "disk" / "site"
+    context = SimpleNamespace(resolve=lambda _kind: SimpleNamespace(resource_id="code"))
+    monkeypatch.setattr(conversation_resources, "current_execution_context", lambda: context)
+    monkeypatch.setattr(storage, "get_workspace", lambda _id: SimpleNamespace(path=str(code)))
+
+    _shown, saved = media.keep_received_file(b"a photo", "photo.txt")
+
+    assert saved.read_bytes() == b"a photo", "kept in the inbox"
+    assert not code.parent.exists() and not workspace.exists()

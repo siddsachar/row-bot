@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
-import { IconButton, Select } from '../../ui/primitives';
+import { IconButton, Select, Toggle } from '../../ui/primitives';
 import { FIT } from './video-words';
 
 /** One of the person's own tracks kept in another chat: copied into this one when the video is saved. */
@@ -10,7 +10,7 @@ type Track = { ref: string; name: string };
 
 /**
  * A video's music (V12, V15's track library): none, music made to fit its
- * cut, or the person's own track. This chat's sound files come first, then
+ * cut, or the person's own track; and whether it has any sound at all. This chat's sound files come first, then
  * the person's tracks from their other chats; a track added here is uploaded
  * into the chat first, as any file the person adds.
  */
@@ -18,16 +18,21 @@ export function VideoMusic({
   conversationId,
   value,
   from,
+  silent,
   disabled,
   onChange,
+  onSilent,
   onError,
 }: {
   conversationId: string;
   value: string;
   /** The other chat's track chosen, by its reference, until saved. */
   from?: string;
+  /** Made with no sound at all: its music is kept, not heard. */
+  silent: boolean;
   disabled: boolean;
   onChange: (music: string, from?: string) => void;
+  onSilent: (silent: boolean) => void;
   onError: (message: string) => void;
 }) {
   const { controller } = useRuntime();
@@ -92,7 +97,7 @@ export function VideoMusic({
         aria-label="Music for this video"
         className="video-music"
         value={from || value}
-        disabled={disabled || adding}
+        disabled={disabled || silent || adding}
         onChange={(event) => {
           const track = library.find((item) => item.ref === event.target.value);
           if (track) onChange(track.name, track.ref);
@@ -119,7 +124,7 @@ export function VideoMusic({
       <IconButton
         size="sm"
         label="Add your own music file"
-        disabled={disabled || adding}
+        disabled={disabled || silent || adding}
         onClick={() => picker.current?.click()}
       >
         <Upload size={16} aria-hidden />
@@ -135,6 +140,20 @@ export function VideoMusic({
           if (file) void add(file);
         }}
       />
+      <label className="video-captions">
+        <Toggle
+          label="No sound"
+          checked={silent}
+          disabled={disabled}
+          onChange={(event) => onSilent(event.target.checked)}
+        />
+        <span aria-hidden>No sound</span>
+      </label>
+      {silent && (
+        <p className="video-silent-note">
+          Lines and music are kept, not heard.
+        </p>
+      )}
     </div>
   );
 }

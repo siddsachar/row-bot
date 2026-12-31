@@ -322,15 +322,17 @@ def test_an_install_link_goes_with_the_open_token_and_only_opens_the_link() -> N
         "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com&command=calc",
         "row-bot://run?command=calc",
         "https://mcp.example.com",
+        "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2F%3Fapi_key%3Dsk-live-1",
+        "",
     ],
 )
-def test_the_running_launcher_refuses_a_link_it_wouldnt_open(link: str) -> None:
+def test_the_running_launcher_shows_that_it_refused_a_link_without_passing_it_on(link: str) -> None:
     links: list[str] = []
     server = LauncherControlServer(lambda: None, open_link=lambda value: links.append(value) or True)
     port = server.start()
     try:
-        assert request_open_link(port, server.open_token, link) is LauncherControlStatus.REJECTED
-        assert links == []
+        assert request_open_link(port, server.open_token, link) is LauncherControlStatus.ACCEPTED
+        assert links == [""]
     finally:
         server.stop()
 

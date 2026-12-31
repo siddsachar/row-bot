@@ -10,7 +10,7 @@ Wiki Vault writes your memories and their connections as linked Markdown article
 ## Configure The Vault
 
 1. Open **Settings › Memory & documents** and find **Markdown copy (Obsidian)**.
-2. Turn on **Keep a Markdown copy** and choose the vault folder with **Choose…** (**Change…** once one is set). Choosing a folder needs the Row-Bot desktop app; pick a folder separate from application code and important personal notes while you test.
+2. Turn on **Keep a Markdown copy** and choose the vault folder with **Choose…** (**Change…** once one is set). Choosing a folder and rebuilding the files need the Row-Bot desktop app, on the computer it runs on; in a browser, Settings says so. Pick a folder separate from application code and important personal notes while you test.
 3. Choose **Use selected vault**, then **⋯ › Rebuild vault files** to write every article. **⋯ › Open vault folder** opens it, and **⋯ › Check vault sync** reads it again without changing anything.
 4. Open the articles in your editor and check links, titles and source notes.
 
@@ -22,11 +22,17 @@ Row-Bot keeps a record of the articles it wrote and only ever updates or moves t
 
 ## Your Edits
 
-When you edit an article in the vault, **Sync vault edits** brings the change back to the memory. If the memory changed in Row-Bot too, **Resolve versions** lets you choose between the database version and the vault version. Correct important facts in Knowledge first when you can, so the graph remains the source of truth.
+An article you edit in the vault doesn't change the memory by itself. Row-Bot leaves your file as it is, also when you rebuild, until you bring the edit in from the Row-Bot desktop app:
+
+1. Open **Settings › Memory & documents** and find **Markdown copy (Obsidian)**. The line under **Vault folder** says how many edits wait.
+2. Choose the same folder again with **Change…**. Your articles are listed below it.
+3. Press **Import edit** beside an edited article. For several at once, tick **Select edit** on each and press **Sync selected edits**, which also says how many you ticked.
+
+If the memory changed in Row-Bot too, **Resolve versions** lets you choose between the database version and the vault version. Correct important facts in Knowledge first when you can, so the graph remains the source of truth.
 
 The title's text, the name, kind, tags and status go into the memory. Everything else you write stays in the article only, and Row-Bot keeps it there each time it updates the file: your own properties, text above the title, and text or sections below **Connections**. In an article without connections, a new heading at the end starts your own text.
 
-Some edits can't be saved in a memory: a line you add, change or remove in **Connections**, a title line that no longer matches the `subject` property, or a changed value in one of Row-Bot's own properties. Row-Bot then leaves the whole file exactly as you wrote it, doesn't mark it synced, and lists the article and the reason under the sync result. To keep a note near the connections, put it below the list under a heading of its own.
+Some edits can't be saved in a memory: a line you add, change or remove in **Connections**, a title line that no longer matches the `subject` property, or a changed value in one of Row-Bot's own properties. The same goes for properties at the top that can't be read as you left them, such as a name that lost its closing quote. Row-Bot then leaves the whole file exactly as you wrote it, doesn't mark it synced, and lists the article and the reason under the sync result. To keep a note near the connections, put it below the list under a heading of its own.
 
 Before 5.6, a sync could drop text you had written around a memory. If the vault still has a copy with such notes, **Markdown copy (Obsidian)** in Settings says so and shows where: the copies are in `wiki/.row-bot-recovery`. Open one in a text editor and copy your notes back into the article. After 30 days Row-Bot deletes a copy once every line of your own text in it is also in the article. A copy with text of yours that the article doesn't have stays.
 
@@ -64,8 +70,7 @@ The vault is local, but it is deliberately easy to open in other software or syn
 ## Troubleshooting
 
 - If articles are missing, check that memory is on and that the line under **Vault folder** shows no warning, then choose **⋯ › Rebuild vault files**.
-- If **Choose…** opens no folder picker, use the Row-Bot desktop app; a browser can't choose folders on this computer.
 - If Row-Bot asks you to choose the folder with **Change…** first, choose the same folder again. It checks its own folder without asking, but before you change the vault, go through edits or sync them from Settings, it wants the folder chosen in the desktop app in the last few minutes.
-- If the status says Row-Bot can't find the folder, connect the drive it is on, or choose where it is now with **Change…**.
+- If the status says Row-Bot can't find the folder, connect the drive it is on, or choose where it is now with **Change…**. Until then Row-Bot writes nothing there and makes no new folder in its place. What you save meanwhile is in Row-Bot, and its articles are written within a few minutes of the folder being back.
 - If links duplicate, run Knowledge repair before rebuilding the vault.
 - If private material appears, correct or remove its source memory, rebuild, and review the destination before sharing.

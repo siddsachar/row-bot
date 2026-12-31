@@ -306,6 +306,23 @@ def test_the_smart_name_leaves_out_markdown(platform, naming, answer, expected):
     assert title(platform) == expected
 
 
+@pytest.mark.parametrize(("answer", "expected"), [
+    ("</think>\n\nCornwall Coast Walk", "Cornwall Coast Walk"),
+    ("</think></think> Cornwall Coast Walk", "Cornwall Coast Walk"),
+    ("<think>\n\n</think>\n\nCornwall Coast Walk", "Cornwall Coast Walk"),
+    ("<think>They want a walk.</think>Cornwall Coast Walk", "Cornwall Coast Walk"),
+    ("They want a walk.\nSo a title.\n</think>\n\nCornwall Coast Walk", "Cornwall Coast Walk"),
+    ("</think>", FIRST_WORDS),  # The chat was then called "</think>" in the sidebar.
+    ("**Title:** `</think>`", FIRST_WORDS),
+    ("<think>They want a title of three to six", FIRST_WORDS),  # The token cap came first.
+    ("What the </think> Tag Means", "What the </think> Tag Means"),
+])
+def test_a_think_tag_is_never_a_chats_name(platform, naming, answer, expected):
+    naming.answer = answer
+    settle(platform, submit(platform, ScriptedAgentStream(reply("An answer.")), "first"))
+    assert title(platform) == expected
+
+
 @pytest.mark.parametrize("answer", ["Cornwall Coast Walking Trip", "I sorted the first notes."])
 def test_keep_going_is_titled_from_the_persons_message_not_the_reply(platform, naming, answer):
     """U19: its first reply tells of a step, so the title is asked from the message alone, and a model that

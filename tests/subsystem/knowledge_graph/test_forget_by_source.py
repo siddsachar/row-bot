@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import os
+import time
 from uuid import uuid4
 
 import pytest
@@ -86,6 +87,9 @@ def test_a_chat_is_counted_first_then_forgotten_exactly_and_never_another_chats(
 
     assert reviewed["entity_count"] == 3 and reviewed["link_count"] == 1
     assert reviewed["kept_elsewhere_count"] == 1 and reviewed["unrecorded_count"] == 1
+    assert reviewed["kept"] == [{"entity_id": elsewhere["id"], "subject": "Lives in Leeds",
+                                  "called_before": "", "put_back": False}]
+    assert reviewed["put_back_elsewhere"] == [] and reviewed["returning"] == []
     assert sorted(reviewed["subjects"]) == sorted(item["subject"] for item in ours)
     assert reviewed["action"] == "knowledge.forget_source" and len(reviewed["action_digest"]) == 64
 
@@ -98,6 +102,20 @@ def test_a_chat_is_counted_first_then_forgotten_exactly_and_never_another_chats(
     assert {elsewhere["id"], other["id"], mine["id"]} <= set(entities)
     assert attached["id"] not in relations and only_here["id"] not in relations
     assert shared["id"] in relations
+
+
+def test_the_review_names_what_comes_back_into_use(client):
+    from row_bot import memory_evolution
+
+    _, kg, _ = client
+    home = kg.save_entity("place", "Home", "Lives in Oslo.", source="live")
+    moved = learned(kg, "New home", "chat-a")
+    memory_evolution.mark_superseded(home["id"], moved["id"], reason="A newer statement replaces it")
+
+    reviewed = review(client, "chat", "chat-a")
+    assert (reviewed["returning_count"], reviewed["returning"]) == (1, ["Home"])
+    run(client, reviewed)
+    assert json.loads(kg.get_entity(home["id"])["properties"])["status"] == "active"
 
 
 def test_a_project_memory_from_another_chat_stays_in_its_project(client):
@@ -334,7 +352,8 @@ class RunningApp:
 
 @pytest.fixture
 def clock(monkeypatch):
-    moment = [1_800_000_000.0]
+    # Ahead of the real time, which the files these tests make carry, whatever day it is.
+    moment = [float((int(time.time()) // 86_400 + 17) * 86_400 + 8 * 3_600)]
     monkeypatch.setattr(kept_copies, "now", lambda: moment[0])
     return moment
 

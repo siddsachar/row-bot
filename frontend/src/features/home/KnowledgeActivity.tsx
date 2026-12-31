@@ -20,7 +20,12 @@ import {
 
 // A machine code ("needs_review", "high_authority_update") reads as words;
 // free text (an extraction's explanation) is left as written (U59).
+const PLAIN: Record<string, string> = {
+  no_valid_candidates: 'no memory was close enough',
+  below_threshold: 'not close enough',
+};
 function codeWords(value: string) {
+  if (Object.hasOwn(PLAIN, value)) return PLAIN[value];
   return /^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(value)
     ? humanizeToken(value).toLowerCase()
     : value;

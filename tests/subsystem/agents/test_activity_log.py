@@ -42,7 +42,8 @@ def delete_file(path: str) -> str:
 def run_command(command: str) -> str:
     """Run a command (asks first)."""
     refusal = approval_gate.gate_action({"tool": "run_command", "label": "Run a command",
-                                         "description": f"Run {command}"})
+                                         "description": f"Run {command}", "args": {"command": command},
+                                         "command_covers": {"kinds": ["run_command"], "folder": "work"}})
     return refusal or "Done."
 
 
@@ -192,6 +193,23 @@ def test_a_question_asked_anew_because_its_details_changed_leaves_no_unanswered_
     ask({"stage": "asking", "description": "Post: draft two"},
         {"stage": "decided", "description": "Post: draft two", "outcome": "allow", "by": "person"})
     assert (_only()["summary"], _only()["outcome"]) == ("Post: draft two", "approved_by_you")
+
+
+def test_two_chats_whose_server_gives_the_same_call_id_keep_a_row_each(data):
+    def run(chat, *, paused=False):
+        stage = {"stage": "asking"} if paused else {"stage": "decided", "outcome": "allow", "by": "person"}
+        activity_log.record(activity_log.ToolCall(
+            call_id="call_0", tool="publish_post", thread_id=chat, paused=paused,
+            decisions=({"tool": "publish_post", "label": "Post", "description": f"Post to {chat}", **stage},)))
+
+    run("first", paused=True)
+    run("second", paused=True)
+    assert {row["summary"]: row["outcome"] for row in _rows()} == {"Post to first": "asked", "Post to second": "asked"}
+
+    run("second")
+    run("first")
+    assert {row["summary"]: row["outcome"] for row in _rows()} == {
+        "Post to first": "approved_by_you", "Post to second": "approved_by_you"}
 
 
 def test_the_reviewer_approves_under_auto_with_its_reason(data, monkeypatch, reviewer):
@@ -369,7 +387,9 @@ def test_what_you_allowed_in_this_chat_is_its_own_outcome(data, monkeypatch):
     from row_bot.application import approval_grants
 
     turns = _turns(monkeypatch, asks(call("run_command", "g1", command="npm test")), says("Ran."))
-    kinds = approval_grants.approval_kinds({"tool": "run_command", "label": "Run a command"})
+    kinds = approval_grants.approval_kinds({"tool": "run_command", "label": "Run a command",
+                                            "args": {"command": "npm test"},
+                                            "command_covers": {"kinds": ["run_command"], "folder": "work"}})
     approval_grants.grant(turns.thread_id, kinds, "chat")
     try:
         turns.send("Run the tests")

@@ -47,7 +47,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 
 - Check the model picker, the composer's **Mode** (Agent or Chat only), the conversation's agent profile, its **Approvals** setting, and the enabled tools.
 - If an action is waiting, approve or deny it in the conversation, from the sidebar's attention indicator, or from Overview. Approvals wait until you answer, except a workflow run's: a newer run of that workflow replaces a run still waiting on its card.
-- If a step shows as skipped, it was denied and did not run.
+- If a step says that Row-Bot didn't do something, it was refused and nothing was changed. The line says why: you said no, this chat is on Block, or it changed after it was approved. A step shown as skipped was stopped.
 - If the sidebar says **View only on this computer**, this tab was opened by typing Row-Bot's address, so it can't change anything. Open Row-Bot from its window, or choose **Open in Browser** from its tray icon. See [Privacy And Safety](/docs/privacy-safety/#programs-on-this-computer-cant-act-as-you).
 - Ask Row-Bot to explain the last tool result if the transcript is unclear.
 - If computer use says "Paused while you use the computer", you moved the mouse or typed: it carries on by itself about two seconds after you stop. Press **Esc** or **Stop** to end it instead. "Row-Bot is using the computer in another chat" means another chat is using it: stop that one or wait for it.
@@ -68,7 +68,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 
 - If Knowledge is empty, turn on memory in Settings › Memory & documents or add documents in Knowledge › Documents.
 - If a memory is wrong, edit, merge or archive it in Home › Knowledge.
-- If Settings › Models › Search index says new memories are waiting to be added to search, leave it: Row-Bot adds them by itself, a minute later, then less often, and right after the search model downloads. Only a rebuild that failed says **Needs a rebuild**, with why (the disk is full, the search model didn't load, and so on).
+- If Settings › Models › Search index says new memories are waiting to be added to search, leave it: Row-Bot adds them by itself some seconds later. If that doesn't work, the row says why, and Row-Bot tries again a minute later, then less often, and right after the search model downloads. Only a rebuild that failed says **Needs a rebuild**, with why (the disk is full, the search model didn't load, and so on).
 - If the search model's download stopped, Settings › Models says why (the disk is full, Hugging Face can't be reached, Windows didn't allow links, or Row-Bot can't write to its models folder) and shows **Partly downloaded**. Fix the cause and press **Download** again: the files already downloaded are kept.
 - Use Monitor's **Needs attention**, **History** and **Logs** for background issues, and **Copy diagnosis report** when asking for help.
 
@@ -97,7 +97,7 @@ An app that isn't ready shows one status and one fix: the main action on its pag
 - **_App_ needs your own OAuth app to sign in**: the service accepts only an OAuth app you create. Create one at the service, register the callback address the step shows, and paste its **Client ID** (and **Client secret (optional)**, if it has one).
 - If Google asks you to sign in every 7 days, your Google app is still in **Testing**; see [Clients in Testing sign out after 7 days](/docs/integrations/accounts#clients-in-testing-sign-out-after-7-days).
 - If an app's tools never appear in chat, check that it is **Ready**, that it is checked in the chat's **+ › Apps**, that the chat's agent profile allows it, and that **Use apps** is on in **Apps › Advanced**.
-- Channels and accounts are apps too (for example **Apps › Telegram** or **Apps › Google**); **Open** on the app's page opens their own settings. A stopped channel shows **Restart** in Monitor, and an account whose sign-in expired shows **Reconnect** there.
+- Channels and accounts are apps too (for example **Apps › Telegram** or **Apps › Google**); **Open** on the app's page opens their own settings. A stopped channel shows **Restart** in Monitor, and an account whose sign-in expired shows **Sign in again** there.
 - Skills need to be in **Your skills** in **Settings › Skills**, turned on, and relevant to the prompt; you can also call one with its slash command.
 
 ### Catalogs And Proxies

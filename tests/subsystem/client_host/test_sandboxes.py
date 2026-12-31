@@ -365,6 +365,76 @@ def test_only_known_packs_and_no_cap_on_how_many(home):
     assert len(sandboxes.list_sandboxes()) == 7
 
 
+def _held(monkeypatch, name):
+    """Another program holds the files called *name*: they can't be deleted, as Windows says."""
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.path.basename(path) == name:
+            raise PermissionError(13, "The process cannot access the file because it is being used", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+
+def test_a_deleted_sandboxs_held_file_is_said_logged_and_goes_at_the_next_start(service, fake_process, monkeypatch, caplog):
+    """U136: "deleted" was said while the file stayed, and nothing ever came back for it."""
+    paused = []
+    monkeypatch.setattr(sandboxes, "_pause", paused.append)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        box = sandboxes.create("Synthetic").sandbox_id
+        folder = sandboxes.sandboxes_root() / box
+        (folder / "data" / "tasks.db").write_bytes(b"synthetic")
+        with monkeypatch.context() as held:
+            _held(held, "tasks.db")
+            gone = client.delete(f"/api/v1/row-bot-sandboxes/{box}", headers=headers)
+            assert gone.status_code == 200, gone.text
+            assert gone.json()["items"] == []
+            assert gone.json()["stayed"] == (
+                "The sandbox was deleted, but data/tasks.db stayed: another program is using it. "
+                f"Look in sandboxes/{box} in Row-Bot's data folder. Row-Bot tries again when it next starts.")
+            assert len(paused) == 4 and sum(paused) < 5
+            assert f"1 file(s) of the deleted sandbox {box} stayed" in caplog.text
+            assert [path.name for path in folder.rglob("*") if path.is_file()] == ["tasks.db"]
+            assert sandboxes.finish_deletes() == 0 and folder.exists()  # Still held at that start.
+        kept = sandboxes.create("Kept").sandbox_id
+        nobody_deleted = sandboxes.sandboxes_root() / "box-00000000" / "workspace"
+        nobody_deleted.mkdir(parents=True)  # Without its record, but no one asked for it to go.
+        assert sandboxes.finish_deletes() == 1 and nobody_deleted.exists()
+        assert not folder.exists() and [item.sandbox_id for item in sandboxes.list_sandboxes()] == [kept]
+        assert not list(sandboxes.sandboxes_root().glob("*.deleted"))
+
+
+def test_a_deleted_sandbox_isnt_listed_when_its_record_is_the_held_file(fake_process, monkeypatch):
+    monkeypatch.setattr(sandboxes, "_pause", lambda _seconds: None)
+    box = sandboxes.create("Synthetic").sandbox_id
+    with monkeypatch.context() as held:
+        _held(held, "sandbox.json")
+        assert sandboxes.delete(box) == (["sandbox.json"], 0)
+    assert sandboxes.get(box) is None and sandboxes.list_sandboxes() == []
+    assert sandboxes.finish_deletes() == 1 and not (sandboxes.sandboxes_root() / box).exists()
+
+
+def test_a_sandboxs_file_let_go_in_a_moment_is_deleted_with_the_rest(fake_process, monkeypatch):
+    box = sandboxes.create("Synthetic").sandbox_id
+    folder = sandboxes.sandboxes_root() / box
+    with monkeypatch.context() as briefly:
+        _held(briefly, "sandbox.json")
+        monkeypatch.setattr(sandboxes, "_pause", lambda _seconds: briefly.undo())
+        assert sandboxes.delete(box) == ([], 0)
+    assert not folder.exists()
+
+
+def test_a_read_only_file_in_a_sandbox_goes_with_it(fake_process):
+    box = sandboxes.create("Synthetic").sandbox_id
+    folder = sandboxes.sandboxes_root() / box
+    kept = folder / "workspace" / "object"
+    kept.write_bytes(b"synthetic")
+    kept.chmod(0o444)
+    assert sandboxes.delete(box) == ([], 0) and not folder.exists()
+
+
 def test_settings_list_create_start_and_delete_sandboxes_but_a_sandbox_starts_none(service, fake_process,  # noqa: F811
                                                                                   monkeypatch):
     with _client(service) as client:
@@ -460,6 +530,19 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_onl
     assert opened == ["http://127.0.0.1:1/app-v2/#sign-in=t"]
     monkeypatch.setenv(sandboxes.SANDBOX_ENV, "1")
     assert "starts no sandboxes" in browser_tool.sandbox("list")
+
+
+def test_a_name_where_the_id_goes_is_told_the_field_and_the_id(fake_process, home):
+    """5.6: qwen gave the sandbox's name for its id, twice, and "isn't a sandbox here" didn't say what to change."""
+    from row_bot.tools import browser_tool
+
+    assert "no sandboxes yet" in browser_tool.sandbox("send", sandbox="Trial", message="Hello")
+    trial, other = sandboxes.create("Trial"), sandboxes.create("Other")
+    wanted = f'Put the id in the sandbox field: sandbox="{trial.sandbox_id}" for "Trial".'
+    assert browser_tool.sandbox("send", sandbox="trial", message="Hello").endswith(wanted)
+    assert browser_tool.sandbox("send", name="Trial", message="Hello").endswith(wanted), "given as name"
+    both = browser_tool.sandbox("send", message="Hello")
+    assert trial.sandbox_id in both and other.sandbox_id in both
 
 
 def test_help_says_how_each_action_works_and_makes_or_starts_nothing(fake_process, home):
@@ -675,6 +758,8 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
     (data / "gmail").mkdir()
     (data / "gmail" / "token.json").write_text("{}", encoding="utf-8")
     (data / "threads.db").write_bytes(b"chats")
+    (data / "mobile.db").write_bytes(b"devices")
+    (data / "mobile.db-journal").write_bytes(b"a write of then")  # Goes where its database goes (U108).
     sandboxes.save_starting_point(box)
     point = home / "data" / "sandboxes" / box / "starting-point" / "data"
     assert sorted(path.name for path in point.iterdir()) == ["threads.db"]
@@ -688,8 +773,11 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
 
     # A reset keeps the keys and tokens it has then, as it keeps its sign-in: a starting point never takes them.
     (data / "plugin_secrets.json").write_text('{"mailer": "set since"}', encoding="utf-8")
+    (data / "mobile.db-journal").write_bytes(b"a write of now")
     sandboxes.reset(box)
     assert (data / "plugin_secrets.json").read_text(encoding="utf-8") == '{"mailer": "set since"}'
+    assert (data / "mobile.db").read_bytes() == b"devices"
+    assert (data / "mobile.db-journal").read_bytes() == b"a write of now"
     assert (data / "gmail" / "token.json").is_file() and (data / "threads.db").read_bytes() == b"chats"
     sandboxes.reset(box, to_pack=True)
     assert (data / "plugin_secrets.json").is_file() and not (data / "threads.db").exists()
@@ -1844,6 +1932,31 @@ def test_deleting_a_sandbox_removes_the_keys_it_saved_itself_and_only_its_own(fa
     assert lent.get_password(own, "plugin_secrets:acme:token") is None
     assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") is None, "the copied key goes too"
     assert lent.get_password(host_service, "channels:telegram:TELEGRAM_BOT_TOKEN") == "host-token"
+
+
+def test_a_deleted_sandboxs_keys_the_keychain_wouldnt_delete_are_said_and_go_at_the_next_start(
+        service, fake_process, lent, monkeypatch):
+    """Settings says that copied keys are removed with the sandbox; a refusal was only a line in the log."""
+    from row_bot import secret_store
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        box = sandboxes.create("Demo", "shop", sign_ins=["openrouter"]).sandbox_id
+        note = sandboxes.sandboxes_root() / f"{box}.deleted"
+        with monkeypatch.context() as locked:
+            locked.setattr(lent, "delete_password", lambda *_: (_ for _ in ()).throw(OSError("synthetic locked keychain")))
+            gone = client.delete(f"/api/v1/row-bot-sandboxes/{box}", headers=headers)
+        assert gone.status_code == 200 and gone.json()["items"] == [], gone.text
+        assert gone.json()["stayed"] == (
+            "The sandbox was deleted, but its saved keys are still in your computer's keychain, which refused to delete "
+            "them. Row-Bot tries again when it next starts.")
+    assert _sandbox_key(lent, box, "OPENROUTER_API_KEY") == "sk-or-v1-host"
+    assert "OPENROUTER_API_KEY" in note.read_text(encoding="utf-8") and "sk-or" not in note.read_text(encoding="utf-8")
+    with monkeypatch.context() as asks:
+        asks.setattr(secret_store, "opens_without_asking", lambda: False)
+        assert sandboxes.finish_deletes() == 0
+    assert sandboxes.finish_deletes() == 1
+    assert _sandbox_key(lent, box, "OPENROUTER_API_KEY") is None and not note.exists()
 
 
 def test_settings_save_asks_before_restarting_a_sandbox_whose_chat_is_working(service, talking,  # noqa: F811

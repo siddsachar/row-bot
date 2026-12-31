@@ -43,7 +43,8 @@ const INDEX_WORDS: Record<DocumentRuntimeStatus['state'], string> = {
   stale: 'Needs a rebuild',
   partial: 'Partly built',
   missing: 'Not built yet',
-  pending: 'Updating…',
+  pending: 'Waiting',
+  updating: 'Updating…',
   loading: 'Loading…',
   failed: 'Needs a rebuild',
   not_checked: 'Not checked',
@@ -65,7 +66,9 @@ function healthWords(state: string, model = false) {
     (model && MODEL_WORDS[key]) || INDEX_WORDS[key] || humanizeToken(state)
   );
 }
-const MODEL_LOADING_MS = 2000;
+// How often the page reads again what changes by itself: the model loading, memories being added to search.
+const MOVING_MS = 2000;
+const WAITING_MS = 10_000;
 function modelFilesHelp({ state, detail }: { state: string; detail: string }) {
   const use =
     'Row-Bot uses them to search your documents and memories by meaning.';
@@ -171,19 +174,29 @@ export default function SearchModelSetting({
     part === 'row' ? readHealth : undefined,
     mutation.revision,
   );
-  // It loads in the background, after a download too: the page follows it (once, from the row).
-  const loading = part === 'row' && snapshot.local_runtime?.state === 'loading';
+  // It loads in the background, after a download too, and memories are added to search by themselves: the page
+  // follows it (once, from the row).
+  const memoryState = snapshot.memory_index?.state;
+  const every =
+    part !== 'row'
+      ? 0
+      : snapshot.local_runtime?.state === 'loading' ||
+          memoryState === 'updating'
+        ? MOVING_MS
+        : memoryState === 'pending'
+          ? WAITING_MS
+          : 0;
   const { refreshSnapshot, onSnapshot } = mutation;
   useEffect(() => {
-    if (!loading || !refreshSnapshot) return;
+    if (!every || !refreshSnapshot) return;
     const timer = window.setInterval(
       () => void refreshSnapshot().then(onSnapshot, () => undefined),
-      MODEL_LOADING_MS,
+      every,
     );
     return () => window.clearInterval(timer);
-    // Once for each load, not for each new snapshot's callbacks.
+    // Once for each pace, not for each new snapshot's callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading]);
+  }, [every]);
   if (snapshot.availability !== 'available')
     return part === 'row' ? (
       <SettingsItem
@@ -218,6 +231,10 @@ export default function SearchModelSetting({
   // one's files are under Search index.
   if (local && (modelMissing || modelFailed) && !needsModel)
     setNeedsModel(true);
+  // A rebuild sends everything there again.
+  const rebuildSends = local
+    ? ''
+    : ` Their text is sent to ${cloudCompany(embedding.cloud_model)}.`;
   const ask = (cloud?: string) =>
     searchModelChangeQuestion({
       memories,
@@ -346,7 +363,7 @@ export default function SearchModelSetting({
                   field="memory_index.rebuild"
                   label="Rebuild memory index"
                   text="Rebuild"
-                  description="Recreate the local memory vector index with the saved embedding configuration."
+                  description={`Indexes your memories again, with the current search model.${rebuildSends}`}
                   presentation="button"
                 />
               )
@@ -368,7 +385,7 @@ export default function SearchModelSetting({
                 field="vectors.rebuild"
                 label="Rebuild document index"
                 text="Rebuild"
-                description="Indexes the documents already added again, with the current search model."
+                description={`Indexes the documents already added again, with the current search model.${rebuildSends}`}
                 presentation="button"
               />
             }

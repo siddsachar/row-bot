@@ -12,7 +12,7 @@ import re
 import time
 from typing import TYPE_CHECKING, Any
 
-from row_bot.integrations import facts
+from row_bot.integrations import facts, money
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -406,10 +406,10 @@ def app_named_by_tool(tool_name: str) -> dict | None:
 
 MAX_SUGGESTIONS = 3
 MAX_COMMUNITY = 2
-# Work where a wrong server could do real harm: never handed to a community server from a chat.
-_SENSITIVE = frozenset("accounts bank banking billing credentials credit crypto email emails expenses file files finance "
-                       "folder folders gmail identity inbox invoice invoices invoicing mail money password passwords "
-                       "payment payments payroll storage tax taxes transactions wallet".split())
+# Work where a wrong server could do real harm: never handed to a community server from a chat. Money has words of
+# its own (``money``), looked for in more places; these only in what the model asks for and in a server's name.
+_SENSITIVE = frozenset("accounts credentials credit email emails file files folder folders gmail identity inbox mail "
+                       "password passwords storage transactions".split())
 
 
 def suggestions(need: str, message: str = "") -> list[dict]:
@@ -448,7 +448,8 @@ def suggestions(need: str, message: str = "") -> list[dict]:
         cards = [card for app in those for card in own(app)[:1]]
         return [card for card in cards if not card.get("advanced")] or cards
 
-    called = apps.named(need)
+    # "Show the account balance", of the bank only the person named: that bank, never another one's app.
+    called = apps.named(need) or (_companies(message) if money.about(need) else [])
     # With none of the directory's named, also one the person added themselves, by the name it has here.
     added = [] if called else [_name(item) for item in _mcp_items() if not item.get("app")
                                and re.search(rf"(?<!\w){re.escape(_name(item))}(?!\w)", need, re.IGNORECASE)]
@@ -591,16 +592,29 @@ def _fitting(cards: list[dict]) -> list[dict]:
     return [card for card in cards if not card.get("unsaid")] or cards
 
 
+def _companies(text: str) -> list[App]:
+    """The banks, brokers, wallets and payment companies a text names that have no app Row-Bot can connect."""
+    from row_bot.integrations import apps
+    return [app for app in apps.named(text) if app.category == "finance" and not app.refs]
+
+
+def _of_money(*texts: str) -> bool:
+    """Whether any text speaks of money, or names a company of money: its name alone is enough."""
+    from row_bot.integrations import apps
+    return money.about(*texts) or any(app.category == "finance" for text in texts for app in apps.named(text))
+
+
 def _community(need: str, vendor: App | None = None, name: str = "", *, texts: tuple[str, ...] = ()) -> list[dict]:
     """At most two community servers, when no vendor or reviewed way does the work, whose words cover what the
     ``texts`` ask for before others: well kept (as a community best match must be) and neither archived nor
     deprecated, or published from the domain of the name asked for. For a ``vendor``
     with no app of its own, only ones named after it; for a ``name`` the catalog doesn't know, only what is
-    published from that name's own domain. Never for money, email, files or accounts."""
+    published from that name's own domain. Never for money (in the need, the person's message or the server's own
+    words), email, files or accounts."""
     from row_bot.application.client_integrations import read_items
     from row_bot.integrations import apps, index, sources, upkeep
     about = [need, *((vendor.name, *vendor.synonyms) if vendor else ())]
-    if vendor and vendor.category == "finance" or facts.words(" ".join(about)) & _SENSITIVE:
+    if vendor and vendor.category == "finance" or facts.words(" ".join(about)) & _SENSITIVE or _of_money(*about, *texts):
         return []
     query = vendor.name if vendor else name or need
     asked, kept, now = {word for word in facts.words(query) if len(word) > 2}, [], time.time()
@@ -608,7 +622,7 @@ def _community(need: str, vendor: App | None = None, name: str = "", *, texts: t
     for row in read_items(owner_id="chat-suggestions", query=query, kind="app", scope="catalog", labels=["community"],
                           limit=24)["items"]:
         listed = sources.catalog_entry(row["id"]) if row["compatibility"] != "unsupported" else None
-        if listed is None or upkeep.ended(listed[0]) or facts.words(row["name"]) & _SENSITIVE:
+        if listed is None or upkeep.ended(listed[0]) or _harmful(listed[0]):
             continue
         claimed = known.get(listed[0]["not_made_by"])
         if claimed is not vendor if vendor else claimed is not None and claimed.refs:
@@ -623,10 +637,26 @@ def _community(need: str, vendor: App | None = None, name: str = "", *, texts: t
     return _fitting([card for _, card in sorted(kept, key=lambda item: item[0])])[:MAX_COMMUNITY]
 
 
+def _harmful(row: dict) -> bool:
+    """Whether a community server is one a chat never offers: by its title, its own name and its description."""
+    own = row["id"].removeprefix("mcp:official:").rpartition("/")[2].partition("@")[0].replace("-", " ")
+    return (bool(facts.words(f"{row['name']} {own}") & _SENSITIVE) or _of_money(row["name"], own, row["description"])
+            or money.reads_private(row["description"]))
+
+
 def without_own_app(need: str) -> list[str]:
-    """The services a need names that publish no app of their own (Spotify), by name."""
+    """The services a need names that publish no app of their own (Spotify), by name; not a bank (``at_a_bank``)."""
     from row_bot.integrations import apps
-    return [app.name for app in apps.named(need) if not app.refs]
+    return [app.name for app in apps.named(need) if not app.refs and app.category != "finance"]
+
+
+def at_a_bank(need: str, message: str = "") -> str:
+    """What to say of a request about what the person holds at a bank, broker or wallet that no app here reaches, or
+    "". Row-Bot offers no other way in: not a community server, and not its browser either."""
+    those = _companies(need) or (_companies(message) if money.about(need) else [])
+    if those:
+        return " ".join(f"{app.name} offers no app Row-Bot can connect." for app in those)
+    return "No app Row-Bot can connect does this with a bank, broker or wallet." if money.an_account(need) else ""
 
 
 def not_connectable(need: str) -> list[tuple[str, str]]:
@@ -689,7 +719,9 @@ def app_card(item_id: str) -> dict | None:
     name = row["name"] if row["id"].startswith("builtin:channel:") else _name(row)
     vendor = apps.catalog()[0].get(row.get("not_made_by") or "")
     publisher = row["app"]["publisher"] if row["app"] and row["verified"] else row["publisher"]
-    # Who publishes it, so two apps of one name are told apart; and the service it is named after, when that
-    # service has no app of its own.
+    # Who publishes it, so two apps of one name are told apart, and whether that is just someone; the company it is
+    # named after but didn't make it; and that name again when that company has no app of its own.
     return {"item_id": row["id"], "name": name[:128], "icon": row["icon"], "publisher": publisher[:160],
+            "community": sources.label(row) == "community" and row["source"] != "user",
+            "not_made_by": vendor.name if vendor else "",
             "no_app_from": vendor.name if vendor and not vendor.refs else ""}

@@ -26,7 +26,7 @@ _HEURISTICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("browser", ("browser", "playwright", "chrome", "devtools", "puppeteer", "web automation")),
     ("filesystem", ("filesystem", "file system", "files", "directory", "local file")),
     ("documents", ("document", "pdf", "markdown", "office", "docx", "notion")),
-    ("web_search", ("web search", "search engine", "tavily", "brave", "firecrawl", "exa")),
+    ("web_search", ("web search", "search engine", "tavily", "you.com", "searchapi", "brave", "firecrawl", "exa")),
     ("url_reader", ("fetch", "url", "web content")),
     ("channels", ("slack", "discord", "telegram", "microsoft 365", "gmail", "mail", "calendar")),
     ("designer", ("figma", "design", "designer")),

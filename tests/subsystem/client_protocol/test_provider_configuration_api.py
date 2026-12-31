@@ -61,6 +61,22 @@ def test_create_edit_delete_review_is_passive_replay_retains_proof(service, stor
         assert custom.get_custom_endpoint('synthetic') is None and store.writes == []
 
 
+def test_a_keychain_that_refuses_is_said_and_the_endpoint_can_be_removed_again(service, store, monkeypatch):
+    from row_bot.providers import auth_store
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        assert send(client, headers, reviewed(client, headers)).status_code == 200
+        auth_store.replace_provider_api_key('custom_openai_synthetic', 'synthetic-saved-key')
+        with monkeypatch.context() as locked:
+            locked.setattr(store, 'delete_password', lambda *_: (_ for _ in ()).throw(OSError('synthetic locked keychain')))
+            refused = send(client, headers, reviewed(client, headers, 'provider.endpoint.delete', {'endpoint_id': 'synthetic'}))
+        assert (refused.status_code, refused.json()['code']) == (409, 'provider_key_not_removed'), refused.text
+        assert custom.get_custom_endpoint('synthetic') and 'synthetic-saved-key' in str(store.values)
+        again = send(client, headers, reviewed(client, headers, 'provider.endpoint.delete', {'endpoint_id': 'synthetic'}))
+        assert again.status_code == 200, again.text
+        assert custom.get_custom_endpoint('synthetic') is None and 'synthetic-saved-key' not in str(store.values)
+
+
 def test_review_nonce_binds_exact_operation_fields_session_and_endpoint(service, store):
     with _client(service) as client:
         _, headers = bootstrap(client)

@@ -18,6 +18,7 @@ import './features/knowledge/memory-review.css';
 import './features/knowledge/search-health.css';
 import './features/home/memory-provenance.css';
 import './features/home/earlier-version.css';
+import './features/knowledge/unasked-changes.css';
 import './ui/styles/phone-composer.css';
 import './ui/styles/phone-conversation.css';
 import './ui/styles/phone-panels.css';

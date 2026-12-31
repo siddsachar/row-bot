@@ -95,6 +95,7 @@ import {
 } from './conversation-groups';
 import { absoluteTime, ariaKeyShortcut } from '../../ui/format';
 import { useLearningChatMenu } from '../learning/chat-learning';
+import { useForgetChatMenu } from '../knowledge/forget-by-source';
 import { sandboxesOpenHere } from '../settings/TryInSandbox';
 import NavProjects, { chatDragProps } from '../projects/NavProjects';
 import { ProjectDot } from '../projects/ProjectMark';
@@ -353,6 +354,8 @@ export default function Navigation({
   const overlay = useOverlay();
   // Learning (preview): "Don't learn from this chat" while Learning is on.
   const learningMenuItem = useLearningChatMenu();
+  // What Row-Bot learned from a chat, forgotten after a count, as in the chat's own menu (U79).
+  const forgetMenuItem = useForgetChatMenu(null);
   const navigate = useNavigate();
   const location = useLocation();
   // Navigate before closing: closing the compact drawer pops its same-URL
@@ -846,6 +849,7 @@ export default function Navigation({
                   incognito: conversation.incognito,
                 }),
               ].filter((item) => item !== null),
+              ...forgetMenuItem(conversation),
               {
                 label: 'Delete…',
                 icon: <Trash2 size={16} />,

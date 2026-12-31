@@ -612,7 +612,7 @@ def uninstall_plugin(plugin_id: str, *, purge_data: bool = False, operation_id: 
             data = contained_path(DATA_DIR, "plugin_data/" + plugin_id)
             if data.exists():
                 shutil.rmtree(data)
-            state.remove_plugin_state(plugin_id)
+            state.remove_plugin_state(plugin_id, keys_must_go=True)
             state.set_plugin_package_state(plugin_id, {"removed": True, "purged": True,
                 "operation_id": operation_id, "retained_data": False})
         else:

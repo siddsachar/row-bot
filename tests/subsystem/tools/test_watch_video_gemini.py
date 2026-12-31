@@ -139,6 +139,7 @@ def watching(tmp_path, monkeypatch):
     monkeypatch.setattr("row_bot.ffmpeg_runtime.ensure", lambda *_a, **_k: (object(), ""))
     monkeypatch.setattr("row_bot.ffmpeg_runtime.h264_encoder", lambda _ffmpeg: "libx264")
     monkeypatch.setattr("row_bot.video_edits.probe_video", lambda *_a: state["info"])
+    monkeypatch.setattr("row_bot.video_check.watched", lambda *_a: "")  # Measured in test_watch_video_tool.
     monkeypatch.setattr(video_watch, "_run", run)
     monkeypatch.setattr(sound, "can_transcribe", lambda: False)
     monkeypatch.setattr("row_bot.tools.sound_tool.speech_model_consent", lambda *_a, **_k: ("", ""))

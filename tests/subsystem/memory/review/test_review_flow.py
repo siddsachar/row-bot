@@ -16,6 +16,7 @@ import pytest
 
 from row_bot.application.client_platform import ClientPlatformError
 from tests.helpers.memory_review import settle, snapshot
+from tests.helpers.memory_search import Search
 
 pytestmark = pytest.mark.subsystem
 
@@ -209,7 +210,8 @@ def test_a_memory_changed_since_the_review_asks_for_a_new_review(stack) -> None:
     assert error.value.code == "review_stale"
 
 
-def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_contacts_kept(stack) -> None:
+@pytest.mark.parametrize("edited", [False, True])
+def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_contacts_kept(stack, edited) -> None:
     kg = stack.kg
     facts = [f"Prefers {thing} for {use}." for thing, use in (
         ("a standing desk", "work"), ("tea", "afternoons"), ("short answers", "chats"), ("trains", "travel"),
@@ -247,8 +249,15 @@ def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_co
                for r in kg.get_relations(user["id"], "outgoing"))
     assert len(kg.list_entities(limit=500)) == 2 + len(facts) + 40
 
+    # One the person changed since stays when the review is undone (U122); every other one goes.
+    if edited:
+        kg.update_entity(tea["id"], "Prefers tea in the morning, too.")
     stack.service.undo(view["run_id"])
-    assert snapshot(kg.DB_PATH) == before
+    if edited:
+        assert kg.get_entity(tea["id"])["description"] == "Prefers tea in the morning, too."
+        assert len(kg.list_entities(limit=500)) == 3 and kg.get_entity(user["id"]) == user
+    else:
+        assert snapshot(kg.DB_PATH) == before
 
 
 def _older(outdated, replaced_by) -> dict:
@@ -277,6 +286,55 @@ def test_an_old_statement_beside_the_one_that_replaced_it_is_offered_in_a_short_
     assert kg.get_entity(user)["description"] == offer["proposed_text"]
     stack.service.undo(view["run_id"])
     assert snapshot(kg.DB_PATH) == before
+
+
+def test_a_sentence_that_also_says_something_else_is_never_offered_to_go(stack) -> None:
+    said = "Works for Anvil and is allergic to penicillin. Lives in Leeds. Now works for Beacon. Lives in York."
+    user = stack.kg.save_entity("person", "User", said)["id"]
+    stack.model.replaced = [_older(1, 3)]
+    _view, found = _review(stack.service)
+    assert found[user]["action"] == "keep"
+
+    stack.model.replaced = [_older(1, 3), _older(2, 4)]
+    _view, found = _review(stack.service)
+    assert found[user]["proposed_text"] == said.replace("Lives in Leeds. ", "")
+    assert "Anvil" not in found[user]["reason"]
+
+
+def test_an_old_job_that_stands_alone_can_go_from_a_record_that_kept_every_job(stack) -> None:
+    kept = "Works for Anvil and is allergic to penicillin."
+    user = stack.kg.save_entity("person", "User", f"{kept} Now works for Beacon. Works for Cedar.")["id"]
+    stack.model.replaced = [_older(1, 3), _older(2, 3)]
+    _view, found = _review(stack.service)
+    assert found[user]["proposed_text"] == f"{kept} Works for Cedar."
+
+
+@pytest.mark.parametrize("decision", [
+    {"action": "remove", "reason": "duplicate", "into": True}, {"action": "remove", "reason": "outdated", "into": True},
+    {"action": "remove", "reason": "outdated"}, {"action": "merge", "into": True, "text": "Mara now works for Beacon."},
+    {"action": "rewrite", "text": "Mara works for Anvil."}])
+def test_no_offer_drops_what_only_that_memory_says(stack, monkeypatch, decision) -> None:
+    old = _save(stack.kg, "person", "Mara", "Works for Anvil and is allergic to penicillin.")
+    new = _save(stack.kg, "person", "Mara Ellis", "Mara now works for Beacon.")
+    stack.near(old, new)
+    monkeypatch.setattr(type(stack.model), "_decide", staticmethod(lambda item: {
+        "memory": item["id"], "action": "keep", "reason": "", "text": "",
+        **(decision if item["id"] == old["id"] else {}), "into": new["id"] if decision.get("into") else ""}))
+
+    _view, found = _review(stack.service)
+
+    assert found[old["id"]]["action"] == "keep"
+
+
+def test_a_replaced_memory_that_said_more_than_the_newer_one_is_not_offered_for_removal(stack) -> None:
+    old = _save(stack.kg, "person", "Mara", "Works for Anvil and is allergic to penicillin.")
+    new = _save(stack.kg, "person", "Mara Ellis", "Mara now works for Beacon.")
+    stack.evolution.mark_superseded(old["id"], new["id"], reason="newer", actor="test")
+
+    _view, found = _review(stack.service)
+
+    assert (found[old["id"]]["action"], found[old["id"]]["selected"]) == ("keep", False)
+    assert "doesn't say all of it" in found[old["id"]]["reason"]
 
 
 @pytest.mark.parametrize("answer", [
@@ -398,7 +456,8 @@ def test_only_near_duplicates_merge_and_two_people_need_a_name_in_common(stack, 
         if item["id"] == linux["id"]:  # the model says "merge" for a pair the near-duplicate search never found
             return {"memory": item["id"], "action": "merge", "reason": "", "into": docker["id"],
                     "text": "Row-Bot runs on Linux and ships a Docker image."}
-        return original(item)
+        joined = {jack["id"]: (jack, bhola), bob["id"]: (dad, bob)}.get(item["id"])
+        return {**original(item), **({"text": " ".join(one["description"] for one in joined)} if joined else {})}
 
     monkeypatch.setattr(type(stack.model), "_decide", staticmethod(decide))
 
@@ -479,3 +538,21 @@ def test_two_facts_for_one_saved_memory_never_overwrite_each_other(stack, monkey
     entries = [e for e in found[user["id"]]["split"]["memories"] if "studio" in e["text"].lower()]
     assert [e["action"] for e in entries].count("update") == 1
     assert [e["action"] for e in entries].count("add") == len(entries) - 1
+
+
+def test_what_a_review_removes_is_counted_and_comes_back_while_search_waits(stack, monkeypatch) -> None:
+    kg = stack.kg
+    seeded = _seed(stack)
+    view, found = _review(stack.service)
+    before = snapshot(kg.DB_PATH)
+    search = Search(kg, monkeypatch)
+    kg.rebuild_index()
+    search.stop("disk full")
+
+    receipt = _apply(stack.service, view, [{"proposal_id": found[seeded[name]["id"]]["proposal_id"]}
+                                           for name in ("stale", "weather", "coffee2")])
+
+    assert (receipt["removed"], receipt["merged"], receipt["failed"]) == (2, 1, 0)
+    assert not any(kg.get_entity(seeded[name]["id"]) for name in ("stale", "weather", "coffee2"))
+    assert stack.service.undo(view["run_id"])["status"] == "undone"
+    assert snapshot(kg.DB_PATH) == before

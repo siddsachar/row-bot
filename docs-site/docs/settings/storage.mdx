@@ -25,6 +25,7 @@ Everything Row-Bot downloads lives in one folder: local models, voices, ffmpeg, 
 A list of each area, with its size and a line on what it holds:
 
 - **Chats and files**: your chats, memory, attachments and the files in your workspace. **Open folder** opens it.
+- **Apps**: what your apps installed and keep, and downloads that make the next one quicker to set up. Removing an app deletes what was installed for it, and the downloads go with the last app that used them. The link opens Apps.
 - **Learning**: what Learning keeps to learn from, and its model versions. The link opens Learning settings.
 - **Sandboxes**: each sandbox's own chats, data and workspace. **Manage sandboxes** opens the Sandboxes panel in Settings › Data.
 - **Videos**: your video projects and their drafts. **Open folder** opens it.
@@ -37,19 +38,29 @@ Sizes are worked out in the background, so the page never waits for them. **Open
 
 ### Free Up
 
-**Free up** (on Backups, Logs and caches, and Duplicate received files) first shows what would go and what stays, for example "Free up 4 MB? Row-Bot deletes 2 crash reports (4 MB). The newest 3 of each kind stay, and anything from the last 30 days." Nothing is deleted until you confirm. For duplicate received files, their copies in your workspace's Received Files stay. Afterwards it says what went, and **Settings › Activity** records it too.
+**Free up** (on Backups, Logs and caches, and Duplicate received files) first shows what would go and what stays, for example "Free up 4 MB? Row-Bot deletes 2 crash reports (4 MB). The newest 3 of each kind stay, and anything from the last 30 days." Nothing is deleted until you confirm. For duplicate received files, their copies in your workspace's Received Files stay. Afterwards it says what went, and **Settings › Activity** records it too. On Backups, it also says that copies of your memory go by themselves after 30 days.
 
 On **Document copies**, Free up sets the processing copies aside instead of deleting them: they're deleted 30 days later, and until then each one is listed with the day it goes and a **Put back** button. **Delete now** deletes them at once, after asking. A copy is set aside only when no document still needs it: never one of a document still processing, waiting to be retried, or being removed.
 
 ### Removed Documents
 
-When you remove a document, Row-Bot keeps a copy of the file for 30 days, then deletes it, while Row-Bot runs. **Free up** on **Document copies** lists each one under **Removed documents** with the day it goes. **Delete the copy now** deletes one, and **Delete all copies now** deletes them all, after asking. They can't be put back into Knowledge from there; to use the file again, add it again from where you have it.
+When you remove a document, Row-Bot keeps a copy of the file for 30 days, then deletes it, while Row-Bot runs. **Free up** on **Document copies** lists each one under **Removed documents** with the day it goes. **Delete the copy now** deletes one, and **Delete all copies now** deletes them all, after asking. Whatever else Row-Bot made of that file goes with it: an unfinished upload, or a processing copy you set aside. They can't be put back into Knowledge from there; to use the file again, add it again from where you have it.
 
 For documents you removed before version 5.6, the 30 days start when you update. An earlier search index that Row-Bot set aside, by **Remove all documents** or by rebuilding search, goes after 30 days too, but not while it has text that is nowhere else (below). So does a list of your documents that was damaged and replaced; it can hold Row-Bot's notes on documents you removed.
 
 **An earlier search index can stay.** Before version 5.6, rebuilding search could leave out a document whose file was gone, so the index it replaced has the last text of it. Row-Bot keeps such an index until you delete it. It can also still have the text of documents you removed: that text goes only when the index does. Its row says how many documents it has that are no longer in search, or that Row-Bot can't tell. **Rebuild** next to **Document index**, in [Settings › Models › Search index](/docs/settings/models), brings back the documents it can; once each one is in search again, the index goes after 30 days. **Delete all copies now** leaves it out.
 
 The copy in your [wiki vault](/docs/knowledge/wiki-vault#when-you-remove-a-document) goes with it, unless you edited it. If the vault's folder isn't connected, that copy goes once it is back.
+
+## Damaged After A Restore
+
+Before version 5.6, restoring a backup could mix what you did after the backup into the restored data, and damage some of it. If you restored a backup back then, Row-Bot checks its databases once, in a quiet moment, and only reads them. If one is damaged, Monitor says so, and **Some restored data is damaged** shows on this page, above **What Row-Bot keeps**, with what to do first:
+
+- To repair it, restore that same backup again in **Settings › Data** (**Open Settings › Data** goes there). What you did since that restore isn't in the backup, so first copy anything you need. Your profile as it is now is kept aside. When Row-Bot no longer knows which backup it was, restore one made before that restore.
+- Backups made after that restore can have the same damage. If you restore one that has it, the page says so and asks for an older one.
+- Chats and workflows made after the backup may be in the restored data as well, without any damage. Row-Bot can't tell those apart.
+
+It shows until the data is sound again or you choose **Dismiss**. Without damage, **Restored data** at the end of the page only says what it is for. Row-Bot never repairs or deletes anything here by itself.
 
 ## What Row-Bot Cleans Up By Itself
 
@@ -59,7 +70,7 @@ Row-Bot deletes its own old leftovers every day, while it's idle. Your chats, fi
 - **Unused sandboxes**: a sandbox nobody has started for 30 days is deleted, after a week's notice in **Settings › Activity** ("It will be deleted on 18 Dec unless it's started before then"). Starting it keeps it.
 - **Document processing copies you set aside** are deleted 30 days later.
 - **Copies of documents you removed** are deleted 30 days after you removed them.
-- **Backups of your memory** that Row-Bot made before a clean-up review or the first Dream Cycle are deleted after 30 days, while Row-Bot runs.
+- **Backups of your memory** that Row-Bot made before a clean-up review or the first Dream Cycle are deleted after 30 days, while Row-Bot runs. Copies an earlier version made are deleted 30 days after you update.
 - **Databases** that have a lot of free space inside them give it back to the disk.
 - Each clean-up that deletes something, or gives a sandbox notice, says so in Activity.
 

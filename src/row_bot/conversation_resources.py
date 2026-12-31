@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import contextvars
 import json
+import os
+import re
 import sqlite3
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from typing import Iterator, Literal
+from pathlib import Path
+from typing import Any, Iterator, Literal
 
 
 ResourceKind = Literal["workspace", "artifact"]
@@ -55,6 +60,95 @@ class ResourceDescriptor:
     available: bool
 
 
+def write_place(binding: ResourceBinding) -> dict[str, Any]:
+    """Where work on this binding writes, and with what permission.
+
+    Its content can move on under a message: that is what the person and Row-Bot do all the time. What the message
+    may write to can't (U113). A design is only itself, which the binding already says. For a code folder it is
+    where it is and leads to (``None`` when that can't be told right now), its repository, whether its commands run
+    in a container and that container's network, image and environment, whether it is trusted, and its approval
+    level; never its name, its place in the list or which chat it came from.
+    """
+    if binding.kind != "workspace":
+        return {}
+    from row_bot.developer.storage import get_workspace
+
+    folder = get_workspace(binding.resource_id)
+    if folder is None:
+        return {}
+    return {
+        "path": folder.path, "leads_to": _leads_to(folder.path), "repo_url": _without_sign_in(folder.repo_url),
+        "execution_mode": folder.execution_mode, "sandbox_network": folder.sandbox_network,
+        "sandbox_image": folder.sandbox_image, "sandbox_env_allowlist": sorted(folder.sandbox_env_allowlist),
+        "trusted": folder.trusted, "approval_mode": folder.approval_mode,
+    }
+
+
+def write_scope(binding: ResourceBinding) -> str:
+    """``write_place`` as an opaque value a page can compare. For a code folder "" says it can't be told right now:
+    that is never the same place."""
+    place = write_place(binding)
+    if not place or place["leads_to"] is None:
+        return ""
+    from row_bot.runtime.admissions import keyed_digest
+    return keyed_digest(place, read_only=True)
+
+
+def same_place(before: dict[str, Any], now: dict[str, Any], *, waited: bool) -> bool:
+    """Whether a message may still write where it could. One just sent while its folder's disk was still waking
+    (``leads_to`` None) goes on with the place found since, when all else is equal; one that ``waited`` doesn't."""
+    if not waited and before and before.get("leads_to") is None:
+        before = {**before, "leads_to": now.get("leads_to")}
+    return before == now
+
+
+_LOOK_SECONDS = 2.0
+
+
+class _Look:
+    """One look at where a path really leads, shared by everyone who asks while it is out."""
+
+    def __init__(self) -> None:
+        self.until = time.monotonic() + _LOOK_SECONDS
+        self.over = threading.Event()
+        self.found: str | None = None
+
+
+_LOOKS: dict[str, _Look] = {}
+_LOOKS_LOCK = threading.Lock()
+
+
+def _leads_to(path: str) -> str | None:
+    """The folder ``path`` really is, or None: it isn't there, or its drive doesn't answer in time.
+
+    A page reading a healthy folder at the moment a turn starts in it never makes that turn miss the folder: both
+    wait for the same look. Only one that already ran past its limit answers None at once.
+    """
+    def run(look: _Look) -> None:
+        try:
+            if Path(path).is_absolute() and os.path.isdir(path):  # Another system's path is never here.
+                look.found = os.path.realpath(path)
+        except (OSError, ValueError):
+            pass
+        finally:
+            with _LOOKS_LOCK:
+                _LOOKS.pop(path, None)
+            look.over.set()
+
+    with _LOOKS_LOCK:
+        look = _LOOKS.get(path)
+        if look is None:
+            look = _Look()
+            threading.Thread(target=run, args=(look,), name="row-bot-folder-place", daemon=True).start()
+            _LOOKS[path] = look
+    return look.found if look.over.wait(max(0.0, look.until - time.monotonic())) else None
+
+
+def _without_sign_in(address: str) -> str:
+    """A repository's address without a name, password or token someone put in it."""
+    return re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", r"\1", str(address or ""), flags=re.I).split("?", 1)[0]
+
+
 def _identifier(value: str) -> str:
     if (not isinstance(value, str) or not value or len(value.encode("utf-8")) > 128
             or any(ord(char) < 32 or char in "/\\:" for char in value)
@@ -68,7 +162,7 @@ def _connect() -> Iterator[sqlite3.Connection]:
     from row_bot import threads
 
     threads._ensure_thread_db()
-    connection = sqlite3.connect(threads.DB_PATH)
+    connection = threads.open_to_write()
     connection.row_factory = sqlite3.Row
     try:
         with connection:

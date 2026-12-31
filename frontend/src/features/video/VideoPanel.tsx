@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Blend,
   Clapperboard,
@@ -14,6 +21,7 @@ import {
   Square,
   StepBack,
   StepForward,
+  VolumeX,
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type {
@@ -79,6 +87,7 @@ import {
   statusWords,
   versionWords,
 } from './video-words';
+import { tellVideoView } from './video-views';
 
 /** One frame at 30 frames a second: what the frame-step buttons move. */
 const FRAME = 1 / 30;
@@ -166,7 +175,13 @@ export default function VideoPanel({
       ? (kept?.draft ?? null)
       : null;
   const [failed, setFailed] = useState('');
-  const [error, setError] = useState('');
+  // Why a press did nothing: said beside what was pressed, until the next press.
+  const [problem, setProblem] = useState<{ at: string; text: string } | null>(
+    null,
+  );
+  const pressedAt = useRef('');
+  const fail = (text: string, at = pressedAt.current) =>
+    setProblem({ at, text });
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -246,6 +261,11 @@ export default function VideoPanel({
     };
   }, [controller, projectId, shown, visible, attempt]);
 
+  // The video's card in the chat follows what is made or changed here.
+  useEffect(() => {
+    if (view) tellVideoView(view);
+  }, [view]);
+
   const reference = status === 'made' ? (view?.edit?.media_ref ?? '') : '';
   // A browser that can't play the video's H.264 plays its WebM copy (G1).
   const [webmFor, setWebmFor] = useState('');
@@ -284,6 +304,26 @@ export default function VideoPanel({
     if (under > 0) panel.scrollTop += under + 8;
   }, [dirty]);
   useNoticeClearance(() => saveBar.current, [dirty]);
+  // Save and Discard go with their bar: pressed from the keyboard, its place goes back to where the person was
+  // working (else the versions), never to the top of the page (U66). Still unsaved, it stays on the button.
+  const lastField = useRef<HTMLElement | null>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  const versions = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    const button = pressed.current;
+    if (!button || busy) return;
+    pressed.current = null;
+    const lost = () =>
+      !document.activeElement || document.activeElement === document.body;
+    if (!lost()) return;
+    if (button.isConnected) button.focus();
+    if (lost() && lastField.current?.isConnected) lastField.current.focus();
+    if (lost()) versions.current?.focus();
+  });
+  /** A press that came from the keyboard (or a screen reader), which has a place to lose. */
+  function pressedByKey(event: ReactMouseEvent<HTMLElement>) {
+    pressed.current = event.detail === 0 ? event.currentTarget : null;
+  }
   const root = useRef<HTMLElement>(null);
   const place = useRef<PanelPlace | null>(null);
   const loaded = view?.project_id === projectId;
@@ -358,8 +398,9 @@ export default function VideoPanel({
   }
 
   async function act(run: () => Promise<VideoProjectView | undefined>) {
+    const at = pressedAt.current;
     setBusy(true);
-    setError('');
+    setProblem(null);
     setNotice('');
     try {
       const next = await run();
@@ -377,7 +418,7 @@ export default function VideoPanel({
       if (failure.code === 'video_project_stale')
         setAttempt((value) => value + 1);
       if (failure.code !== 'video_project_stale' || !dirty)
-        setError(failure.message);
+        fail(failure.message, at);
       // More would go to the cloud voice than was shown: read what it is now, to ask again.
       if (failure.code === 'video_project_asks_voice')
         setAttempt((value) => value + 1);
@@ -416,15 +457,18 @@ export default function VideoPanel({
   const save = () => {
     if (!view || !edited) return undefined;
     // Only the voices the person changed: each is kept with its character in Library › Media.
-    const before = draftOf(view).cast;
+    const before = draftOf(view);
     const cast = Object.entries(edited.cast)
-      .filter(([name, voice]) => voice && before[name] !== voice)
+      .filter(([name, voice]) => voice && before.cast[name] !== voice)
       .map(([name, voice]) => ({ name, voice }));
     return actThenMake(() =>
       controller.changeVideoProject(projectId, {
         base: view.number,
         scenes: edited.scenes,
         captions: edited.captions,
+        ...((edited.silent ?? before.silent) !== before.silent
+          ? { silent: edited.silent }
+          : {}),
         brand: edited.brand,
         voice: edited.voice,
         ...(edited.musicFrom
@@ -466,11 +510,12 @@ export default function VideoPanel({
     text: string,
     action?: VideoPanelRequest['action'],
   ): Promise<boolean> {
+    const at = pressedAt.current;
     setBusy(true);
-    setError('');
+    setProblem(null);
     setNotice('');
     try {
-      await controller.controlsSettled?.(conversationId);
+      const seen = await controller.controlsSettled?.(conversationId);
       const workspace = await controller.workspaceFor(conversationId);
       const selection = workspace.controls.model_selection;
       if (!selection) throw { code: 'model_selection_required' };
@@ -488,6 +533,8 @@ export default function VideoPanel({
         snapshot.conversation?.id === conversationId
           ? snapshot.conversation.revision
           : workspace.revision,
+        undefined,
+        { seen },
       );
       if (receipt.status !== 'accepted' && receipt.status !== 'completed')
         throw { code: receipt.code ?? 'operation_uncertain' };
@@ -495,7 +542,7 @@ export default function VideoPanel({
       controller.showLatest();
       return true;
     } catch (cause) {
-      setError(clientError(cause).message);
+      fail(clientError(cause).message, at);
       return false;
     } finally {
       setBusy(false);
@@ -508,6 +555,7 @@ export default function VideoPanel({
       await saveFile(edit.media_ref, edit.output_name || 'video.mp4');
   }
   async function saveFile(ref: string, name: string) {
+    const at = pressedAt.current;
     const result = await platform
       .save(ref, name)
       .catch((): CapabilityResult<SavedFile> =>
@@ -515,14 +563,15 @@ export default function VideoPanel({
       );
     if (result.status === 'cancelled') return;
     if (result.status !== 'ok') {
-      setError(
+      fail(
         result.reason === 'user_gesture_required'
           ? 'Press Download again to save it.'
           : `Couldn't download ${name}. Try again.`,
+        at,
       );
       return;
     }
-    setError('');
+    setProblem(null);
     announceSaved(notify, result.value, name);
   }
 
@@ -575,13 +624,15 @@ export default function VideoPanel({
     : null;
   const makes = scenes.map((scene) => scene.made ?? '');
   const speakers = speakersOf(edited);
+  const silent = edited.silent ?? false;
   const speakerList = `video-speakers-${projectId}`;
   const music = musicWords(view);
-  const sections = view.music === 'fit' ? musicSections(scenes) : [];
+  const sections = music && view.music === 'fit' ? musicSections(scenes) : [];
   const partial = view.status === 'made' && makes.includes('reused');
   // Footage still to make (an AI shot) is Row-Bot's: Make asks it in the chat.
-  const make = () =>
-    planned
+  const make = (event: ReactMouseEvent<HTMLElement>) => {
+    pressedByKey(event);
+    return planned
       ? void ask(
           `Make the video "${view.title}" (${view.project_id}) from its storyboard, version ${view.number}.`,
           'make',
@@ -589,17 +640,53 @@ export default function VideoPanel({
       : view.voice_ask
         ? askVoice(view.voice_ask)
         : void makeWith();
+  };
   const versionLabel = (number: number) => {
     const item = view.versions.find((entry) => entry.number === number);
     return item ? versionWords(item) : `Version ${number}`;
+  };
+  const reviewed = view.status === 'made' && view.checks.length > 0;
+  const emptyStage = !preview && !url;
+  /** The parts of the panel in view that say their own problem, each marked with data-place; the foot has the rest. */
+  const places = new Set([
+    'version',
+    'player',
+    'music',
+    ...(storyboard ? ['make'] : []),
+    ...(dirty && !conflict ? ['save'] : []),
+    ...(wide && mode === 'timeline'
+      ? []
+      : scenes.map((scene) => `scene ${scene.scene_id}`)),
+    ...(reviewed
+      ? ['review', 'publish', ...SHAPES.map(({ shape }) => `shape ${shape}`)]
+      : []),
+  ]);
+  const said = (at: string) =>
+    problem?.at === at && (
+      <span role="alert" className="video-panel-error">
+        {problem.text}
+      </span>
+    );
+  /** Where the last press was; a menu or a question it opened stands elsewhere and keeps it. */
+  const pressing = (event: { target: EventTarget }) => {
+    if (!root.current?.contains(event.target as Node)) return;
+    pressedAt.current =
+      (event.target as Element).closest<HTMLElement>('[data-place]')?.dataset
+        .place ?? '';
   };
   return (
     <section
       ref={root}
       className="video-panel"
       aria-label={`${view.title} video`}
+      onClickCapture={pressing}
+      onKeyDownCapture={pressing}
+      onFocus={(event) => {
+        if (!saveBar.current?.contains(event.target))
+          lastField.current = event.target;
+      }}
     >
-      <header className="video-panel-header">
+      <header className="video-panel-header" data-place="version">
         <div className="video-panel-heading">
           <h2>{view.title}</h2>
           <StatusDot
@@ -611,6 +698,7 @@ export default function VideoPanel({
         </div>
         <div className="video-panel-versions">
           <Select
+            ref={versions}
             aria-label="Version"
             value={String(view.number)}
             disabled={dirty || busy}
@@ -643,11 +731,16 @@ export default function VideoPanel({
             </Button>
           )}
         </div>
+        {said('version')}
       </header>
 
       {view.logline && <p className="video-panel-logline">{view.logline}</p>}
       {storyboard && (
-        <section className="video-storyboard-bar" aria-label="Storyboard">
+        <section
+          className="video-storyboard-bar"
+          aria-label="Storyboard"
+          data-place="make"
+        >
           <div className="video-storyboard-sum">
             <strong>Storyboard</strong>
             <span>
@@ -655,6 +748,12 @@ export default function VideoPanel({
               {total !== null && ` · about ${clockWords(total)}`}
               {` · ${approved} of ${scenes.length} approved`}
             </span>
+            {view.silent && (
+              <span className="video-storyboard-music">
+                <VolumeX size={12} aria-hidden />
+                No sound
+              </span>
+            )}
             {music && (
               <span className="video-storyboard-music">
                 <Music size={12} aria-hidden />
@@ -678,9 +777,14 @@ export default function VideoPanel({
             <Clapperboard size={16} aria-hidden />
             Make video
           </Button>
+          {said('make')}
         </section>
       )}
-      <div className="video-player" data-status={view.status}>
+      <div
+        className="video-player"
+        data-status={view.status}
+        data-place="player"
+      >
         {/* It stays, with a height of its own: what's below never moves while one takes the other's place. */}
         <div className="video-player-stage" style={{ aspectRatio: shape }}>
           {preview ? null : url ? (
@@ -755,6 +859,7 @@ export default function VideoPanel({
                   )}
                 </>
               )}
+              {said('player')}
             </div>
           )}
         </div>
@@ -810,6 +915,7 @@ export default function VideoPanel({
             scenes={edited.scenes}
             shown={scenes}
             captions={edited.captions}
+            silent={silent}
             shape={shape}
             storyboard={storyboard}
             projectId={projectId}
@@ -817,6 +923,7 @@ export default function VideoPanel({
           />
         )}
       </div>
+      {!emptyStage && said('player')}
       {partial && (
         <p className="video-panel-made">
           {`Made again: ${makes.filter((made) => made === 'new').length} changed scene${makes.filter((made) => made === 'new').length === 1 ? '' : 's'} drawn, ${makes.filter((made) => made === 'reused').length} reused.`}
@@ -886,7 +993,7 @@ export default function VideoPanel({
           aria-label="Voice for this video"
           className="video-voice"
           value={edited.voice}
-          disabled={!latest}
+          disabled={!latest || silent}
           onChange={(event) => edit({ ...edited, voice: event.target.value })}
         >
           <option value="">Brand kit's voice</option>
@@ -945,14 +1052,21 @@ export default function VideoPanel({
           <Blend size={16} aria-hidden />
         </IconButton>
       </div>
-      <VideoMusic
-        conversationId={conversationId}
-        value={edited.music}
-        from={edited.musicFrom}
-        disabled={!latest}
-        onChange={(music, from) => edit({ ...edited, music, musicFrom: from })}
-        onError={setError}
-      />
+      <div data-place="music" className="video-music-place">
+        <VideoMusic
+          conversationId={conversationId}
+          value={edited.music}
+          from={edited.musicFrom}
+          silent={silent}
+          disabled={!latest}
+          onChange={(music, from) =>
+            edit({ ...edited, music, musicFrom: from })
+          }
+          onSilent={(next) => edit({ ...edited, silent: next })}
+          onError={fail}
+        />
+        {said('music')}
+      </div>
       {speakers.length > 0 && (
         <div className="video-cast" role="group" aria-label="Voices">
           <span className="video-cast-name">Voices</span>
@@ -962,7 +1076,7 @@ export default function VideoPanel({
               <Select
                 aria-label={`${name}'s voice`}
                 value={edited.cast[name] ?? ''}
-                disabled={!latest}
+                disabled={!latest || silent}
                 onChange={(event) =>
                   edit({
                     ...edited,
@@ -990,7 +1104,7 @@ export default function VideoPanel({
         <VideoTimeline
           scenes={edited.scenes}
           made={scenes}
-          narration={view.narration}
+          narration={view.silent ? '' : view.narration}
           music={music}
           sections={sections}
           url={url}
@@ -1052,13 +1166,18 @@ export default function VideoPanel({
               )
             }
             onAsk={ask}
+            problem={said(`scene ${scene.scene_id}`)}
             onSeek={seek}
           />
         ))}
       </ol>
 
-      {view.status === 'made' && view.checks.length > 0 && (
-        <section className="video-review" aria-label="Review">
+      {reviewed && (
+        <section
+          className="video-review"
+          aria-label="Review"
+          data-place="review"
+        >
           <h3>
             {view.checks_passed ? (
               <CircleCheck size={16} aria-hidden />
@@ -1096,6 +1215,7 @@ export default function VideoPanel({
               Post to X
             </Button>
           </div>
+          {said('review')}
           {view.chapters && view.chapters.length > 0 && (
             <>
               <div className="video-chapters-head">
@@ -1110,7 +1230,7 @@ export default function VideoPanel({
                     ).then((done) =>
                       done
                         ? setNotice('Chapters copied, for the description.')
-                        : setError("Couldn't copy the chapters."),
+                        : fail("Couldn't copy the chapters."),
                     )
                   }
                 >
@@ -1136,19 +1256,24 @@ export default function VideoPanel({
               const making =
                 view.exports_starting?.includes(item.shape) ||
                 Boolean(made && editLive(made));
-              const problem = view.export_problems?.find(
+              const unmade = view.export_problems?.find(
                 (entry) => entry.shape === item.shape,
               );
               return (
-                <li key={item.shape} className="video-export">
+                <li
+                  key={item.shape}
+                  className="video-export"
+                  data-place={`shape ${item.shape}`}
+                >
                   <span className="video-export-name">
                     <strong>{item.label}</strong>
                     <small>{hint}</small>
-                    {problem && !making && (
+                    {unmade && !making && (
                       <span role="alert" className="video-panel-problem">
-                        {problem.reason}
+                        {unmade.reason}
                       </span>
                     )}
+                    {said(`shape ${item.shape}`)}
                   </span>
                   {making ? (
                     <StatusDot tone="info" pulse label="Making" showLabel />
@@ -1176,20 +1301,23 @@ export default function VideoPanel({
               );
             })}
           </ul>
-          <PublishKit
-            view={view}
-            busy={busy}
-            onAsk={(text) => void ask(text)}
-            onSave={(ref, name) => void saveFile(ref, name)}
-            onCopy={(text, what) =>
-              void writeClipboardText(text, platform.writeClipboard).then(
-                (done) =>
-                  done
-                    ? setNotice(`${what} copied.`)
-                    : setError(`Couldn't copy the ${what.toLowerCase()}.`),
-              )
-            }
-          />
+          <div data-place="publish" className="video-publish-place">
+            <PublishKit
+              view={view}
+              busy={busy}
+              onAsk={(text) => void ask(text)}
+              onSave={(ref, name) => void saveFile(ref, name)}
+              onCopy={(text, what) =>
+                void writeClipboardText(text, platform.writeClipboard).then(
+                  (done) =>
+                    done
+                      ? setNotice(`${what} copied.`)
+                      : fail(`Couldn't copy the ${what.toLowerCase()}.`),
+                )
+              }
+            />
+            {said('publish')}
+          </div>
         </section>
       )}
       <Disclosure
@@ -1208,21 +1336,18 @@ export default function VideoPanel({
         )}
       </Disclosure>
       <p className="video-panel-foot" aria-live="polite">
-        {error ? (
-          <span role="alert" className="video-panel-error">
-            {error}
-          </span>
-        ) : (
-          notice ||
-          (view.versions[0] &&
-            `Version ${view.latest} ${view.versions[0].by === 'you' ? 'by you' : 'by Row-Bot'}, ${shortTime(view.versions[0].at)}`)
-        )}
+        {problem && !places.has(problem.at)
+          ? said(problem.at)
+          : notice ||
+            (view.versions[0] &&
+              `Version ${view.latest} ${view.versions[0].by === 'you' ? 'by you' : 'by Row-Bot'}, ${shortTime(view.versions[0].at)}`)}
       </p>
       {/* Last in the panel, so it stays at its foot however far the person scrolls. */}
       {dirty && (
         <div
           ref={saveBar}
           className="video-panel-save"
+          data-place="save"
           role="group"
           aria-label="Unsaved changes"
         >
@@ -1253,18 +1378,25 @@ export default function VideoPanel({
             </>
           ) : (
             <>
-              <span>Unsaved changes</span>
+              {said('save') || <span>Unsaved changes</span>}
               <Button
                 variant="ghost"
                 disabled={busy}
-                onClick={() => setDraft(null)}
+                onClick={(event) => {
+                  pressedByKey(event);
+                  setProblem(null);
+                  setDraft(null);
+                }}
               >
                 Discard
               </Button>
               <Button
                 variant="primary"
                 disabled={busy}
-                onClick={() => void save()}
+                onClick={(event) => {
+                  pressedByKey(event);
+                  void save();
+                }}
               >
                 {view.status === 'draft' ? 'Save' : 'Save and make'}
               </Button>

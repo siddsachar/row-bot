@@ -10,6 +10,7 @@ import { Button, type MenuAction } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
+import { AppLink } from '../../ui/app-link';
 import { named, VaultLeaves } from './vault-leaves';
 import {
   CHAT_SETTLED_MS,
@@ -27,10 +28,18 @@ const day = (iso: string) =>
     month: 'long',
   });
 const COPIES_KEY = 'forget-copies';
+const REVIEW_KEY = 'forget-review';
 
 // A forget, a bring back or a deleted copy: what each chat's menu shows is read again.
 const copiesChanged = new Set<() => void>();
 const announceCopies = () => copiesChanged.forEach((read) => read());
+/** Tells when memories were forgotten or brought back here; returns how to stop. */
+export function watchForgotten(read: () => void): () => void {
+  copiesChanged.add(read);
+  return () => {
+    copiesChanged.delete(read);
+  };
+}
 
 type Kept = {
   status: 'loading' | 'ready' | 'failed';
@@ -87,35 +96,148 @@ function useForgetCopies(
   return found.key === key ? found.kept : LOADING;
 }
 
-/** What the review found, in the dialog under its question (5.6 F2). */
-export function ForgetReviewDetails({
+type KeptMemory = NonNullable<KnowledgeMaintenanceReview['kept']>[number];
+
+/** What the person knows a memory by, where a chat renamed it, and whether its earlier words are still there. */
+function known({ called_before, put_back }: KeptMemory) {
+  const says = [
+    called_before && `called “${called_before}” before`,
+    put_back && 'earlier words can be put back',
+  ].filter(Boolean);
+  return says.length > 0 && ` (${says.join('; ')})`;
+}
+
+/** Memories by name, each a link that opens it in Knowledge. */
+export function MemoryLinks({
+  label,
+  items,
+  count,
+  onOpen,
+}: {
+  label: string;
+  items: readonly KeptMemory[];
+  count: number;
+  onOpen: () => void;
+}) {
+  return (
+    <ul aria-label={label}>
+      {items.map((item) => (
+        <li key={item.entity_id}>
+          <AppLink
+            to={`/?tab=knowledge&memory=${encodeURIComponent(item.entity_id)}`}
+            onClick={onOpen}
+          >
+            {item.subject || 'A memory'}
+          </AppLink>
+          {known(item)}
+        </li>
+      ))}
+      {count > items.length && <li>and {count - items.length} more</li>}
+    </ul>
+  );
+}
+
+/**
+ * The memories a forget leaves, by name (U121, U122): what this source added
+ * may still be in them, so each opens to be edited or deleted; and those whose
+ * "Put it back" goes with the forget, to be opened first.
+ */
+export function ForgetKept({
   review,
-  from,
+  forgets,
+  onOpen,
 }: {
   review: KnowledgeMaintenanceReview;
-  from: string;
+  /** Whether anything is about to be forgotten. */
+  forgets: boolean;
+  onOpen: () => void;
+}) {
+  const kept = review.kept ?? [];
+  const count = review.kept_elsewhere_count ?? 0;
+  const chat = review.source?.kind !== 'document';
+  const beside = review.put_back_elsewhere ?? [];
+  const offers = [...kept, ...beside].filter((item) => item.put_back).length;
+  const one = count === 1;
+  return (
+    <>
+      {count > 0 && (
+        <div className="forget-kept">
+          <p>
+            {one ? '1 memory stays' : `${count} memories stay`}, because{' '}
+            {one ? 'it wasn’t' : 'they weren’t'} learned only{' '}
+            {chat ? 'in this chat' : 'from this document'}. What{' '}
+            {chat ? 'this chat' : 'it'} added may still be in{' '}
+            {one ? 'it' : 'them'}. Open {one ? 'it' : 'one'} to edit or delete
+            it:
+          </p>
+          <MemoryLinks
+            label="Memories that stay"
+            items={kept}
+            count={count}
+            onOpen={onOpen}
+          />
+        </div>
+      )}
+      {forgets && offers > 0 && (
+        <div className="forget-kept">
+          <p>
+            Row-Bot also lets go of the earlier words it kept for “Put it back”.
+            If you want them, open the memory and put them back first
+            {beside.length > 0 ? ':' : '.'}
+          </p>
+          {beside.length > 0 && (
+            <MemoryLinks
+              label="Memories with earlier words"
+              items={beside}
+              count={beside.length}
+              onOpen={onOpen}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What the review found, in the dialog under its question (5.6 F2); also for removing a document, which deletes. */
+export function ForgetReviewDetails({
+  review,
+  gone = 'forgotten',
+  onOpen,
+}: {
+  review: KnowledgeMaintenanceReview;
+  gone?: 'forgotten' | 'deleted';
+  /** A named memory was opened: the dialog closes. */
+  onOpen: () => void;
 }) {
   const subjects = review.subjects ?? [];
   const more = review.entity_count - subjects.length;
-  const kept = review.kept_elsewhere_count ?? 0;
+  const returning = review.returning ?? [];
+  const returningCount = review.returning_count ?? 0;
   const unrecorded = review.unrecorded_count ?? 0;
   return (
     <div className="forget-review">
       {subjects.length > 0 && (
-        <ul aria-label="Memories to forget">
+        <ul
+          aria-label={
+            gone === 'deleted' ? 'Memories to delete' : 'Memories to forget'
+          }
+        >
           {subjects.map((subject, index) => (
             <li key={`${index}-${subject}`}>{subject}</li>
           ))}
           {more > 0 && <li>and {more} more</li>}
         </ul>
       )}
-      {kept > 0 && (
+      {returningCount > 0 && (
         <p>
-          {kept === 1
-            ? `1 memory updated ${from} also holds what was learned elsewhere, so it stays.`
-            : `${kept} memories updated ${from} also hold what was learned elsewhere, so they stay.`}
+          {returningCount === 1
+            ? 'Row-Bot uses this memory again, because what replaced it goes: '
+            : 'Row-Bot uses these memories again, because what replaced them goes: '}
+          {named(returning, returningCount)}.
         </p>
       )}
+      <ForgetKept review={review} forgets onOpen={onOpen} />
       {unrecorded > 0 && (
         <p>
           {unrecorded === 1
@@ -123,7 +245,7 @@ export function ForgetReviewDetails({
             : `${unrecorded} memories saved by Row-Bot before 5.6 don’t record their chat.`}
         </p>
       )}
-      <VaultLeaves leaves={review.vault} gone="forgotten" />
+      <VaultLeaves leaves={review.vault} gone={gone} />
     </div>
   );
 }
@@ -141,7 +263,6 @@ export function useForgetBySource(): (
   const overlay = useOverlay();
   return useCallback(
     async (source, opener) => {
-      const from = source.kind === 'chat' ? 'in this chat' : 'by this document';
       const learned =
         source.kind === 'chat' ? 'from this chat' : 'from this document';
       let review: KnowledgeMaintenanceReview;
@@ -162,10 +283,29 @@ export function useForgetBySource(): (
       }
       const count = review.entity_count;
       const linkCount = review.link_count ?? 0;
+      const kept = review.kept_elsewhere_count ?? 0;
+      const close = () => overlay.dismiss(REVIEW_KEY);
+      if (count === 0 && linkCount === 0 && kept > 0) {
+        // Nothing to forget, but not nothing learned: say where it may be.
+        overlay.open({
+          key: REVIEW_KEY,
+          kind: 'dialog',
+          title: `Nothing was learned only ${source.kind === 'chat' ? 'in this chat' : 'from this document'}`,
+          description: 'So there is nothing Row-Bot can forget by itself.',
+          content: (
+            <div className="forget-review">
+              <ForgetKept review={review} forgets={false} onOpen={close} />
+            </div>
+          ),
+          returnFocusTo: opener ?? null,
+        });
+        return;
+      }
       if (count === 0 && linkCount === 0) {
         const unrecorded = review.unrecorded_count ?? 0;
         overlay.notify(
-          `Row-Bot hasn’t learned anything ${learned}.` +
+          // Also true right after a forget, when it did learn something (U102).
+          `Row-Bot has nothing to forget ${learned}.` +
             (source.kind === 'chat' && unrecorded > 0
               ? unrecorded === 1
                 ? ' 1 memory saved by Row-Bot before 5.6 doesn’t record its chat.'
@@ -176,14 +316,17 @@ export function useForgetBySource(): (
       }
       const what = count > 0 ? memories(count) : links(linkCount);
       overlay.open({
+        key: REVIEW_KEY,
         kind: 'alert',
         title: `Forget ${what} Row-Bot learned ${learned}?`,
         description:
           (count > 0 && linkCount > 0
             ? `This also forgets ${links(linkCount)} learned there. `
             : '') +
-          'Row-Bot won’t recall them again. A copy is kept for 30 days so you can bring them back, then it’s deleted.',
-        content: <ForgetReviewDetails review={review} from={from} />,
+          (count + linkCount === 1
+            ? 'Row-Bot won’t recall it again. A copy is kept for 30 days so you can bring it back, then it’s deleted.'
+            : 'Row-Bot won’t recall them again. A copy is kept for 30 days so you can bring them back, then it’s deleted.'),
+        content: <ForgetReviewDetails review={review} onOpen={close} />,
         confirmLabel: `Forget ${what}`,
         returnFocusTo: opener ?? null,
         onConfirm: () => {
@@ -410,7 +553,8 @@ export function useBringBackForgotten(): (
 /**
  * A chat menu's items: "Forget what Row-Bot learned from this chat", and,
  * while a copy of an earlier forget is kept, "Bring back what Row-Bot forgot".
- * None in an incognito chat, which Row-Bot never learns from.
+ * None in an incognito chat, which Row-Bot never learns from. With no
+ * *conversationId* (the chat list's rows) nothing is read for the second.
  */
 export function useForgetChatMenu(
   conversationId: string | null,

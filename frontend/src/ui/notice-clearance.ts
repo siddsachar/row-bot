@@ -84,7 +84,7 @@ export function useNoticeClearance(
 
 const holding = new Set<object>();
 const listeners = new Set<() => void>();
-/** Whether something on the screen has notices wait on a phone. */
+/** Whether something on the screen has notices wait on a phone, and move to the top elsewhere. */
 export const noticesHeld = {
   subscribe(listener: () => void) {
     listeners.add(listener);
@@ -98,7 +98,8 @@ export const noticesHeld = {
 /**
  * On a phone, notices wait while any of this element is on the screen, as they
  * do behind a dialog: a person approves only what they can read, and there is
- * no room beside a card for both. A `ref`, for as long as its card waits.
+ * no room beside a card for both. In a larger window they show at the top
+ * meanwhile. A `ref`, for as long as its card waits.
  */
 export function noticesWait(element: Element | null) {
   if (!element || typeof IntersectionObserver !== 'function') return;

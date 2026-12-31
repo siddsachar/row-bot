@@ -98,8 +98,11 @@ const aborted = (error: unknown) =>
 export class LiveUpdates {
   private listeners = new Map<LiveTopic, Set<() => void>>();
   private seen: LiveFrame | null = null;
+  private baseline: Pick<LiveFrame, 'epoch' | 'topics'> | null = null;
   // The next frame starts a later connection: every topic reads again.
   private resync = false;
+  // The window couldn't sign in: what its screens read meanwhile was lost.
+  private unread = false;
   private receiving = false;
   private run: AbortController | null = null;
   private failures = 0;
@@ -150,6 +153,13 @@ export class LiveUpdates {
       : '';
   }
 
+  /** Where `topic` stood when the window last signed in, in the words of `at`; '' when the stream didn't say. */
+  signedInAt(topic: LiveTopic): string {
+    return this.baseline
+      ? `${this.baseline.epoch}:${this.baseline.topics[topic] ?? 0}`
+      : '';
+  }
+
   /** Whether frames are arriving now. */
   get connected(): boolean {
     return this.receiving;
@@ -180,6 +190,11 @@ export class LiveUpdates {
     if (this.run) return;
     this.receiving = false;
     this.resync = true;
+  }
+
+  /** The window couldn't sign in: the next frame, even its first, reads every topic again. */
+  away(): void {
+    this.unread = true;
   }
 
   /** Stop listening; the next frame reads every topic again. */
@@ -233,20 +248,25 @@ export class LiveUpdates {
   private receive(frame: LiveFrame): void {
     const previous = this.seen;
     this.seen = frame;
+    if (frame.baseline)
+      this.baseline = { epoch: frame.epoch, topics: frame.baseline.topics };
     this.failures = 0;
     this.receiving = true;
     // The window's first frame is where things stand: its screens read as
     // they open. Only what moved on since the window signed in (its
-    // baseline, before any screen read) is read again.
+    // baseline, before any screen read) is read again. A window that first
+    // tried in vain has screens whose reads were lost: they all read again.
     const since = previous ?? frame.baseline;
     const everything =
-      Boolean(previous) && (this.resync || previous?.epoch !== frame.epoch);
+      this.unread ||
+      (Boolean(previous) && (this.resync || previous?.epoch !== frame.epoch));
     this.resync = false;
-    if (!since) return;
+    this.unread = false;
+    if (!since && !everything) return;
     for (const [topic, listeners] of this.listeners) {
       if (
         !everything &&
-        (frame.topics[topic] ?? 0) === (since.topics[topic] ?? 0)
+        (frame.topics[topic] ?? 0) === (since?.topics[topic] ?? 0)
       )
         continue;
       for (const listener of [...listeners]) {

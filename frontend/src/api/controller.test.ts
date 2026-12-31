@@ -2332,7 +2332,7 @@ describe('event order, atomic reset and commands', () => {
     await saving;
     await waiting;
     expect(settled).toBe(true);
-    // A refused save also lets the send go (it reads the refusal itself).
+    // A refused save keeps the message, saying why (U131).
     const refused = value.intent(
       'conversation-a',
       'conversation.controls',
@@ -2340,9 +2340,15 @@ describe('event order, atomic reset and commands', () => {
       '2',
     );
     const next = value.controlsSettled('conversation-a');
+    next.catch(() => undefined);
     fail({ code: 'generation_active', status: 409 });
     await expect(refused).rejects.toMatchObject({ code: 'generation_active' });
-    await next;
+    await expect(next).rejects.toMatchObject({
+      code: 'message_change_failed',
+      message: expect.stringMatching(
+        /^Your message wasn't sent, because your last change to this chat wasn't saved\./,
+      ),
+    });
     expect(command).toHaveBeenCalledTimes(2);
   });
   it('coalesces duplicate command intent, rejects changed input and never retries response loss', async () => {
@@ -3188,16 +3194,600 @@ describe('the open chat after a change to it (U21)', () => {
     expect(transport.submitted).toEqual(['After their pin']);
   });
 
-  it('still refuses a message over a change it has not seen, then shows that change', async () => {
+  it('sends a message again by itself over a change it has not seen (U113)', async () => {
     const { transport, value, send } = await opened();
     transport.change('conversation-a', { title: 'Renamed elsewhere' });
-    await expect(send('Too early')).rejects.toMatchObject({
-      code: 'revision_conflict',
-    });
-    expect(transport.submitted).toEqual([]);
-    await flush();
+    await send('Goes all the same');
+    expect(transport.submitted).toEqual(['Goes all the same']);
     expect(value.getSnapshot().conversation?.title).toBe('Renamed elsewhere');
-    await send('Now');
-    expect(transport.submitted).toEqual(['Now']);
+  });
+});
+
+describe('a message and the versions it was written at (U113)', () => {
+  /** Refuses as Row-Bot does, and remembers each id it was asked under. */
+  class Versions extends FixtureTransport {
+    revision = '4';
+    level = 'approve';
+    incognito = false;
+    kind: 'artifact' | 'workspace' = 'artifact';
+    scope = 'here';
+    design: { revision: string; available: boolean } | null = {
+      revision: 'v1',
+      available: true,
+    };
+    asked: string[] = [];
+    submitted: string[] = [];
+    moving = () => {};
+    async getConversation(id: string) {
+      const row = this.conversations.find((item) => item.id === id)!;
+      return {
+        ...structuredClone(row),
+        revision: this.revision,
+        incognito: this.incognito,
+      };
+    }
+    async workspace(id: string): Promise<wire.ConversationWorkspace> {
+      return {
+        conversation_id: id,
+        revision: this.revision,
+        controls: { approval_mode: this.level },
+        resources: this.design
+          ? [
+              {
+                binding: {
+                  binding_id: 'binding',
+                  kind: this.kind,
+                  resource_id: 'resource',
+                  role: 'primary',
+                  revision: '1',
+                },
+                title: 'Leaflet',
+                resource_revision: this.design.revision,
+                available: this.design.available,
+                write_scope: this.scope,
+              },
+            ]
+          : [],
+      } as unknown as wire.ConversationWorkspace;
+    }
+    async command(
+      target: string | null,
+      command: Command,
+      identity: string,
+    ): Promise<CommandReceipt> {
+      if (command.type !== 'conversation.submit')
+        return super.command(target, command, identity);
+      this.asked.push(command.command_id);
+      this.moving();
+      const { text, write_targets } = command.payload as {
+        text: string;
+        write_targets: { resource_revision: string }[];
+      };
+      if (command.expected_revision !== this.revision)
+        throw { code: 'revision_conflict', status: 409 };
+      if (!this.design) throw { code: 'resource_binding_revoked', status: 403 };
+      if (!this.design.available)
+        throw { code: 'resource_unavailable', status: 404 };
+      if (write_targets[0].resource_revision !== this.design.revision)
+        throw { code: 'resource_revision_conflict', status: 409 };
+      this.submitted.push(text);
+      return {
+        command_id: command.command_id,
+        conversation_id: target!,
+        status: 'accepted',
+      };
+    }
+  }
+  async function opened(kind: Versions['kind'] = 'artifact') {
+    vi.stubGlobal('crypto', webcrypto);
+    const transport = new Versions({ conversationCount: 1 });
+    transport.kind = kind;
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const send = () =>
+      value.intent(
+        'conversation-a',
+        'conversation.submit',
+        {
+          submission_id: crypto.randomUUID(),
+          text: 'Make it blue',
+          attachment_refs: [],
+          model_selection: { provider_id: 'fixture', model_ref: 'fixture' },
+          write_targets: [
+            {
+              kind,
+              binding_id: 'binding',
+              resource_id: 'resource',
+              binding_revision: '1',
+              resource_revision: 'v1',
+            },
+          ],
+        },
+        '4',
+      );
+    return { transport, value, send };
+  }
+  const sentOnce = (transport: Versions) => {
+    expect(transport.submitted).toEqual(['Make it blue']);
+    expect(transport.asked).toHaveLength(2);
+    expect(new Set(transport.asked).size).toBe(1);
+  };
+
+  it.each(['artifact', 'workspace'] as const)(
+    'goes again under its own id when only its %s has a newer version',
+    async (kind) => {
+      const { transport, send } = await opened(kind);
+      transport.design!.revision = 'v2';
+      expect((await send()).status).toBe('accepted');
+      sentOnce(transport);
+    },
+  );
+
+  it('stays unsent when its code folder now writes somewhere else', async () => {
+    const { transport, send } = await opened('workspace');
+    transport.design!.revision = 'v2';
+    transport.scope = 'elsewhere';
+    await expect(send()).rejects.toMatchObject({
+      code: 'resource_target_changed',
+      message: expect.stringMatching(/^Your message wasn't sent, because/),
+    });
+    expect(transport.asked).toHaveLength(1);
+    expect(transport.submitted).toEqual([]);
+  });
+
+  it('goes again when both the chat and its design have moved on', async () => {
+    const { transport, send } = await opened();
+    transport.revision = '5';
+    transport.design!.revision = 'v2';
+    await send();
+    sentOnce(transport);
+  });
+
+  it('is tried twice at most, and then says it was not sent and why', async () => {
+    const { transport, send } = await opened();
+    let version = 1;
+    transport.moving = () => {
+      transport.design!.revision = `v${++version}`;
+    };
+    await expect(send()).rejects.toMatchObject({
+      code: 'message_behind_resource',
+      message: expect.stringMatching(/^Your message wasn't sent, because/),
+    });
+    expect(transport.asked).toHaveLength(2);
+    expect(transport.submitted).toEqual([]);
+  });
+
+  it.each([
+    ['taken out of the chat', () => null],
+    ['deleted', () => ({ revision: 'v2', available: false })],
+  ])('stays unsent when its design was %s', async (_how, gone) => {
+    const { transport, send } = await opened();
+    transport.revision = '5';
+    transport.design = gone();
+    await expect(send()).rejects.toMatchObject({
+      code: 'message_resource_gone',
+    });
+    expect(transport.asked).toHaveLength(1);
+    expect(transport.submitted).toEqual([]);
+  });
+
+  it.each([
+    [
+      'approval level',
+      (transport: Versions) => {
+        transport.level = 'full';
+      },
+    ],
+    [
+      'incognito',
+      (transport: Versions) => {
+        transport.incognito = true;
+      },
+    ],
+  ])(
+    'never goes by itself into a chat whose %s was changed elsewhere',
+    async (_what, change) => {
+      const { transport, value, send } = await opened();
+      transport.revision = '5';
+      change(transport);
+      await expect(send()).rejects.toMatchObject({
+        code: 'message_chat_changed',
+      });
+      expect(transport.asked).toHaveLength(1);
+      await flush();
+      // The page shows how the chat is now.
+      expect(value.getSnapshot().conversation?.revision).toBe('5');
+    },
+  );
+});
+
+describe("a message sent right after the person's own change (U131)", () => {
+  /** A Row-Bot that keeps one chat's settings and revision; its answers can be held. */
+  class Held extends FixtureTransport {
+    chat = {
+      revision: '9',
+      approval_mode: 'approve',
+      profile_id: '',
+      runtime_mode: 'agent',
+      model: 'fixture::one',
+      folder: true,
+      incognito: false,
+    };
+    /** Agents with a level of their own. */
+    strict: Record<string, string> = {};
+    gate: Promise<void> = Promise.resolve();
+    refusal: unknown = null;
+    /** The next read of the settings answers with these, from before a change. */
+    late: wire.ConversationWorkspace | null = null;
+    asked: string[] = [];
+    ran: { text: string; level: string; incognito: boolean; model: string }[] =
+      [];
+    level() {
+      return this.strict[this.chat.profile_id] ?? this.chat.approval_mode;
+    }
+    /** Changed here or on another device. */
+    change(patch: Partial<Held['chat']>) {
+      Object.assign(this.chat, patch, {
+        revision: String(Number(this.chat.revision) + 1),
+      });
+    }
+    async getConversation(id: string) {
+      const row = this.conversations.find((item) => item.id === id)!;
+      const { revision, incognito } = this.chat;
+      return { ...structuredClone(row), revision, incognito };
+    }
+    async workspace(id: string): Promise<wire.ConversationWorkspace> {
+      const { late } = this;
+      this.late = null;
+      if (late) return late;
+      return structuredClone({
+        conversation_id: id,
+        revision: this.chat.revision,
+        controls: {
+          approval_mode: this.level(),
+          profile_id: this.chat.profile_id,
+          runtime_mode: this.chat.runtime_mode,
+          model_selection: {
+            provider_id: 'fixture',
+            model_ref: this.chat.model,
+          },
+        },
+        resources: [],
+      }) as unknown as wire.ConversationWorkspace;
+    }
+    async command(
+      target: string | null,
+      command: Command,
+    ): Promise<CommandReceipt> {
+      const done = (): CommandReceipt => ({
+        command_id: command.command_id,
+        conversation_id: target!,
+        revision: this.chat.revision,
+        status: 'completed',
+      });
+      const message = ['conversation.submit', 'conversation.steer'].includes(
+        command.type,
+      );
+      if (message) this.asked.push(command.command_id);
+      else {
+        await this.gate;
+        if (this.refusal) throw this.refusal;
+      }
+      if (command.expected_revision !== this.chat.revision)
+        throw { code: 'revision_conflict', status: 409 };
+      const payload = command.payload as Record<string, never>;
+      if (message) {
+        this.ran.push({
+          text: payload.text,
+          level: this.level(),
+          incognito: this.chat.incognito,
+          model: this.chat.model,
+        });
+        return { ...done(), status: 'accepted' };
+      }
+      if (command.type === 'conversation.controls')
+        this.change({
+          // As Row-Bot does: an agent's own level, sent back, isn't the person's choice.
+          ...(payload.approval_mode !== this.level() && {
+            approval_mode: payload.approval_mode,
+          }),
+          profile_id: payload.profile_id,
+          runtime_mode: payload.runtime_mode,
+          model: (payload.model_selection as { model_ref: string }).model_ref,
+        });
+      else if (command.type === 'conversation.incognito')
+        this.change({ incognito: payload.incognito });
+      else this.change({ folder: false });
+      return done();
+    }
+  }
+  async function opened() {
+    vi.stubGlobal('crypto', webcrypto);
+    const transport = new Held({ conversationCount: 1 });
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const now = () => value.getSnapshot();
+    const controls = (patch: object) => {
+      const { controls: current, revision } = now().workspace!;
+      return value.intent(
+        'conversation-a',
+        'conversation.controls',
+        { ...current, ...patch },
+        revision,
+      );
+    };
+    /** As the composer sends: what it waits for, then the message at the chat as it is by then. */
+    const send = async (
+      type: 'conversation.submit' | 'conversation.steer' = 'conversation.steer',
+    ) => {
+      const seen = await value.controlsSettled('conversation-a');
+      return value.intent(
+        'conversation-a',
+        type,
+        type === 'conversation.steer'
+          ? {
+              steering_id: crypto.randomUUID(),
+              text: 'And this',
+              attachment_refs: [],
+            }
+          : {
+              submission_id: crypto.randomUUID(),
+              text: 'And this',
+              attachment_refs: [],
+              model_selection: now().workspace!.controls!.model_selection,
+            },
+        now().conversation!.revision,
+        undefined,
+        { seen },
+      );
+    };
+    /** Row-Bot's answers to a change wait until this is called. */
+    const hold = () => {
+      let answer!: () => void;
+      transport.gate = new Promise((resolve) => (answer = resolve));
+      return answer;
+    };
+    return { transport, value, controls, send, hold };
+  }
+  it('never puts the level shown back to one read before a change', async () => {
+    const { transport, value, controls } = await opened();
+    const before = await transport.workspace('conversation-a');
+    await controls({ approval_mode: 'block' });
+    transport.late = before;
+    await value.refreshWorkspace();
+    expect(value.getSnapshot().workspace!.controls!.approval_mode).toBe(
+      'block',
+    );
+  });
+
+  it('shows the level that holds when it changes while the chat is read or opened', async () => {
+    const { transport, value } = await opened();
+    const level = () => value.getSnapshot().workspace!.controls!.approval_mode;
+    transport.late = await transport.workspace('conversation-a');
+    transport.change({ approval_mode: 'block' });
+    await value.refreshWorkspace();
+    expect(level()).toBe('block');
+    transport.late = await transport.workspace('conversation-a');
+    transport.change({ approval_mode: 'auto' });
+    await value.selectConversation('conversation-a');
+    await flush();
+    expect(level()).toBe('auto');
+  });
+
+  it('reads the controls of a chat that is open or not, and shows them when it is', async () => {
+    const { transport, value } = await opened();
+    transport.change({ approval_mode: 'block' });
+    const now = await value.controlsNow('conversation-a');
+    expect(now?.controls?.approval_mode).toBe('block');
+    expect(value.getSnapshot().workspace!.controls!.approval_mode).toBe(
+      'block',
+    );
+    transport.workspace = vi.fn().mockRejectedValue({ code: 'not_found' });
+    expect(await value.controlsNow('conversation-b')).toBeNull();
+  });
+
+  type Opened = Awaited<ReturnType<typeof opened>>;
+  const incognito = ({ value }: Opened) =>
+    value.intent(
+      'conversation-a',
+      'conversation.incognito',
+      { incognito: true },
+      value.getSnapshot().conversation!.revision,
+    );
+  const changes: [string, (chat: Opened) => Promise<unknown>, object][] = [
+    [
+      'level',
+      ({ controls }) => controls({ approval_mode: 'block' }),
+      { level: 'block' },
+    ],
+    [
+      'looser level',
+      ({ controls }) => controls({ approval_mode: 'full' }),
+      { level: 'full' },
+    ],
+    [
+      'model',
+      ({ controls }) =>
+        controls({
+          model_selection: {
+            provider_id: 'fixture',
+            model_ref: 'fixture::two',
+          },
+        }),
+      { model: 'fixture::two' },
+    ],
+    ['agent', ({ controls }) => controls({ profile_id: 'writer' }), {}],
+    ['mode', ({ controls }) => controls({ runtime_mode: 'chat_only' }), {}],
+    [
+      'thinking level',
+      ({ controls }) =>
+        controls({
+          reasoning: {
+            model_ref: 'fixture::one',
+            capability_revision: 'a',
+            selection: { kind: 'provider_default' },
+          },
+        }),
+      {},
+    ],
+    [
+      'folder',
+      ({ value }) =>
+        value.intent(
+          'conversation-a',
+          'conversation.unbind',
+          { binding_id: 'binding' },
+          value.getSnapshot().conversation!.revision,
+        ),
+      {},
+    ],
+    ['incognito', incognito, { incognito: true }],
+  ];
+
+  for (const type of ['conversation.steer', 'conversation.submit'] as const) {
+    it.each(changes)(
+      `waits for their %s, then goes once with it (${type})`,
+      async (_what, change, expected) => {
+        const chat = await opened();
+        const answer = chat.hold();
+        const changing = change(chat);
+        const sending = chat.send(type);
+        await flush();
+        expect(chat.transport.asked).toEqual([]);
+        answer();
+        await Promise.all([changing, sending]);
+        expect(chat.transport.ran).toEqual([
+          expect.objectContaining({ text: 'And this', ...expected }),
+        ]);
+        // Not refused first: it carried the version their change made.
+        expect(chat.transport.asked).toHaveLength(1);
+      },
+    );
+
+    it.each(changes)(
+      `stays unsent when their %s isn't saved, until they send it again (${type})`,
+      async (_what, change) => {
+        const chat = await opened();
+        const answer = chat.hold();
+        chat.transport.refusal = { code: 'generation_active', status: 409 };
+        const changing = change(chat).catch(() => undefined);
+        const sending = chat.send(type);
+        sending.catch(() => undefined);
+        answer();
+        await changing;
+        await expect(sending).rejects.toMatchObject({
+          code: 'message_change_failed',
+          message: expect.stringMatching(/^Your message wasn't sent, because/),
+        });
+        expect(chat.transport.asked).toEqual([]);
+        await chat.send(type);
+        expect(chat.transport.ran).toEqual([
+          {
+            text: 'And this',
+            level: 'approve',
+            incognito: false,
+            model: 'fixture::one',
+          },
+        ]);
+      },
+    );
+  }
+
+  it.each([
+    ['approval level', { approval_mode: 'full' }],
+    ['incognito', { incognito: true }],
+  ])(
+    'keeps a message whose %s another device changed while it waited',
+    async (_what, elsewhere) => {
+      const chat = await opened();
+      const answer = chat.hold();
+      const changing = chat
+        .controls({ runtime_mode: 'chat_only' })
+        .then(() => chat.transport.change(elsewhere))
+        // Read by this window before the message goes.
+        .then(() => chat.value.refreshWorkspace());
+      chat.value.holdSends('conversation-a', changing);
+      const sending = chat.send();
+      sending.catch(() => undefined);
+      answer();
+      await changing;
+      await expect(sending).rejects.toMatchObject({
+        code: 'message_chat_changed',
+      });
+      expect(chat.transport.ran).toEqual([]);
+    },
+  );
+
+  it('keeps a message when only the version of a level changed elsewhere has been read', async () => {
+    const chat = await opened();
+    const { workspace } = chat.transport;
+    // The settings come back as they were, the chat itself as it is.
+    const old = await chat.transport.workspace('conversation-a');
+    chat.transport.workspace = async () => old;
+    chat.transport.change({ approval_mode: 'full' });
+    await chat.value.refreshWorkspace();
+    chat.transport.workspace = workspace;
+    await expect(chat.send()).rejects.toMatchObject({
+      code: 'message_chat_changed',
+    });
+    expect(chat.transport.ran).toEqual([]);
+  });
+
+  it('goes under the stricter level of the agent they chose, never under a looser one', async () => {
+    const chat = await opened();
+    chat.transport.strict = { careful: 'block' };
+    let changing = chat.controls({ profile_id: 'careful' });
+    await Promise.all([changing, chat.send()]);
+    expect(chat.transport.ran.map(({ level }) => level)).toEqual(['block']);
+    changing = chat.controls({ profile_id: '' });
+    const sending = chat.send();
+    sending.catch(() => undefined);
+    await changing;
+    // Block was what they saw; without that agent the chat is on Ask.
+    await expect(sending).rejects.toMatchObject({
+      code: 'message_chat_changed',
+    });
+    expect(chat.transport.ran).toHaveLength(1);
+  });
+
+  it('goes with their change though the read after it was from before', async () => {
+    const chat = await opened();
+    chat.transport.late = await chat.transport.workspace('conversation-a');
+    const changing = chat.controls({ approval_mode: 'block' });
+    await Promise.all([changing, chat.send()]);
+    expect(chat.transport.ran.map(({ level }) => level)).toEqual(['block']);
+  });
+
+  it('waits for a control that has to try its change again', async () => {
+    const chat = await opened();
+    chat.transport.change({});
+    const block = () => chat.controls({ approval_mode: 'block' });
+    // As the composer's controls save: after any earlier choice, and once more on what the chat is by then.
+    const saved = Promise.resolve().then(() =>
+      block().catch(async () => {
+        await chat.value.refreshWorkspace();
+        return block();
+      }),
+    );
+    chat.value.changing('conversation-a', 'conversation.controls', saved, {
+      approval_mode: 'block',
+    });
+    await Promise.all([saved, chat.send()]);
+    expect(chat.transport.ran.map(({ level }) => level)).toEqual(['block']);
+  });
+
+  it("doesn't wait for a change made after it was sent", async () => {
+    const chat = await opened();
+    const answer = chat.hold();
+    const sending = chat.send();
+    const changing = chat.controls({ approval_mode: 'full' });
+    await sending;
+    expect(chat.transport.ran.map(({ level }) => level)).toEqual(['approve']);
+    answer();
+    await changing;
   });
 });

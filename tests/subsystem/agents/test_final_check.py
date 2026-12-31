@@ -287,6 +287,39 @@ def test_an_error_during_the_check_leaves_the_first_closing(turns, monkeypatch):
     assert _words(events) == "All of it is in." and events[-1][0] == "error"
 
 
+def test_a_check_the_model_could_not_finish_brings_in_no_backup_model(turns, monkeypatch, tmp_path):
+    """The job is done and answered: a second model would do it again, and the person would read two endings."""
+    from row_bot.providers import backup, saved_model_settings
+
+    class Down(Exception):
+        status_code = 503
+
+    monkeypatch.setattr(saved_model_settings, "SETTINGS_PATH", tmp_path / "model_settings.json")
+    backup.save_setting(enabled=True, ref="model:openai:gpt-5-mini")
+
+    def chat_that_fails_at(request):
+        chat, model = turns(*_work(5), says("All of it is in."), says("The backup's words."))
+        generate = type(model)._generate
+
+        def answer(self, messages, *args, **kwargs):
+            if len(self.seen) == request and not self.failed:
+                self.failed.append(True)
+                raise Down("Service Unavailable")
+            return generate(self, messages, *args, **kwargs)
+
+        monkeypatch.setattr(type(model), "failed", [], raising=False)
+        monkeypatch.setattr(type(model), "_generate", answer)
+        events = chat.send(ASK)
+        monkeypatch.setattr(type(model), "_generate", generate)
+        return events
+
+    events = chat_that_fails_at(6)
+    assert _words(events) == "All of it is in." and events[-1][0] == "error"
+    assert backup.EVENT not in [kind for kind, _ in events]
+    # Before the job is answered the backup takes over as ever.
+    assert backup.EVENT in [kind for kind, _ in chat_that_fails_at(3)]
+
+
 def test_a_check_that_ran_nothing_says_so(turns):
     from row_bot.final_check import NOT_CHECKED
 

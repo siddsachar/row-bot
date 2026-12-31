@@ -16,6 +16,7 @@ import pytest
 
 from row_bot import profile_restore
 from row_bot.application import profile_backup as backup
+from row_bot.data_folder_lock import DataFolderLock
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -271,7 +272,7 @@ def test_a_failed_restore_puts_the_current_profile_back(tmp_path, monkeypatch):
     target.mkdir()
     (target / "tools_config.json").write_text(json.dumps({"enabled": ["mine"]}), encoding="utf-8")
     backup.stage_restore(archive, target, source_name=archive.name)
-    real_move = profile_restore.shutil.move
+    real_move = profile_restore.file_replace.rename
     calls = {"n": 0}
 
     def flaky(src, dst):
@@ -280,7 +281,7 @@ def test_a_failed_restore_puts_the_current_profile_back(tmp_path, monkeypatch):
             raise PermissionError("file in use")
         return real_move(src, dst)
 
-    monkeypatch.setattr(profile_restore.shutil, "move", flaky)
+    monkeypatch.setattr(profile_restore.file_replace, "rename", flaky)
     outcome = profile_restore.apply_pending(target, now=datetime(2026, 9, 29, 9, 0))
     assert outcome["status"] == "failed"
     assert json.loads((target / "tools_config.json").read_text(encoding="utf-8")) == {"enabled": ["mine"]}
@@ -343,8 +344,8 @@ def test_the_server_start_restores_first_and_listens_on_loopback(tmp_path):
     # the modules they import open nothing.
     assert report["loaded"] == ["row_bot", "row_bot.access", "row_bot.access.launcher_control", "row_bot.access.models",
                                 "row_bot.brand", "row_bot.data_folder_lock", "row_bot.data_paths",
-                                "row_bot.environment_secrets", "row_bot.log_redaction", "row_bot.profile_restore",
-                                "row_bot.version"]
+                                "row_bot.environment_secrets", "row_bot.file_replace", "row_bot.log_redaction",
+                                "row_bot.profile_restore", "row_bot.version"]
     assert _rows(target / "threads.db", "SELECT title FROM threads") == [("Kept conversation",)]
 
 
@@ -445,6 +446,55 @@ def test_a_file_that_cant_be_read_is_named_instead_of_failing_the_backup(tmp_pat
     assert result["files"] == 1
 
 
+@pytest.fixture
+def package_run(tmp_path):
+    """Builds a profile while a package runs: its run's folder, with a file open in it, and the lock Row-Bot holds."""
+    held, opened = [], []
+
+    def start(name: str, *, exclusive: bool = False) -> Path:
+        data = tmp_path / name
+        run = data / "plugin_worker_runs" / "0123456789ab"
+        run.mkdir(parents=True)
+        (run / "cache.db").write_bytes(b"half written")
+        opened.append((run / "output.txt").open("w", encoding="utf-8"))
+        (data / "tools_config.json").write_text("{}", encoding="utf-8")
+        lock = DataFolderLock(data / "plugin_worker_runs.lock")
+        assert lock.acquire(exclusive=exclusive)
+        held.append(lock)
+        return data
+
+    yield start
+    for file in opened:
+        file.close()
+    for lock in held:
+        lock.release()
+
+
+@pytest.mark.parametrize("exclusive", [False, True], ids=["package running", "start clearing up"])
+def test_a_backup_made_while_a_package_runs_holds_nothing_of_the_run(tmp_path, package_run, exclusive):
+    """A database the package is still writing can't be copied, and would fail the whole backup."""
+    result = backup.create_backup(package_run("profile", exclusive=exclusive), tmp_path / "out")
+
+    with zipfile.ZipFile(result["path"]) as archive:
+        assert set(archive.namelist()) == {"tools_config.json", backup.MANIFEST}
+    assert result["skipped"] == []
+
+
+def test_a_restore_leaves_the_folders_of_package_runs_where_they_are(tmp_path, package_run):
+    """A program a crash left behind can still use its folder, which Windows then won't move."""
+    data = package_run("profile")
+    older = _zip(tmp_path / "older.zip", {backup.MANIFEST: _manifest(), "tools_config.json": '{"enabled": []}',
+                                          "plugin_worker_runs/ba9876543210/cache.txt": "another computer's"})
+    backup.stage_restore(older, data, source_name="older.zip", app_version="4.9.1")
+
+    applied = profile_restore.apply_pending(data)
+
+    assert applied["status"] == "applied"
+    assert (data / "tools_config.json").read_text(encoding="utf-8") == '{"enabled": []}'
+    assert [run.name for run in (data / "plugin_worker_runs").iterdir()] == ["0123456789ab"]
+    assert [entry.name for entry in (data / applied["kept_aside"]).iterdir()] == ["tools_config.json"]
+
+
 def _container(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     """A container's layout: the home is the data folder, so the workspace sits inside it."""
     data = tmp_path / "data"
@@ -509,14 +559,14 @@ def test_a_failed_container_restore_puts_the_workspace_back_too(tmp_path, monkey
     data, workspace = _container(tmp_path, monkeypatch)
     archive = _zip(tmp_path / "backup.zip", {backup.MANIFEST: _manifest(), "tools_config.json": "{}"})
     backup.stage_restore(archive, data, source_name="backup.zip", app_version="4.9.1", outside=(workspace,))
-    real_move = profile_restore.shutil.move
+    real_move = profile_restore.file_replace.rename
 
     def flaky(src, dst):
         if ".restore-pending" in str(src):
             raise PermissionError("file in use")
         return real_move(src, dst)
 
-    monkeypatch.setattr(profile_restore.shutil, "move", flaky)
+    monkeypatch.setattr(profile_restore.file_replace, "rename", flaky)
     outcome = profile_restore.apply_pending(data, now=datetime(2026, 10, 11, 9, 45))
 
     assert outcome["status"] == "failed"
@@ -568,3 +618,24 @@ def test_a_backup_never_reads_claude_codes_sign_in_or_install(tmp_path, monkeypa
     assert applied["status"] == "applied"
     assert json.loads((claude / ".credentials.json").read_text(encoding="utf-8"))["claudeAiOauth"]
     assert (home / ".local" / "bin" / "claude").exists()
+
+
+def test_this_computers_own_download_folders_stay_with_it(tmp_path):
+    """Where downloads are kept, and the old copies still to delete there, are paths of one computer: a restore on
+    another would install into a folder of that name, or delete one."""
+    data = _profile(tmp_path)
+    here = {"downloads_location.json": '{"path": "D:/Models"}', "downloads_leftovers.json": '["D:/Old/kokoro"]'}
+    for name, text in here.items():
+        (data / name).write_text(text, encoding="utf-8")
+    made = backup.create_backup(data, tmp_path / "out")
+    assert not set(here) & set(zipfile.ZipFile(made["path"]).namelist())
+    assert not any("Knowledge" in item for item in made["left_out"])  # It has no documents.
+    # When it was made is read on a computer in any time zone (U130).
+    assert datetime.fromisoformat(made["created_at"]).tzinfo is not None
+
+    with zipfile.ZipFile(made["path"], "a") as older:  # A Row-Bot before 5.6 kept them in its backups.
+        for name in here:
+            older.writestr(name, '["/Users/previousowner/Models"]')
+    backup.stage_restore(Path(made["path"]), data, source_name="older.zip")
+    assert profile_restore.apply_pending(data)["status"] == "applied"
+    assert {name: (data / name).read_text(encoding="utf-8") for name in here} == here

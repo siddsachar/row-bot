@@ -12,9 +12,10 @@ within its ``--timeout``. Nobody is there to answer what stops for a person, so:
   decides first and only what it would ask the person about is refused;
 - a question to the person (``ask_person``) is answered that no person is there to answer, so the agent goes
   on with its recommended option;
-- the round ceiling's wrap-up and the app's carry-on follow-up use their headless lines.
+- the round ceiling's wrap-up and the app's carry-on follow-up use their headless lines;
+- a commit the task asks for, which Git refuses for want of a name, is made in Row-Bot's (``commit_name``).
 
-Those four lines (:func:`harness_text`, reviewed by Learning) are the only model-visible text a run adds, and
+Those lines (:func:`harness_text`, reviewed by Learning) are the only model-visible text a run adds, and
 the output files carry them with their hash. Nothing here weakens a check: shell classification, the sandbox,
 MCP safety and the approval levels decide as in the app.
 """
@@ -23,17 +24,19 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
-import signal
 import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable
 
+from row_bot import file_replace
+from row_bot.cancellation import CancellationScope
+from row_bot.headless import stopping
 from row_bot.headless.cli import (
     API_STYLES,
     EXIT_BUDGET,
@@ -45,6 +48,7 @@ from row_bot.headless.cli import (
     RunOptions,
     UsageError,
 )
+from row_bot.providers.stop_reason import WITHDRAWN
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +64,10 @@ WAIT_POLL_SECONDS = 2.0
 NOT_IN_A_RUN = frozenset({"presentation"})
 # How long a run waits at its end for the video of a recording its task left running.
 SAVE_SECONDS = 15.0
+# How long a run tries to delete its throwaway data folder while something has a file in it open, and with a thread
+# of its own still busy, which may never let go.
+FORGET_SECONDS = 5.0
+BUSY_FORGET_SECONDS = 1.0
 _EXIT_BY_STATUS = {"done": EXIT_DONE, "refused": EXIT_REFUSED, "budget": EXIT_BUDGET,
                    "provider_error": EXIT_PROVIDER, "usage_error": EXIT_USAGE, "error": EXIT_ERROR}
 
@@ -76,6 +84,8 @@ class RunResult:
     model: str = ""
     turns: int = 0
     tool_calls: int = 0
+    # A thread of the run is still busy after it (it didn't stop in time, or a file is still being written).
+    left_busy: bool = False
     refused_actions: list[dict[str, str]] = field(default_factory=list)
     unanswered_questions: int = 0
     prompts: list[str] = field(default_factory=list)
@@ -84,6 +94,8 @@ class RunResult:
     waits: list[dict[str, str]] = field(default_factory=list)
     # Whether the finished work was checked against the task before the answer went out, and in how many steps.
     final_check: dict[str, Any] = field(default_factory=lambda: {"ran": False, "steps": 0})
+    # The stand-in name and address on a commit the run made where Git had none (``commit_name``), else empty.
+    commit_identity: dict[str, str] = field(default_factory=dict)
 
     @property
     def exit_code(self) -> int:
@@ -95,7 +107,8 @@ class RunResult:
 
 
 def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
-    """Run the task to its end and write the output files; the result (its ``exit_code`` is the process's)."""
+    """Run the task to its end, or until a signal stops it, and write the output files with what it did; the result
+    (its ``exit_code`` is the process's). The task runs on a thread of its own (:mod:`row_bot.headless.stopping`)."""
 
     from row_bot.data_folder_lock import FolderInUse, alone
 
@@ -103,33 +116,53 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
     result = RunResult(status="running")
     log = _file_log(options.output_dir)
     thread_id = ""
+    written = True
+    scope = CancellationScope()
+    signals = stopping.Signals()
+
+    def task() -> None:
+        nonlocal thread_id
+        try:
+            model_ref = _setup(options, data_dir)
+            result.model = model_ref
+            from row_bot.application.data_stores import open_data_stores
+            open_data_stores()  # as the app's start-up does: some readers open threads.db directly
+            thread_id = _new_conversation(model_ref, options)
+            drive(thread_id, model_ref, options, result, scope)
+        except UsageError as exc:
+            result.stop("usage_error", str(exc))
+        except BaseException as exc:  # noqa: BLE001 - recorded; the exit code says it
+            logger.exception("row-bot run failed")
+            result.stop("error", f"{type(exc).__name__}: {exc}")
+
+    def stopped() -> None:
+        logger.warning("row-bot run was stopped by %s; writing what it did so far", signals.name())
+        if result.status == "running":  # Else it ended by itself at that moment.
+            result.stop("budget", f"the run was stopped from outside ({signals.name()}) before it finished")
+
+    def write() -> None:
+        try:
+            _write_outputs(options, result, thread_id, started, throwaway)
+        except Exception as exc:  # noqa: BLE001 - the run's answer is still printed
+            logger.exception("row-bot run couldn't write its output files")
+            result.stop("error", f"the output files weren't written: {type(exc).__name__}: {exc}")
+
     try:
-        with alone(data_dir, message=FOLDER_IN_USE), _stopped_by_sigterm() as driving:
-            try:
-                model_ref = _setup(options, data_dir)
-                result.model = model_ref
-                from row_bot.application.data_stores import open_data_stores
-                open_data_stores()  # as the app's start-up does: some readers open threads.db directly
-                thread_id = _new_conversation(model_ref, options)
-                drive(thread_id, model_ref, options, result)
-            except UsageError as exc:
-                result.stop("usage_error", str(exc))
-            except _Terminated:
-                logger.warning("row-bot run was stopped by SIGTERM; writing what it did so far")
-                result.stop("budget", "the run was stopped from outside (SIGTERM) before it finished")
-            except Exception as exc:  # noqa: BLE001 - recorded; the exit code says it
-                logger.exception("row-bot run failed")
-                result.stop("error", f"{type(exc).__name__}: {exc}")
-            driving.clear()
+        with alone(data_dir, message=FOLDER_IN_USE), signals.listening():
+            if not stopping.run_until_stopped(task, signals, stopped, lambda: scope.cancel("stopped")):
+                result.left_busy = True
+                logger.warning("Something the run was doing didn't stop in time; its files are written without it")
             if options.output_dir is not None:
-                try:
-                    _write_outputs(options, result, thread_id, started, throwaway)
-                except Exception as exc:  # noqa: BLE001 - the run's answer is still printed
-                    logger.exception("row-bot run couldn't write its output files")
-                    result.stop("error", f"the output files weren't written: {type(exc).__name__}: {exc}")
+                written = stopping.run_within(stopping.WRITE_SECONDS, write, "row-bot-run-write")
+                if not written:
+                    result.left_busy = True
+                    late = f"the output files weren't written in {stopping.WRITE_SECONDS:g} seconds"
+                    result.stop("error", late)
+                    _say(late)
+            signals.ctrl_c_interrupts_again()  # It skips the wait for a recording.
             try:
                 _save_recordings(throwaway, started)
-            except Exception:  # noqa: BLE001 - the run's result stands
+            except (Exception, KeyboardInterrupt):  # noqa: BLE001 - the run's result stands
                 logger.warning("A recording the run started may not be saved", exc_info=True)
     except FolderInUse as exc:
         result.stop("usage_error", str(exc))
@@ -145,11 +178,13 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
                 sandboxes.stop_all()
             except Exception:  # noqa: BLE001 - the run's result stands
                 logger.warning("A sandbox the run started may still be running", exc_info=True)
-        if log is not None:
+        if log is not None and not written:  # Not closed: the folder it is in may hang too.
+            logging.getLogger().removeHandler(log)
+        if throwaway:
+            _forget(data_dir, BUSY_FORGET_SECONDS if result.left_busy else FORGET_SECONDS)
+        if log is not None and written:
             logging.getLogger().removeHandler(log)
             log.close()
-        if throwaway:
-            _forget(data_dir)
     return result
 
 
@@ -195,44 +230,44 @@ def _say(line: str) -> None:
     print(f"row-bot run: {line}", file=sys.stderr, flush=True)
 
 
-class _Terminated(BaseException):
-    """SIGTERM reached a run while it drove its task."""
+def _forget(data_dir: Path, seconds: float) -> None:
+    """Delete the throwaway data folder. Windows keeps a file something has open: what this process has open is
+    closed first, and what is left is tried again for *seconds* at most; a stop signal ends that wait. A folder that
+    stays is named, as it holds the run's chat."""
+
+    signals = stopping.Signals()
+    over = threading.Event()
+
+    def forget() -> None:
+        stopping.run_within(seconds / 2, _let_go, "row-bot-run-let-go", signals)
+        while True:
+            shutil.rmtree(data_dir, ignore_errors=True)
+            if not data_dir.exists() or signals.heard or over.wait(0.1):
+                return
+
+    with signals.listening():
+        stopping.run_within(seconds, forget, "row-bot-run-forget")
+    over.set()
+    if data_dir.exists():
+        left = [str(Path(folder, name).relative_to(data_dir)) for folder, _, names in os.walk(data_dir) for name in names]
+        logger.info("The run's throwaway data folder wasn't deleted: %s (%s)", data_dir, ", ".join(left[:10]))
+        _say(f"this run's throwaway data folder wasn't deleted, and it holds its chat. Delete it yourself: {data_dir}")
 
 
-@contextmanager
-def _stopped_by_sigterm() -> Iterator[threading.Event]:
-    """While the event is set, SIGTERM stops the run with what it did so far, so its files are still written (T6, 6
-    Dec: a benchmark that stopped a run at its time limit got no trajectory). A second one waits for the files."""
-    driving = threading.Event()
-    driving.set()
+def _let_go() -> None:
+    """Close what this process has open in the data folder. The activity log's last rows are written first (its own
+    thread writes them, one for a command that was just stopped too), and the browser, the slowest, goes last."""
 
-    def stop(_signum: int, _frame: Any) -> None:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        if driving.is_set():
-            driving.clear()
-            raise _Terminated
-
-    try:
-        before = signal.signal(signal.SIGTERM, stop)
-    except (ValueError, OSError):  # Not the main thread: nothing to catch it with.
-        yield driving
-        return
-    try:
-        yield driving
-    finally:
-        signal.signal(signal.SIGTERM, before)
-
-
-def _forget(data_dir: Path) -> None:
-    """Delete the throwaway data folder, its conversation database closed first (Windows keeps open files)."""
-
-    threads = sys.modules.get("row_bot.threads")
-    if threads is not None:
-        try:
-            threads.conn.close()
-        except Exception:  # noqa: BLE001 - the folder goes all the same, or what is left with it
-            logger.debug("The conversation database didn't close", exc_info=True)
-    shutil.rmtree(data_dir, ignore_errors=True)
+    for name, close in (("activity_log", lambda module: module.flush(1.0)),
+                        ("background_processes", lambda module: module.close_logs()),
+                        ("threads", lambda module: module.conn.close()),
+                        ("tools.browser_tool", lambda module: module.get_session_manager().kill_all())):
+        module = sys.modules.get(f"row_bot.{name}")
+        if module is not None:
+            try:
+                close(module)
+            except Exception:  # noqa: BLE001 - the folder goes all the same, or what is left with it
+                logger.debug("%s didn't close", name, exc_info=True)
 
 
 # ── Set-up ───────────────────────────────────────────────────────────────────
@@ -277,10 +312,12 @@ def _setup(options: RunOptions, data_dir: Path) -> str:
 
 
 def _endpoint_model(options: RunOptions, key: str | None) -> str:
-    """The endpoint at ``--base-url`` as this data folder's own custom endpoint, and its model's ref."""
+    """The endpoint at ``--base-url`` as this data folder's own custom endpoint, and its model's ref. With
+    ``--sees-images`` its model is shown pictures, and they go to no other model."""
 
-    from row_bot.providers import custom
+    from row_bot.providers import backup, custom
     from row_bot.providers.selection import model_ref
+    from row_bot.vision_runtime import get_vision_service
 
     endpoint: dict[str, Any] = {
         "id": RUN_ENDPOINT_ID, "name": "row-bot run", "base_url": options.base_url,
@@ -289,8 +326,18 @@ def _endpoint_model(options: RunOptions, key: str | None) -> str:
     }
     if options.reasoning_effort:
         endpoint["reasoning_effort"] = options.reasoning_effort
+    # What an earlier run in this data folder stated stays, but only this run's flag says its model sees images.
+    earlier = (custom.get_custom_endpoint(RUN_ENDPOINT_ID) or {}).get("manual_capabilities") or {}
+    stated = {name: value for name, value in earlier.items() if name != "vision"}
     if options.context_window:
-        endpoint["manual_capabilities"] = {"context_window": options.context_window}
+        stated["context_window"] = options.context_window
+    if options.sees_images:
+        stated["vision"] = True
+        # A named data folder can have a Vision model, a way to watch videos or a backup model of its own.
+        get_vision_service().only_chat_model = True
+        backup.off_in_this_process = True
+    if stated or earlier:
+        endpoint["manual_capabilities"] = stated
     custom.save_custom_endpoint(endpoint)
     custom.declare_endpoint_model(RUN_ENDPOINT_ID, options.model)
     return model_ref(custom.custom_provider_id(RUN_ENDPOINT_ID), options.model)
@@ -360,17 +407,20 @@ def _new_conversation(model_ref: str, options: RunOptions) -> str:
 # ── The turns ────────────────────────────────────────────────────────────────
 
 
-def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult | None = None) -> RunResult:
+def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult | None = None,
+          scope: CancellationScope | None = None) -> RunResult:
     """Run the task on the conversation *thread_id*: its turn, then the follow-up the app would start after it,
     if any, and the turn of each wait it sets once that wait ends, answering what waits for a person as nobody
     can. The settled result. Unlike the app, a reply that stops on its next step again after a carry-on that used
-    tools gets another, when the stop check says a clear YES (``MAX_CARRY_ONS`` in all); a file check stays once."""
+    tools gets another, when the stop check says a clear YES (``MAX_CARRY_ONS`` in all); a file check stays once.
+    Cancelling *scope* ends it early; who does so says why in *result* first."""
 
     import row_bot.agent as agent
     from row_bot import waits
-    from row_bot.cancellation import CancellationScope, use_cancellation_scope
+    from row_bot.cancellation import use_cancellation_scope
     from row_bot.prompts import for_a_command_line_run
     from row_bot.application.conversation_followups import MAX_CARRY_ONS, followup_after, stopped_on_next_step
+    from row_bot.headless import commit_name
     from row_bot.tools import registry
     from row_bot.tools.approval_gate import nobody_to_ask
     from row_bot.tools.shell_tool import waits_end_by
@@ -378,19 +428,20 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     tools = [tool.name for tool in registry.get_enabled_tools() if tool.name not in NOT_IN_A_RUN]
     # As a chat's Stop does, --timeout ends what is going on at that moment too: a request the model hasn't answered
     # (one that never would be held the run for over an hour), a command it waits for (U52).
-    stop = threading.Event()
-    scope = CancellationScope(stop)
+    scope = scope if scope is not None else CancellationScope()
+    stop = scope.stop_event
+    ran_out = f"the run's --timeout of {options.timeout or 0:g} seconds ran out"
     timer = threading.Timer(options.timeout, lambda: scope.cancel("time_limit")) if options.timeout else None
     if timer is not None:
         timer.daemon = True
         timer.start()
-    result = result if result is not None else RunResult()
-    result.status = "running"
+    result = result if result is not None else RunResult(status="running")
     prompt: str | None = options.task
     carry_ons = 0
     try:
         with (use_cancellation_scope(scope), nobody_to_ask(), waits_end_by(options.timeout),
-              for_a_command_line_run()):
+              for_a_command_line_run(),
+              commit_name.for_the_task(options.task, options.approval_mode, result.commit_identity)):
             while prompt is not None and result.status == "running":
                 result.turns += 1
                 result.last_reply = ""
@@ -410,7 +461,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
                 else:
                     result.stop("refused", f"the turn still waited for a person after {MAX_ANSWERS} answers")
                 if stop.is_set():
-                    result.stop("budget", f"the run's --timeout of {options.timeout:g} seconds ran out")
+                    result.stop("budget", ran_out)
                 if result.status != "running":
                     break
                 again = result.turns > 1
@@ -431,13 +482,14 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
                 # A wait the model set (a background job to finish, a time to come) starts its turn when it ends,
                 # as the app's ticker would start it: the run waits for it, within its --timeout.
                 prompt = _when_a_wait_ends(thread_id, stop, result)
+                if result.status != "running":  # Stopped from outside while it waited.
+                    break
                 if prompt is None and stop.is_set() and (awaited := _awaited(thread_id)):
                     for record in awaited:
                         waits.stop(record["id"], by="row-bot")
                         result.waits.append({"label": record["label"], "outcome": "timed_out"})
                     labels = "; ".join(f"“{record['label']}”" for record in awaited)
-                    result.stop("budget", f"the run's --timeout of {options.timeout:g} seconds ran out while it "
-                                f"waited for {labels}")
+                    result.stop("budget", f"{ran_out} while it waited for {labels}")
                 elif prompt is None and owed:
                     result.reason = (f"stopped after {carry_ons} carry-on(s); the last reply still says what it "
                                      "would do next")
@@ -484,7 +536,7 @@ def _consume(events: Iterable[tuple[str, Any]], result: RunResult) -> list[dict[
     for kind, payload in events:
         if kind == "token":
             result.last_reply += str(payload or "")
-        elif kind == "tool_done":
+        elif kind == "tool_done" or (kind == "provider_refusal" and payload.get("code") == WITHDRAWN):
             result.last_reply = ""
         elif kind == "done":
             result.answer = str(payload or "")
@@ -537,9 +589,10 @@ def _file_log(output_dir: Path | None) -> logging.Handler | None:
         return None
     output_dir.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(output_dir / "row-bot.log", encoding="utf-8")
-    from row_bot.log_redaction import protect
+    from row_bot.log_redaction import protect, quiet_libraries
 
     protect(handler)
+    quiet_libraries()  # As in the app: a request's address can hold the words searched.
     handler.setLevel(logging.INFO)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.getLogger().addHandler(handler)
@@ -556,13 +609,14 @@ def harness_text() -> dict[str, Any]:
     from row_bot import final_check
     from row_bot.agent import HEADLESS_WRAP_UP
     from row_bot.application.conversation_followups import HEADLESS_CARRY_ON_PROMPT
+    from row_bot.headless.commit_name import COMMIT_NOTE
     from row_bot.prompts import COMMAND_LINE_RUN_GUIDELINE
     from row_bot.tools.approval_gate import NO_PERSON_REFUSAL
 
     lines = {"refused_action": NO_PERSON_REFUSAL, "unanswered_question": questions.NO_PERSON_ANSWER,
              "round_ceiling_wrap_up": HEADLESS_WRAP_UP, "carry_on": HEADLESS_CARRY_ON_PROMPT,
-             "benchmark_task": COMMAND_LINE_RUN_GUIDELINE, "final_check": final_check.CHECK_NOTE,
-             "final_check_ran_nothing": final_check.NOT_CHECKED.strip()}
+             "benchmark_task": COMMAND_LINE_RUN_GUIDELINE, "commit_without_a_name": COMMIT_NOTE,
+             "final_check": final_check.CHECK_NOTE, "final_check_ran_nothing": final_check.NOT_CHECKED.strip()}
     digest = hashlib.sha256(json.dumps(lines, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return {"sha256": digest, "lines": lines}
 
@@ -614,12 +668,14 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         "settings": {"api_style": options.api_style if options.base_url else "", "context_window":
                      options.context_window, "max_output_tokens": options.max_output_tokens,
                      "reasoning_effort": options.reasoning_effort, "timeout": options.timeout,
-                     "max_rounds": options.max_rounds},
+                     "max_rounds": options.max_rounds,
+                     "sees_images": bool(options.base_url and options.sees_images)},
         "turns": result.turns,
         "refused_actions": result.refused_actions,
         "unanswered_questions": result.unanswered_questions,
         "waits": result.waits,
         "final_check": result.final_check,
+        "commit_identity": result.commit_identity or None,
         "usage": usage,
         "harness_text": text,
         "started_at": _iso(started),
@@ -630,7 +686,8 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         messages, session_id=thread_id or "row-bot-run", agent_version=__version__, model_name=result.model,
         prompts=result.prompts, usage=usage, agent_extra={"harness_text": text},
         extra={"status": result.status, "exit_code": result.exit_code, "reason": result.reason,
-               "approval": options.approval, "refused_actions": result.refused_actions, "waits": result.waits},
+               "approval": options.approval, "refused_actions": result.refused_actions, "waits": result.waits,
+               "commit_identity": result.commit_identity or None},
     )
     _write(folder / "trajectory.json", json.dumps(trajectory, ensure_ascii=False, indent=1, default=str))
     _write(folder / "answer.md", result.answer)
@@ -638,7 +695,14 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
 
 
 def _write(path: Path, text: str) -> None:
-    path.write_bytes(text.encode("utf-8"))  # "\n" line endings on every system
+    """The whole file or none of it, whenever the process ends. Unlike Row-Bot's private files (``write_atomic``),
+    others on the computer may read it as any new file: a benchmark's runner is often another user."""
+    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        partial.write_bytes(text.encode("utf-8"))  # "\n" line endings on every system
+        file_replace.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def _iso(epoch: float) -> str:

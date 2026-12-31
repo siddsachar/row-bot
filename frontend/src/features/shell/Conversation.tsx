@@ -27,7 +27,13 @@ import type {
   TranscriptRow,
   WriteTarget,
 } from '../../api/types';
-import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import type { SeenChat } from '../../api/controller';
+import {
+  ChangeNotSavedError,
+  clientError,
+  notSent,
+  rejectedBeforeRunning,
+} from '../../api/errors';
 import { networkFailure } from '../../api/network-failure';
 import { usePlace } from '../../api/place';
 import { typingAheadFor, useTypedAhead } from './typed-ahead';
@@ -237,6 +243,7 @@ import {
 import {
   modelRefName,
   providerSheetPath,
+  reconnectWords,
   splitModelLabel,
 } from './model-choices';
 import { voiceReasons } from './voice-reasons';
@@ -1354,7 +1361,8 @@ export default function Conversation({
         )
       : undefined;
   const answering = Boolean(running) && answerStreaming(rows, state.activity);
-  // What a local model's silent wait is, when its server says (P1-6c): the
+  // What a reply's silent wait is: Row-Bot's own look through the memories,
+  // or a local model's, when its server says (P1-6c). The
   // newest word from the model's side, whatever else the turn reports.
   const lastModelWord = state.activity
     .filter(({ event }) =>
@@ -1364,7 +1372,9 @@ export default function Conversation({
     )
     .at(-1)?.event;
   const modelWait =
-    running && lastModelWord?.type === 'generation.wait'
+    running &&
+    lastModelWord?.type === 'generation.wait' &&
+    lastModelWord.payload.phase !== 'model'
       ? lastModelWord.payload.phase
       : undefined;
   // The sidebar row follows this conversation's agents and turn as they end,
@@ -1409,7 +1419,11 @@ export default function Conversation({
             setComposerSnapshot(value);
         })
         .catch((cause) => {
-          if (!abort.signal.aborted) setError(clientError(cause).message);
+          if (abort.signal.aborted) return;
+          const problem = clientError(cause);
+          // Nobody asked for this read, and it goes again with the next change or once the line is back. A line
+          // that stays down has its own notice, and what the person pressed says so itself.
+          if (problem.code !== 'network_unavailable') setError(problem.message);
         });
     }, 240);
     return () => {
@@ -2060,6 +2074,8 @@ export default function Conversation({
     let checking = false;
     let sendControls = controls;
     let sendRevision = state.conversation?.revision ?? '';
+    // The approval level and incognito the message was sent under: it goes under no other.
+    let seen: SeenChat | undefined;
     // Whether the sent text left the composer before Row-Bot had it.
     let cleared = false;
     try {
@@ -2068,7 +2084,7 @@ export default function Conversation({
       if (!claim) {
         // A model or mode change that is still saving goes first, so this
         // message carries it and the revision it made (B109).
-        await controller.controlsSettled?.(target);
+        seen = await controller.controlsSettled?.(target);
         if (
           !(
             current() ||
@@ -2085,6 +2101,18 @@ export default function Conversation({
           sendControls = latest.workspace.controls;
         if (latest.conversation?.id === target)
           sendRevision = latest.conversation.revision;
+        // The person's own edit of the design, saved just now, made a version of its own (U113).
+        const attached = latest.workspace;
+        if (attached?.conversation_id === target)
+          targets = targets.map((item) => {
+            const of = (rows: ResourceView[]) =>
+              rows.find((row) => row.binding.binding_id === item.binding_id);
+            const now = of(attached.resources);
+            // Never one that writes somewhere else than what the person saw.
+            return now && now.write_scope === of(resources)?.write_scope
+              ? { ...item, resource_revision: now.resource_revision }
+              : item;
+          });
         if (!text || !capturedDraft || !sendControls?.model_selection) return;
         if (resumeKey && commandReceipts.read(resumeKey)) {
           setResumeClaim({
@@ -2149,25 +2177,8 @@ export default function Conversation({
           captured?.commandId === sent.commandId &&
           captured.conversation === target &&
           controller.getSnapshot().handshake?.instance_id === instance
-        ) {
-          // Anything typed after it stays (found live: a quick follow-up
-          // joined the sent text, which then waited there to be sent a
-          // second time).
-          const now = controller.getDraft(target);
-          if (now === captured.value)
-            controller.setDraft(target, { text: '', attachments: [] });
-          else if (now.text.startsWith(captured.value.text)) {
-            const sentFiles = new Set(
-              captured.value.attachments.map((a) => a.attachment_ref),
-            );
-            controller.setDraft(target, {
-              text: now.text.slice(captured.value.text.length).trimStart(),
-              attachments: now.attachments.filter(
-                (a) => !sentFiles.has(a.attachment_ref),
-              ),
-            });
-          }
-        }
+        )
+          leavesBox(target, captured.value);
       };
       // What didn't come from the box (Retry, a reply's button) can't have been changed in it.
       const fromBox = cleared;
@@ -2199,7 +2210,7 @@ export default function Conversation({
           },
           sendRevision,
           sent.commandId,
-          { onReceipt: leaveComposer },
+          { onReceipt: leaveComposer, seen },
         );
       };
       const receipt = checking
@@ -2226,15 +2237,17 @@ export default function Conversation({
           controller.showLatest();
         }
       } else if (current()) {
-        const refused = clientError({ code: receipt.code });
+        const refused = notSent({ code: receipt.code });
         if (receipt.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
         } else setError('');
       }
     } catch (cause) {
-      if (current()) {
-        const safe = clientError(cause);
+      // Said also when the line went with it.
+      if (cause instanceof ChangeNotSavedError) staysUnsent(target, cause);
+      else if (current()) {
+        const safe = notSent(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
         else if (claim && cause instanceof NeverSentError) {
           dropClaim(scope, claim.commandId);
@@ -2245,11 +2258,7 @@ export default function Conversation({
           // the request is dropped instead of blocking the composer (B107).
           dropClaim(scope, claim.commandId);
           // The chat is read again by now, so pressing Send once more is enough.
-          setError(
-            safe.code === 'revision_conflict'
-              ? 'This chat just changed in another window or on another device. Your message is still here: check the chat, then send it again.'
-              : safe,
-          );
+          setError(safe);
         } else setError(claim ? '' : safe);
       }
     } finally {
@@ -2578,9 +2587,12 @@ export default function Conversation({
   // "Send without it" goes as the chat is by then: the turn it was asked in may
   // have ended, or another begun. Just after a turn it goes once the chat is
   // ready, unless the message was changed or the person left the chat.
+  // A message whose turn ended while it waited for the person's own change goes
+  // the same way (U131), if the chat is still as they saw it.
   const [sendWithout, setSendWithout] = useState<{
     conversationId: string;
     text: string;
+    seen?: SeenChat;
   } | null>(null);
   const sendWithoutReady =
     state.status === 'ready' &&
@@ -2590,7 +2602,13 @@ export default function Conversation({
         (!busy &&
           (sendActionReady ||
             state.workspace?.model_status?.state === 'unavailable')));
-  const sendWithoutFailed = useEffectEvent(() => {
+  const sendWithoutFailed = useEffectEvent((seen?: SeenChat) => {
+    try {
+      if (seen) controller.stillAsSeen(id!, seen);
+    } catch (cause) {
+      setError(clientError(cause));
+      return;
+    }
     if (running) queueTyped();
     else send();
   });
@@ -2600,7 +2618,7 @@ export default function Conversation({
       sendWithout.conversationId !== id || draft.text !== sendWithout.text;
     if (!changed && !sendWithoutReady) return;
     setSendWithout(null);
-    if (!changed) sendWithoutFailed();
+    if (!changed) sendWithoutFailed(sendWithout.seen);
   }, [sendWithout, id, draft.text, sendWithoutReady]);
   const sendFirstPrompt = useEffectEvent(() => send());
   useEffect(() => {
@@ -2815,10 +2833,42 @@ export default function Conversation({
     );
     return true;
   }
+  /**
+   * What was sent leaves the box; anything typed after it stays (found live: a
+   * quick follow-up joined the sent text, which then waited there to be sent a
+   * second time).
+   */
+  function leavesBox(
+    target: string,
+    sent: ReturnType<typeof controller.getDraft>,
+  ) {
+    const now = controller.getDraft(target);
+    if (now === sent)
+      controller.setDraft(target, { text: '', attachments: [] });
+    else if (now.text.startsWith(sent.text)) {
+      const files = new Set(sent.attachments.map((a) => a.attachment_ref));
+      controller.setDraft(target, {
+        text: now.text.slice(sent.text.length).trimStart(),
+        attachments: now.attachments.filter(
+          (a) => !files.has(a.attachment_ref),
+        ),
+      });
+    }
+  }
+  /** The person's own change just before the message failed: it waits in the box, with why (U131). */
+  function staysUnsent(target: string, cause: ChangeNotSavedError) {
+    if (
+      receiptAlive.current &&
+      controller.getSnapshot().selectedConversationId === target
+    )
+      setError(cause.message);
+  }
   async function queueMessage() {
     if (!id || !steeringKey || busy || receiptOperation.current) return;
     receiptOperation.current = true;
     setBusy(true);
+    const pressedAt = Date.now();
+    let seen: SeenChat | undefined;
     const target = id,
       scope = steeringKey,
       selection = controller.getSelectionVersion();
@@ -2845,8 +2895,22 @@ export default function Conversation({
           setUnknown({ key: submitKey, claim: submission });
           return;
         }
-        if (await saysArrived(target)) return;
+        // As it is now: what is typed while it waits is the next one's.
         const captured = controller.getDraft(target);
+        // The person's own change goes first (U131).
+        seen = await controller.controlsSettled?.(target);
+        if (!current() || !stillGoes(pressedAt)) return;
+        if (await saysArrived(target)) return;
+        // Row-Bot finished answering meanwhile: it goes as the next message.
+        const turn = controller.getSnapshot().projection?.generation;
+        if (!turn || turn.quiesced) {
+          setSendWithout({
+            conversationId: target,
+            text: captured.text,
+            seen,
+          });
+          return;
+        }
         if (!captured.text.trim() || captured.text.length > 16000) {
           if (current())
             setError(
@@ -2869,6 +2933,9 @@ export default function Conversation({
       setError('');
       const captured = steeringDraft.current;
       const { commandId, steeringId } = claim;
+      const latest = controller.getSnapshot().conversation;
+      const revision = (latest?.id === target ? latest : state.conversation!)
+        .revision;
       const result = checking
         ? await settleKept(controller, commandId)
         : await sendKept(
@@ -2884,8 +2951,9 @@ export default function Conversation({
                     (item) => item.attachment_ref,
                   ),
                 },
-                state.conversation!.revision,
+                revision,
                 commandId,
+                { seen },
               ),
             () => sameDraft(controller.getDraft(target), captured!.value),
           );
@@ -2900,10 +2968,9 @@ export default function Conversation({
         if (
           captured?.commandId === claim.commandId &&
           captured.conversation === target &&
-          controller.getSnapshot().handshake?.instance_id === instance &&
-          controller.getDraft(target) === captured.value
+          controller.getSnapshot().handshake?.instance_id === instance
         )
-          controller.setDraft(target, { text: '', attachments: [] });
+          leavesBox(target, captured.value);
         if (current()) {
           setSteeringClaim(null);
           setError('');
@@ -2922,7 +2989,8 @@ export default function Conversation({
         } else setError('');
       }
     } catch (cause) {
-      if (current()) {
+      if (cause instanceof ChangeNotSavedError) staysUnsent(target, cause);
+      else if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
         else if (claim && cause instanceof NeverSentError) {
@@ -3361,9 +3429,17 @@ export default function Conversation({
         item.event.type === 'agent.activity' &&
         item.event.payload.run_id.startsWith('chat-'),
     )?.event;
+  // A chat opened while it waits has missed the event: its row says it.
   const writerQueued =
-    lastWriterEvent?.type === 'agent.activity' &&
-    lastWriterEvent.payload.status === 'queued';
+    lastWriterEvent?.type === 'agent.activity'
+      ? lastWriterEvent.payload.status === 'queued'
+      : Boolean(
+          runningNow &&
+          (
+            state.conversations.find((row) => row.id === id) ??
+            state.conversation
+          )?.folder_wait,
+        );
   // The Outputs pane reads the chat's outputs list again when a tool made or presented a file, and when a turn
   // settles (a video's checks may have made its render final).
   const outputsRefresh = `${
@@ -3468,6 +3544,8 @@ export default function Conversation({
     signIn: string;
     // Why the turn failed: the provider's own words (a plan's limit, no credits); "" if unknown.
     reason: string;
+    // Claude took the reply back under its usage rules.
+    withdrawn: boolean;
   } | null>(null);
   const captureFailure = useEffectEvent((event: string) => {
     const payload =
@@ -3483,6 +3561,7 @@ export default function Conversation({
           : '',
       reason:
         payload?.code === 'sign_in_required' ? '' : (payload?.message ?? ''),
+      withdrawn: payload?.code === 'reply_withdrawn',
     });
   });
   useEffect(() => {
@@ -3509,13 +3588,23 @@ export default function Conversation({
   const failureReason = thisFailure?.reason || keptReason;
   // A workflow's run that tries again by itself says so under its line: nothing here for the person to resume.
   const runRetries = rows.some((row) => row.run_retry);
+  // Claude took the reply back: nothing to resume, and the same question gets the same answer from it.
+  const withdrawn =
+    !isRunning && Boolean(thisFailure?.withdrawn || generation?.withdrawn);
   const interrupted =
     !isRunning &&
     generation?.status === 'interrupted' &&
     !signInNeeded &&
+    !withdrawn &&
     !runRetries;
   const failed =
-    !interrupted && !signInNeeded && !runRetries && Boolean(thisFailure);
+    !interrupted &&
+    !signInNeeded &&
+    !withdrawn &&
+    !runRetries &&
+    Boolean(thisFailure);
+  // The notice's "Edit question" opens that message's own editor.
+  const [editAsked, setEditAsked] = useState('');
   // OpenRouter's free models stop for the day: the next steps, not an error (turn_failure).
   const freeDayUsed =
     (interrupted || failed) && failureReason.startsWith(FREE_DAY_USED);
@@ -3814,11 +3903,17 @@ export default function Conversation({
             submission_id: item.id,
             expected_queue_revision: revision,
             ...(action === 'edit' ? { text } : {}),
+            // For exactly what the list showed; Row-Bot compares it again.
+            ...(action === 'dispatch' && item.stopped?.shown
+              ? { shown: item.stopped.shown }
+              : {}),
           },
           current.revision,
         );
       };
       try {
+        // Send now goes under the person's own change made just before it, too (U131).
+        if (action === 'dispatch') await controller.controlsSettled?.(id);
         try {
           await run(item.revision);
         } catch (cause) {
@@ -3835,7 +3930,12 @@ export default function Conversation({
         }
         if (action === 'remove') waiting.forget(item.id);
       } catch (cause) {
-        setError(clientError(cause), () => waiting.reload());
+        setError(
+          cause instanceof ChangeNotSavedError
+            ? cause.message
+            : clientError(cause),
+          () => waiting.reload(),
+        );
         throw cause;
       } finally {
         waiting.reload();
@@ -4082,6 +4182,7 @@ export default function Conversation({
     (messageId: string, text: string) => forkAction.current(messageId, text),
     [],
   );
+  const editShown = useCallback(() => setEditAsked(''), []);
   const forkFromHere = useCallback(
     (messageId: string) => forkAction.current(messageId),
     [],
@@ -4187,6 +4288,8 @@ export default function Conversation({
             onRetry={
               canRetry && index === lastAssistant ? retryLast : undefined
             }
+            editAsked={Boolean(editAsked) && item.row.message_id === editAsked}
+            onEditShown={editShown}
             onEditResend={turnInFlight ? undefined : editAndResend}
             onFork={turnInFlight ? undefined : forkFromHere}
           />
@@ -4199,6 +4302,8 @@ export default function Conversation({
     computerLine,
     earlierEnd,
     editAndResend,
+    editAsked,
+    editShown,
     forkFromHere,
     heldTurn,
     id,
@@ -4542,7 +4647,7 @@ export default function Conversation({
       ? `Unavailable — ${modelStatus.reason || "it isn't ready right now"}`
       : '';
   const setupWords = reconnect
-    ? 'Reconnect'
+    ? reconnectWords(chatProvider)
     : modelStatus?.state === 'unavailable'
       ? 'Choose another model'
       : anyModel
@@ -4667,7 +4772,9 @@ export default function Conversation({
           ? 'Claude signed you out.'
           : signInNeeded
             ? `Sign in to ${signInNeeded} again.`
-            : `The response was interrupted.${failureReason ? ` ${failureReason}` : ''}`,
+            : withdrawn
+              ? failureReason
+              : `The response was interrupted.${failureReason ? ` ${failureReason}` : ''}`,
       }[generation.status] ?? '')
     : '';
   return (
@@ -4919,6 +5026,9 @@ export default function Conversation({
                   design={resources.some(
                     (item) => item.binding.kind === 'artifact',
                   )}
+                  coordinates={
+                    id && project?.coordinator_id === id ? project.name : ''
+                  }
                 />
               )}
               {id &&
@@ -5005,6 +5115,7 @@ export default function Conversation({
                           answering,
                           local: Boolean(state.workspace?.model_status?.local),
                           modelWait,
+                          folderWait: writerQueued,
                         }}
                       >
                         {browserLive && (
@@ -5123,14 +5234,14 @@ export default function Conversation({
                     <span>
                       {claudeSignedOut
                         ? 'Sign in again to keep using your plan.'
-                        : `Your ${signInNeeded} sign-in can't be used any more. Reconnect it, then ${signInRun ? 'run the workflow' : 'send your message'} again.`}
+                        : `Your ${signInNeeded} sign-in can't be used any more. Sign in, then ${signInRun ? 'run the workflow' : 'send your message'} again.`}
                     </span>
                   </div>
                   <div className="turn-notice-actions">
                     <Button
                       onClick={() => navigate(providerSheetPath(chatProvider))}
                     >
-                      {claudeSignedOut ? 'Sign in again' : 'Reconnect'}
+                      Sign in again
                     </Button>
                   </div>
                 </div>
@@ -5161,6 +5272,40 @@ export default function Conversation({
                     >
                       Add credits
                     </Button>
+                  </div>
+                </div>
+              )}
+              {withdrawn && !runRetries && (
+                <div className="turn-notice" data-tone="warning">
+                  <TriangleAlert className="turn-notice-icon" aria-hidden />
+                  <div className="turn-notice-text">
+                    <strong>The reply was taken back</strong>
+                    <span>{failureReason}</span>
+                  </div>
+                  <div className="turn-notice-actions">
+                    {lastOwn >= 0 && !state.history && (
+                      <Button
+                        onClick={() =>
+                          setEditAsked(items[lastOwn].row.message_id ?? '')
+                        }
+                      >
+                        Edit question
+                      </Button>
+                    )}
+                    {controls && (
+                      <Button onClick={() => setModelPickerOpen(true)}>
+                        Switch model
+                      </Button>
+                    )}
+                    {canSendAgain && (
+                      <Button
+                        variant="ghost"
+                        disabled={sendBlocked || !sendActionReady}
+                        onClick={retryLast}
+                      >
+                        Try again
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -5225,6 +5370,7 @@ export default function Conversation({
                 lastAssistant >= 0 &&
                 !turnInFlight &&
                 !interrupted &&
+                !withdrawn &&
                 !failed && <PhoneCard conversationId={id} />}
               {state.history?.next_cursor && (
                 <div className="transcript-sentinel">
@@ -5313,7 +5459,12 @@ export default function Conversation({
                 <ErrorFix
                   action={error.action}
                   retry={error.retry}
-                  sendNow={nextWaiting ? sendWaitingNow : undefined}
+                  // One that stopped goes only by its own button, beside why.
+                  sendNow={
+                    nextWaiting && !nextWaiting.stopped
+                      ? sendWaitingNow
+                      : undefined
+                  }
                   chooseModel={
                     controls ? () => setModelPickerOpen(true) : undefined
                   }
@@ -5369,6 +5520,7 @@ export default function Conversation({
               items={waitingItems}
               running={turnInFlight}
               busy={busy || state.status !== 'ready'}
+              onCheck={waiting.reload}
               onAction={waitingAction}
             />
             {/* Conversation details list the waits while they show. */}

@@ -165,15 +165,20 @@ def publish_saved_configuration(document: dict[str, Any], *, expected_digest: st
     """Publish exact JSON through the existing metadata-safe file owner."""
     global _config_cache
     if target:
-        from row_bot.plugins.state import publish_mcp_child_configuration
-        return publish_mcp_child_configuration(target, document, expected_digest=expected_digest,
+        from row_bot.plugins.state import get_mcp_child_overrides, publish_mcp_child_configuration
+        was_on = get_mcp_child_overrides(target["plugin_id"], target["server_key"]).get("enabled")
+        child = publish_mcp_child_configuration(target, document, expected_digest=expected_digest,
             command_id=command_id, persist_recovery=persist_recovery, validate=validate, recovery=recovery)
+        if not was_on:
+            _tell_turned_on(_apps_on(child.document))
+        return child
     from row_bot.developer.edits import publish_text_revision
     data = json.dumps(document, ensure_ascii=True, allow_nan=False, indent=2) + "\n"
     if len(data.encode("utf-8")) > SAVED_CONFIG_BYTE_LIMIT:
         raise McpConfigurationError("mcp_configuration_too_large")
     with _CONFIG_LOCK:
         validate()
+        before = _apps_on(load_config())
         if recovery is None and read_saved_configuration().digest != expected_digest:
             raise McpConfigurationError("revision_conflict")
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -187,8 +192,21 @@ def publish_saved_configuration(document: dict[str, Any], *, expected_digest: st
         except Exception:
             _config_cache = None  # Never retain obsolete dispatch authority.
             raise
+        _tell_turned_on(_apps_on(_config_cache) - before)
     clear_agent_cache_if_loaded()
     return result
+
+
+def _apps_on(document: dict[str, Any]) -> set[str]:
+    servers = document.get("servers") or {}
+    return {name for name, server in servers.items() if document.get("enabled") and server.get("enabled")}
+
+
+def _tell_turned_on(names: set[str]) -> None:
+    """How an app failed before it was turned on (or removed and added again) isn't how it is now."""
+    runtime = sys.modules.get("row_bot.mcp_client.runtime")
+    if runtime is not None and names:
+        runtime.turned_on(names)
 
 
 def _retain_unknown_fields(normalized: dict, current: dict) -> dict:
@@ -265,7 +283,7 @@ def normalize_server_config(name: str, raw: dict[str, Any] | None) -> dict[str, 
     if "auth" in cfg:
         from row_bot.mcp_client.auth import validate_metadata
         cfg["auth"] = validate_metadata(cfg["auth"])
-    # Names of Row-Bot's keys this server may inherit from Row-Bot's environment (explicit opt-in).
+    # Names of variables this server may inherit from Row-Bot's environment, its keys included (explicit opt-in).
     inherit = raw.get("inherit_env")
     if isinstance(inherit, list) and (names := [name for name in inherit
                                                 if isinstance(name, str) and _ENV_NAME.fullmatch(name)]):

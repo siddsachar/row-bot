@@ -36,6 +36,10 @@ class ClientPlatformError(ValueError):
         self.current_revision = current_revision
 
 
+class MovedOn(ClientPlatformError):
+    """Refused over a version before anything was written or could run: a message may go again under its own id."""
+
+
 _COMMAND_LOCK = threading.RLock()
 # What ends a local model's silent wait: its first output, or the turn ending without one (P1-6c).
 _MODEL_OUTPUT = frozenset({"thinking", "thinking_token", "token", "tool_call", "tool_start", "tool_writing", "done",
@@ -128,6 +132,7 @@ def settle_background(timeout: float | None = None) -> bool:
             thread.join(remaining)
 # The client shows a trailing marker as a "Stopped" chip (TranscriptMessage).
 _STOPPED_MARKER = "\n\n⏹️ *[Stopped]*"
+_CUT_MARKER = "\n\n⏹️ *[Cut off]*"  # Nobody pressed Stop: an error, the provider's filter, Row-Bot closing.
 # Conversation listings by group. The sidebar's type filters (B239) read the
 # conversations the client shows under each type: a thread's category
 # (threads.classify_thread) plus its resource bindings (conversation_resources,
@@ -316,6 +321,12 @@ def _buddy_follows(conversation_id: str, event: tuple, handle: Any = None) -> No
         _buddy(conversation_id, "generation.done", "Done")
     elif kind == "error":
         _buddy(conversation_id, "generation.error", "Error")
+    elif kind == "orchestration_waiting" and payload.get("output_kind") == "steering":
+        # Written while the reply before it waits for its agents: that one takes it up, and this turn ends with no
+        # "done". Or Buddy goes on "Thinking" while only the agents work, and for minutes after.
+        _buddy(conversation_id, "generation.done", "Done")
+        from row_bot.agent_orchestrator import tell_buddy
+        tell_buddy(str(payload.get("orchestration_id") or ""), conversation_id)
 
 
 def _question_answer(asked: dict | None, payload: dict) -> dict | None:
@@ -359,9 +370,12 @@ def _x_post_edit(interrupt: Any, payload: dict) -> tuple[str, dict]:
 
 
 _DENIED_INSTRUCTION = (
-    "The person said no to the last action, so it wasn't done, and no tools are available now. Answer their "
-    "request with what the earlier steps below already found, then say in one sentence what wasn't done because "
-    "they said no. Don't suggest another way to do what they declined.")
+    "The person said no to the last action, so it wasn't done, and no tools are available now. Reply in one short "
+    "sentence: what wasn't done. Only when the earlier steps already found something their request asked for, give "
+    "that first, as briefly as it can be said. No recap of the steps, no details of what they declined (its text, "
+    "times or settings), no ids, no question, and no other way to do it.")
+# An id in a step: the value of an argument or a field named id or …_id. The reply is written without them.
+_STEP_ID = re.compile(r"""(?:\b|_)id["']?\s*[:=]?\s*["']?((?=[\w-]*\d)[\w-]{6,})""", re.IGNORECASE)
 
 
 def _denied_reply(conversation_id: str, model_ref: str) -> str:
@@ -384,7 +398,8 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
     start = max((index for index, message in enumerate(messages) if getattr(message, "type", "") == "human"),
                 default=-1)
     turn = messages[start + 1:]
-    if start < 0 or not any(message.type == "tool" and words(message) != APPROVAL_DENIED for message in turn):
+    if start < 0 or not any(message.type == "tool" and not words(message).startswith(APPROVAL_DENIED)
+                            for message in turn):
         return ""
     steps = []
     for message in turn:
@@ -394,6 +409,9 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
                       for call in getattr(message, "tool_calls", ()) or ()]
         elif message.type == "tool":
             steps.append(f"Result of {getattr(message, 'name', '') or 'the step'}:\n{words(message)[:4000]}")
+    found = "\n\n".join(steps)
+    for known in sorted(set(_STEP_ID.findall(found)), key=len, reverse=True):
+        found = found.replace(known, "…")
     try:
         from row_bot.models import get_llm_for
         from row_bot.providers.resolution import resolve_provider_config
@@ -402,7 +420,7 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
         model = with_usage_purpose(get_llm_for(resolve_provider_config(model_ref, allow_legacy_local=True).selection_ref),
                                    "main", thread_id=conversation_id)
         answer = model.invoke([SystemMessage(content=_DENIED_INSTRUCTION), HumanMessage(content=(
-            f"Their request:\n{words(messages[start])[:4000]}\n\nThe steps so far:\n" + "\n\n".join(steps)))])
+            f"Their request:\n{words(messages[start])[:4000]}\n\nThe steps so far:\n{found}"))])
         return str(answer.text).strip()
     except Exception as exc:  # A provider failure keeps the plain reply; nothing is lost but the summary.
         _LOG.warning("The reply after a no for %s failed (%s)", conversation_id, type(exc).__name__)
@@ -511,6 +529,13 @@ def _withdraw_turn_approvals(conversation_id: str, generation_id: str = "", *,
 def _kept_out_view(removed: tuple[str, ...]) -> list[dict[str, Any]]:
     from row_bot.pasted_keys import kept_out
     return kept_out(removed)
+
+
+def _holds_draft(conversation_id: str) -> bool:
+    from row_bot import threads
+
+    draft = threads.load_thread_draft(conversation_id) or {}
+    return bool(str(draft.get("text") or "").strip() or draft.get("attachments"))
 
 
 class ClientPlatformService:
@@ -756,8 +781,8 @@ class ClientPlatformService:
                 status = "interrupted"
             if status not in {"completed", "waiting_approval"}:
                 self._put_back_first_answer(conversation_id)
-            if cancelled:
-                self._keep_stopped_reply(handle, cut=status == "interrupted")
+            if cancelled or status == "interrupted":
+                self._keep_shown_words(handle, cut=status == "interrupted")
             if status not in {"completed", "waiting_approval"}:
                 self._answer_open_calls(conversation_id, status)
             # Clients reset on a checkpoint installed below and resubscribe
@@ -778,7 +803,8 @@ class ClientPlatformService:
                     "execution_id": handle.execution_id, "server_epoch": handle.server_epoch,
                     "segment_id": handle.segment_id, "message_id": handle.output_message_id,
                     "checkpoint_revision": handle.output_checkpoint_revision,
-                    "handed_over": handle.handed_over}, failure_reason=handle.failure_reason)
+                    "handed_over": handle.handed_over}, failure_reason=handle.failure_reason,
+                    withdrawn=handle.withdrawn)
             with _turn_end_step(conversation_id, "publishing the queue"):
                 self._publish_queue(conversation_id)
             from row_bot.application import client_queue
@@ -793,6 +819,8 @@ class ClientPlatformService:
             if status == "interrupted" and handle.failure_reason:
                 # A reload reads the turn's state, not the error event: it keeps the reason (I4).
                 final_view["failure_reason"] = handle.failure_reason
+                if handle.withdrawn:
+                    final_view["withdrawn"] = True
             # And Row-Bot's reply (or its question) moves it up again when the turn ends.
             with _turn_end_step(conversation_id, "moving the chat up the list"):
                 from row_bot.threads import touch_thread
@@ -853,7 +881,7 @@ class ClientPlatformService:
     def _answered(handle: Any) -> bool:
         """The turn's own answer is already saved: only its wrap-up was cut short."""
         from row_bot import threads
-        if not handle.segment_committed:
+        if not handle.segment_committed or handle.segment_id in handle.kept_segments:
             return False
         try:
             messages = threads.get_latest_checkpoint_messages(handle.conversation_id)
@@ -863,42 +891,64 @@ class ClientPlatformService:
         last = messages[-1] if messages else None
         return getattr(last, "type", "") == "ai" and not getattr(last, "tool_calls", None)
 
-    def _keep_stopped_reply(self, handle: Any, *, cut: bool = False) -> None:
-        """Stop keeps the reply streamed so far (B149).
+    @staticmethod
+    def _keep_shown_words(handle: Any, *, cut: bool) -> str:
+        """A reply that ends early keeps the words the person already saw (B149, U125); returns its message id.
 
-        The model's message is only saved when its step completes, so a stop
-        mid-answer used to leave nothing but the spool this cleanup discards.
-        The current segment's text becomes the assistant's reply, marked as
-        stopped; a segment whose message was already saved (a tool-calling
-        step, or one that finished just before Stop) is left as it is.
-        ``cut``: Row-Bot closed, so Resume goes on from these words (``turn_context.CUT_REPLY_KEY``).
+        The model's message is only saved when its step completes, so a stop or an error mid-answer left
+        nothing but the live text this turn's cleanup discards. The current segment's text becomes the
+        assistant's reply, marked; a segment whose message was already saved (a tool-calling step, or one that
+        finished just before) is left as it is. A tool call it had begun is never part of that text.
+        ``cut``: nobody pressed Stop, so Resume goes on from these words (``turn_context.CUT_REPLY_KEY``).
+        Words the provider's own filter stopped stay on the screen only: sent back, they would be refused again.
+        Those Claude took back stay nowhere (``agent._leave_declined_turn_out`` saved what stands for them).
         """
         from langchain_core.messages import AIMessage
         from row_bot import threads
+        from row_bot.agent import turn_went_on_after
         from row_bot.application.live_content import read_text
-        from row_bot.final_check import went_on_from
+        from row_bot.providers.stop_reason import FILTERED, WITHDRAWN
         from row_bot.turn_context import CUT_REPLY_KEY
         conversation_id = handle.conversation_id
-        if not handle.segment_id or handle.segment_committed:
-            return
+        ended_by = str((handle.refusal or {}).get("code") or "")
+        if not handle.segment_id or handle.segment_committed or ended_by == WITHDRAWN:
+            return ""
         try:
             if admissions.deletion_state(conversation_id) != "active":
-                return
+                return ""
             text = read_text(conversation_id, f"live:{handle.pass_id}:{handle.segment_id}").rstrip()
             if not text.strip():
-                return
+                return ""
             messages = threads.get_latest_checkpoint_messages(conversation_id)
             last = messages[-1] if messages else None
-            if getattr(last, "type", "") == "ai" and not went_on_from(last):
+            if getattr(last, "type", "") == "ai" and not turn_went_on_after(last, text):
                 # Its step completed: the text is saved (with any tool calls).
-                return
-            identity = str(uuid.uuid5(uuid.NAMESPACE_URL,
-                                      f"row-bot:stopped:{handle.submission_id or handle.pass_id}"))
-            threads.append_checkpoint_messages(conversation_id, [AIMessage(
-                id=identity, content=text + _STOPPED_MARKER,
-                additional_kwargs={CUT_REPLY_KEY: True} if cut else {})])
+                return ""
+            # One Stop ends a message's turn; a turn cut short can be cut again, on Resume or by its backup.
+            key = (f"row-bot:cut:{handle.pass_id}:{handle.segment_id}" if cut
+                   else f"row-bot:stopped:{handle.submission_id or handle.pass_id}")
+            identity = str(uuid.uuid5(uuid.NAMESPACE_URL, key))
+            shown = text + (_CUT_MARKER if cut else _STOPPED_MARKER)
+            if cut and ended_by == FILTERED:
+                reply = AIMessage(id=identity, content="", additional_kwargs={"platform_public_content": shown})
+            else:
+                reply = AIMessage(id=identity, content=shown, additional_kwargs={CUT_REPLY_KEY: True} if cut else {})
+            return identity if threads.append_checkpoint_messages(conversation_id, [reply]) else ""
         except Exception:
-            _LOG.warning("A stopped reply could not be kept for %s", conversation_id, exc_info=True)
+            _LOG.warning("The words shown so far could not be kept for %s", conversation_id, exc_info=True)
+            return ""
+
+    def _keep_words_before_takeover(self, conversation_id: str, handle: Any) -> None:
+        """Another model finishes this turn: what the first one said stays above its answer (U125)."""
+        identity = self._keep_shown_words(handle, cut=True)
+        if not identity:
+            return
+        from row_bot.application.live_content import discard
+        handle.segment_committed = True  # The next words are a reply of their own.
+        handle.kept_segments.add(handle.segment_id)
+        self._refresh_checkpoint(conversation_id, settled_as=f"assistant:checkpoint:{identity}",
+                                 settle=(f"assistant:live:{handle.pass_id}:{handle.segment_id}", False))
+        discard(conversation_id, f"live:{handle.pass_id}:{handle.segment_id}")
 
     @staticmethod
     def _answer_open_calls(conversation_id: str, status: str) -> None:
@@ -994,6 +1044,7 @@ class ClientPlatformService:
         row: dict | None = None,
         resources: ResourceSnapshot | None = None,
         live_projects: set[str] | None = None,
+        ended: str | None = None,
     ) -> dict:
         # A listing page passes each row's metadata and bindings, read for the whole page at once.
         row = row if row is not None else self._metadata(conversation_id)
@@ -1021,6 +1072,10 @@ class ClientPlatformService:
         else:
             if keep_going.get("status") == "blocked" and orchestration_activity.get("state") != "active":
                 orchestration_activity = {"state": "attention", "phase": "goal_needs_you"}
+        if ended is None:
+            from row_bot.coordinated_chats import ended_early
+            ended = ended_early([conversation_id]).get(conversation_id, "")
+        from row_bot.application.conversation_writer import waiting_for_folder
         project = str(row.get("chat_project_id") or "")
         if project and live_projects is None:
             from row_bot.chat_projects import live_project_ids
@@ -1044,7 +1099,11 @@ class ClientPlatformService:
                 ),
                 "generation_state": [h.view() for h in self.registry.active(conversation_id)],
                 "resource_bindings": [asdict(binding) for binding in resources.bindings],
-                "keep_going": keep_going or None}
+                "keep_going": keep_going or None,
+                "last_turn": ended or None,
+                "folder_wait": conversation_id in waiting_for_folder(),
+                # Read for a chat that still has a new chat's name: lists leave the unused ones out.
+                "unsent": row["name"] == "New conversation" and _holds_draft(conversation_id)}
 
     @staticmethod
     def _fork_origin(source_id: str) -> dict | None:
@@ -1140,6 +1199,8 @@ class ClientPlatformService:
         runs = self._keep_going_runs([row[0] for row in selected])
         from row_bot.linked_conversations import started_from as linked_sources
         sources = linked_sources([row[0] for row in selected])
+        from row_bot.coordinated_chats import ended_early
+        ended = ended_early([row[0] for row in selected])
         # The page's metadata and bindings in two reads, not two connections per conversation.
         metadata: dict[str, dict] = {}
         if selected:
@@ -1163,7 +1224,8 @@ class ClientPlatformService:
                          orchestration_activity=activity.get(row[0], {}),
                          awaiting_approval=row[0] in awaiting, keep_going=runs.get(row[0], {}),
                          started_from=sources.get(row[0], ""), row=metadata[row[0]],
-                         resources=bindings[row[0]], live_projects=live_projects))
+                         resources=bindings[row[0]], live_projects=live_projects,
+                         ended=ended.get(row[0], "")))
         return {"items": items, "has_more": more,
                 "next_cursor": base64.urlsafe_b64encode(json.dumps([revision, [selected[-1][1], selected[-1][2], selected[-1][0]]]).encode()).decode() if more else None}
 
@@ -1308,7 +1370,8 @@ class ClientPlatformService:
         try:
             with admissions.reading() as conn:
                 row = conn.execute(
-                    "SELECT pass_id, generation_id, state, failure_reason FROM generation_passes WHERE conversation_id=? AND "
+                    "SELECT pass_id, generation_id, state, failure_reason, withdrawn FROM generation_passes "
+                    "WHERE conversation_id=? AND "
                     "state IN ('terminal','interrupted') ORDER BY admission_sequence DESC LIMIT 1",
                     (conversation_id,)).fetchone()
         except sqlite3.Error:
@@ -1319,7 +1382,8 @@ class ClientPlatformService:
                 "generation_id": str(row["generation_id"]), "pass_id": str(row["pass_id"]), "segment_id": None,
                 "status": "interrupted", "revision": "0", "cancel_requested": False, "quiesced": True,
                 "cleanup_complete": True, "external_outcome": "not_applicable", "approval_id": None,
-                "can_stop": False, **({"failure_reason": str(row["failure_reason"])} if row["failure_reason"] else {})}
+                "can_stop": False, **({"withdrawn": True} if row["withdrawn"] else {}),
+                **({"failure_reason": str(row["failure_reason"])} if row["failure_reason"] else {})}
 
     def snapshot(self, conversation_id: str) -> dict:
         from row_bot.application.live_content import references
@@ -1544,7 +1608,8 @@ class ClientPlatformService:
                 raise ClientPlatformError(str(exc), exc.current_revision) from exc
             except ClientPlatformError as exc:
                 if claimed and exc.code != "checkpoint_unavailable":
-                    admissions.reject_command(owner_id, idempotency_key, exc.code, exc.current_revision)
+                    admissions.reject_command(owner_id, idempotency_key, exc.code, exc.current_revision,
+                                              wrote_nothing=isinstance(exc, MovedOn))
                 elif claimed and sending:
                     return _sent_or_refused(owner_id, sending, exc)
                 raise
@@ -1652,7 +1717,7 @@ class ClientPlatformService:
         row = self._metadata(target)
         expected = command.get("expected_revision")
         if expected is None or str(expected) != str(row["client_revision"]):
-            raise ClientPlatformError("revision_conflict", str(row["client_revision"]))
+            raise MovedOn("revision_conflict", str(row["client_revision"]))
         if kind == "resource.discard":
             from row_bot.application.conversation_resource_commands import discard
             return discard(self, target, str(payload["binding_id"]), expected_revision=str(expected))
@@ -1725,7 +1790,7 @@ class ClientPlatformService:
             self.projection.publish(target, "resource.changed", {"revision": revision})
             return {"conversation_id": target, "revision": revision, "status": "completed"}
         if kind in {"conversation.rename", "conversation.pin"}:
-            with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+            with closing(threads.open_to_write()) as conn, conn:
                 if kind.endswith("rename"):
                     field, value = "name", str(payload.get("title") or "").strip()[:120]
                     if not value:
@@ -1771,7 +1836,7 @@ class ClientPlatformService:
             from row_bot.application.reasoning_controls import validated_control, merged_selection
             reasoning_control = payload.get("reasoning")
             reasoning_selection = validated_control(model, reasoning_control) if reasoning_control is not None else None
-            with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+            with closing(threads.open_to_write()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
                 current = conn.execute("SELECT reasoning_selections_json FROM thread_meta WHERE thread_id=?", (target,)).fetchone()
                 reasoning_json = current[0] if current else ""
@@ -1843,6 +1908,8 @@ class ClientPlatformService:
                     "AND status='pending'", (target,))}
             if kind == "conversation.resume" and waiting:
                 raise ClientPlatformError("approval_required")
+            if kind == "conversation.resume" and (self._interrupted_generation(target) or {}).get("withdrawn"):
+                raise ClientPlatformError("reply_withdrawn")
             started = self._start(target, payload, resume=kind.endswith("resume"), command_id=str(command["command_id"]),
                                   runtime_surface=runtime_surface, editor=editor,
                                   **({"frozen_context": frozen_context} if frozen_context is not None else {}))
@@ -1877,11 +1944,11 @@ class ClientPlatformService:
             from row_bot.application import client_queue
             if kind.endswith("dispatch"):
                 return client_queue.dispatch(self, target, submission_id=str(payload["submission_id"]),
-                    expected_revision=str(payload["expected_queue_revision"]))
+                    expected_revision=str(payload["expected_queue_revision"]), shown=str(payload.get("shown") or ""))
             return client_queue.change(self, target, str(payload["submission_id"]),
                 str(payload["expected_queue_revision"]), text=payload.get("text"), remove=kind.endswith("remove"))
         if kind == "conversation.delete":
-            from row_bot.thread_cleanup import delete_thread
+            from row_bot.thread_cleanup import delete_thread, start_purge_timer
             admissions.close_admission(target)
             self.registry.stop(target, reason="delete")
             if self.registry.active(target):
@@ -1891,6 +1958,7 @@ class ClientPlatformService:
                 hold_thread_deletion(target)
                 return {"conversation_id": target, "status": "DeleteCompleted"}
             result = delete_thread(target)
+            start_purge_timer()  # Once more: it also overwrites what the chat's saves left in the file.
             if result.deleted:
                 from row_bot import waiting_changes
                 from row_bot.application import approval_grants
@@ -2025,13 +2093,12 @@ class ClientPlatformService:
                frozen_context: dict | None = None,
                runtime_surface: str = "normal_chat",
                followup: Any = None, kept_out: tuple[str, ...] = (),
-               editor: dict[str, str] | None = None) -> dict:
-        """Run a turn. ``kept_out``: what was already removed from a queued message's text (V17). ``editor``: the editor that sent it (``row-bot mcp``)."""
+               editor: dict[str, str] | None = None, accepted: str = "") -> dict:
+        """Run a turn. ``kept_out``: what was already removed from a queued message's text (V17). ``accepted``: what the
+        person saw a waiting message may write to now, when they pressed Send now on it (``client_queue.dispatch``).
+        ``editor``: the editor that sent it (``row-bot mcp``)."""
         if self.registry.active(conversation_id):
             raise ClientPlatformError("generation_active")
-        if not resume:
-            from row_bot.application import approval_grants
-            approval_grants.end_turn(conversation_id)
         from row_bot.application import client_queue
         frozen_config = (frozen_context or {}).get("configurable") or {}
         selection = payload.get("model_selection") or {}
@@ -2085,18 +2152,19 @@ class ClientPlatformService:
         # Designs and code folders are created by the assistant's own tools
         # when the work needs one (conversation_setup_tool), never from the
         # wording of a message.
-        from row_bot.conversation_resources import list_bindings, describe
+        from row_bot.conversation_resources import list_bindings, describe, same_place, write_place
         captured_bindings = list_bindings(conversation_id).bindings
+        write_places: dict[str, dict] = {}
         targets = frozen_context.get("write_targets") if frozen_context is not None else payload.get("write_targets")
         if frozen_context is not None:
             from row_bot.conversation_resources import ResourceBinding
-            frozen_bindings = tuple(ResourceBinding(**value) for value in frozen_context["bindings"])
-            if any(binding not in captured_bindings for binding in frozen_bindings):
-                raise ClientPlatformError("resource_binding_revoked")
-            captured_bindings = frozen_bindings
-            for binding in frozen_bindings:
-                if describe(binding).resource_revision != frozen_context["resource_revisions"].get(binding.binding_id):
-                    raise ClientPlatformError("resource_revision_conflict")
+            stopped, places = client_queue.held_back(conversation_id, frozen_context, waited=queue_record is not None)
+            # Only the person's own press on this message, and only for exactly what it showed them.
+            if stopped and not (stopped.shown and accepted == stopped.shown):
+                raise ClientPlatformError(client_queue.STOPPED_CODES.get(stopped.reason, "resource_target_changed"))
+            captured_bindings = tuple(ResourceBinding(**value) for value in frozen_context["bindings"])
+            write_places.update(places)
+            frozen_context = {**frozen_context, "write_places": places}  # What is written during this turn waits on this.
         if targets is not None:
             from row_bot.application.workspace_setup import generation_readiness
             if not generation_readiness(self, {"model_selection": selection, "runtime_mode": runtime_mode},
@@ -2111,11 +2179,17 @@ class ClientPlatformService:
                 if binding.kind in seen_kinds:
                     raise ClientPlatformError("resource_ambiguous")
                 seen_kinds.add(binding.kind)
+                write_places[binding.binding_id] = write_place(binding)
                 descriptor = describe(binding)
-                if not descriptor.available or descriptor.resource_revision != target["resource_revision"]:
-                    raise ClientPlatformError("resource_revision_conflict")
+                if not descriptor.available:
+                    raise ClientPlatformError("resource_unavailable")
+                if frozen_context is None and descriptor.resource_revision != target["resource_revision"]:
+                    raise MovedOn("resource_revision_conflict")
                 selected.append(binding)
             captured_bindings = tuple(selected)
+        if not resume:
+            from row_bot.application import approval_grants
+            approval_grants.end_turn(conversation_id)
         submission_id = str(payload.get("submission_id") or uuid.uuid4())
         # An approved turn keeps the paused turn's identity when its computer
         # session is still held: the lease belongs to that generation.
@@ -2255,7 +2329,7 @@ class ClientPlatformService:
                 routed.pop("reasoning_snapshot", None)
                 freeze_reasoning(routed, conversation_id)
                 learning_route = learning_route.with_configurable(routed)
-        queue_context = frozen_context or client_queue.freeze_context(config, captured_bindings, targets)
+        queue_context = frozen_context or client_queue.freeze_context(config, captured_bindings, targets, write_places)
         if frozen_context is not None:  # Remembered for a resume: this turn's own apps, not those it was queued behind.
             kept = {key: value for key, value in queue_context["configurable"].items() if key != "app_scope"}
             queue_context = {**queue_context, "configurable": {**kept, **({"app_scope": deepcopy(narrowed)} if narrowed else {})}}
@@ -2350,10 +2424,11 @@ class ClientPlatformService:
                     if not model_waits.is_set():  # never after the model's first output
                         self.projection.publish(conversation_id, "generation.wait", {"phase": phase})
 
-            # Until a local model's first output, the chat says whether it is loading or reading (P1-6c).
+            # Until the first output, the chat says what it waits for: the memories, or a local model that is loading
+            # or reading (P1-6c, U128).
             from row_bot.application.model_wait import watch
             model_waits = threading.Event()
-            watch(model_ref, waiting, model_waits)
+            watch(model_ref, waiting, model_waits, generation_id=generation_id)
             try:
                 # A chat on one local runtime: Row-Bot's own model on the other leaves the card first (G15).
                 from row_bot.local_release import before_turn
@@ -2400,22 +2475,34 @@ class ClientPlatformService:
                         handle.input_checkpoint_revision = replace_admitted_human_content(
                             conversation_id, submission_id, prepared_text, expected_revision=handle.input_checkpoint_revision)
                     self.registry.check_dispatch(handle)
+
+                    def writes_where_it_did(binding: Any) -> None:
+                        was, now = write_places[binding.binding_id], write_place(binding)
+                        if not same_place(was, now, waited=queue_record is not None):
+                            raise ClientPlatformError("resource_target_changed")
+                        if was != now:
+                            write_places[binding.binding_id] = now
+                            client_queue.found_place(conversation_id, handle.generation_id, binding.binding_id, now)
+
                     if frozen_context is not None:
                         current = list_bindings(conversation_id)
                         for binding in captured_bindings:
-                            if binding not in current.bindings or describe(binding).resource_revision != frozen_context["resource_revisions"].get(binding.binding_id):
+                            if binding not in current.bindings or not describe(binding).available:
                                 raise ClientPlatformError("resource_binding_revoked")
+                            writes_where_it_did(binding)
                     if targets is not None:
                         # Scheduling/attachment preparation can yield to a resource
-                        # edit. Recheck the accepted cut at the effect boundary.
+                        # change. Recheck at the effect boundary that it is still this
+                        # chat's and writes to the same place; an edit of its content
+                        # meanwhile doesn't stop the message.
                         current = list_bindings(conversation_id)
                         for target in targets:
                             binding = next((item for item in current.bindings if item.binding_id == target["binding_id"]), None)
                             if binding not in captured_bindings or binding is None:
                                 raise ClientPlatformError("resource_binding_revoked")
-                            descriptor = describe(binding)
-                            if not descriptor.available or descriptor.resource_revision != target["resource_revision"]:
-                                raise ClientPlatformError("resource_revision_conflict")
+                            if not describe(binding).available:
+                                raise ClientPlatformError("resource_unavailable")
+                            writes_where_it_did(binding)
                     if learning_route is not None:
                         from row_bot.learning import routing as learning_routing
                         # Learning finishes a stuck personal model with the main model: no backup on top.
@@ -2483,6 +2570,8 @@ class ClientPlatformService:
                             status = "waiting_approval"
                         elif event[0] == "provider_refusal":
                             sign_in = _sign_in_reason(event[1])
+                            if handle.withdrawn:  # What Claude took back goes nowhere: no goal, run or other chat.
+                                last_reply, run_answer, run_result = "", [], None
                         elif event[0] == "error":
                             status = "interrupted"
                             error_text = str(event[1] if len(event) > 1 else "")
@@ -2539,7 +2628,7 @@ class ClientPlatformService:
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
                     after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text,
-                                        can_retry=not sign_in,
+                                        can_retry=not sign_in and not handle.withdrawn,
                                         answer=answer_of(run_earlier, "".join(run_answer)),
                                         result="".join(run_result or ()))
                 self.finish_execution(handle, status)
@@ -2552,7 +2641,8 @@ class ClientPlatformService:
                             conversation_id, generation_id=generation_id, status=status, reply=final_text,
                             reason=CANCELLED_WHY.get(handle.cancel_scope.reason) or sign_in or error_text)
                 from row_bot.application.conversation_naming import after_turn
-                after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref)
+                after_turn(self, conversation_id, status=status, reply=final_text, model_ref=model_ref,
+                           withdrawn=handle.withdrawn)
         def start_failed(_exc: BaseException) -> None:
             try:
                 self.projection.publish(conversation_id, "generation.error", {"code": "generation_failed"})
@@ -2613,6 +2703,8 @@ class ClientPlatformService:
         if kind == "platform_segment":
             handle.segment_id = str(payload["segment_id"])
             handle.segment_committed = False
+        elif kind in {"backup_model", "learning_fallback"}:
+            self._keep_words_before_takeover(conversation_id, handle)
         elif kind == "messages_read":
             # From here they are ordinary messages at this point of the turn, no longer waiting ones.
             from row_bot.application.transcript_blocks import canonical_transcript_blocks
@@ -2641,6 +2733,8 @@ class ClientPlatformService:
             revision = str(payload.get("checkpoint_revision") or "")
             snapshot = self.projection.snapshot(conversation_id)
             target_segment = str(payload.get("segment_id") or handle.segment_id)
+            if target_segment in handle.kept_segments:
+                target_segment = handle.segment_id  # It holds the first model's words; this answer came after them.
             row_id = f"assistant:live:{handle.pass_id}:{target_segment}"
             live = next((r for r in snapshot["rows"] if r["id"] == row_id), None)
             from row_bot.runtime.checkpoint_reader import open_checkpoint
@@ -2732,6 +2826,7 @@ class ClientPlatformService:
                 args=getter("args"),
                 app=app,
                 media_prompt=prompt,
+                refused=str(getter("refused") or "") if kind == "tool_done" else "",
             )
             self.projection.publish(conversation_id, "tool.activity", {
                 "tool_name": tool_name[:128],
@@ -2746,6 +2841,7 @@ class ClientPlatformService:
                 "summary_truncated": item.summary_truncated,
                 "content_ref": item.content_ref,
                 **({"app": dict(app)} if app else {}),
+                **({"refused": item.refused} if item.refused else {}),
                 **({"specialization": public_specialization(item.specialization)}
                    if item.specialization is not None
                    and item.specialization.kind in CARD_SPECIALIZATIONS | {"request_corrected"}
@@ -2817,12 +2913,15 @@ class ClientPlatformService:
             from row_bot.application.turn_failure import failure_reason
             handle.failure_reason = ((handle.refusal or {}).get("message") or _sign_in_reason(handle.refusal)
                                      or failure_reason(str(payload or "")))
-            self.projection.publish(conversation_id, "generation.error", handle.refusal or {
+            from row_bot.providers.stop_reason import FILTERED
+            told = handle.refusal if (handle.refusal or {}).get("code") != FILTERED else None
+            self.projection.publish(conversation_id, "generation.error", told or {
                 "code": "generation_failed", "message": handle.failure_reason})
 
-    def get_approval(self, approval_id: str, *, whole: bool = False) -> dict:
+    def get_approval(self, approval_id: str, *, whole: bool = False, covers: bool = False) -> dict:
         """A waiting approval as its card shows it, and whether that is ``cut``. *whole*: with every word of what it
-        asks and what its files would change, for Review; ``cut`` is then only what Row-Bot itself doesn't have."""
+        asks and what its files would change, for Review; ``cut`` is then only what Row-Bot itself doesn't have.
+        *covers*: with what "Allow in this chat" covers of a command, for a page that knows that field."""
         from row_bot.application.approval_projection import (
             SHORTENED, project_approval_context, waiting_file_changes, whole_cut)
         from row_bot.tasks import _get_conn
@@ -2846,7 +2945,7 @@ class ClientPlatformService:
         changes = waiting_file_changes(interrupt)
         cut = whole_cut(interrupt, full) or not whole and (
             bool(changes) or any(public_context.get(key) != full.get(key) for key in SHORTENED))
-        from row_bot.application.approval_grants import approval_kinds
+        from row_bot.application.approval_grants import approval_kinds, covers_in_words
         asked = context.get("interrupt")
         # Approving an app tool that uses credits already covers it for the chat: there is nothing more to allow.
         once = all(isinstance(item, dict) and item.get("first_in_chat") is True
@@ -2864,6 +2963,7 @@ class ClientPlatformService:
                 # doesn't know, so it goes on answering every request that its card shows whole.
                 **({"changes": changes} if whole and changes else {}),
                 **({"cut": True} if cut else {}),
+                **({"covers": words} if covers and repeatable and (words := covers_in_words(asked)) else {}),
                 **public_context}
 
     @staticmethod

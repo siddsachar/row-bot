@@ -69,10 +69,15 @@ type ExpectedError = {
   upTo?: boolean;
 };
 
+/** What Chromium and WebKit log for an answer that says no, with its status. */
+const REFUSED =
+  /^Failed to load resource: the server responded with a status of (\d{3}) /;
+
 function assertConsoleEvidence(
   evidence: BrowserEvidence,
   testInfo: TestInfo,
 ): void {
+  const firefox = testInfo.project.use.browserName === 'firefox';
   const remaining = evidence.console.filter((entry) => entry.type === 'error');
   for (const annotation of testInfo.annotations.filter(
     (entry) => entry.type === 'expected-console-error',
@@ -95,6 +100,17 @@ function assertConsoleEvidence(
     expect(Number.isSafeInteger(expected?.count) && expected!.count > 0).toBe(
       true,
     );
+    const refused = firefox && REFUSED.exec(expected!.signature);
+    if (refused) {
+      // Firefox logs no line for one, so the answers themselves are counted.
+      const answers = evidence.network.filter(
+        (entry) =>
+          entry.event === 'response' && entry.status === Number(refused[1]),
+      ).length;
+      if (expected!.upTo) expect(answers).toBeLessThanOrEqual(expected!.count);
+      else expect(answers, expected!.signature).toBe(expected!.count);
+      continue;
+    }
     const matched = remaining.filter(
       (entry) => entry.text === expected!.signature,
     );
@@ -261,6 +277,7 @@ export const test = base.extend<{
       // against them once the test is over.
       const documents = new Map<Page, Set<string>[]>();
       const leaving: { observed: Page; url: string; text: string }[] = [];
+      let resizedAgain = false;
       const observe = (observed: Page) => {
         const asked: Set<string>[] = [new Set()];
         documents.set(observed, asked);
@@ -337,6 +354,18 @@ export const test = base.extend<{
                 )
               : null;
           if (unopened && unopened[1] === origin.replace(/^http/, 'ws')) return;
+          // Firefox looks for an icon on a page that names none, and logs that
+          // the page's own policy (an exported design's) refuses it. The page asked for nothing.
+          if (
+            browserName === 'firefox' &&
+            event
+              .text()
+              .includes(
+                `blocked the loading of a resource (img-src) at ${origin}/favicon.ico because`,
+              ) &&
+            event.text().includes('resource:///modules/FaviconLoader.sys.mjs')
+          )
+            return;
           // WebKit logs a picture still loading when its page is left, without a
           // reason; a failed request says why after a colon.
           if (
@@ -377,6 +406,18 @@ export const test = base.extend<{
             error.message.endsWith(' due to access control checks.')
           )
             return;
+          // The browser's notice that a size changed again while it told the page of the last change; it does the rest
+          // in the next frame. Every engine says it inside the page, but only WebKit's Playwright passes it on as a page
+          // error. Once in a test is that; more often would be a page that keeps resizing itself.
+          if (
+            browserName === 'webkit' &&
+            !resizedAgain &&
+            error.message ===
+              'ResizeObserver loop completed with undelivered notifications.'
+          ) {
+            resizedAgain = true;
+            return;
+          }
           evidence.pageErrors.push(safeText(error.message));
           const last = evidence.network.at(-1);
           evidence.pageErrorDetails.push({

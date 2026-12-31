@@ -27,7 +27,9 @@ from typing import Any
 
 import pytest
 
-from tests.helpers.turn_workers import join_turn_workers, running_turn_workers, settle_activity_log
+from tests.helpers import own_processes
+from tests.helpers.turn_workers import (
+    end_background_work, join_turn_workers, running_turn_workers, settle_activity_log)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -271,6 +273,16 @@ def _no_outbound_network(request: pytest.FixtureRequest):
     attempts = sorted(set(_OUTBOUND_ATTEMPTS[before:]))
     if attempts and not live:
         pytest.fail("A deterministic test tried to reach the network: " + "; ".join(attempts), pytrace=False)
+
+
+# A test never signals or ends a process this run didn't start: a made-up number can be any program on the computer.
+own_processes.guard()
+
+
+@pytest.fixture(autouse=True)
+def _ends_only_its_own_processes():
+    with own_processes.only_own_ended():
+        yield
 
 
 def _refuse_catalogue_download() -> bytes:
@@ -547,13 +559,14 @@ def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
     # database (nightly 47655227008); a linked delivery opened the next test's tasks database while that test
     # made it, which was then locked (PR 1239's run 47670358004). Set up after _own_tasks_database, so this joins
     # the test's own threads while its databases are still bound; one still running then is a leak, named with
-    # the test.
+    # the test. The timer that ends a deleted project's Undo, left by another file, made the folder that a later
+    # test asserts nothing makes (nightly 52811938510).
     before = running_turn_workers()
     yield
-    left = join_turn_workers(before, _TURN_WORKER_JOIN_S)
+    left = join_turn_workers(before, _TURN_WORKER_JOIN_S) + end_background_work(_TURN_WORKER_JOIN_S)
     settle_activity_log()
     if left:
-        pytest.fail(f"{request.node.nodeid} left {len(left)} turn thread(s) running "
+        pytest.fail(f"{request.node.nodeid} left {len(left)} thread(s) running "
                     f"{_TURN_WORKER_JOIN_S:.0f} s after it ended: {', '.join(repr(t) for t in left)}", pytrace=False)
 
 
@@ -754,6 +767,9 @@ def _no_connection_catalog_refresh(monkeypatch):
     # asked the provider for its models after the test. The catalog refresh tests script it.
     monkeypatch.setattr("row_bot.providers.model_catalog_cache.provider_connection_changed",
                         lambda _provider_id, **_how: None)
+    # The same for the models of an Ollama found on this computer (U86): the test may fake what it
+    # lists, but the thread would ask the Ollama of whoever runs the tests.
+    monkeypatch.setattr("row_bot.providers.model_catalog_cache.offer_installed_ollama", lambda _names: False)
 
 
 @pytest.fixture(autouse=True)

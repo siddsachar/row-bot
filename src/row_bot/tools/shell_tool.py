@@ -27,6 +27,7 @@ import os
 import platform
 import posixpath
 import re
+import shutil
 import threading
 import time
 from collections.abc import Iterable, Iterator, Mapping
@@ -42,7 +43,9 @@ from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import normalize_approval_mode
 from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
+from row_bot.headless import commit_name
 from row_bot.data_paths import (
+    folder_is_here,
     get_row_bot_data_dir,
     own_workspaces,
     private_data_dirs,
@@ -54,7 +57,7 @@ from row_bot.process_cancellation import run_cancellable_subprocess
 from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
-from row_bot.tools import approval_gate
+from row_bot.tools import approval_gate, command_effects
 from row_bot.tools.command_paths import CommandPaths, Reach, command_words
 from row_bot.tools.reading_commands import CMD, Word, only_reads, pipeline, shells_here
 from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check, refuse_delete,
@@ -77,6 +80,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 _HISTORY_PATH = DATA_DIR / "shell_history.json"
 # What the model is told about a background process's life (an app quit stops it; a row-bot run leaves it running).
 _WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task it keeps running after the run ends."
+NOT_ISOLATED = ("Not isolated: this computer can't contain background programs, so it runs as an ordinary one. Stopping it "
+                "also ends what it started, except a program that detached itself.")
 # How long run_command waits for a command before it carries on in the background. A build or a test run may ask for
 # up to ten minutes, so it ends in one call instead of starting, then checking again and again (T4, Terminal-Bench).
 DEFAULT_WAIT_MINUTES = 2
@@ -129,16 +134,25 @@ _BLOCKED_PATTERNS: list[re.Pattern] = [
     ]
 ]
 
-# ffmpeg or ffprobe run as a command: first on a line, or after a pipe or a chaining operator.
-_FFMPEG_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:ffmpeg|ffprobe)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# ffmpeg run as a command: first on a line, or after a pipe or a chaining operator.
+_FFMPEG_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)ffmpeg(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# ffprobe the same way: Row-Bot's ffmpeg comes without it, so no download would bring it.
+_FFPROBE_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)ffprobe(?:\.exe)?(?=\s|$)", re.IGNORECASE)
 # Python or pip run as a command, the same way (L3-5).
 _PYTHON_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:python3?|pip3?|py)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# After the program: only its version is asked for, which looks whether it is there and needs no download (U107).
+_VERSION_ONLY = re.compile(r"\s+(?:--version|-VV?|-version)\s*(?=$|[|;&\n]|\d?>)")
+
+
+def _runs(program: re.Pattern[str], command: str) -> bool:
+    """Whether *command* uses *program* for more than asking its version."""
+    return any(not _VERSION_ONLY.match(command, found.end()) for found in program.finditer(command))
 
 
 def _python_missing(command: str, tool: str) -> str:
     """Why *command* can't run when it uses Python, the computer has none and the person didn't let Row-Bot
     install one for their projects (asked once, L3-5); "" when it can (there already, or installed now)."""
-    if not _PYTHON_COMMAND.search(command):
+    if not _runs(_PYTHON_COMMAND, command):
         return ""
     from row_bot import python_runtime
     from row_bot.developer.runtime import command_environment
@@ -147,6 +161,27 @@ def _python_missing(command: str, tool: str) -> str:
     installed, line = python_runtime.ensure(tool, env.get(next((name for name in env if name.upper() == "PATH"),
                                                                "PATH"), ""))
     return line if installed is None else ""
+
+
+def _missing_note(command: str) -> str:
+    """A line for the model under a command that asked for a program this computer doesn't have, so it neither gives up
+    nor looks for another way (U107): Row-Bot's own ffmpeg has no ffprobe, and Python is offered when it is used."""
+    from row_bot import ffmpeg_runtime, python_runtime
+    from row_bot.developer.runtime import command_environment
+
+    env = command_environment()
+    path = next((value for name, value in env.items() if name.upper() == "PATH"), "")
+    notes = []
+    if _FFPROBE_COMMAND.search(command) and shutil.which("ffprobe", path=path) is None:
+        notes.append("There is no ffprobe here, and none is needed: video, edit_video and watch_video read a file's "
+                     "length and size themselves, and ffmpeg -i FILE prints them.")
+    if _PYTHON_COMMAND.search(command) and python_runtime.on_path(path) is None and python_runtime.installed() is None:
+        notes.append("Python isn't on this computer yet. If the work needs it, run the command that uses it: Row-Bot "
+                     "then asks the person to install it. Otherwise go on without it.")
+    if not _runs(_FFMPEG_COMMAND, command) and _FFMPEG_COMMAND.search(command) and ffmpeg_runtime.find() is None:
+        notes.append("ffmpeg isn't on this computer yet. Row-Bot asks the person to download it when a command or a "
+                     "video tool uses it.")
+    return "\n".join(notes)
 
 
 def _parts_words(line: str, shell: str) -> list[list[Word] | None]:
@@ -884,8 +919,16 @@ class ShellSession:
 
     def __init__(self, working_dir: str | None = None):
         self.cwd: str = working_dir or os.path.expanduser("~")
+        self._started_in = self.cwd
         self.own_folder: str = ""  # The code folder this conversation works in.
         self._lock = threading.Lock()
+
+    def start_in(self, folder: str) -> None:
+        """Move to *folder* when it isn't the one the session started in any more (another workspace since, or a disk
+        that came or went), or when the folder ``cd`` left it in has gone: commands run where the chat is told."""
+        with self._lock:
+            if folder != self._started_in or not os.path.isdir(self.cwd):
+                self.cwd = self._started_in = folder
 
     def run_command(
         self,
@@ -937,7 +980,8 @@ class ShellSession:
             if not outcome.finished:
                 tail, _earlier = outcome.record.log.tail(8_000)
                 return {"command": command, "output": _split_cwd(tail)[0], "exit_code": None, "cwd": self.cwd,
-                        "duration": round(time.time() - start, 2), "process_id": outcome.record.process_id}
+                        "duration": round(time.time() - start, 2), "process_id": outcome.record.process_id,
+                        "isolated": outcome.record.isolated}
             output, folder = _split_cwd(outcome.output)
             if folder and os.path.isdir(folder):
                 self.cwd = folder
@@ -1003,7 +1047,10 @@ class ShellSessionManager:
         with self._lock:
             if thread_id not in self._sessions:
                 self._sessions[thread_id] = ShellSession(working_dir)
-            return self._sessions[thread_id]
+            session = self._sessions[thread_id]
+        if working_dir:
+            session.start_in(working_dir)
+        return session
 
     def kill_session(self, thread_id: str) -> None:
         with self._lock:
@@ -1143,7 +1190,7 @@ class ShellTool(BaseTool):
         except Exception:
             logger.debug("Could not resolve Developer workspace for shell cwd", exc_info=True)
             return None
-        if workspace and workspace.path and os.path.isdir(workspace.path):
+        if workspace and workspace.path and folder_is_here(workspace.path):
             return workspace.path
         return None
 
@@ -1368,6 +1415,9 @@ class ShellTool(BaseTool):
                 "folder_path": str(session.cwd),
                 # The scripts it runs, which the Auto reviewer reads whole (J4; never shown on the card).
                 "review_files": review_files,
+                # What "Allow in this chat" may cover (never shown as it is).
+                "command_covers": command_effects.allowance(
+                    command, session.cwd, self._workspace_root_for(runtime_config)),
             },
             risks=risks,
             private_description=(
@@ -1383,11 +1433,13 @@ class ShellTool(BaseTool):
             return refusal
         if approval.startswith(REVIEWER_APPROVAL) and _scripts_changed(review_files):
             # Workspace writes don't wait for a review: the script may have changed while it was read (J4).
+            approval_gate.note_changed_since({"tool": "run_command", "label": "Run shell command",
+                                                "description": f"Run shell command: {command}"}, by="reviewer")
             return with_approval(APPROVAL_REVIEWED_SCRIPT_CHANGED,
                                  "Run the command again to have the script reviewed as it is now.")
         # A command using ffmpeg on a computer without one gets Row-Bot's own, asked once (5.3.1 A1): once
         # downloaded it's on every command's PATH.
-        if _FFMPEG_COMMAND.search(command):
+        if _runs(_FFMPEG_COMMAND, command):
             from row_bot import ffmpeg_runtime
 
             if ffmpeg_runtime.find() is None:
@@ -1437,6 +1489,9 @@ class ShellTool(BaseTool):
 
             parts.append(bounded(output, tool_name="run_command", max_chars=COMMAND_OUTPUT_CHARS))
         parts.append(f"\n[Exit code: {exit_code} | Duration: {duration}s | cwd: {cwd}]")
+        # A command-line run told to commit where Git has no name: how to, as nobody is there to give one.
+        parts += [note for note in (_missing_note(command),
+                                    commit_name.after_command(command, output, exit_code, cwd)) if note]
 
         return with_approval(approval, "\n".join(parts))
 
@@ -1501,6 +1556,8 @@ class ShellTool(BaseTool):
         if unread_refusal:
             return unread_refusal
         payload = start_process_approval(command, str(where), variables, label, approval_reason)
+        payload["command_covers"] = command_effects.allowance(
+            command, where, self._workspace_root_for(runtime_config), variables=variables)
         if unread_delete:
             payload["description"] = str(payload.get("description") or "") + UNREAD_DELETE_LINE
         if lookalike:
@@ -1863,6 +1920,8 @@ def process_text(record, *, lines: int, conversation_id: str, spill_full: bool =
     parts.append(f"Folder: {record.folder}")
     if record.name:
         parts.append(f"Name: {record.name}")
+    if not record.isolated:
+        parts.append(NOT_ISOLATED)
     if record.env_names:
         parts.append("Environment: " + ", ".join(record.env_names))
     served = processes.addresses(record)
@@ -1924,6 +1983,8 @@ def _carried_on_text(result: dict, *, started: bool, waited_seconds: float, run_
     else:
         lead = f"still running after {waited}, so it carries on in the background"
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
+    if result.get("isolated") is False:
+        parts.append(NOT_ISOLATED)
     output = str(result.get("output") or "").rstrip()
     if output:
         shown = output.splitlines()[-20:]

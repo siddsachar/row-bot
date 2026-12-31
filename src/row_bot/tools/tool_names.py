@@ -24,15 +24,17 @@ _CLOSE_ENOUGH = 0.5
 # Old names still accepted: each runs the tool under its new name, with the arguments PRESET gives it (a merged
 # tool's old name says which part it was: wikipedia is web_search with source="wikipedia", tools audit WP3).
 RENAMED = {"workspace_file_delete": "workspace_delete_file",
-           "duckduckgo": "web_search", "wikipedia": "web_search", "arxiv": "web_search", "youtube_search": "web_search",
+           "duckduckgo": "web_search", "youcom_search": "web_search", "wikipedia": "web_search", "arxiv": "web_search",
+           "youtube_search": "web_search", "searchapi_search": "web_search",
            "row_bot_docs": "row_bot_status", "create_code_folder": "code_folder", "use_code_folder": "code_folder",
            "clone_repository": "code_folder", "youtube_transcript": "read_url",
            "get_current_weather": "weather", "get_weather_forecast": "weather",
            "row_bot_apply_proposal": "row_bot_proposal", "row_bot_reject_proposal": "row_bot_proposal",
            "row_bot_verify_proposal": "row_bot_proposal", "list_conversations": "search_conversations",
            "developer_preview_patch": "developer_apply_patch", "developer_git_status": "developer_workspace_info"}
-PRESET = {"duckduckgo": {"source": "web"}, "wikipedia": {"source": "wikipedia"}, "arxiv": {"source": "arxiv"},
-          "youtube_search": {"source": "youtube"}, "row_bot_docs": {"category": "docs"},
+PRESET = {"duckduckgo": {"source": "web"}, "youcom_search": {"source": "web"}, "wikipedia": {"source": "wikipedia"},
+          "searchapi_search": {"source": "web"},
+          "arxiv": {"source": "arxiv"}, "youtube_search": {"source": "youtube"}, "row_bot_docs": {"category": "docs"},
           "create_code_folder": {"action": "create"}, "use_code_folder": {"action": "use"},
           "clone_repository": {"action": "clone"}, "get_weather_forecast": {"days": 3},
           "row_bot_apply_proposal": {"action": "apply"}, "row_bot_reject_proposal": {"action": "reject"},

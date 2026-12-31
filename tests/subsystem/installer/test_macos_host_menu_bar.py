@@ -8,19 +8,23 @@ tests/subsystem/client_host/test_macos_menu_bar_launcher.py.
 """
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 from row_bot import install_layout as layout
-from row_bot import profile_restore
+from row_bot import launcher, profile_restore
 
 
 pytestmark = [
@@ -347,3 +351,158 @@ def test_an_app_that_showed_a_launcher_left_without_its_app_stays_as_its_menu_ba
     finally:
         left.kill()
         left.wait()
+
+
+# Quit ends the window and a launcher of an earlier app by the numbers in launcher_state.json. macOS gives a number out
+# again, so each stands in here for whichever process has it now: a program that only waits, in Row-Bot's own folder or
+# somewhere else. Nothing but the menu chooses Quit, so a small library in the app does it when the test says so.
+WAITS = "#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n"
+CHOOSES_QUIT = """
+#import <Cocoa/Cocoa.h>
+__attribute__((constructor)) static void wait_for_the_test(void) {
+    static dispatch_source_t source;
+    signal(SIGUSR1, SIG_IGN);
+    source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGUSR1, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(source, ^{
+        [[NSApplication sharedApplication] sendAction:NSSelectorFromString(@"quitRowBot:") to:nil from:nil];
+    });
+    dispatch_resume(source);
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def programs(tmp_path_factory) -> Path:
+    folder = tmp_path_factory.mktemp("programs")
+    (folder / "waits.c").write_text(WAITS, encoding="utf-8")
+    (folder / "quit.m").write_text(CHOOSES_QUIT, encoding="utf-8")
+    for build in (["waits.c", "-o", "waits"], ["-fobjc-arc", "-fblocks", "-framework", "Cocoa", "-dynamiclib", "quit.m",
+                                               "-o", "quit.dylib"]):
+        subprocess.run(["xcrun", "clang", *build], cwd=folder, check=True, capture_output=True)
+    return folder
+
+
+class _Asked(http.server.BaseHTTPRequestHandler):
+    """The launcher's control port: notes what it was asked, and with which token."""
+
+    def do_POST(self) -> None:
+        self.server.asked.append((self.path, self.headers["Authorization"]))
+        self.send_response(202)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+@pytest.fixture
+def control():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Asked)
+    server.asked = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def waiting(programs, tmp_path):
+    """Starts the waiting program, as Row-Bot's own (from FOLDER) or as somebody else's."""
+    started: list[subprocess.Popen] = []
+
+    def start(folder: Path) -> subprocess.Popen:
+        folder.mkdir(parents=True, exist_ok=True)
+        started.append(subprocess.Popen([str(shutil.copy2(programs / "waits", folder / f"waits{len(started)}"))]))
+        return started[-1]
+
+    yield start
+    for process in started:
+        process.kill()
+        process.wait()
+
+
+def _saved(app: _App, control, **numbers: tuple[int, str | None]) -> None:
+    """launcher_state.json, with the number and the start of each process it names."""
+    state = {"app": "row-bot", "port": 1, "control_port": control.server_address[1], "open_token": "open",
+             "quit_token": "quit"}
+    for name, (pid, start) in numbers.items():
+        state[name] = pid
+        if start is not None:
+            state[f"{name}_start"] = start
+    app.data.mkdir(exist_ok=True)
+    (app.data / "launcher_state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+def _quit(app: _App) -> None:
+    os.kill(app.running.pid, signal.SIGUSR1)
+    assert app.running.wait(timeout=30) == 0
+
+
+# Which folder the program with the number runs from, the start that was written down, and whether it is Row-Bot's.
+WHOSE = {
+    "the app's own": ("app", "its own", True),
+    "an installed version's own": ("version", "its own", True),
+    "another program has the number": ("elsewhere", "another", False),
+    "a file from before a restart": ("app", "another", False),
+    "an older version wrote no start": ("app", None, False),
+    "the app was moved while it ran": ("elsewhere", "its own", False),
+}
+
+
+def _process(app: _App, waiting, tmp_path: Path, folder: str, start: str | None) -> tuple[subprocess.Popen, str | None]:
+    process = waiting({"app": app.program.parents[1] / "Resources" / "python" / "bin",
+                       "version": app.install / "versions" / "5.6.1" / "python" / "bin",
+                       "elsewhere": tmp_path / "elsewhere"}[folder])
+    real = launcher._start_macos_keeps(process.pid)
+    assert real is not None
+    return process, {"its own": real, "another": "1700000000.000001", None: None}[start]
+
+
+@pytest.mark.parametrize("folder, start, ours", WHOSE.values(), ids=WHOSE)
+def test_quit_closes_the_window_only_while_its_number_is_still_the_windows(app, programs, waiting, control, tmp_path,
+                                                                          folder, start, ours) -> None:
+    mac = app("5.6.0")
+    mac.env["DYLD_INSERT_LIBRARIES"] = str(programs / "quit.dylib")
+    window, written = _process(mac, waiting, tmp_path, folder, start)
+    mac.open("claim").wait_for("menu_bar owner=launcher")
+    _saved(mac, control, window_pid=(window.pid, written))
+
+    _quit(mac)
+
+    if ours:
+        assert window.wait(timeout=10) == -signal.SIGTERM
+    else:
+        assert window.poll() is None
+    # The launcher it started is stopped either way; it closes its own window.
+    assert any("launcher_exited" in line for line in mac.lines())
+
+
+@pytest.mark.parametrize("folder, start, ours", WHOSE.values(), ids=WHOSE)
+def test_quit_signals_another_apps_launcher_only_when_certain_and_else_asks_it(app, programs, waiting, control, tmp_path,
+                                                                              folder, start, ours) -> None:
+    mac = app("5.6.0")
+    mac.env["DYLD_INSERT_LIBRARIES"] = str(programs / "quit.dylib")
+    other, written = _process(mac, waiting, tmp_path, folder, start)
+    _saved(mac, control, pid=(other.pid, written))
+    mac.open("hand_over").wait_for("menu_bar owner=host")
+
+    _quit(mac)
+
+    if ours:
+        assert other.wait(timeout=10) == -signal.SIGTERM and control.asked == []
+    else:
+        assert other.poll() is None and control.asked == [("/v1/quit", "Bearer quit")]
+
+
+def test_the_launcher_writes_down_when_it_and_its_window_started(waiting, tmp_path, monkeypatch) -> None:
+    window = waiting(tmp_path / "window")
+    monkeypatch.setattr(launcher, "_launcher_state_path", lambda: tmp_path / "launcher_state.json")
+
+    launcher._write_launcher_state(port=1, mode="native", owns_server=True, window_pid=window.pid)
+
+    state = json.loads((tmp_path / "launcher_state.json").read_text(encoding="utf-8"))
+    assert state["pid_start"] == launcher._start_macos_keeps(os.getpid())
+    assert abs(float(state["window_pid_start"]) - psutil.Process(window.pid).create_time()) < 1
+    window.kill()
+    window.wait()
+    assert launcher._start_macos_keeps(window.pid) is None

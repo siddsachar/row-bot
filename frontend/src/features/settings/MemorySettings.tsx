@@ -274,7 +274,7 @@ export default function MemorySettings({
               : '',
             documents?.availability === 'available' &&
             documents.indexed_documents != null
-              ? plural(documents.indexed_documents, 'document')
+              ? `${plural(documents.indexed_documents, 'document')} in search`
               : '',
           ].filter(Boolean)}
         >

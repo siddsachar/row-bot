@@ -1260,7 +1260,8 @@
           "enum": [
             "generation_failed",
             "sign_in_required",
-            "provider_unavailable"
+            "provider_unavailable",
+            "reply_withdrawn"
           ],
           "title": "Code",
           "type": "string"
@@ -1493,6 +1494,11 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "withdrawn": {
+          "default": false,
+          "title": "Withdrawn",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1615,13 +1621,15 @@
     },
     "GenerationWait": {
       "additionalProperties": false,
-      "description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
+      "description": "Before a reply's first word: Row-Bot looks through the memories, or a local model is being checked, loading into\nmemory, or reading the message (P1-6c, U128). ``model``: the look is over, and its server tells nothing more.",
       "properties": {
         "phase": {
           "enum": [
+            "memories",
             "checking",
             "loading",
-            "reading"
+            "reading",
+            "model"
           ],
           "title": "Phase",
           "type": "string"
@@ -2969,6 +2977,25 @@
           "default": null,
           "title": "Pass Id"
         },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
+        },
         "runtime_tool": {
           "default": "",
           "maxLength": 64,
@@ -3203,6 +3230,11 @@
           "title": "Allow Changes",
           "type": "boolean"
         },
+        "community": {
+          "default": false,
+          "title": "Community",
+          "type": "boolean"
+        },
         "icon": {
           "maxLength": 128,
           "title": "Icon",
@@ -3223,6 +3255,12 @@
           "default": "",
           "maxLength": 128,
           "title": "No App From",
+          "type": "string"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
           "type": "string"
         },
         "publisher": {
@@ -3454,6 +3492,7 @@
             "sandbox_reply",
             "computer_use_setup",
             "memory_saved",
+            "memory_updated",
             "file_deleted"
           ],
           "title": "Kind",

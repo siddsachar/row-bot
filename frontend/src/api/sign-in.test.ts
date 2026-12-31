@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
-import { claimLauncherSignIn, forgetSetupCode } from './sign-in';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  claimLauncherSignIn,
+  forgetSetupCode,
+  SIGN_IN_LIMIT_MS,
+} from './sign-in';
 
 function fakeWindow(hash: string, extra: Record<string, unknown> = {}) {
   const replaceState = vi.fn();
@@ -110,5 +114,67 @@ describe('forgetSetupCode', () => {
       forgetSetupCode(target);
       expect(replaceState).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('a sign-in without an answer', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** Never answers the requests `lost` names (by their number); it ends them when they are given up. */
+  const losing = (lost: number[], signedIn: () => boolean) => {
+    const asked: string[] = [];
+    const request = vi.fn(
+      async (url: RequestInfo | URL, init?: RequestInit) => {
+        asked.push(String(url).split('/').at(-1)!);
+        if (lost.includes(asked.length))
+          return new Promise<Response>((_, reject) =>
+            init!.signal!.addEventListener('abort', () =>
+              reject(new DOMException('Cancelled', 'AbortError')),
+            ),
+          );
+        return String(url) === '/api/access/session'
+          ? reply({ authenticated: true, may_act: signedIn() })
+          : reply({ ok: true });
+      },
+    );
+    return { asked, request: request as unknown as typeof fetch };
+  };
+
+  it('is tried again, and signs in', async () => {
+    vi.useFakeTimers();
+    const { asked, request } = losing([1], () => false);
+    const done = claimLauncherSignIn(
+      fakeWindow('#sign-in=tok').target,
+      request,
+    );
+    await vi.advanceTimersByTimeAsync(SIGN_IN_LIMIT_MS);
+    await done;
+    expect(asked).toEqual(['session', 'session', 'claim']);
+  });
+
+  it('never claims twice once Row-Bot took the invitation', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const { asked, request } = losing([2], () => ++calls > 1);
+    const done = claimLauncherSignIn(
+      fakeWindow('#sign-in=tok').target,
+      request,
+    );
+    await vi.advanceTimersByTimeAsync(SIGN_IN_LIMIT_MS);
+    await done;
+    expect(asked).toEqual(['session', 'claim', 'session']);
+  });
+
+  it('lets the page open when no answer comes at all', async () => {
+    vi.useFakeTimers();
+    const { asked, request } = losing([1, 2, 3], () => false);
+    const done = claimLauncherSignIn(
+      fakeWindow('#sign-in=tok').target,
+      request,
+    );
+    await vi.advanceTimersByTimeAsync(3 * SIGN_IN_LIMIT_MS);
+    await done;
+    expect(asked).toHaveLength(3);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -16,12 +16,13 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
 from typing import Any
 
-from row_bot import account_tokens, google_mcp, server_memory, x_accounts
+from row_bot import account_tokens, google_mcp, refused_keys, server_memory, x_accounts
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.hosting import hosted_by, trial
 
@@ -51,6 +52,8 @@ _UTILITY_PRESENTATION = {
 _SEARCH_TOOL_PRESENTATION = {
     "web_search": "Tavily web search",
     "duckduckgo": "DuckDuckGo",
+    "youcom_search": "You.com search",
+    "searchapi_search": "SearchApi search",
     "wolfram_alpha": "Wolfram Alpha",
     "arxiv": "arXiv",
     "wikipedia": "Wikipedia",
@@ -59,7 +62,10 @@ _SEARCH_TOOL_PRESENTATION = {
 _TOOL_CREDENTIALS = {
     "web_search": (("Tavily API Key", "TAVILY_API_KEY"),),
     "wolfram_alpha": (("Wolfram Alpha App ID", "WOLFRAM_ALPHA_APPID"),),
+    "youcom_search": (("You.com API key", "YDC_API_KEY"),),
+    "searchapi_search": (("SearchApi API key", "SEARCHAPI_API_KEY"),),
 }
+_OPTIONAL_KEYS = {"YDC_API_KEY"}  # The tool works without it.
 _WHISPER_OPTIONS = {
     "tiny": "Tiny (~78 MB, fastest)",
     "base": "Base (~148 MB, balanced)",
@@ -200,16 +206,6 @@ def _local_path_is_file(value: str) -> bool:
         return False
     try:
         return Path(value).is_file()
-    except OSError:
-        return False
-
-
-def _local_path_is_dir(value: str) -> bool:
-    normalized = value.replace("\\", "/")
-    if normalized.startswith("//") or "://" in normalized:
-        return False
-    try:
-        return Path(value).is_dir()
     except OSError:
         return False
 
@@ -670,6 +666,10 @@ def _system(
     if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         log_level = "INFO"
     workspace = _text(filesystem.get("workspace_root"), 4096)
+    from row_bot.application.workspace_notice import in_use_words
+    from row_bot.data_paths import workspace_now
+
+    used = workspace_now(workspace, for_a_page=True)
     selected_ops = _strings(
         filesystem.get("selected_operations"), allowed=_FILESYSTEM_OPERATIONS
     )
@@ -684,7 +684,9 @@ def _system(
         "workspace": {
             "label": Path(workspace).name if workspace else "",
             "configured": bool(workspace),
-            "exists": bool(workspace and _local_path_is_dir(workspace)),
+            "exists": not used.missing,
+            # Where Row-Bot works now: the chosen folder, else (none chosen, or it isn't there) its own.
+            "in_use": in_use_words(used),
         },
         "shell": {
             "available": "shell" in registered or "shell" in tools,
@@ -1218,6 +1220,13 @@ def read_document_processing_model() -> str | None:
     return _processing_model(get_row_bot_data_dir(create=False))
 
 
+def has_documents(root: Path) -> bool:
+    """Whether Knowledge holds documents the person added; also when the list can't be read."""
+    markers = _read_json(root / "processed_files.json", default=[])
+    names = {item for item in markers if isinstance(item, str)} if isinstance(markers, list) else set()
+    return _searchable_documents(root, names) != 0
+
+
 def _searchable_documents(root: Path, legacy_names: set[str]) -> int | None:
     """Documents search can find: saved records not removed, plus legacy markers no record replaced (B329).
 
@@ -1504,14 +1513,26 @@ MODEL_PARTLY_DOWNLOADED = (
     f"Download finishes it in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
 )
 DEFERRED_INDEX = (
-    "New memories are waiting to be added to search; Row-Bot will add them when its search model is free."
+    "New memories are waiting to be added to search. Row-Bot adds them by itself, and finds them by their words until then."
 )
+
+
+def _waiting_words(failure: str) -> str:
+    """A failed build's words for memories that wait and are tried again: why, without a Rebuild to press."""
+    why = failure.replace("Building it failed: ", "").replace(", then Rebuild", "")
+    why = re.sub(r" Rebuild [^.]*\.", "", why)
+    return f"New memories are waiting to be added to search: {why} Row-Bot tries again by itself."
+
+
+# Why the last try to add them didn't work, where it is known.
+_WAITING_WORDS = {cause: _waiting_words(words) for cause, words in _INDEX_FAILURE_WORDS.items()}
 
 
 # The same sentences beside the search model's own Download and Repair: no page to go to.
 _IN_PLACE = {
     words: words.replace(f" in {SEARCH_MODEL_PLACE}", "")
-    for words in (MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED, _INDEX_FAILURE_WORDS["local_model_failed"])
+    for words in (MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED, _INDEX_FAILURE_WORDS["local_model_failed"],
+                  _WAITING_WORDS["local_model_failed"])
 }
 
 
@@ -1544,8 +1565,9 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
     """Read bounded projection bookkeeping without importing its initializing owner.
 
     *model* is the local search model's status (None for a cloud one): without its files no build can work, so
-    that is what the index says. A save or removal whose search update waits reads as pending and catches up by
-    itself (``memory_index_retry``); only a rebuild or repair that failed says so, and why where it is known.
+    that is what the index says. A change whose search update waits reads as pending and catches up by itself
+    (``memory_index_retry``), as updating while it does; only a rebuild or repair that failed says so, and why where
+    it is known.
     """
 
     if not path.is_file():
@@ -1596,12 +1618,10 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
             state_row = connection.execute(
                 "SELECT generation, vector_error FROM knowledge_projection_state WHERE singleton = 1"
             ).fetchone()
-            pending = int(
-                connection.execute(
-                    "SELECT COUNT(*) FROM knowledge_projection_work "
-                    "WHERE semantic_pending = 1"
-                ).fetchone()[0]
-            )
+            pending, first = connection.execute(
+                "SELECT COUNT(*), MIN(revision) FROM knowledge_projection_work "
+                "WHERE semantic_pending = 1"
+            ).fetchone()
         finally:
             connection.close()
     except (OSError, sqlite3.Error, TypeError, ValueError):
@@ -1620,6 +1640,10 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
 
         built = state_row is not None and index_holds_memories(path.parent, str(state_row[0] or ""))
         return {"state": "missing", "detail": MODEL_GONE if built else MODEL_NOT_YET}
+    # Said only while it runs (memory_index_retry, a save or a rebuild).
+    retry = sys.modules.get("row_bot.memory_index_retry")
+    if (pending or code) and retry is not None and retry.working():
+        return {"state": "updating", "detail": "New memories are being added to it."}
     if code and code not in _DEFERRED_INDEX_CODES:
         return {
             "state": "failed",
@@ -1628,17 +1652,16 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
     if code:
         # Saved, and found by their words meanwhile: memory_index_retry adds them to search by itself (and builds
         # the index first if it never was, as 5.5.2 left some).
-        return {"state": "pending", "detail": DEFERRED_INDEX}
-    if state_row is None or not state_row[0]:
+        return {"state": "pending", "detail": _WAITING_WORDS.get(cause, DEFERRED_INDEX)}
+    # A cloud model isn't sent the memories saved before there was an index until the person rebuilds it.
+    never_built = state_row is None or not state_row[0]
+    if never_built and not (pending and (model is not None or first)):
         return {
             "state": "missing",
             "detail": "Rebuild to make it from your saved memories.",
         }
     if pending:
-        return {
-            "state": "pending",
-            "detail": "New memories are being added to it.",
-        }
+        return {"state": "pending", "detail": DEFERRED_INDEX}
     return {
         "state": "not_checked",
         "detail": "Its records are up to date. The index itself is checked when memories are searched.",
@@ -1658,8 +1681,10 @@ def _tools(
     for tool_id, fallback_label in _SEARCH_TOOL_PRESENTATION.items():
         record = registered.get(tool_id, {})
         credentials = [
-            {"label": label, "name": name, **_credential_status(name)}
+            {"label": label, "name": name, "optional": name in _OPTIONAL_KEYS, **status,
+             "refused": refused_keys.is_refused(name, status["fingerprint"])}
             for label, name in _TOOL_CREDENTIALS.get(tool_id, ())
+            for status in (_credential_status(name),)
         ]
         items.append(
             {
@@ -2082,25 +2107,87 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
 }
 
 
-def _revision(value: Mapping[str, Any]) -> str:
-    # An update check writes its own times by itself, and the server's memory use moves by itself; they
-    # are not a setting the person changed, so they never make a change the person is making stale.
-    value = copy.deepcopy(dict(value))
-    updates = value.get("preferences", {}).get("updates")
-    if isinstance(updates, dict):
-        updates.pop("last_check", None)
-        updates.pop("last_success", None)
-    value.get("system", {}).pop("memory", None)
-    # Voice's language notices follow saved settings, or languages heard lately (in memory): never stale-making.
-    value.get("voice", {}).get("language", {}).pop("notices", None)
-    # Learning's data appears by itself: on a new profile start-up (or Learning's first record) makes its store
-    # after Settings may have been read, and the first Learning change then failed as stale (L-6).
-    value.get("learning", {}).pop("has_data", None)
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, ensure_ascii=True, separators=(",", ":")
-        ).encode()
-    ).hexdigest()
+# What Row-Bot changes or finds out by itself, some of it seconds after a start: a document or download that finished,
+# a new memory, a run of the Dream Cycle, a sign-in checked. None is a setting the person saved, so none makes a
+# change they are making stale (L-6, U81). "*" is every item. The trackers are the other half of the revision.
+_CHANGES_BY_ITSELF = (
+    "accounts.*.authentication_state",
+    "accounts.github.configured",
+    "documents.document_vectors",
+    "documents.indexed_documents",
+    "documents.local_runtime",
+    "documents.memory_index",
+    "knowledge.availability",
+    "knowledge.connected_components",
+    "knowledge.entities",
+    "knowledge.entity_types",
+    "knowledge.isolated_entities",
+    "knowledge.largest_component",
+    "knowledge.relations",
+    "knowledge.status_counts",
+    "learning.has_data",
+    "plugins",
+    "preferences.dream_cycle.last_run",
+    "preferences.dream_cycle.last_summary",
+    "preferences.updates.last_check",
+    "preferences.updates.last_success",
+    "system.browser.runtime_state",
+    "system.computer_use.install_note",
+    "system.computer_use.mac_permissions",
+    "system.computer_use.remediation",
+    "system.computer_use.runtime_state",
+    "system.computer_use.status_message",
+    "system.logging.directory_available",
+    "system.memory",
+    "system.mobile_access",
+    "system.tunnel.active_count",
+    "system.tunnel.last_error",
+    "system.tunnel.main_app_url",
+    "system.tunnel.runtime_state",
+    "system.workspace.exists",
+    "tracker.availability",
+    "tracker.items",
+    "tracker.total_entries",
+    "voice.language.notices",
+    "voice.live_providers",
+    "voice.local.sensevoice_path_configured",
+    "voice.local.whisper_installed",
+    "voice.say_to_run",
+    "voice.tts.installed",
+    "wiki.articles",
+    "wiki.conversations",
+    "wiki.path_state",
+    "wiki.tidy",
+)
+
+
+def _leave_out(value: Any, path: tuple[str, ...]) -> None:
+    if not isinstance(value, dict):
+        return
+    if len(path) == 1:
+        value.pop(path[0], None)
+        return
+    for child in value.values() if path[0] == "*" else [value.get(path[0])]:
+        _leave_out(child, path[1:])
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+                          ).hexdigest()[:32]
+
+
+def _revision(sections: Mapping[str, Any]) -> str:
+    """Two halves: the saved settings, then what the trackers hold (``same_revision``)."""
+    saved = copy.deepcopy(dict(sections))
+    for path in _CHANGES_BY_ITSELF:
+        _leave_out(saved, tuple(path.split(".")))
+    tracker = sections["tracker"]
+    return _digest(saved) + _digest([tracker["items"], tracker["total_entries"]])
+
+
+def same_revision(current: str, seen: str, *, trackers: bool = False) -> bool:
+    """Whether the settings are still those the person saw. Deleting trackers also asks that no entry came since."""
+    return current == seen if trackers else current[:32] == seen[:32]
 
 
 def read_settings_snapshot(

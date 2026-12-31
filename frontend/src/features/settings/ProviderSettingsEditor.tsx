@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   ProviderSettingsSession,
   useProviderSettingsValue,
@@ -16,6 +16,7 @@ import {
   SHARED_KEY_FROM,
 } from '../../ui/format';
 import { ExternalLink, KeyRound, RefreshCw, Trash2, X } from 'lucide-react';
+import { RemoveKeyQuestion } from './RemoveKeyQuestion';
 import KeptKeys from './KeptKeys';
 import {
   keyFormatHint,
@@ -164,6 +165,7 @@ export default function ProviderSettingsEditor(
     setBusy,
   ]);
 
+  const [removing, setRemoving] = useState(false);
   const alive = (generation: number) =>
     session.active && (!!props.session || generation === epoch.current);
 
@@ -307,12 +309,19 @@ export default function ProviderSettingsEditor(
         next === 'save'
           ? 'API key saved.'
           : next === 'clear'
-            ? 'API key cleared.'
+            ? 'API key removed.'
             : 'Previous local credential restored.',
       );
       if (generation === epoch.current) onSaved(result);
     } catch (cause) {
-      setError(clientError(cause).message);
+      const failure = clientError(cause);
+      setError(failure.message);
+      if (failure.code === 'provider_key_not_removed') {
+        // Nothing changed: there is no outcome to check, and it can be tried again.
+        setPending(null);
+        session.resolved();
+        return;
+      }
       setNotice(
         "Row-Bot couldn't confirm that. Check again before another change.",
       );
@@ -446,14 +455,17 @@ export default function ProviderSettingsEditor(
                         : 'Save key'}
                   </Button>
                   {snapshot.configured && !shared && (
-                    <Button
-                      disabled={locked}
-                      onClick={() => void performDirect('clear')}
-                    >
+                    <Button disabled={locked} onClick={() => setRemoving(true)}>
                       <Trash2 size={15} aria-hidden />
-                      Clear key
+                      Remove key
                     </Button>
                   )}
+                  <RemoveKeyQuestion
+                    open={removing}
+                    name={`the ${apiKeyLabel(snapshot.display_name)}`}
+                    onClose={() => setRemoving(false)}
+                    onRemove={() => void performDirect('clear')}
+                  />
                 </div>
                 <KeptKeys
                   keys={snapshot.kept_keys}
@@ -523,7 +535,7 @@ export default function ProviderSettingsEditor(
               }}
             >
               <option value="save">Replace saved API key</option>
-              <option value="clear">Disconnect saved API key</option>
+              <option value="clear">Remove saved API key</option>
               <option value="restore" disabled={!snapshot.recovery_available}>
                 Restore previous local credential
               </option>
@@ -546,9 +558,8 @@ export default function ProviderSettingsEditor(
             </Field>
           )}
           <p>
-            The previous local credential is retained for explicit recovery.
-            Disconnecting stops its use without deleting retained recovery
-            bytes.
+            Replacing keeps the previous key, so you can restore it. Removing
+            deletes every copy.
           </p>
           <div className="actions">
             <Button
@@ -562,7 +573,7 @@ export default function ProviderSettingsEditor(
               {operation === 'save'
                 ? 'Save key'
                 : operation === 'clear'
-                  ? 'Disconnect key'
+                  ? 'Remove key'
                   : 'Restore key'}
             </Button>
             {pending && (

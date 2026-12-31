@@ -236,8 +236,9 @@ for (const [size, viewport] of [
       // attention bar; Home's Needs you on a phone): a look-alike drawn in
       // the chat is never the only thing on screen.
       if (size === 'desktop') {
+        // Its words count what earlier specs left waiting too.
         const waiting = page.getByRole('button', {
-          name: /approval is waiting\. Review/,
+          name: /(waiting|needs? you)\. Review$/,
         });
         await waiting.click();
         const list = page.getByRole('list', {

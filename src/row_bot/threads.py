@@ -3,6 +3,7 @@ import copy
 import logging
 import sqlite3
 import uuid
+import weakref
 import pathlib
 import json
 import re
@@ -179,6 +180,15 @@ def _use_wal(conn: sqlite3.Connection) -> None:
 _initialised_dbs: set[str] = set()
 
 
+def open_to_write(timeout: float = 5.0) -> sqlite3.Connection:
+    """A connection to threads.db for whatever writes to the chats' rows: what it deletes, replaces or moves is
+    overwritten. Any change can move a row and leave its words behind, so every writer uses this one, except for the
+    saved states (see ``_ManagedSqliteConnection``)."""
+    conn = sqlite3.connect(DB_PATH, timeout=timeout)
+    conn.execute("PRAGMA secure_delete=ON")
+    return conn
+
+
 def _init_thread_db(*, raise_on_error: bool = False):
     """Create and migrate the thread metadata table."""
     try:
@@ -186,7 +196,7 @@ def _init_thread_db(*, raise_on_error: bool = False):
             folder.mkdir(parents=True, exist_ok=True)
         # Waits for a writer as every other open here does: with the default 5 s, a start beside a long write
         # failed 47 times ("database is locked", R13).
-        with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+        with closing(open_to_write(timeout=30)) as conn, conn:
             _use_wal(conn)
             # The columns are read and added under the write lock: two connections setting up a new database
             # at once each found a column missing, and the second ALTER failed ("duplicate column name").
@@ -338,6 +348,7 @@ def cleanup_old_checkpoints(
     skipped_threads = _checkpoint_cleanup_skip_threads(cutoff)
     stats = {"threads": 0, "checkpoints": 0, "writes": 0}
     with sqlite3.connect(DB_PATH) as cleanup_conn:
+        cleanup_conn.execute("PRAGMA secure_delete=FAST")  # As the checkpointer's own.
         tables = {
             row[0]
             for row in cleanup_conn.execute(
@@ -397,7 +408,7 @@ def cleanup_old_checkpoints(
 def _checkpoint_cleanup_skip_threads(cutoff_iso: str) -> set[str]:
     skipped: set[str] = set()
     try:
-        with sqlite3.connect(DB_PATH) as cleanup_conn:
+        with open_to_write() as cleanup_conn:
             for tid, updated in cleanup_conn.execute(
                 "SELECT thread_id, COALESCE(updated_at, '') FROM thread_meta"
             ).fetchall():
@@ -432,7 +443,7 @@ def _set_legacy_resource(thread_id: str, column: str, resource_id: str, kind: st
     with _COMMAND_LOCK:
         if _thread_write_blocked(thread_id):
             return
-        with closing(sqlite3.connect(DB_PATH)) as connection, connection:
+        with closing(open_to_write()) as connection, connection:
             connection.row_factory = sqlite3.Row
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM thread_meta WHERE thread_id=?", (thread_id,)).fetchone()
@@ -470,7 +481,7 @@ def _get_thread_project_id(thread_id: str) -> str:
 def _set_thread_type(thread_id: str, thread_type: str) -> None:
     """Set a high-level thread type such as ``code``."""
     _ensure_thread_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = open_to_write()
     conn.execute(
         "UPDATE thread_meta SET thread_type = ? WHERE thread_id = ?",
         (thread_type, thread_id),
@@ -537,7 +548,7 @@ def _load_level_choice(thread_id: str) -> str:
 
 def _save_level_choice(thread_id: str, choice: str) -> None:
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         conn.execute("UPDATE thread_meta SET level_choice = ? WHERE thread_id = ?", (choice, thread_id))
 
 
@@ -547,7 +558,7 @@ def _set_thread_approval_mode(thread_id: str, mode: str) -> None:
 
     _ensure_thread_db()
     normalized = cap_for_conversation(thread_id, normalize_approval_mode(mode, DEFAULT_APPROVAL_MODE))
-    conn = sqlite3.connect(DB_PATH)
+    conn = open_to_write()
     conn.execute(
         "UPDATE thread_meta SET approval_mode = ? WHERE thread_id = ?",
         (normalized, thread_id),
@@ -577,7 +588,7 @@ def _set_thread_agent_profile(thread_id: str, profile_id_or_slug: str) -> dict[s
     from row_bot.agent_profiles import require_agent_profile
 
     profile = require_agent_profile(profile_id_or_slug, enabled_only=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = open_to_write()
     conn.execute(
         "UPDATE thread_meta SET agent_profile_id = ?, agent_profile_slug = ? "
         "WHERE thread_id = ?",
@@ -591,7 +602,7 @@ def _set_thread_agent_profile(thread_id: str, profile_id_or_slug: str) -> dict[s
 def _clear_thread_agent_profile(thread_id: str) -> None:
     """Clear the explicit Agent Profile pointer for a thread."""
     _ensure_thread_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = open_to_write()
     conn.execute(
         "UPDATE thread_meta SET agent_profile_id = '', agent_profile_slug = '' "
         "WHERE thread_id = ?",
@@ -689,7 +700,7 @@ def create_thread(
         else ""
     )
     now = datetime.now().isoformat()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         existed = conn.execute(
             "SELECT 1 FROM thread_meta WHERE thread_id = ?",
             (tid,),
@@ -764,7 +775,7 @@ def touch_thread(thread_id: str) -> None:
         return
     _ensure_thread_db()
     now = datetime.now().isoformat()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         conn.execute(
             "UPDATE thread_meta SET updated_at = ? WHERE thread_id = ?",
             (now, thread_id),
@@ -781,7 +792,7 @@ def set_thread_pinned(thread_id: str, pinned: bool) -> str:
     if not tid:
         raise ValueError("Thread id cannot be empty.")
     pinned_at = datetime.now().isoformat() if pinned else ""
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         cursor = conn.execute(
             "UPDATE thread_meta SET pinned_at = ? WHERE thread_id = ?",
             (pinned_at, tid),
@@ -926,7 +937,7 @@ def set_thread_incognito(thread_id: str, incognito: bool) -> IncognitoState:
                 checkpoint_id=get_latest_checkpoint_revision(tid),
                 turned_off_at=datetime.now().isoformat(),
             ).as_dict(), sort_keys=True, separators=(",", ":"))
-        with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        with closing(open_to_write()) as conn, conn:
             row = conn.execute("SELECT incognito FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
             if row is None:
                 raise ValueError(f"Thread not found: {tid}")
@@ -1007,7 +1018,7 @@ def _mark_from_now(thread_id: str, column: str, what: str, *, account: str = "")
     seen: set[str] = set()
     while tid and tid not in seen and len(seen) < 8:
         seen.add(tid)
-        with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        with closing(open_to_write()) as conn, conn:
             row = conn.execute("SELECT thread_type FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
             conn.execute(f"UPDATE thread_meta SET {column} = ? WHERE thread_id = ? AND {column} = ''", (now, tid))
             if account and row is not None:
@@ -1077,7 +1088,7 @@ def readable_before_payment(thread_id: str, messages: Sequence[object]) -> int:
 def list_developer_workspace_threads(workspace_id: str) -> list[tuple]:
     """Return all thread metadata rows linked to a Developer workspace."""
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         rows = conn.execute(
             "SELECT thread_id, name, created_at, updated_at, COALESCE(model_override, ''), "
             "COALESCE(project_id, ''), COALESCE(thread_type, ''), "
@@ -1122,7 +1133,7 @@ def _save_thread_meta(
         allow_thread_recreation(thread_id)
     _ensure_thread_db()
     now = datetime.now().isoformat()
-    conn = sqlite3.connect(DB_PATH)
+    conn = open_to_write()
     existed = conn.execute(
         "SELECT 1 FROM thread_meta WHERE thread_id = ?",
         (thread_id,),
@@ -1316,7 +1327,7 @@ def _get_thread_cleanup_context(thread_id: str) -> dict[str, object]:
     """Read deletion ownership in one snapshot before metadata is removed."""
 
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as cleanup_conn:
+    with open_to_write() as cleanup_conn:
         row = cleanup_conn.execute(
             "SELECT COALESCE(project_id, ''), COALESCE(thread_type, ''), "
             "COALESCE(developer_workspace_id, ''), COALESCE(project_workspace_id, '') "
@@ -1342,7 +1353,7 @@ def _get_thread_cleanup_context(thread_id: str) -> dict[str, object]:
 
 def _list_project_thread_ids(project_id: str) -> list[str]:
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as cleanup_conn:
+    with open_to_write() as cleanup_conn:
         rows = cleanup_conn.execute(
             "SELECT thread_id FROM thread_meta WHERE project_id = ?",
             (str(project_id or ""),),
@@ -1355,7 +1366,7 @@ def _purge_thread_rows(thread_id: str) -> int:
     """Idempotently remove core metadata, events, checkpoints, and writes."""
 
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH, timeout=30) as cleanup_conn:
+    with open_to_write(timeout=30) as cleanup_conn:
         tables = {
             str(row[0])
             for row in cleanup_conn.execute(
@@ -1375,8 +1386,20 @@ def _purge_thread_rows(thread_id: str) -> int:
             cleanup_conn.execute("DELETE FROM chat_documents WHERE thread_id = ?", (thread_id,))
         cleanup_conn.execute("DELETE FROM thread_meta WHERE thread_id = ?", (thread_id,))
         changed = max(0, cleanup_conn.total_changes - before)
+        if changed:  # What earlier saves left of it in the unused space is still to be overwritten.
+            deletes = cleanup_conn.execute("PRAGMA user_version").fetchone()[0]
+            cleanup_conn.execute(f"PRAGMA user_version={deletes + 1}")
         cleanup_conn.commit()
     return changed
+
+
+def overwritten_to_date(conn: sqlite3.Connection) -> bool:
+    """Whether the idle pass overwrote threads.db's unused space since the last chat was deleted.
+
+    ``user_version`` counts the deletes, and ``application_id`` is that count plus one as the last overwrite began, so a
+    delete meanwhile asks for another. Both are in the file, so a restored older copy is done again too."""
+    deletes, done = (conn.execute(f"PRAGMA {name}").fetchone()[0] for name in ("user_version", "application_id"))
+    return done == deletes + 1
 
 
 def _delete_thread(thread_id: str):
@@ -1501,7 +1524,7 @@ def sweep_orphan_project_ids() -> int:
 def _get_thread_model_override(thread_id: str) -> str:
     """Return the model override for a thread (empty string if none)."""
     _ensure_thread_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = open_to_write()
     row = conn.execute(
         "SELECT COALESCE(model_override, '') FROM thread_meta WHERE thread_id = ?",
         (thread_id,),
@@ -1514,7 +1537,7 @@ def _get_thread_model_override(thread_id: str) -> str:
 def _set_thread_name(thread_id: str, name: str) -> None:
     """Rename a thread without moving it up the list: only something the chat shows does that."""
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         conn.execute("UPDATE thread_meta SET name = ? WHERE thread_id = ?",
                      (_normalize_thread_name(name, fallback="Untitled"), thread_id))
 
@@ -1525,7 +1548,7 @@ def tighten_thread_approval_mode(thread_id: str, mode: str) -> str:
     from row_bot.approval_policy import normalize_approval_mode, stricter_approval_mode
 
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT approval_mode, client_revision FROM thread_meta WHERE thread_id=?",
                            (thread_id,)).fetchone()
@@ -1543,7 +1566,7 @@ def set_approval_mode_elsewhere(thread_id: str, mode: str) -> str:
     move on a revision, so an open window never saves the level it still shows over this one. Returns the new
     revision, or "" when there is no such conversation."""
     _set_thread_approval_mode(thread_id, mode)
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         conn.execute("UPDATE thread_meta SET client_revision=client_revision+1 WHERE thread_id=?", (thread_id,))
         row = conn.execute("SELECT client_revision FROM thread_meta WHERE thread_id=?", (thread_id,)).fetchone()
         return str(row[0]) if row else ""
@@ -1556,7 +1579,7 @@ def set_thread_reasoning_choice(thread_id: str, model_ref: str, selection: dict)
     from row_bot.providers.reasoning import ReasoningSelection
 
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT COALESCE(reasoning_selections_json, ''), client_revision FROM thread_meta "
                            "WHERE thread_id=?", (thread_id,)).fetchone()
@@ -1571,7 +1594,7 @@ def set_thread_reasoning_choice(thread_id: str, model_ref: str, selection: dict)
 def _set_thread_model_override(thread_id: str, model_name: str) -> str:
     """Set or clear the model override for a thread: its controls move on a revision, which this returns."""
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         conn.execute(
             "UPDATE thread_meta SET model_override = ?, client_revision = client_revision + 1 WHERE thread_id = ?",
             (model_name, thread_id),
@@ -1583,7 +1606,7 @@ def _set_thread_model_override(thread_id: str, model_name: str) -> str:
 def get_thread_reasoning_selections(thread_id: str) -> dict[str, dict]:
     """Return the per-canonical-model reasoning selections for a thread."""
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         row = conn.execute(
             "SELECT COALESCE(reasoning_selections_json, '') FROM thread_meta WHERE thread_id = ?",
             (thread_id,),
@@ -1621,7 +1644,7 @@ def set_thread_reasoning_selection(
     if parse_model_ref(model_key) is None:
         raise ValueError("Reasoning selections require a canonical provider-qualified model reference.")
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         row = conn.execute(
             "SELECT COALESCE(reasoning_selections_json, '') FROM thread_meta WHERE thread_id = ?",
             (thread_id,),
@@ -1677,7 +1700,7 @@ def get_thread_composer_context(thread_id: str) -> dict:
     """Return the bounded thread fields needed by the conversation composer."""
 
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         row = conn.execute(
             "SELECT COALESCE(skills_override, ''), COALESCE(agent_profile_id, ''), "
             "COALESCE(agent_profile_slug, ''), client_revision "
@@ -1718,7 +1741,7 @@ def get_thread_apps_off(thread_id: str) -> list[str]:
 def set_thread_app(thread_id: str, item_id: str, on: bool) -> int:
     """Switch one app on or off for one chat; returns the chat's new client revision."""
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+    with closing(open_to_write(timeout=30)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT apps_off_json, client_revision FROM thread_meta WHERE thread_id = ?",
                            (thread_id,)).fetchone()
@@ -1739,7 +1762,7 @@ def set_thread_skills_override(thread_id: str, skill_names: list[str] | None) ->
     _ensure_thread_db()
     import json
     value = json.dumps(skill_names) if skill_names is not None else ""
-    with sqlite3.connect(DB_PATH, timeout=30) as conn:
+    with open_to_write(timeout=30) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             "UPDATE thread_meta SET skills_override = ?, "
@@ -1754,7 +1777,7 @@ def bump_thread_client_revision(thread_id: str) -> int:
     """Advance and return the client revision for an external thread-state write."""
 
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH, timeout=30) as conn:
+    with open_to_write(timeout=30) as conn:
         conn.execute("BEGIN IMMEDIATE")
         result = conn.execute(
             "UPDATE thread_meta SET client_revision = client_revision + 1 WHERE thread_id = ?",
@@ -1791,36 +1814,43 @@ def _message_content_for_digest(message) -> object:
     return str(content)
 
 
-# Digests of message prefixes already hashed, by the identity of the message objects (F30). One
-# model call validates its summary several times over the same loaded messages, and a turn's later
-# calls reuse them: each prefix is hashed once while it is loaded, not on every check.
-_DIGEST_MEMO: "OrderedDict[tuple, tuple[str, tuple]]" = OrderedDict()
+# Digests of message prefixes already hashed, by the message objects themselves (F30). One model call
+# validates its summary several times over the same loaded messages, and a turn's later calls reuse them:
+# each prefix is hashed once while it is loaded, not on every check. The memo only points at the messages:
+# every turn loads the chat anew, so keeping them kept one more whole chat in memory per turn.
+_DIGEST_MEMO: "OrderedDict[tuple, tuple[str, tuple, tuple]]" = OrderedDict()
 _DIGEST_MEMO_MAX = 64
 _DIGEST_MEMO_LOCK = threading.Lock()
 
 
-def _digest_memo_key(prefix: tuple, mode: str) -> tuple:
-    def shape(message) -> int:
-        content = getattr(message, "content", "")
-        return len(content) if isinstance(content, (str, list)) else -1
-
-    return (mode, len(prefix), tuple((id(message), shape(message)) for message in prefix))
+def _content_size(message) -> int:
+    content = getattr(message, "content", "")
+    return len(content) if isinstance(content, (str, list)) else -1
 
 
 def context_boundary_digest(messages: list, boundary_message_count: int, mode: str) -> str:
     """Hash the canonical mode-specific raw prefix represented by a summary."""
     count = max(0, min(int(boundary_message_count or 0), len(messages)))
     prefix = tuple(messages[:count])
-    key = _digest_memo_key(prefix, mode)
+    if not prefix:
+        return _context_boundary_digest(prefix, mode)
+    key = (mode, count, id(prefix[0]), id(prefix[-1]))
+    sizes = tuple(map(_content_size, prefix))
     with _DIGEST_MEMO_LOCK:
         known = _DIGEST_MEMO.get(key)
-        if known is not None and all(left is right for left, right in zip(known[1], prefix)):
+        if known is not None and known[2] == sizes and all(
+                seen() is message for seen, message in zip(known[1], prefix)):
             _DIGEST_MEMO.move_to_end(key)
             return known[0]
     digest = _context_boundary_digest(prefix, mode)
+    try:
+        seen = tuple(map(weakref.ref, prefix))
+    except TypeError:  # Not a message object: hashed every time.
+        return digest
     with _DIGEST_MEMO_LOCK:
-        # The entry keeps its messages, so their ids are not reused while it lives.
-        _DIGEST_MEMO[key] = (digest, prefix)
+        for gone in [key for key, entry in _DIGEST_MEMO.items() if entry[1][0]() is None]:
+            del _DIGEST_MEMO[gone]
+        _DIGEST_MEMO[key] = (digest, seen, sizes)
         while len(_DIGEST_MEMO) > _DIGEST_MEMO_MAX:
             _DIGEST_MEMO.popitem(last=False)
     return digest
@@ -1887,7 +1917,7 @@ def _only_grew_toward(before: list, after: list, toward: list) -> bool:
     """Whether *after* holds *before* plus only the messages *toward* has next (by their content)."""
 
     def same_start(left: list, right: list, count: int) -> bool:
-        # Not memoized: the memo would keep these one-off checkpoint copies alive.
+        # Not memoized: these one-off checkpoint copies are hashed once.
         return _context_boundary_digest(tuple(left[:count]), "agent") == _context_boundary_digest(
             tuple(right[:count]), "agent")
 
@@ -1927,7 +1957,7 @@ def save_summary_state_cas(
         return False
     expected = str(expected_revision or "")
     column = _SUMMARY_STATE_COLUMNS[mode]
-    with sqlite3.connect(DB_PATH, timeout=30) as conn:
+    with open_to_write(timeout=30) as conn:
         conn.execute("BEGIN IMMEDIATE")
         current_revision = _latest_checkpoint_revision_conn(conn, thread_id)
         if current_revision != expected:
@@ -1989,7 +2019,7 @@ def load_validated_summary_state(
     if not thread_id or mode not in {"agent", "chat_only"}:
         return None
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         state = _summary_state_slot(conn, thread_id, mode)
     if not isinstance(state, dict):
         return None
@@ -2038,7 +2068,7 @@ def load_prepared_summary(thread_id: str, mode: str) -> dict | None:
     if not thread_id or mode not in _SUMMARY_STATE_COLUMNS:
         return None
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         slot = (_prepared_slots(conn, thread_id) or {}).get(mode)
     return slot if isinstance(slot, dict) else None
 
@@ -2055,7 +2085,7 @@ def save_prepared_summary_cas(thread_id: str, state: dict, *, messages: list) ->
     if _valid_summary_state(state, mode, list(messages)) is None:
         return False
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH, timeout=30) as conn:
+    with open_to_write(timeout=30) as conn:
         conn.execute("BEGIN IMMEDIATE")
         slots = _prepared_slots(conn, thread_id)
         in_force = _valid_summary_state(_summary_state_slot(conn, thread_id, mode), mode, list(messages))
@@ -2076,7 +2106,7 @@ def clear_prepared_summary(thread_id: str, mode: str) -> None:
     if not thread_id or mode not in _SUMMARY_STATE_COLUMNS or _thread_write_blocked(thread_id):
         return
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH, timeout=30) as conn:
+    with open_to_write(timeout=30) as conn:
         conn.execute("BEGIN IMMEDIATE")
         slots = _prepared_slots(conn, thread_id)
         if not slots or mode not in slots:
@@ -2095,7 +2125,7 @@ def load_history_hygiene(thread_id: str) -> dict | None:
     if not thread_id:
         return None
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         row = conn.execute(
             "SELECT COALESCE(history_hygiene_json, '') FROM thread_meta WHERE thread_id = ?",
             (thread_id,),
@@ -2115,7 +2145,7 @@ def save_history_hygiene(thread_id: str, state: dict) -> bool:
         return False
     _ensure_thread_db()
     encoded = json.dumps(dict(state or {}), sort_keys=True, ensure_ascii=False)
-    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+    with closing(open_to_write(timeout=30)) as conn, conn:
         updated = conn.execute(
             "UPDATE thread_meta SET history_hygiene_json = ? WHERE thread_id = ?",
             (encoded, thread_id),
@@ -2128,7 +2158,7 @@ def load_media_tools(thread_id: str) -> frozenset[str] | None:
     if not thread_id:
         return None
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         row = conn.execute("SELECT media_tools_json FROM thread_meta WHERE thread_id = ?", (thread_id,)).fetchone()
     if not row or not row[0]:
         return None
@@ -2144,7 +2174,7 @@ def save_media_tools(thread_id: str, names: Iterable[str]) -> bool:
     if not thread_id or _thread_write_blocked(thread_id):
         return False
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+    with closing(open_to_write(timeout=30)) as conn, conn:
         updated = conn.execute("UPDATE thread_meta SET media_tools_json = ? WHERE thread_id = ?",
                                (json.dumps(sorted(set(names))), thread_id)).rowcount
     return bool(updated)
@@ -2155,7 +2185,7 @@ def load_products(thread_id: str) -> dict[str, dict]:
     if not thread_id:
         return {}
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         row = conn.execute("SELECT products_json FROM thread_meta WHERE thread_id = ?", (thread_id,)).fetchone()
     try:
         products = json.loads(row[0]) if row and row[0] else {}
@@ -2169,7 +2199,7 @@ def save_products(thread_id: str, products: dict[str, dict]) -> bool:
     if not thread_id or _thread_write_blocked(thread_id):
         return False
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+    with closing(open_to_write(timeout=30)) as conn, conn:
         updated = conn.execute("UPDATE thread_meta SET products_json = ? WHERE thread_id = ?",
                                (json.dumps(products, ensure_ascii=False), thread_id)).rowcount
     return bool(updated)
@@ -2180,7 +2210,7 @@ def load_compaction_failure(thread_id: str, mode: str) -> dict | None:
     if not thread_id or mode not in _SUMMARY_STATE_COLUMNS:
         return None
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+    with closing(open_to_write()) as conn, conn:
         row = conn.execute(
             "SELECT COALESCE(compaction_failure_json, '') FROM thread_meta WHERE thread_id = ?",
             (thread_id,),
@@ -2200,7 +2230,7 @@ def save_compaction_failure(thread_id: str, mode: str, marker: dict | None) -> b
     if not thread_id or mode not in _SUMMARY_STATE_COLUMNS or _thread_write_blocked(thread_id):
         return False
     _ensure_thread_db()
-    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+    with closing(open_to_write(timeout=30)) as conn, conn:
         row = conn.execute(
             "SELECT COALESCE(compaction_failure_json, '') FROM thread_meta WHERE thread_id = ?",
             (thread_id,),
@@ -2232,7 +2262,7 @@ def save_context_usage(thread_id: str, usage: dict) -> None:
     payload = dict(usage or {})
     payload.setdefault("schema_version", CONTEXT_USAGE_SCHEMA_VERSION)
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         conn.execute(
             "UPDATE thread_meta SET context_usage_json = ? WHERE thread_id = ?",
             (encoded, thread_id),
@@ -2273,7 +2303,7 @@ def load_context_usage(
     if not thread_id:
         return None
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         row = conn.execute(
             "SELECT COALESCE(context_usage_json, '') FROM thread_meta WHERE thread_id = ?",
             (thread_id,),
@@ -2317,7 +2347,7 @@ def clear_context_usage(thread_id: str) -> None:
     if not thread_id:
         return
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         conn.execute(
             "UPDATE thread_meta SET context_usage_json = '' WHERE thread_id = ?",
             (thread_id,),
@@ -2356,7 +2386,7 @@ def append_thread_event(
     }
     created_at = datetime.now().isoformat()
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         conn.execute(
             "INSERT OR IGNORE INTO thread_events "
             "(thread_id, event_type, event_key, payload_json, after_message_id, "
@@ -2404,7 +2434,7 @@ def _thread_event_row(row) -> dict:
 def claim_thread_event_delivery(event_id: int, channel: str) -> dict | None:
     """Atomically claim a context notice so reconnects cannot resend it."""
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH, timeout=30) as conn:
+    with open_to_write(timeout=30) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT payload_json FROM thread_events WHERE id = ?",
@@ -2438,7 +2468,7 @@ def complete_thread_event_delivery(
     error: str = "",
 ) -> None:
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH, timeout=30) as conn:
+    with open_to_write(timeout=30) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT payload_json FROM thread_events WHERE id = ?",
@@ -2473,7 +2503,7 @@ def copy_validated_summary_state(source_thread_id: str, target_thread_id: str) -
     }
     shown = states["agent"] or states["chat_only"]
     _ensure_thread_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with open_to_write() as conn:
         conn.execute(
             "UPDATE thread_meta SET summary_state_json = ?, chat_only_summary_state_json = ?, summary = ?, "
             "summary_msg_count = ?, context_usage_json = '' WHERE thread_id = ?",
@@ -2498,6 +2528,10 @@ def copy_validated_summary_state(source_thread_id: str, target_thread_id: str) -
 class _ManagedSqliteConnection:
     """The checkpointer's connection, opened on its first use rather than at import.
 
+    Every save drops an older copy of the whole chat, and overwriting that copy too would write twice as much (68 MB
+    a step for a 34 MB chat). ``FAST`` overwrites only within the pages a save writes anyway; the rest is overwritten
+    once a chat is deleted (``thread_cleanup.overwrite_deleted_chats``).
+
     The thread database is set up first (WAL included, B175), so importing ``row_bot.threads`` creates and
     opens nothing in the data folder.
     """
@@ -2517,7 +2551,9 @@ class _ManagedSqliteConnection:
                     if self._path == DB_PATH:
                         _ensure_thread_db(raise_on_error=False)
                     pathlib.Path(self._path).parent.mkdir(parents=True, exist_ok=True)
-                    self._conn = sqlite3.connect(self._path, check_same_thread=False)
+                    opened = sqlite3.connect(self._path, check_same_thread=False)
+                    opened.execute("PRAGMA secure_delete=FAST")
+                    self._conn = opened
         return self._conn
 
     def __getattr__(self, name: str):
@@ -2807,7 +2843,7 @@ def migrate_checkpoint_message_ids(thread_id: str) -> str:
     """Compare-write missing native IDs once, retaining every existing field/order."""
     from langgraph.checkpoint.base import empty_checkpoint
     with checkpoint_mutation(thread_id):
-        with closing(sqlite3.connect(DB_PATH)) as connection, connection:
+        with closing(open_to_write()) as connection, connection:
             connection.execute("CREATE TABLE IF NOT EXISTS checkpoint_identity_migrations (thread_id TEXT PRIMARY KEY,checkpoint_revision TEXT NOT NULL,version INTEGER NOT NULL)")
             if connection.execute("SELECT 1 FROM checkpoint_identity_migrations WHERE thread_id=? AND version=1", (thread_id,)).fetchone():
                 return get_latest_checkpoint_revision(thread_id)
@@ -2821,7 +2857,7 @@ def migrate_checkpoint_message_ids(thread_id: str) -> str:
                 for _index, _record in reader.records():
                     pass
                 revision = reader.revision
-            with closing(sqlite3.connect(DB_PATH)) as connection, connection:
+            with closing(open_to_write()) as connection, connection:
                 connection.execute("INSERT INTO checkpoint_identity_migrations VALUES(?,?,1)", (thread_id, revision))
             return revision
         except ValueError as exc:
@@ -2853,7 +2889,7 @@ def migrate_checkpoint_message_ids(thread_id: str) -> str:
             revision = str(written["configurable"].get("checkpoint_id") or "")
             if revision != str(updated["id"]):
                 raise ValueError("identity_migration_conflict")
-        with closing(sqlite3.connect(DB_PATH)) as connection, connection:
+        with closing(open_to_write()) as connection, connection:
             connection.execute("CREATE TABLE IF NOT EXISTS checkpoint_identity_migrations (thread_id TEXT PRIMARY KEY,checkpoint_revision TEXT NOT NULL,version INTEGER NOT NULL)")
             connection.execute("INSERT INTO checkpoint_identity_migrations VALUES(?,?,1) ON CONFLICT(thread_id) DO UPDATE SET checkpoint_revision=excluded.checkpoint_revision,version=1",
                                (thread_id, revision))
@@ -3388,7 +3424,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
         and str(slot.get("base_summary_digest") or "") == summary_text_digest(summaries[mode])
     }
     shown = summaries["agent"] or summaries["chat_only"]
-    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+    with closing(open_to_write(timeout=30)) as conn, conn:
         conn.execute(
             "UPDATE thread_meta SET reasoning_selections_json = ?, skills_override = ?, apps_off_json = ?, "
             "client_runtime_mode = ?, incognito_boundary_json = ?, payment_asked_at = ?, google_content_at = ?, "

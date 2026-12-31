@@ -59,7 +59,14 @@ class ExecutionHandle:
     handed_over: bool = False  # To the turn that waits for its agents: that turn answers the message.
     # What the person sent while the turn worked, once it read them (``client_queue.take``).
     read_messages: list = field(default_factory=list)
+    # Segments whose words were kept as they stood when another model took the turn over.
+    kept_segments: set[str] = field(default_factory=set)
 
+    @property
+    def withdrawn(self) -> bool:
+        """Claude took this turn's reply back: nothing of it is kept, and there is nothing to resume."""
+        from row_bot.providers.stop_reason import WITHDRAWN
+        return (self.refusal or {}).get("code") == WITHDRAWN
 
     def view(self) -> dict:
         return {

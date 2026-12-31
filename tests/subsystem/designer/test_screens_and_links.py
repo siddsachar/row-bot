@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import html as html_text
+import json
 import re
 
 import pytest
@@ -11,7 +12,7 @@ from bs4 import BeautifulSoup
 
 from row_bot.designer import export, publish, session, tool
 from row_bot.designer.prompt import build_designer_guide
-from row_bot.designer.state import DESIGNER_MODES, DesignerPage, DesignerProject
+from row_bot.designer.state import DESIGNER_MODES, BrandConfig, DesignerPage, DesignerProject
 
 pytestmark = pytest.mark.subsystem
 SCREEN_TOOLS = {"designer_add_screen", "designer_link_screens", "designer_set_interaction",
@@ -94,6 +95,27 @@ def test_a_link_leads_to_the_screen_as_its_page_has_it_and_an_element_has_one(si
     assert tool._set_interaction("home", "#go", "toggle_state").startswith("Error: toggle_state needs a target")
 
 
+def test_a_screen_that_isnt_there_is_answered_with_the_ones_that_are(site):
+    there = "not found. The screens are 'home' (Home), 'plans' (Plans), 'contact' (Contact)."
+    for answer in (tool._link_screens("home", "#go", "thank-you"), tool._link_screens("start", "#go", "plans"),
+                   tool._set_interaction("home", "#go", "navigate", "thank-you"),
+                   tool._set_interaction("start", "#go", "navigate", "plans"), tool._preview_screen("thank-you"),
+                   tool._reorder_routes(["home", "plans", "thank-you"])):
+        assert answer.startswith("Error: ") and answer.endswith(there)
+
+
+@pytest.mark.parametrize("mode", ["landing", "deck"])
+def test_a_new_page_and_the_project_name_the_routes_links_use(site, mode):
+    site.mode = mode
+    added = tool._add_page("<html><body><h1>Thanks</h1></body></html>", "Thank you")
+    listed = [page.get("route_id") for page in json.loads(tool._get_project())["pages"]]
+    if mode == "deck":  # Its pages aren't linked.
+        assert "route_id" not in added and set(listed) == {None}
+        return
+    assert listed == [page.route_id for page in site.pages] and f"route_id='{listed[-1]}'" in added
+    assert tool._link_screens("home", "#go", listed[-1]).startswith("Linked ")
+
+
 def test_reordering_never_drops_a_screen(site):
     assert tool._reorder_routes(["home", "home", "plans"]).startswith("Error: route_ids must name each of the 3")
     assert [page.route_id for page in site.pages] == ["home", "plans", "contact"]
@@ -133,6 +155,27 @@ def test_an_exported_design_with_links_is_the_screens_with_designers_own_script(
     assert "<iframe" not in html and "stolen()" not in html
     assert f"script-src {runtime_script_csp_source()}" in html_text.unescape(html)
     assert "Screens</summary>" not in html, "every screen is reached by a link"
+
+
+PRECONNECT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+
+
+@pytest.mark.parametrize("asked, stays", [
+    ("family=Inter:wght@400;700&amp;display=swap", False),
+    ("family=Inter&amp;family=Fixture+Unknown", True),  # One of them is nowhere in the file.
+])
+def test_an_exported_page_asks_google_only_for_a_font_it_doesnt_have(asked, stays):
+    design = _link(_design(), home="plans", plans="contact")
+    design.brand = BrandConfig(heading_font="Inter", body_font="Inter")
+    for page in design.pages:
+        page.html = page.html.replace("<head>", f'<head>{PRECONNECT}<link href="https://fonts.googleapis.com/css2?{asked}" '
+                                                'rel="stylesheet"><link rel="stylesheet" href="https://example.com/a.css">')
+    html = export.build_html_export(design).decode()
+
+    asks = {link["href"] for link in BeautifulSoup(html, "html.parser").find_all("link", href=True)}
+    assert "data:font/woff2" in html and "https://example.com/a.css" in asks
+    assert any("fonts.g" in href for href in asks) is stays
+    assert (f"https://fonts.googleapis.com/css2?{html_text.unescape(asked)}" in asks) is stays
 
 
 def test_screens_no_link_leads_to_are_in_a_menu():

@@ -179,7 +179,7 @@ def _watched(route: Any, watched: Any, what: str, *, sound: bool = False) -> str
 
 def _watch(ffmpeg: Any, media: Any, folder: Path, start: float, end: float, fps: float, question: str,
            chat_route: bool, service: Any, native: Any = None) -> str | tuple[str, list[tuple[bytes, str]]]:
-    from row_bot import video_watch, video_watch_routes
+    from row_bot import video_check, video_watch, video_watch_routes
     from row_bot.media_sources import SourceError
     from row_bot.video_editing import EditError, clock
     from row_bot.video_edits import probe_video
@@ -199,7 +199,9 @@ def _watch(ffmpeg: Any, media: Any, folder: Path, start: float, end: float, fps:
         raise SourceError(f"{media.label} has no length ffmpeg can read.")
     key = video_watch.video_key(media)
     if native is not None:
-        return _native(native, ffmpeg, path, folder, key, media, info, start, end, fps, question)
+        answer = _native(native, ffmpeg, path, folder, key, media, info, start, end, fps, question)
+        measured = video_check.watched(ffmpeg, path, folder, key, info, start, end)
+        return f"{answer}\n{measured}" if measured else answer
     window = _chat_window() if chat_route else VISION_ROUTE_WINDOW
     watch = video_watch.plan(info.duration, start, end, fps, window)
     taken = video_watch.frames(ffmpeg, path, key, watch, label=media.label, folder=folder)
@@ -212,6 +214,8 @@ def _watch(ffmpeg: Any, media: Any, folder: Path, start: float, end: float, fps:
             f"{'with sound' if info.has_audio else 'no sound'}) from {clock(watch.start)} to {clock(watch.end)} "
             f"at {rate}: {shown}")
     said = _said(lines, note, info.has_audio)
+    measured = video_check.watched(ffmpeg, path, folder, key, info, watch.start, watch.end)
+    said += f"\n{measured}" if measured else ""
     offer = _offer(sound=info.has_audio, long=info.duration >= video_watch_routes.LONG_SECONDS, info=info)
     said += f"\n{offer}" if offer else ""
     if chat_route:

@@ -77,6 +77,7 @@ const CONFIRM = {
 export function SandboxRow({
   sandbox,
   onChanged,
+  onStayed,
   as: Tag = 'li',
   className = 'sandbox-row',
   leading,
@@ -84,6 +85,8 @@ export function SandboxRow({
 }: {
   sandbox: RowBotSandboxView;
   onChanged: () => Promise<unknown>;
+  /** What stayed of it after Delete, where a notice would be hidden: under the panel's own dialog. */
+  onStayed?: (said: string) => void;
   as?: 'li' | 'div';
   className?: string;
   /** Shown before the name (the chat card's icon). */
@@ -227,7 +230,12 @@ export function SandboxRow({
               onClick={() =>
                 void run(
                   confirming === 'delete'
-                    ? () => controller.deleteRowBotSandbox(id)
+                    ? async () => {
+                        const after = await controller.deleteRowBotSandbox(id);
+                        const said = after?.stayed;
+                        if (said && onStayed) onStayed(said);
+                        else if (said) notify(said, 'warning');
+                      }
                     : act(
                         confirming === 'restart' ? 'save-restart' : confirming,
                       ),

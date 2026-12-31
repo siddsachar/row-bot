@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useSyncExternalStore,
   useState,
   type ReactNode,
 } from 'react';
@@ -25,6 +26,7 @@ import {
   DocumentProjects,
   documentState,
   listOnlyDocument,
+  type DocumentRetry,
 } from '../knowledge/DocumentsCatalog';
 import { documentFailure } from '../knowledge/document-words';
 import { whereItReads } from '../knowledge/reading-place';
@@ -148,6 +150,8 @@ function CitedPassage({ id, page, part }: { id: string } & CitedPlace) {
   );
 }
 
+const unchanging = () => () => {};
+
 /**
  * A document's own page (5.6 C2), at `/?tab=knowledge&view=documents&doc=<id>`:
  * what it is, who read it, the summary Row-Bot wrote, its sections and the
@@ -161,6 +165,7 @@ export default function DocumentPage({
   onBack,
   onRemove,
   onRetry,
+  retry,
 }: {
   id: string;
   /** The passage a citation opened it at (H5). */
@@ -171,8 +176,11 @@ export default function DocumentPage({
   onBack?: () => void;
   onRemove?: (item: Summary) => void;
   onRetry?: (item: Summary) => void;
+  /** Where a Retry pressed here stands. */
+  retry?: DocumentRetry;
 }) {
   const { controller, knowledgeOwner } = useRuntime();
+  const editor = knowledgeOwner?.get();
   const workspace = useContext(WorkspaceActionsContext);
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
   const [problem, setProblem] = useState('');
@@ -249,6 +257,16 @@ export default function DocumentPage({
     return () => window.clearTimeout(timer);
   }, [working, detail, failures]);
 
+  // The summary or a fact was open for editing: what was saved shows here too (U87).
+  const editing = useSyncExternalStore(editor?.subscribe ?? unchanging, () =>
+    Boolean(editor?.selected()),
+  );
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    if (wasEditing.current && !editing) setTick((value) => value + 1);
+    wasEditing.current = editing;
+  }, [editing]);
+
   const showMore = async (part: Part) => {
     const from = shown.current[part];
     if (!from.next_cursor || more) return;
@@ -318,7 +336,6 @@ export default function DocumentPage({
 
   const removed = item.record_state === 'removed';
   const failure = documentFailure(item.status, item.error_code);
-  const editor = knowledgeOwner?.get();
   const file = fileWords(detail);
   const added = detail.created_at;
   // Before 5.6, Clear finished took a document's sections with its upload.
@@ -359,6 +376,11 @@ export default function DocumentPage({
           </p>
           {readWith && <p className="document-page-meta">{readWith}</p>}
           {failure && <p className="document-page-reason">{failure}</p>}
+          {retry?.problem && item.status === 'failed' && (
+            <p role="alert" className="document-page-reason">
+              {retry.problem}
+            </p>
+          )}
           {item.projects?.length ? (
             <DocumentProjects projects={item.projects} />
           ) : null}
@@ -379,7 +401,11 @@ export default function DocumentPage({
             </Button>
           )}
           {onRetry && item.status === 'failed' && !removed && (
-            <IconButton label="Retry" onClick={() => onRetry(item)}>
+            <IconButton
+              label="Retry"
+              disabled={retry?.busy}
+              onClick={() => onRetry(item)}
+            >
               <RotateCcw size={16} aria-hidden />
             </IconButton>
           )}
@@ -406,7 +432,7 @@ export default function DocumentPage({
             <IconButton
               size="sm"
               label="Edit summary"
-              onClick={() => editor.open(detail.summary_id)}
+              onClick={() => editor.open(detail.summary_id, item.name)}
             >
               <Pencil size={14} aria-hidden />
             </IconButton>

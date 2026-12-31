@@ -415,7 +415,9 @@ def consent_request(purpose: str, tool: str, *, wheel: Wheel | None = None, also
 def consent_risks(wheel: Wheel | None = None) -> tuple[str, ...]:
     wheel = wheel or current_wheel()
     size = size_words(wheel.size) if wheel else "about 30 MB"
-    return (f"downloads a program (ffmpeg, {size}) from PyPI and keeps it in Row-Bot's models folder",)
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK
+
+    return (OWN_DOWNLOAD_RISK, f"downloads a program (ffmpeg, {size}) from PyPI and keeps it in Row-Bot's models folder")
 
 
 # ── Downloading ─────────────────────────────────────────────────────────────

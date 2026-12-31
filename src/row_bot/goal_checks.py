@@ -85,7 +85,7 @@ _FOLDER_CHARS = 200
 def place_for(conversation_id: str) -> Place:
     """The conversation's code folder (its Docker sandbox when it uses one), else the person's workspace folder,
     named as ``~/…`` under the home folder."""
-    from row_bot.data_paths import display_path, workspace_folder
+    from row_bot.data_paths import display_path, folder_is_here, workspace_folder
 
     try:
         from row_bot.developer import tool_context
@@ -96,7 +96,7 @@ def place_for(conversation_id: str) -> Place:
     except Exception:
         _LOG.debug("No code folder for the goal check in %s", conversation_id, exc_info=True)
         workspace = None
-    if workspace is not None and workspace.path and Path(workspace.path).is_dir():
+    if workspace is not None and workspace.path and folder_is_here(workspace.path):
         docker = workspace.execution_mode == "docker"
         network = str(workspace.sandbox_network or "off") if docker else ""
         name = str(workspace.name or Path(workspace.path).name)

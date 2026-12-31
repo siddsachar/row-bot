@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 import time
 from dataclasses import dataclass, replace
 from typing import Any
@@ -214,6 +215,7 @@ class BuddyBrain:
             updated_at=time.time(),
         )
         self._last_event_id = 0
+        self._events_lock = threading.Lock()
         self._active: dict[str, dict[str, _Activity]] = {}
         self._last_reconcile_at = 0.0
         self._sequence = 0
@@ -263,17 +265,19 @@ class BuddyBrain:
                 payload.setdefault("label", activity.label)
                 payload.setdefault("owner_id", activity.owner_id)
         else:
-            if event.id <= self._last_event_id:
-                return self._state
-            if _proactive_run(event.type, event.payload):
-                self._last_event_id = event.id
-                return self._state
+            skipped = _proactive_run(event.type, event.payload)
             event_type = event.type
             event_id = event.id
             source = event.source
             payload = dict(event.payload)
-            self._last_event_id = event.id
-            self._apply_event_to_activities(event_type, source, payload, now)
+            # Two pages read Buddy at once: a start taken in after its end would stay. Nothing slow happens in here.
+            with self._events_lock:
+                if event_id <= self._last_event_id:
+                    return self._state
+                self._last_event_id = event_id
+                if skipped:
+                    return self._state
+                self._apply_event_to_activities(event_type, source, payload, now)
             if event_type == BuddyEventType.ORCHESTRATION_DONE:
                 remaining = self._dominant_activity()
                 if remaining is not None:

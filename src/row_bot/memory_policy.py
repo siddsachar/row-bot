@@ -72,7 +72,14 @@ _OPEN_REQUEST = re.compile(
 PLAN_PREFERENCES_MAX = 2
 _PLAN_REQUEST = re.compile(
     r"\b(?:find|get|book|order|reserve) (?:me|us)\b|\bbook (?:a|an|the|my|our)\b|\b(?:buy|cheapest|reserve)\b"
-    r"|\b(?:look|search|shop) for\b|\bplan (?:a|an|the|my|our)\b|\bwhere (?:can|should) (?:i|we) (?:buy|get|stay)\b",
+    r"|\b(?:look|search|shop) for\b|\bplan (?:a|an|the|my|our)\b|\bwhere (?:can|should) (?:i|we) (?:buy|get|stay)\b"
+    # "Plan me a weekend trip", "help us plan the summer" (U109); not "the plan me and Tom made".
+    r"|(?<!\bthe )(?<!\bour )\bplan (?:me|us) (?:a|an|the|my|our|some|one|two|three|\d+)\b|\bhelp (?:me|us) (?:to )?plan\b"
+    # How to get somewhere. "How do I get to the settings page?" is no journey, so those words need a day or a start.
+    r"|\bhow (?:should|shall) (?:i|we) (?:best )?(?:get|travel|go) (?:to|from|there)\b"
+    r"|\b(?:how (?:do|can|could|would) (?:i|we)(?: best)?|(?:best|easiest|quickest|fastest) way (?:for (?:me|us) )?to)"
+    r" (?:get|travel|go) (?:from\b|(?:to|there)\b[^.?!\n]{0,80}\b(?:today|tonight|tomorrow"
+    r"|(?:on|by|this|next|at the) (?:weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day))\b)",
     re.IGNORECASE)
 FOLLOW_UP_TERMS = 3  # A latest message with fewer words than this is read with the one before it.
 RUNTIME_REQUEST_MAX_TERMS = 6
@@ -125,6 +132,8 @@ def fallback_next_action(code: str) -> str:
                 "then under Memory index choose Rebuild.")
     if code == "local_model_timeout":
         return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
+    if code == "local_model_busy":
+        return "It may be reading documents. It works again by itself."
     if code == "local_runtime_import_failed":
         return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
@@ -151,6 +160,14 @@ def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
         except Exception:
             logger.debug("Could not check the local search model", exc_info=True)
     return code, detail
+
+
+_recalling: set[str] = set()
+
+
+def is_recalling(generation_id: str) -> bool:
+    """Whether this reply is looking through the memories now: what it waits for isn't its model."""
+    return generation_id in _recalling
 
 
 def recall_fallback_words(diagnostics: dict[str, Any]) -> str:
@@ -529,6 +546,7 @@ def build_auto_recall(
     try:
         import row_bot.knowledge_graph as kg
         from row_bot import project_memory
+        from row_bot.memory_evolution import on_hold
 
         retrieve_started = perf_counter()
         if kg.count_entities() <= 0:
@@ -536,20 +554,29 @@ def build_auto_recall(
             return _finish(False, "no_memories", [], 0, gating_ms=gating_ms, retrieve_ms=retrieve_ms)
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
-        plan_request = not open_request and bool(_PLAN_REQUEST.search(latest))
+        plan_request = bool(_PLAN_REQUEST.search(latest))
         # A project's chat recalls its own memories and general memory, never another project's (P5).
         project_id = project_memory.chat_project(thread_id)
         scopes = project_memory.Scopes()
-        candidates = kg.retrieve_memory_candidates(
-            query,
-            top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
-            threshold=0.28,
-            hops=1,
-            max_results=24,
-            include_keyword=True,
-            diagnostics=retrieval_diagnostics,
-            accept=scopes.accept(project_id),
-        )
+        _recalling.add(generation_id)
+        try:
+            candidates = kg.retrieve_memory_candidates(
+                query,
+                top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
+                threshold=0.28,
+                hops=1,
+                max_results=24,
+                include_keyword=True,
+                diagnostics=retrieval_diagnostics,
+                accept=scopes.accept(project_id),
+            )
+        finally:
+            _recalling.discard(generation_id)
+        # One held for review is turned down below, with its reason; no link names it either.
+        held = {candidate.get("subject", "") for candidate in candidates if on_hold(candidate)}
+        for candidate in candidates if held else ():
+            candidate["relations"] = [link for link in candidate.get("relations") or []
+                                      if not held & {link.get("from"), link.get("to")}]
         retrieve_ms = (perf_counter() - retrieve_started) * 1000.0
         trace.update(retrieval_diagnostics)
         if retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}:
@@ -587,7 +614,9 @@ def build_auto_recall(
         props = _props(candidate)
         status = str(props.get("status") or "active").lower()
         tier = _memory_tier(candidate, props)
-        score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
+        # One that waits to be added to search can only be found by its words.
+        by_meaning = semantic_ran and not (candidate.get("retrieval_debug") or {}).get("waiting")
+        score, rank, debug = _candidate_score(candidate, query, semantic_ran=by_meaning, semantic_mean=semantic_mean,
                                               semantic_baseline=semantic_baseline)
         if scopes.own(candidate, project_id):
             rank += project_memory.OWN_PROJECT_BOOST
@@ -600,7 +629,9 @@ def build_auto_recall(
         if not _resource_is_anchored(candidate, query, tier):
             rejected.append({**debug, "reason": "resource_not_anchored"})
             continue
-        if plan_request and str(candidate.get("entity_type") or candidate.get("category") or "") == "preference":
+        # "Help me plan…" and "How should I get to…" are open requests too: what clears that bar comes in as usual.
+        if (plan_request and str(candidate.get("entity_type") or candidate.get("category") or "") == "preference"
+                and not (open_request and score >= AUTO_RECALL_OPEN_MIN_SCORE)):
             standing.append((rank, candidate, {**debug, "standing_preference": True}))
             continue
         min_score = (AUTO_RECALL_OPEN_MIN_SCORE if open_request and tier != "resource"
@@ -671,7 +702,8 @@ def build_auto_recall(
         subject = " ".join(str(candidate.get("subject") or "").lower().split())
         if subject in subjects:  # Two records with one name ("Row-Bot", "row-bot"): the better one.
             continue
-        words_only = semantic_ran and not debug["semantic"] and not debug["graph"]
+        words_only = (semantic_ran and not (candidate.get("retrieval_debug") or {}).get("waiting")
+                      and not debug["semantic"] and not debug["graph"])
         if words_only and len(_terms(str(candidate.get("subject") or ""))) < 2:
             # A one-word name ("Row-Bot", "X") turns up in most messages; its memory, when it matters, is
             # found by meaning.

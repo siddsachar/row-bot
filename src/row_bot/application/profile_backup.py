@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -31,7 +32,8 @@ from typing import TYPE_CHECKING, Iterable
 
 from row_bot import file_replace, kept_copies, profile_restore
 from row_bot.chat_file_delete import HELD
-from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
+from row_bot.profile_restore import (SECRET_ENTRIES, SECRET_NAMES, beside_a_database, is_outside, kept_in_place,
+                                     outside_profile)
 
 if TYPE_CHECKING:
     from row_bot.disk_space import Shortfall
@@ -62,6 +64,8 @@ LEFT_OUT = (
 )
 # Learning (preview, O39): named only when the profile has personal-model files.
 LEFT_OUT_PERSONAL_MODEL = "Personal model files (they download or train again)"
+# Their files and search index stay with the computer (``profile_restore.LOCAL_ENTRIES``); named only when there are some.
+LEFT_OUT_DOCUMENTS = "Documents you added to Knowledge (keep your original files)"
 
 
 class BackupError(Exception):
@@ -100,7 +104,7 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
         if kept_in_place(entry.name) or entry.is_symlink() or is_outside((entry.name,), outside):
             continue
         if entry.is_file():
-            if not SECRET_NAMES.fullmatch(entry.name):
+            if not SECRET_NAMES.fullmatch(entry.name) and not beside_a_database(entry.name):
                 chosen.append(entry)
             continue
         for path in sorted(entry.rglob("*")):
@@ -111,7 +115,7 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue
             if is_outside(relative.parts, outside):
                 continue  # the workspace and this backup's own folder, when they sit in the data folder
-            if any(part.endswith(("-wal", "-shm")) for part in relative.parts):
+            if any(part.endswith(("-wal", "-shm")) for part in relative.parts) or beside_a_database(path.name):
                 continue
             # What the person removed (5.6 F2): its 30-day copy is only for Undo, and a backup that kept it
             # would outlive the 30 days.
@@ -130,6 +134,29 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue
             chosen.append(path)
     return chosen
+
+
+def _by_name(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _removed_documents(data_dir: Path) -> tuple[set[str], dict[str, tuple[Path, bytes]]]:
+    """Copies of removed documents that stayed in the wiki vault (``documents.vault_copies_for_a_backup``): what the
+    backup leaves out, and for each file it keeps marked, where its details go and what they say."""
+    if not (data_dir / "document_ingestion" / "jobs.db").is_file():
+        return set(), {}
+    from row_bot import documents, wiki_vault
+
+    if _by_name(documents.DATA_DIR) != _by_name(data_dir):
+        return set(), {}
+    try:
+        left_out, marked = documents.vault_copies_for_a_backup(wiki_vault.raw_folders(data_dir))
+    except (OSError, ValueError, sqlite3.Error):
+        logger.warning("Which vault copies are of removed documents couldn't be told for the backup", exc_info=True)
+        return set(), {}
+    return ({_by_name(path) for path in left_out},
+            {_by_name(path): (path.parent / ".metadata" / f"{path.name}.json", details)
+             for path, details in marked.items()})
 
 
 def _sqlite_copy(source: Path, target: Path) -> None:
@@ -254,7 +281,10 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
         target = destination / f"{stem} {counter}.zip"
         counter += 1
     partial = target.with_suffix(".zip.partial")
-    chosen = list(_files(data_dir, kept))
+    left_out, marked = _removed_documents(data_dir)
+    chosen = [path for path in _files(data_dir, kept) if _by_name(path) not in left_out]
+    details = {_by_name(marked[name][0]): marked[name] for path in chosen if (name := _by_name(path)) in marked}
+    chosen = [path for path in chosen if _by_name(path) not in details]
     # Room first (S6), as ``room`` says: nothing is written when it isn't there.
     if room(data_dir, destination, outside=outside) is not None:
         raise BackupError("backup_storage_full")
@@ -263,6 +293,9 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
     mcp: list[str] = []
     skipped: list[str] = []
     webhooks = 0
+    from row_bot.application.settings_snapshot import has_documents
+
+    documents = has_documents(data_dir)
     try:
         with tempfile.TemporaryDirectory() as scratch, zipfile.ZipFile(
             partial, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
@@ -291,15 +324,19 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
                         continue
                     total += path.stat().st_size
                 files += 1
+            for path, said in details.values():
+                archive.writestr(PurePosixPath(*Path(os.path.relpath(path, data_dir)).parts).as_posix(), said)
+                files, total = files + 1, total + len(said)
             manifest = {
                 "format": FORMAT,
                 "format_version": FORMAT_VERSION,
                 "app_version": _app_version(),
-                "created_at": moment.isoformat(timespec="seconds"),
+                "created_at": moment.astimezone().isoformat(timespec="seconds"),  # Read on a computer in any zone.
                 "files": files,
                 "bytes": total,
-                "left_out": [*LEFT_OUT, *((LEFT_OUT_PERSONAL_MODEL,)
-                                          if (data_dir / "learning_models").is_dir() else ())],
+                "left_out": [*LEFT_OUT, *((LEFT_OUT_DOCUMENTS,) if documents else ()),
+                             *((LEFT_OUT_PERSONAL_MODEL,) if (data_dir / "learning_models").is_dir() else ())],
+                "documents_left_out": documents,
                 "sign_in_again": _sign_in_again(data_dir, mcp, webhooks),
                 "skipped": skipped,
             }
@@ -371,6 +408,7 @@ def inspect_backup(archive: Path, *, app_version: str | None = None) -> dict:
         "files": int(manifest.get("files", 0) or 0),
         "bytes": size,
         "left_out": [str(item) for item in manifest.get("left_out", [])][:10],
+        "documents_left_out": manifest.get("documents_left_out") is True,  # A backup before 5.6 doesn't say.
         "sign_in_again": [
             {"kind": str(item.get("kind", "")), "name": str(item.get("name", ""))}
             for item in manifest.get("sign_in_again", [])
@@ -411,6 +449,8 @@ def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                     continue
                 if kept_in_place(PurePosixPath(member.filename).parts[0]):
                     continue  # machine-local: never restored (B181)
+                if beside_a_database(PurePosixPath(member.filename).name):
+                    continue  # an older backup's journal of a write in progress: its databases are whole without it
                 if is_outside(PurePosixPath(member.filename).parts, kept):
                     continue  # not the profile: an older backup that held it
                 target = staged.joinpath(*PurePosixPath(member.filename).parts)
@@ -427,6 +467,7 @@ def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
         "created_at": info["created_at"],
         "source_name": source_name[:200],
         "sign_in_again": info["sign_in_again"],
+        "documents_left_out": info["documents_left_out"],
         "outside_profile": kept,
     }
     (data_dir / profile_restore.PENDING_MARKER).write_text(json.dumps(marker, indent=2), encoding="utf-8")

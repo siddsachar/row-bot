@@ -246,9 +246,9 @@ def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends
 
     first, again = replies[0], replies[1]
     assert first["results"][0]["name"] == "speak" and "input_schema" in first["results"][0]
-    assert "speak(...) by its name" in first["next"]
-    assert again["results"] == [{"name": "speak", "source": "core"}]
-    assert "don't search again" in again["next"] and "speak(...) by its name" in again["next"]
+    assert 'tool_invoke(name="speak", arguments={...})' in first["next"]
+    assert again["results"] == first["results"], "its schema once more: the first may be shortened by now"
+    assert "don't search again" in again["next"] and 'tool_invoke(name="speak"' in again["next"]
     assert [reply.get("error_code") for reply in replies[3:]] == ["repeated_action_blocked", "no_progress"]
     assert "input_schema" in next_turn["results"][0]
 
@@ -278,8 +278,11 @@ def test_tool_invoke_runs_a_bound_tool_through_its_own_gates(plain_chat):
         bound = graph.tools.tools_by_name
         assert {"calculate", "delete_memory"} <= set(bound) and not {"calculate", "delete_memory"} & set(on_demand)
         invoke = bound["tool_invoke"]
+        from row_bot import memory
+
+        saved = memory.save_memory("fact", "Blue teapot", "The blue teapot holds nine cups.")
         return (invoke.invoke({"name": "calculate", "arguments": {"expression": "6 * 7"}}),
-                invoke.invoke({"name": "delete_memory", "arguments": {"memory_id": "missing"}}))
+                invoke.invoke({"name": "delete_memory", "arguments": {"memory_id": saved["id"]}}))
 
     worked, deleted = plain_chat.run(invoke_bound)
 

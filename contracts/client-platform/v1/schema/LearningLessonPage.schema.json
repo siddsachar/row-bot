@@ -64,6 +64,22 @@
           "title": "Title",
           "type": "string"
         },
+        "turn_on": {
+          "anyOf": [
+            {
+              "enum": [
+                "yes",
+                "source_gone"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn On"
+        },
         "updated_at": {
           "maxLength": 64,
           "title": "Updated At",

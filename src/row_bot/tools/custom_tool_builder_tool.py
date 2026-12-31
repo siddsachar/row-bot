@@ -156,7 +156,9 @@ def _approve_running_code(action: str, draft_id: str, command_name: str, enable:
         return ""
     decision = decide_action(_active_approval_mode(), "run_command")
     if not decision.allowed and not decision.requires_approval:
-        return decision.reason
+        from row_bot.tools.approval_gate import refused_by_check
+
+        return refused_by_check({"tool": "custom_tool_builder", "label": f"{verb} Custom Tool"}, decision.reason)
     commands = [item for item in draft.commands if not command_name or item.get("name") == command_name]
     from row_bot.tools.workspace_delete import split_delete_check
 

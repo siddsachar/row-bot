@@ -133,6 +133,7 @@
 }
 .settings-side-navigation ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin: 0;
   padding: 0;
@@ -159,12 +160,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.settings-side-navigation a > small {
-  margin-inline-start: auto;
-  color: var(--text-muted);
-  font-size: var(--type-size-metadata);
-  white-space: nowrap;
-}
 .settings-side-navigation a:hover {
   color: var(--text-primary);
   background: var(--surface-hover);
@@ -183,6 +178,26 @@
   background: var(--surface-hover);
   box-shadow: inset 0 0 0 1px
     color-mix(in srgb, var(--accent-solid) 45%, transparent);
+}
+/* One line: where a result is found wraps out of sight when it doesn't fit whole beside the name (U102). */
+.settings-side-navigation a > .settings-search-words {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 9px;
+  min-width: 0;
+  height: 1lh;
+}
+.settings-search-words > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-search-words > small {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
 }
 .settings-no-results {
   margin: 0;
@@ -1076,6 +1091,23 @@
   align-items: center;
   gap: 16px;
   padding: 10px 0;
+}
+/* A saved one has Replace and Remove; what Remove says goes under the row. */
+.settings-secret-summary:has(> .settings-inline-action) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 4px;
+}
+.settings-secret-summary > .settings-inline-action {
+  display: contents;
+}
+.settings-secret-summary > .settings-inline-action > .button {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: var(--type-size-metadata);
+}
+.settings-secret-summary > .settings-inline-action > p {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .settings-secret-text {
   display: grid;
@@ -3233,6 +3265,35 @@
   letter-spacing: 0.08em;
   user-select: all;
 }
+/* Connect Trace Engine: each step under the last, and the code to compare. */
+.trace-engine,
+.trace-engine-step {
+  display: grid;
+  gap: 10px;
+}
+.trace-engine p {
+  margin: 0;
+}
+.trace-engine-step:empty {
+  display: none;
+}
+.trace-engine-step p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.trace-engine-step .trace-engine-code {
+  justify-self: start;
+  max-width: 100%;
+  padding: 10px 16px;
+  font-size: var(--text-26);
+  overflow-wrap: anywhere;
+}
+.trace-engine .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .subscription-device-code small {
   color: var(--text-muted);
 }
@@ -3445,6 +3506,18 @@
 .data-backup-pending,
 .data-backup-result {
   background: var(--surface-hover);
+}
+/* Settings › Storage: data an earlier restore damaged, what to do first. */
+.restored-damage-words {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px 16px;
+  font-size: var(--text-13);
+}
+.restored-damage-words p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .data-backup .settings-row-status > p {
   margin: 0;
@@ -4217,9 +4290,26 @@ a.settings-row-open:hover {
   gap: 2px 8px;
   color: var(--status-warning-text);
 }
+.settings-tool-needs-key[data-optional] {
+  color: var(--text-secondary);
+}
 .settings-tool-needs-key .button.small {
   min-height: 24px;
   padding-inline: 6px;
+}
+/* A sentence fills its line on a phone, so the button under it lines up with it. */
+@media (max-width: 640px) {
+  .settings-tool-needs-key[data-optional] .settings-row-status-line {
+    flex-basis: 100%;
+  }
+  .settings-tool-needs-key[data-optional] .button.small {
+    margin-inline-start: -7px; /* Its padding and border. */
+  }
+}
+@media (max-width: 640px) and (pointer: coarse) {
+  .settings-tool-needs-key[data-optional] .button.small {
+    margin-inline-start: -13px;
+  }
 }
 
 /* ======================================================================= */
@@ -4338,17 +4428,15 @@ a.settings-row-open:hover {
   line-height: var(--leading-13);
   font-weight: var(--weight-semibold);
 }
-/* A note that fits stands at the right of the heading; a longer one goes under
-   it and starts at the left, like any other text. */
+/* The note stands under the heading it explains, whatever its length; what
+   the group counts or offers stays beside the heading (U83). */
 .settings-group-head > p {
-  flex: 0 1 auto;
+  flex: 1 0 100%;
+  order: 1;
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-12);
   line-height: var(--leading-12);
-}
-.settings-group-head > p + .settings-group-meta {
-  margin-inline-start: 0;
 }
 .settings-group-meta {
   display: flex;
@@ -4496,6 +4584,10 @@ a.settings-row-open:hover {
   gap: 2px;
   margin-top: 2px;
   min-width: 0;
+}
+.settings-row-status > .settings-inline-action.is-button {
+  justify-self: start;
+  margin-top: 6px;
 }
 .settings-row-status-line {
   display: flex;
@@ -4863,10 +4955,6 @@ a.settings-row-open:hover {
 /* A narrow page: the control moves under its label at full width;
    switches and small controls stay beside it. */
 @container settings-page (max-width: 560px) {
-  .settings-group-head > p {
-    flex-basis: 100%;
-    order: 3;
-  }
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5531,6 +5619,14 @@ a.settings-row-open:hover {
   white-space: normal;
 }
 
+/* Why a Retry pressed here didn't happen, in line with the reason above it. */
+.settings-page-content .settings-document-body > .settings-document-problem {
+  display: block;
+  padding: 2px 4px 4px;
+  color: var(--status-danger-text);
+  font-size: var(--type-size-metadata);
+}
+
 /* The row's three columns: its icon, what it is, and its buttons together. */
 .settings-document-body {
   min-width: 0;
@@ -5801,6 +5897,15 @@ a.settings-row-open:hover {
   .settings-page-content .settings-model-row-list > li > .model-billing {
     display: none;
   }
+  /* A model with a Check button has four: they take their own line, so its name shows whole. */
+  .settings-page-content
+    .settings-model-row-list
+    > li:has(.settings-model-check) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page-content .settings-model-check {
+    margin-inline-end: auto;
+  }
   .settings-page-content .document-dropzone {
     flex-wrap: wrap;
   }
@@ -5908,6 +6013,8 @@ button.settings-mcp-server-name:hover {
 }
 .settings-mcp-add-dialog .dialog-body {
   display: grid;
+  /* On a phone the dialog fills the screen: the room left over stays below, not inside the rows. */
+  align-content: start;
   gap: 14px;
 }
 .settings-mcp-add-dialog .segmented {
@@ -5921,6 +6028,27 @@ button.settings-mcp-server-name:hover {
 }
 .settings-mcp-form > small {
   margin: 0;
+}
+/* What a pasted setup asks for: as many names as it likes, with the button below still in reach. */
+.settings-mcp-asked {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-mcp-asked > p {
+  margin: 0;
+}
+.settings-mcp-asked > pre {
+  max-height: 104px;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  font-size: var(--text-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .settings-mcp-preview > summary {
   width: fit-content;
@@ -6086,11 +6214,6 @@ button.settings-mcp-server-name:hover {
   margin: 0;
   padding: 12px 16px;
 }
-/* Sentences (what a channel carries, where a cloud voice's words go) go under their heading, not beside it. */
-.settings-group-head > p:has(> .settings-note-sentences),
-.settings-channel-connect .settings-group-head > p {
-  flex-basis: 100%;
-}
 /* A saved field's or a save's status: small, with its icon (S1). */
 .settings-field-status {
   display: flex;
@@ -6205,6 +6328,11 @@ button.settings-mcp-server-name:hover {
   border-top: 1px solid var(--border-hairline);
   border-radius: 0;
   background: none;
+}
+.sandbox-settings > .settings-error,
+.sandbox-settings > * > .settings-error {
+  margin: 0;
+  padding: 12px 16px;
 }
 .sandbox-settings .sandbox-new-foot {
   display: flex;
@@ -6883,11 +7011,14 @@ ul.sandbox-items-said {
   align-items: center;
   gap: 3px;
 }
-/* It shows the first time the official route is used, often from ChatGPT's own sheet: above it, as the media viewer is. */
-.overlay-backdrop:has(+ .dialog.chatgpt-plan-notice) {
+/* The ChatGPT notice shows the first time the official route is used, and a key is removed from its provider's own
+   sheet: both above that sheet, as the media viewer is. */
+.overlay-backdrop:has(
+  + .dialog:is(.chatgpt-plan-notice, .remove-key-question)
+) {
   z-index: 73;
 }
-.dialog.chatgpt-plan-notice {
+.dialog:is(.chatgpt-plan-notice, .remove-key-question) {
   z-index: 74;
 }
 .chatgpt-plan-notice-actions {

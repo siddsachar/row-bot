@@ -149,6 +149,7 @@ _STATUS = {
 _STATUS.update(
     {
         "approval_required": 409,
+        "reply_withdrawn": 409,
         "conversation_deleting": 409,
         "restore_expired": 409,
         "reasoning_model_mismatch": 422,
@@ -159,6 +160,7 @@ _STATUS.update(
         "capability_unavailable": 403,
         "resource_unavailable": 404,
         "resource_revision_conflict": 409,
+        "resource_target_changed": 409,
         "resource_ambiguous": 409,
         "resource_limit": 413,
         "resource_binding_revoked": 403,
@@ -184,6 +186,7 @@ _STATUS.update(
         "settings_review_changed": 409,
         "settings_unavailable": 503,
         "settings_save_unconfirmed": 409,
+        "workspace_in_program_folder": 422,
     }
 )
 _STATUS.update(
@@ -470,6 +473,7 @@ _STATUS.update(
         "learning_skill_changed": 409,
         "learning_skill_changed_in_use": 409,
         "learning_change_needs_more_work": 409,
+        "learning_change_source_gone": 409,
         "learning_method_changed": 409,
         "learning_question_changed": 409,
         "learning_hugging_face_unavailable": 409,
@@ -1095,6 +1099,7 @@ _STATUS.update(
         "command_metadata_unavailable": 503,
         "provider_settings_unavailable": 503,
         "provider_credential_unconfirmed": 409,
+        "provider_key_not_removed": 409,
         "provider_recovery_unavailable": 409,
         "invalid_api_key": 422,
         "provider_unavailable": 404,
@@ -7152,8 +7157,10 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
-        return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
+        box = _row_bot_sandbox_id(sandbox_id)
+        left, keys = await _sandbox_call(sandboxes.delete, box)
+        return await respond(request, dto.RowBotSandboxPage,
+                             {**await call(_sandbox_page), "stayed": sandboxes.stayed(box, left, keys)})
 
     @router.get("/appearance")
     async def appearance_route(request: Request) -> JSONResponse:
@@ -8673,6 +8680,25 @@ def create_router(
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.KnowledgeEarlierResult, result)
+
+    @router.get("/knowledge/entities/{entity_id}/unasked")
+    async def unasked_memory_changes(entity_id: str, request: Request) -> JSONResponse:
+        """What a chat's last update of a memory changed though the person said nothing of it (U92)."""
+        await session(request, lane="view")
+        from row_bot.unasked_changes import read_view
+
+        return await respond(request, dto.KnowledgeUnaskedChanges, await call(read_view, entity_id))
+
+    @router.post("/knowledge/entities/{entity_id}/unasked")
+    async def put_back_memory_change(entity_id: str, request: Request) -> JSONResponse:
+        """Put one of them back, or undo that. The person's own press."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.KnowledgeUnaskedRequest, 1024)
+        from row_bot.unasked_changes import act
+
+        result = await call(act, entity_id, body.action, body.change_id,
+                            validate=dispatch_validation(request, current))
+        return await respond(request, dto.KnowledgeUnaskedResult, result)
 
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
@@ -10841,6 +10867,43 @@ def create_router(
         result = await call(openrouter_sign_in.cancel, owner_id=current.id, flow_id=flow_id)
         return await respond(request, dto.OpenRouterSignIn, result)
 
+    @router.post("/settings/providers/trace-engine/sign-in")
+    async def trace_engine_sign_in_start(request: Request) -> JSONResponse:
+        """Connect Trace Engine (trace_engine_sign_in): approved in its app, so only on this computer."""
+        from row_bot import hosting
+        from row_bot.runtime_paths import is_containerized_runtime
+
+        current = await session(request, lane="control")
+        require_this_computer(await _context(request))
+        if is_containerized_runtime() or hosting.hosted_by() is not None:  # 127.0.0.1 there isn't the person's.
+            raise ProtocolError("desktop_only", 409)
+        await _body(request, dto.EmptyPayload, 1024)
+        from row_bot.application import trace_engine_sign_in
+
+        result = await call(trace_engine_sign_in.start, owner_id=current.id)
+        return await respond(request, dto.TraceEngineSignIn, result)
+
+    @router.get("/settings/providers/trace-engine/sign-in/{flow_id}")
+    async def trace_engine_sign_in_read(flow_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        if len(flow_id) != 36:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import trace_engine_sign_in
+
+        result = await call(trace_engine_sign_in.read, owner_id=current.id, flow_id=flow_id)
+        return await respond(request, dto.TraceEngineSignIn, result)
+
+    @router.post("/settings/providers/trace-engine/sign-in/{flow_id}/cancel")
+    async def trace_engine_sign_in_cancel(flow_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        await _body(request, dto.EmptyPayload, 1024)
+        if len(flow_id) != 36:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import trace_engine_sign_in
+
+        result = await call(trace_engine_sign_in.cancel, owner_id=current.id, flow_id=flow_id)
+        return await respond(request, dto.TraceEngineSignIn, result)
+
     @router.post("/settings/providers/subscriptions/starts/{command_id}/cancel")
     async def subscription_cancel_start(
         command_id: UUID, request: Request
@@ -11076,6 +11139,21 @@ def create_router(
         except ValueError as exc:
             raise ProtocolError(str(exc), 422) from None
         return await respond(request, dto.ModelVisibilityState, result.as_dict())
+
+    @router.post("/settings/models/check")
+    async def models_check(request: Request) -> JSONResponse:
+        # The person pressed Check on one model of a server they added. It runs in the background, and the
+        # models topic tells every open page when it ended.
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.ModelCheckRequest, 2048)
+        from row_bot.providers.custom import start_check
+
+        await call(dispatch_validation(request, current))
+        if not await call(start_check, body.model_ref):
+            raise ProtocolError("model_configuration_unavailable", 409)
+        return await respond(
+            request, dto.ModelCheckState, {"model_ref": body.model_ref}
+        )
 
     @router.get("/settings/models/agents")
     async def models_agent_settings(request: Request) -> JSONResponse:
@@ -12470,14 +12548,28 @@ def create_router(
             raise ProtocolError("not_found", 404)
         return area_id
 
+    async def storage_state(request: Request) -> JSONResponse:
+        from row_bot import restored_data, storage_areas
+
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView, {
+            **view, "open_available": on_this_computer(await _context(request)),
+            "restored_damage": await call(restored_data.found)})
+
     @router.get("/storage")
     async def storage_view(request: Request) -> JSONResponse:
         await session(request)
-        from row_bot import storage_areas
+        return await storage_state(request)
 
-        view = await call(storage_areas.view)
-        return await respond(request, dto.StorageView,
-                             {**view, "open_available": on_this_computer(await _context(request))})
+    @router.delete("/storage/restored-damage")
+    async def storage_dismiss_restored_damage(request: Request) -> JSONResponse:
+        # The person read what an earlier restore damaged (U108): it stays away until another restore does.
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        from row_bot.application.client_diagnosis import dismiss_restored_data
+
+        await call(dismiss_restored_data)
+        return await storage_state(request)
 
     @router.get("/storage/areas/{area_id}/free-up")
     async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
@@ -13565,12 +13657,12 @@ def create_router(
 
     @router.get("/approvals/{approval_id}")
     async def approval_view(
-        approval_id: str, request: Request, include_summary: bool = False, whole: bool = False
+        approval_id: str, request: Request, include_summary: bool = False, whole: bool = False, covers: bool = False
     ) -> JSONResponse:
         # The card the person is looking at, like a conversation view: it does
         # not wait behind the background reads that a reply sets off.
         current = await session(request, lane="view")
-        view = await call(service.get_approval, approval_id, whole=whole)
+        view = await call(service.get_approval, approval_id, whole=whole, covers=covers)
         ttl = 300.0
         if view.get("expires_at"):
             expiry = datetime.fromisoformat(view["expires_at"].replace("Z", "+00:00"))
@@ -13605,6 +13697,7 @@ def create_router(
                 "setup",
                 "app",
                 "repeatable",
+                "covers",
                 "rule_eligible",
                 "reviewer_reason",
                 "question",
