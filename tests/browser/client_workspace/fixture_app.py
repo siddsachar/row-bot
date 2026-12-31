@@ -9300,6 +9300,24 @@ def p5_apps_sign_out(name: str = "", x_fixture_token: str = Header(default="")) 
     return {"signed_out": names}
 
 
+@app.post("/__p5_fixture/apps/put-away")
+def p5_apps_put_away(x_fixture_token: str = Header(default="")) -> dict:
+    """Every app a journey left on is turned off and stopped, so a later spec's Home has none that can't connect."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.integrations import facts
+    from row_bot.mcp_client import config, runtime
+    document = config.load_config()
+    names = [name for name, cfg in (document.get("servers") or {}).items() if cfg.get("enabled")]
+    for name in names:
+        document["servers"][name]["enabled"] = False
+    if names:
+        config.save_config(document)
+    for name in names:
+        runtime.stop_server(name)
+    facts.invalidate()
+    return {"turned_off": names}
+
+
 @app.post("/__p5_fixture/connect-anything")
 def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_origin: str = Header(default="")) -> dict:
     """Phase 4 on this machine only: a server that asks to sign in once tested, a package whose exact
