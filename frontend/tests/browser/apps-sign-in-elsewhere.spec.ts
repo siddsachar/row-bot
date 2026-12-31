@@ -2,7 +2,6 @@ import {
   accessibility,
   assertNoOverflow,
   expect,
-  notOn,
   screenshot,
   test,
 } from './evidence';
@@ -71,10 +70,6 @@ function expectConsoleError(
   count: number,
   upTo = false,
 ) {
-  notOn(
-    'firefox',
-    'Firefox logs no console error for a refused request, so the expected one never shows',
-  );
   test.info().annotations.push({
     type: 'expected-console-error',
     description: JSON.stringify({
