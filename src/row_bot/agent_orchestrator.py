@@ -327,6 +327,11 @@ def _emit_orchestration_buddy_event(
         logger.debug("Could not publish orchestration Buddy lifecycle", exc_info=True)
 
 
+def tell_buddy(orchestration_id: str, parent_thread_id: str) -> None:
+    """Buddy says that this group's agents work, while they do."""
+    _emit_orchestration_buddy_event({"id": orchestration_id, "parent_thread_id": parent_thread_id}, terminal=False)
+
+
 def _now() -> str:
     return datetime.now().isoformat()
 
