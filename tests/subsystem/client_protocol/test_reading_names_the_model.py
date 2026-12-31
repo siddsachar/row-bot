@@ -354,6 +354,7 @@ def last_step(library, monkeypatch, change, during):
     library.owner.release_lease("synthetic-worker")
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("kind", ["earlier", "uploaded"])
 @pytest.mark.parametrize("during", [False, True])
 def test_documents_read_in_full_are_finished_though_the_model_changed(library, box, monkeypatch, kind, during):
@@ -396,6 +397,7 @@ def test_a_stopped_batch_with_nothing_left_to_read_names_nobody_and_goes_on(libr
     assert row(library, batch)["status"] == "completed" and not library.received
 
 
+@pytest.mark.slow
 def test_documents_read_in_full_are_finished_after_a_restart(library, box, restart):
     batch = read_in_full(library, box, "uploaded")
     library.read_with("remote")
