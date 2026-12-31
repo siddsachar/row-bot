@@ -140,7 +140,7 @@ Row-Bot reads the command, not the program it starts. `python x.py` or `npm test
 An Always allow rule is offered only for three kinds of action, decided by Row-Bot from the action itself:
 
 - **An app's routine change**, such as **Notion › Create a page**: one tool of one app, and only a tool Row-Bot sees as an ordinary change (never one that deletes, sends or that it can't place).
-- **One exact command in one folder**, such as `npm test` in **row-bot**: that text exactly, with no other command joined to it, and never an install, network use, a delete, a commit, a push, a pull request or a server.
+- **One exact command in one folder**, such as `npm test` in **row-bot**: that text exactly, with no other command joined to it, and never an install, network use, a delete, a commit, a push, a pull request or a server. A command that itself changes a file that is there, or goes outside that folder, always asks; if a rule in your list is for one, the list says so.
 - **Moving and renaming files** inside your workspace folder. A move never replaces a file, at any level: when one is already at the new place, nothing is moved.
 
 A rule applies under **Ask** and **Auto** (it skips the reviewer), never under **Block**, never in a chat other people share (a Slack or Discord channel thread, a group chat) and never to an action only you can approve. The step shows **Your rule**, and Settings › System › Activity shows **Allowed by your rule**.

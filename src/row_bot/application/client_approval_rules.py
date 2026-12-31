@@ -24,8 +24,16 @@ def _when(value: float | None) -> str | None:
     return datetime.fromtimestamp(float(value)).astimezone().isoformat(timespec="seconds")
 
 
+def _words(scope: Scope) -> str:
+    """The rule in words, and that its command asks now when it does: every answer about a rule says the same."""
+
+    if scope.kind == "command" and not approval_rules.command_stays(scope.tool, scope.command, scope.folder):
+        return f"{scope.words()[:700]}, but it asks now: it changes a file or leaves the folder"
+    return scope.words()[:800]
+
+
 def _draft(scope: Scope) -> dict[str, Any]:
-    return {"kind": scope.kind, "words": scope.words()[:800], "app_name": scope.app_name[:128],
+    return {"kind": scope.kind, "words": _words(scope), "app_name": scope.app_name[:128],
             "tool_title": scope.tool_title[:96], "command": scope.command[:500],
             "folder_name": scope.folder_name[:260]}
 
