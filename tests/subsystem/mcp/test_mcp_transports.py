@@ -238,8 +238,9 @@ def test_a_call_the_service_refuses_once_connected_says_why_at_once(answer, says
         assert notes._finished.wait(10)
         status = runtime.get_passive_server_statuses(("Notes",))["Notes"]
         assert (status["status"], status["sign_in_failed"]) == ("failed", sign_in)
-        # The next call says it too, and in a chat how to show the person the card to put it right.
-        with pytest.raises(RuntimeError, match='suggest_apps, call it with the need "Notes"' if sign_in else "is not running"):
+        # The next call says it too, and in a chat how to show the person the card to put it right. Any other ending is
+        # a lost connection: the next call has a new one (test_app_reconnects), which this service ends as well.
+        with pytest.raises(RuntimeError, match='suggest_apps, call it with the need "Notes"' if sign_in else says):
             runtime._make_tool_func("Notes", "list_notes")()
     finally:
         web.shutdown()
