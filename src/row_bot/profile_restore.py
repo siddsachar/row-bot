@@ -68,13 +68,14 @@ SECRET_ENTRIES = frozenset({
 # training checkpoints, exported model files); ``learning.db``, its blobs and the audit
 # vault are the person's data and stay in backups (O39). ``local_models`` holds the model
 # files Run on this computer downloaded (E1: gigabytes that download again); ``ffmpeg`` the
-# managed ffmpeg, which downloads again; ``catalogs`` the Apps & Skills catalogs, fetched again.
+# managed ffmpeg, which downloads again; ``catalogs`` the Apps & Skills catalogs, fetched again;
+# ``plugin_worker_runs`` the folders of package runs, each gone with its program (``plugins.worker_runs``).
 LOCAL_ENTRIES = frozenset({
     "cache", "font_cache", "vector_store", "memory_vectors", "document_index", "node", "ffmpeg", "catalogs",
     "runtimes", "learning_models", "local_models", "piper", "kokoro", "logs", "plugin_logs", "crashes", "feedback_reports",
     "recovery", "evolution_backups", "migration-backups", "migration_reports", "backups",
     "doc_staging", "stale_plugins", "document_ingestion", "document_removals", ".checkpoint-locks", PENDING_DIR, UPLOADS_DIR,
-    "memory_import", "memory_review", "kept_copies_first_days.json", "earlier_memory_texts.json",
+    "memory_import", "memory_review", "plugin_worker_runs", "kept_copies_first_days.json", "earlier_memory_texts.json",
     "backup_state.json", RESULT_FILE, CHECK_FILE, "launcher_state.json",
     # Where this computer keeps its downloads, and the old copies there still to delete: another computer's paths.
     "downloads_location.json", "downloads_leftovers.json",
