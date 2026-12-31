@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
 import { clientError } from '../../api/errors';
 import type {
+  IntegrationEntry,
   IntegrationEntryPage,
   IntegrationResolveRequest,
 } from '../../api/types';
@@ -37,10 +38,12 @@ export default function AddFromLink({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [here, setHere] = useState<IntegrationEntry | null>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError('');
+    setHere(null);
     try {
       const page: IntegrationEntryPage = file
         ? await controller.uploadIntegration(file, file.name)
@@ -48,6 +51,10 @@ export default function AddFromLink({
             reference: link.trim(),
             kind: type,
           });
+      if (page.items[0].installed) {
+        setHere(page.items[0]);
+        return;
+      }
       onClose();
       navigate(itemHref(page.items[0], page.revision));
     } catch (cause) {
@@ -90,7 +97,10 @@ export default function AddFromLink({
                 ? 'https://github.com/…/SKILL.md'
                 : 'https://mcp.example.com/mcp'
             }
-            onChange={(event) => setLink(event.target.value)}
+            onChange={(event) => {
+              setLink(event.target.value);
+              setHere(null);
+            }}
           />
         </Field>
         {!file && link.trim() && (
@@ -117,6 +127,14 @@ export default function AddFromLink({
           />
         </Field>
         {error && <p role="alert">{error}</p>}
+        {here && (
+          <p role="status">
+            You have this app already:{' '}
+            <Link to={itemHref(here)} onClick={onClose}>
+              {here.name}
+            </Link>
+          </p>
+        )}
         <div className="app-dialog-actions">
           <Button onClick={onClose}>Cancel</Button>
           <Button

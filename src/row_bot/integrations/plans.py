@@ -1278,8 +1278,9 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
         if entry_to_server_config(entry) != entry_to_server_config(listed):
             raise PlanError("plan_changed")
         revision = _revision(ctx, record)
-        # The new one can't take the name of the one it replaces, which stays until the new one works.
-        taken = _saved_names() if record.get("_replaces") else frozenset()
+        # The new one can't take the name of the one it replaces, which stays until the new one works. One added by link
+        # is named after its address, which another may have.
+        taken = _saved_names() if record.get("_replaces") or entry.source == "link" else frozenset()
         intent = {"operation": "import", "import_json": sources.import_json(entry, taken)}
         review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate, own_install=True)
         return _mcp_command("mcp.configuration.save", configuration_revision=revision, intent=intent), review

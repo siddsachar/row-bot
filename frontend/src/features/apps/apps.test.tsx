@@ -1880,6 +1880,47 @@ it('adds from a pasted link without fetching anything, then opens what it found'
   );
 });
 
+it('says when an app from that link is there already, with the way to it', async () => {
+  show('/settings/apps', {
+    integrationItems: vi.fn(async () => page([])),
+    integrationDetail: vi.fn(() => new Promise(() => {})),
+    resolveIntegration: vi.fn(async () =>
+      page([
+        entry({
+          id: 'mcp:here',
+          name: 'mcp.example.com',
+          source: 'link',
+          installed: true,
+          lifecycle: 'installed',
+        }),
+      ]),
+    ),
+  });
+  fireEvent.click(
+    (
+      await screen.findAllByRole('button', { name: 'Add from link or file' })
+    )[0],
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Add from link or file',
+  });
+  const link = within(dialog).getByRole('textbox', { name: /^Link/ });
+  fireEvent.change(link, { target: { value: 'https://mcp.example.com/mcp' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  expect(
+    await within(dialog).findByText(/You have this app already/),
+  ).toBeVisible();
+  fireEvent.click(
+    within(dialog).getByRole('link', { name: 'mcp.example.com' }),
+  );
+  await waitFor(() =>
+    expect(screen.getByLabelText('Location')).toHaveTextContent(
+      '/settings/apps/item?id=mcp%3Ahere',
+    ),
+  );
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 it('an install link fills in Add from link or file, and nothing is looked up before Continue (EC-M1)', async () => {
   const resolveIntegration = vi.fn(async () =>
     page([

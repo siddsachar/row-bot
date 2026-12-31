@@ -480,6 +480,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Removing an app frees its space** - **Remove** deletes the package downloaded for the app, and folders no app uses
   any more are cleared a day later. What npm and uv kept goes with the last app that used it, **Settings › Storage**
   has a line for **Apps**, and **Remove** also works while an app's setup waits for you.
+- **An app you turned off says Off** - also when it couldn't connect before, with **Turn on** to try again.
+- **Two apps on one address** - a second link on the same address is added under a numbered name, and for a link you
+  added before, Row-Bot says you have the app already and takes you there.
 - **An app's card always has a way on** - a card that can't load its app says so with **Open in Apps** and **Try
   again**, and an app still starting says **Connecting…**. The apps screens say what each approval level does to a
   change.
