@@ -7794,7 +7794,7 @@ export class ClientController {
     const message = target && MESSAGES.has(type) ? target : null;
     // How the chat was shown when the message was written.
     const shown = this.state;
-    const sentUnder = seen ?? (message ? this.shownChat(message) : {});
+    const sentUnder = seen ?? (message ? this.chatAsShown(message) : {});
     if (
       message &&
       shown.workspace?.conversation_id === message &&
@@ -7878,7 +7878,7 @@ export class ClientController {
   /** The person's changes that are still saving, per chat, the first one first. */
   private ownChanges = new Map<string, Set<OwnChange>>();
   /** The approval level and incognito the person sees: what they chose last, saved or not. */
-  private shownChat(conversation: string): SeenChat {
+  chatAsShown(conversation: string): SeenChat {
     const { workspace, conversation: open } = this.state;
     const seen: SeenChat = {
       approval_mode:
@@ -7893,6 +7893,17 @@ export class ClientController {
       seen.incognito = chosen.incognito ?? seen.incognito;
     }
     return seen;
+  }
+  /** Throws when the person sees the chat under another approval level now than `seen`, saved or not. */
+  stillAsShown(conversation: string, seen: SeenChat): void {
+    const now = this.chatAsShown(conversation);
+    const differs = <T>(before: T | undefined, after: T | undefined) =>
+      before !== undefined && after !== undefined && before !== after;
+    if (
+      differs(seen.approval_mode, now.approval_mode) ||
+      differs(seen.incognito, now.incognito)
+    )
+      throw clientError({ code: 'message_chat_changed' });
   }
   /** Throws when the chat, as this page has read it, isn't what the person saw as they pressed Send. */
   stillAsSeen(conversation: string, seen: SeenChat): void {
@@ -7915,7 +7926,7 @@ export class ClientController {
    * the press isn't waited for: the message goes as it was sent.
    */
   async controlsSettled(conversation: string): Promise<SeenChat> {
-    const seen = this.shownChat(conversation);
+    const seen = this.chatAsShown(conversation);
     const changes = [...(this.ownChanges.get(conversation) ?? [])];
     if (!changes.length) return seen;
     const results = await Promise.all(changes.map(({ done }) => done));
