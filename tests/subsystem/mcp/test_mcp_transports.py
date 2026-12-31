@@ -21,7 +21,7 @@ def test_mcp_config_normalizes_http_aliases_and_invalid_transports() -> None:
 def test_stdio_command_resolution_reports_missing_command() -> None:
     from row_bot.mcp_client.runtime import McpStdioCommandNotFound, _resolve_stdio_command
 
-    assert _resolve_stdio_command(sys.executable, {}) == sys.executable
+    assert _resolve_stdio_command(sys.executable, {}) == (sys.executable, {}, False)
     with pytest.raises(McpStdioCommandNotFound, match="not found"):
         _resolve_stdio_command("row-bot-definitely-missing-command", {})
 

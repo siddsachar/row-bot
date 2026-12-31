@@ -35,8 +35,10 @@ def test_stdio_resolution_uses_env_path_and_reports_missing(monkeypatch) -> None
     from row_bot.mcp_client.runtime import McpStdioCommandNotFound, _resolve_stdio_command
 
     env = {"PATH": str(pathlib.Path(sys.executable).parent), **{k: v for k, v in os.environ.items() if k == "PATHEXT"}}
-    resolved = _resolve_stdio_command(pathlib.Path(sys.executable).name, env)
+    before = dict(env)
+    resolved, found_with, downloaded = _resolve_stdio_command(pathlib.Path(sys.executable).name, env)
 
+    assert found_with == env == before and not downloaded
     assert pathlib.Path(resolved).name.lower() == pathlib.Path(sys.executable).name.lower()
     with pytest.raises(McpStdioCommandNotFound, match="not found"):
         _resolve_stdio_command("row-bot-missing-mcp-command", {"PATH": str(pathlib.Path(sys.executable).parent)})

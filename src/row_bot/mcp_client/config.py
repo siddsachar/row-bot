@@ -283,7 +283,7 @@ def normalize_server_config(name: str, raw: dict[str, Any] | None) -> dict[str, 
     if "auth" in cfg:
         from row_bot.mcp_client.auth import validate_metadata
         cfg["auth"] = validate_metadata(cfg["auth"])
-    # Names of Row-Bot's keys this server may inherit from Row-Bot's environment (explicit opt-in).
+    # Names of variables this server may inherit from Row-Bot's environment, its keys included (explicit opt-in).
     inherit = raw.get("inherit_env")
     if isinstance(inherit, list) and (names := [name for name in inherit
                                                 if isinstance(name, str) and _ENV_NAME.fullmatch(name)]):

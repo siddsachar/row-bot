@@ -93,6 +93,8 @@ def _worker_environment(directory: Path) -> dict[str, str]:
         "APPDATA": str(directory), "LOCALAPPDATA": str(directory), "TEMP": str(directory),
         "TMP": str(directory), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
         "PIP_CONFIG_FILE": os.devnull, "NETRC": str(directory / ".disabled-netrc")})
+    if directory.drive:  # Windows' older names for the same folder: the MCP SDK would add the person's own.
+        environment.update(HOMEDRIVE=directory.drive, HOMEPATH=str(directory)[len(directory.drive):])
     return environment
 
 
