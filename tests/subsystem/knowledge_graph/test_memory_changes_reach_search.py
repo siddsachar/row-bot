@@ -6,11 +6,14 @@ Row-Bot's own memory search failed until someone pressed Rebuild (5.6's real-use
 # ruff: noqa: F811 -- the shared projection fixture.
 from __future__ import annotations
 
+import errno
+import itertools
 import json
 import os
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -330,6 +333,116 @@ def test_a_memory_edited_again_and_again_meanwhile_ends_the_try_and_is_no_failur
     assert status(kg)["state"] == "pending"
     kg.add_waiting_to_search()
     assert in_search(kg)
+
+
+def test_a_memory_put_back_while_a_try_runs_is_in_search_seconds_later(memories, monkeypatch):
+    """A delete saves its work, then takes the memory out of search: a try can run in between."""
+    from row_bot import memory_index_retry
+
+    kg, _embedding, kept, _fingerprint, _config = memories
+    worked, restored = threading.Event(), threading.Event()
+    remove = kg._remove_from_index
+
+    def held():
+        fine = memory_index_retry._repair()
+        worked.set()
+        assert restored.wait(20)
+        return fine
+
+    def removed_after_a_try(*args, **kwargs):
+        memory_index_retry.wake()
+        assert worked.wait(20)
+        remove(*args, **kwargs)
+
+    monkeypatch.setattr(kg, "_remove_from_index", removed_after_a_try)
+    retrier = memory_index_retry.Retrier(model_here=lambda: True, repair=held, backoff=(0.01, 60.0))
+    memory_index_retry.start(retrier=retrier, clock=time.monotonic)
+    with kg.projection_batch(drain_on_exit=False):
+        BATCHED["put back"](kg, kept)
+    restored.set()
+    assert until(lambda: in_search(kg)), status(kg)
+
+
+def edit(kg, entity, text):
+    with kg.projection_batch(drain_on_exit=False):
+        kg.update_entity(entity["id"], text)
+
+
+def after_the_work(kg, _embedding, monkeypatch, change):
+    repair = kg.repair_projections
+    monkeypatch.setattr(kg, "repair_projections", lambda **kw: (repair(**kw), change())[0])
+
+
+def before_and_during_the_last_look(kg, embedding, monkeypatch, change):
+    repair, embed = kg.repair_projections, embedding.embed_documents
+
+    def overtaken(**kwargs):
+        change()
+        with monkeypatch.context() as patched:
+            patched.setattr(embedding, "embed_documents", lambda texts: (change(), embed(texts))[1])
+            return repair(**kwargs)
+
+    monkeypatch.setattr(kg, "repair_projections", overtaken)
+
+
+def each_time_it_adds(_kg, embedding, monkeypatch, change):
+    embed = embedding.embed_documents
+    monkeypatch.setattr(embedding, "embed_documents", lambda texts: (change(), embed(texts))[1])
+
+
+@pytest.mark.parametrize("when", [after_the_work, before_and_during_the_last_look, each_time_it_adds])
+def test_changes_that_keep_coming_during_a_try_are_no_failure_and_wait_seconds(memories, monkeypatch, when):
+    from row_bot import memory_index_retry
+
+    kg, embedding, kept, _fingerprint, _config = memories
+    edit(kg, kept[0], "Tea, to begin with.")
+    editions = itertools.count()
+    retrier = memory_index_retry.Retrier(model_here=lambda: True)
+    retrier.tries = 3  # The search model was away before.
+    with monkeypatch.context() as patched:
+        when(kg, embedding, patched, lambda: edit(kg, kept[0], f"Tea, edition {next(editions)}."))
+        assert [retrier.step() for _ in range(4)] == [5.0] * 4  # Never at once: no loop without a pause.
+    assert len(embedding.batches) <= 12
+    assert status(kg)["state"] == "pending"
+    assert retrier.step() is None and in_search(kg)
+
+
+def test_a_change_during_a_try_that_failed_leaves_the_growing_pauses(memories, monkeypatch):
+    from row_bot import memory_index_retry
+
+    kg, embedding, kept, _fingerprint, _config = memories
+    edit(kg, kept[0], "Tea, to begin with.")
+    retrier = memory_index_retry.Retrier(model_here=lambda: True)
+    embed, repair, editions = embedding.embed_documents, kg.repair_projections, itertools.count()
+
+    def change():
+        edit(kg, kept[0], f"Tea, edition {next(editions)}.")
+
+    embedding.failure = TimeoutError("busy")
+    with monkeypatch.context() as patched:
+        patched.setattr(embedding, "embed_documents", lambda texts: (change(), embed(texts))[1])
+        assert [retrier.step() for _ in range(2)] == [60.0, 120.0]
+
+    def fails_at_the_end(**kwargs):
+        change()
+        embedding.failure = OSError(errno.ENOSPC, "No space left on device")
+        return repair(**kwargs)
+
+    embedding.failure = None  # What waited is added; the model goes away while the newer change is.
+    with monkeypatch.context() as patched:
+        patched.setattr(kg, "repair_projections", fails_at_the_end)
+        assert retrier.step() == 240.0
+    assert "the disk is full" in status(kg)["detail"]
+
+
+def test_work_that_stays_though_nothing_changed_is_tried_less_and_less_often(memories, monkeypatch):
+    from row_bot import memory_index_retry
+
+    kg, _embedding, kept, _fingerprint, _config = memories
+    edit(kg, kept[0], "Tea.")
+    monkeypatch.setattr(kg, "_publish_vector_projection", lambda **_kw: None)
+    retrier = memory_index_retry.Retrier(model_here=lambda: True)
+    assert [retrier.step() for _ in range(2)] == [60.0, 120.0]
 
 
 def test_without_its_model_here_nothing_is_tried_and_settings_offers_the_download(memories):
