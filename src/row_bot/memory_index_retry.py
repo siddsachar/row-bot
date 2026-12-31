@@ -88,12 +88,20 @@ def _repair() -> bool:
             release_embedding_resources("memory search caught up")
 
 
+def _retire() -> None:
+    from row_bot import knowledge_graph
+
+    knowledge_graph.retire_deleted_vectors()
+
+
 class Retrier:
     """One try at a time, and when the next one is due."""
 
     def __init__(self, *, pending: Callable[[], bool] = _pending, model_here: Callable[[], bool] = _model_here,
-                 repair: Callable[[], bool] = _repair, backoff: tuple[float, ...] = BACKOFF_SECONDS) -> None:
+                 repair: Callable[[], bool] = _repair, retire: Callable[[], None] = _retire,
+                 backoff: tuple[float, ...] = BACKOFF_SECONDS) -> None:
         self._pending, self._model_here, self._repair, self._backoff = pending, model_here, repair, backoff
+        self._retire = retire
         self.tries = 0
 
     def first_delay(self) -> float | None:
@@ -118,6 +126,11 @@ class Retrier:
                 logger.info("Memory search caught up with the memories saved while it waited")
                 self.tries = 0
                 return None
+        else:  # What was deleted leaves search without the model.
+            try:
+                self._retire()
+            except Exception as exc:  # noqa: BLE001 - it stays queued and is tried again
+                logger.info("Taking deleted memories out of search still waits: %s", type(exc).__name__)
         if fine:  # What waits now came while it ran: it starts waiting now, as after any change.
             self.tries = 0
             return self._backoff[0]
