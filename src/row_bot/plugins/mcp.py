@@ -9,10 +9,19 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 from dataclasses import dataclass
 import re
 from pathlib import Path
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
+_left_out: set[tuple[str, str, str]] = set()  # Said once in the log: this is read many times a minute.
+
+
+class PluginAppEntryError(ValueError):
+    """A package's app entry that can't be read (a null list, a time in words). Never holds what the entry says."""
 
 
 def plugin_mcp_server_name(plugin_id: str, server_id: str) -> str:
@@ -40,8 +49,22 @@ def plugin_mcp_servers() -> dict[str, dict[str, Any]]:
             if not server_id:
                 continue
             name = plugin_mcp_server_name(plugin_id, server_id)
-            servers[name] = _server_config_from_entry(manifest, entry, server_id)
+            try:
+                servers[name] = _read_entry(manifest, entry, server_id)
+            except Exception as exc:  # Only this app is left out, never the other packages' (U192). Apps says which.
+                reason = type(exc.__cause__ or exc).__name__
+                if (plugin_id, server_id, reason) not in _left_out:
+                    _left_out.add((plugin_id, server_id, reason))
+                    logger.warning("The app entry '%s' of the package '%s' can't be read (%s), so this app is left out",
+                                   server_id, plugin_id, reason)
     return servers
+
+
+def _read_entry(manifest: Any, entry: dict[str, Any], server_id: str) -> dict[str, Any]:
+    try:
+        return _server_config_from_entry(manifest, entry, server_id)
+    except (TypeError, ValueError, AttributeError, KeyError, OverflowError) as exc:
+        raise PluginAppEntryError("plugin_app_entry_unreadable") from exc
 
 
 def with_plugin_mcp_servers(config: dict[str, Any]) -> dict[str, Any]:
@@ -154,7 +177,7 @@ def read_plugin_mcp_child(plugin_id: str, server_key: str) -> dict:
     entry = next((s for s in manifest.provides.mcp_servers if s["id"] == server_key), None)
     if entry is None:
         raise ValueError("plugin_child_unavailable")
-    return _server_config_from_entry(manifest, entry, server_key)
+    return _read_entry(manifest, entry, server_key)
 
 
 def _resolve_mapping(plugin_id: str, raw: Any) -> dict[str, str]:
