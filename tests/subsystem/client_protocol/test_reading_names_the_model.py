@@ -406,6 +406,32 @@ def test_documents_read_in_full_are_finished_after_a_restart(library, box, resta
     assert not library.received
 
 
+@pytest.mark.parametrize("kind", ["earlier", "uploaded"])
+def test_without_a_model_a_waiting_document_says_so_and_names_nobody(library, kind):
+    from row_bot.application import client_monitor
+    from row_bot.application.document_processing import who_gets_documents
+    from row_bot.providers.saved_model_settings import update_saved_model_settings
+
+    if kind == "uploaded":
+        batch = uploaded(library)
+        start(library, batch, asks=True)
+    update_saved_model_settings(lambda current: {key: value for key, value in current.items() if key != "model"})
+    if kind == "earlier":
+        job = earlier(library, status="failed")
+        control(library, "document.job.retry", job.id)
+        batch = job.batch_id
+    assert nothing_sent(library)
+    waiting = row(library, batch)
+    assert (waiting["status"], waiting["reason"], waiting["sends_to"]) == ("paused", "no_model", None)
+    assert who_gets_documents() == "" and client_monitor._document_problems() == []
+
+    library.read_with("remote")  # Chosen now: its name is asked about, as always.
+    waiting = row(library, batch)
+    assert waiting["reason"] in {"asks", "approval", "changed"} and waiting["sends_to"] == "Far box"
+    start(library, batch, asks=kind == "earlier")
+    assert not library.received
+
+
 def test_a_yes_is_for_the_document_and_the_model_and_its_address(library, box):
     batch = uploaded(library)
     start(library, batch, asks=True)

@@ -148,7 +148,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   while a document is being read, or update while documents wait. The document says **Waits for you**, and so does Home.
   What you agreed to isn't asked again, and models on this computer never ask. A document already read in full is
   finished without asking while search runs on this computer, and **Resume all** says how many uploads go on and how
-  many wait for you.
+  many wait for you. With no model chosen, the document says that reading needs one.
 - **Retry always answers** - pressed while the page was still loading, **Retry** on a document could do nothing. It now
   runs as soon as it can, and the document says so when it can't.
 - **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new

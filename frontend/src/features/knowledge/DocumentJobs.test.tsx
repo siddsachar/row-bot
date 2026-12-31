@@ -671,6 +671,44 @@ it.each([
   },
 );
 
+it.each([
+  [false, 1, 'Waits for you: reading needs a model. Choose one first.'],
+  [
+    true,
+    2,
+    'Waits for you: making them searchable needs a model. Choose one first.',
+  ],
+])(
+  'says that an upload waits for a model when none is chosen (memory off: %s)',
+  async (memoryOff, document_count, words) => {
+    const { session, transport } = fixture();
+    vi.mocked(transport.batches).mockResolvedValue(
+      page([
+        {
+          ...batch,
+          id: 'client_1',
+          name: 'Boiler manual.pdf',
+          status: 'paused',
+          pause_requested: true,
+          document_count,
+          failed_count: 1,
+          reason: 'no_model',
+          sends_to: null,
+        },
+      ]),
+    );
+    await session.load();
+    render(
+      <DocumentJobs
+        session={session}
+        onProcess={vi.fn()}
+        memoryOff={memoryOff}
+      />,
+    );
+    expect(screen.getByText(words)).toBeVisible();
+  },
+);
+
 it('says what a queued upload waits for', async () => {
   const { session, transport } = fixture();
   const queued = { ...batch, status: 'queued', pause_requested: false };

@@ -119,6 +119,11 @@ def sent_to(captured: _Capture, depth: str = "read") -> dict[str, str]:
     return found
 
 
+def no_model_reads() -> bool:
+    """Whether nothing can be read yet, since no model is chosen."""
+    return not _library_model()
+
+
 def who_gets_documents(*, reading: bool = True) -> str:
     """Who would be sent the library's waiting documents, by name; '' when they stay on this computer. Read in full
     (*reading* False), only the search model still gets what they taught."""
@@ -127,8 +132,9 @@ def who_gets_documents(*, reading: bool = True) -> str:
     from row_bot.providers.selection import provider_display_label
 
     names = []
-    if reading and memory_switch.memory_on():
-        reader = who_reads_it(_library_model())
+    model = _library_model() if reading and memory_switch.memory_on() else ""
+    if model:
+        reader = who_reads_it(model)
         if reader["execution_location"] != "local":
             names.append(reader["provider"])
     config = get_embedding_config()

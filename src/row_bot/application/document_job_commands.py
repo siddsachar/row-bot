@@ -46,7 +46,8 @@ class QueueItem:
     document_count: int | None = None
     # How many of a batch's documents failed: a failure pauses the rest (B330).
     failed_count: int | None = None
-    # Why it doesn't go on (``STOP_REASONS``) or, with "other_process", what a queued one waits for.
+    # Why it doesn't go on (``STOP_REASONS``, or "no_model" while none is chosen that could read it) or, with
+    # "other_process", what a queued one waits for.
     reason: str | None = None
     # Who a waiting batch would be sent to, when that isn't this computer.
     sends_to: str | None = None
@@ -195,14 +196,20 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
     page = knowledge_views._read(_path(),required,leave_out_removed if kind == "batches" else sql,
         (batch_id,) if batch_id else (),shown_item,QueuePage,key,offset,expected,limit)
     if any(item.reason in WAITS_FOR_PERSON for item in page.items):
-        from row_bot.application.document_processing import who_gets_documents
+        from row_bot.application.document_processing import no_model_reads, who_gets_documents
         try:
+            no_model = no_model_reads()
             name, search = who_gets_documents() or None, who_gets_documents(reading=False) or None
         except Exception:
-            name = search = None  # Its question still names it.
+            no_model, name, search = False, None, None  # Its question still names it.
+
+        def waits(item: QueueItem) -> QueueItem:
+            if item.id in read_in_full:
+                return replace(item,sends_to=search)
+            return replace(item,reason="no_model") if no_model else replace(item,sends_to=name)
+
         page = replace(page,items=tuple(
-            replace(item,sends_to=search if item.id in read_in_full else name)
-            if item.reason in WAITS_FOR_PERSON else item for item in page.items))
+            waits(item) if item.reason in WAITS_FOR_PERSON else item for item in page.items))
     validate()
     return page
 

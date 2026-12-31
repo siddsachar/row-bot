@@ -35,6 +35,7 @@ export type DocumentQueueItem = {
     | 'approval'
     | 'saving'
     | 'asks'
+    | 'no_model'
     | 'other_process'
     | null;
   /** Who a waiting batch would be sent to, when that isn't this computer. */
@@ -82,6 +83,8 @@ function batchStatus(
       ? `Waits for you: making ${them} searchable sends ${them} to ${item.sends_to}`
       : `Waits for you: reading sends ${them} to ${item.sends_to}`;
   }
+  if (item.status === 'paused' && item.reason === 'no_model')
+    return `Waits for you: ${memoryOff ? `making ${them} searchable` : 'reading'} needs a model. Choose one first.`;
   if (item.status === 'paused' && item.failed_count) {
     const failed = `${status} · ${item.failed_count} failed`;
     if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
