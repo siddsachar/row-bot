@@ -3,7 +3,8 @@
 A memory changed by hand, or saved (or removed) while the search model couldn't embed it, is still saved, and its
 search work stays queued; recall matches it by its words meanwhile. This does that work a few seconds later and, when
 it fails, less and less often: 1, 2, 4 and 8 minutes later and then every 15, until none is left, so the person never
-has to press Rebuild for it. What an earlier run of Row-Bot left is done a minute after the start. It never loads a
+has to press Rebuild for it. A try that worked while newer changes came didn't fail: those are done a few seconds
+later, never at once. What an earlier run of Row-Bot left is done a minute after the start. It never loads a
 search model whose files aren't on this computer: a finished download wakes it at once.
 
 The app starts it once (``start``) and stops it at shutdown (``stop``); until then ``wake`` only notes that work
@@ -69,13 +70,17 @@ def _model_here() -> bool:
 
 
 def _repair() -> bool:
+    """Add what waits. True when nothing failed, also when a newer change overtook it; raises, or False, when it can't."""
     from row_bot import knowledge_graph
     from row_bot.embedding_config import get_embedding_config
 
     try:
         knowledge_graph.add_waiting_to_search(cancelled=_stop.is_set)
         # The word index and the wiki articles that waited beside it.
-        return bool(knowledge_graph.repair_projections(max_entities=1000, cancelled=_stop.is_set).get("complete"))
+        done = knowledge_graph.repair_projections(max_entities=1000, cancelled=_stop.is_set)
+        return "semantic_projection_incomplete" not in done["failures"]
+    except knowledge_graph.KnowledgeProjectionRaced:
+        return True
     finally:
         if get_embedding_config().get("auto_unload", False):  # the person's choice: its memory back after use
             from row_bot.embedding_providers import release_embedding_resources
@@ -103,15 +108,19 @@ class Retrier:
         if not self._pending():
             self.tries = 0
             return None
+        fine = False
         if self._model_here():
             try:
-                self._repair()
+                fine = self._repair()
             except Exception as exc:  # noqa: BLE001 - it stays queued and is tried again
                 logger.info("Memory search update still waiting: %s", type(exc).__name__)
             if not self._pending():
                 logger.info("Memory search caught up with the memories saved while it waited")
                 self.tries = 0
                 return None
+        if fine:  # What waits now came while it ran: it starts waiting now, as after any change.
+            self.tries = 0
+            return self._backoff[0]
         self.tries += 1
         return self._backoff[min(self.tries, len(self._backoff) - 1)]
 
