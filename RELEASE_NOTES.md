@@ -124,6 +124,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Word and EPUB files** - attach a Word document (.docx) or an EPUB book to a chat and Row-Bot reads it, and adding
   them to Documents now works. A long file's tile says how much Row-Bot sees at first, such as "Sees 1–15 of 310
   pages".
+- **Documents are searchable several times sooner** - on most computers, Macs included, Row-Bot's own search model
+  (Mixedbread or Qwen3) now gets through your documents and memories several times faster. Nothing is indexed again.
 - **Documents take half the space** - Row-Bot no longer keeps a second copy of each document it has finished reading.
   Copies left by earlier versions show in Settings › Storage › **Document copies**: **Set aside** keeps them 30 days
   with **Put back**, then deletes them. The second name Row-Bot gave each document's file while finishing it goes too.
