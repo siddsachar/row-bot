@@ -861,6 +861,7 @@ class McpServerRuntime:
         self._release_inflight = False
         self._release_epoch = 0
         self._child_pid: int | None = None  # The local program this connection started, if any.
+        self._noting: asyncio.Task | None = None  # Writes down what that program turns into while it connects.
         self._exit_error: Exception | None = None  # How the connection ended, when it ended with an error.
         self._ending, self._ended = asyncio.Event(), asyncio.Event()  # Its session is over; its close has finished.
         self.checking: tuple[int, int] | None = None  # While its files are checked: how many of how many are done.
@@ -1105,6 +1106,7 @@ class McpServerRuntime:
         session_type = _AppsSession if ClientSession is _SDK_SESSION and _AppsSession is not None else ClientSession
         self.session = await self.exit_stack.enter_async_context(session_type(read_stream, write_stream))
         opened = await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        await self._note_program()  # It answered, so what the program became and started is all there now.
         said = getattr(opened, "serverInfo", None)
         self.title = server_title(getattr(said, "title", None)) or server_title(getattr(said, "name", None))
         self._status(status="connected", last_connected_at=_now(), last_error="", title=self.title)
@@ -1116,6 +1118,28 @@ class McpServerRuntime:
             host = f"{address.scheme}://{address.hostname}" if address.hostname else ""
         log_event("mcp.server.connected", server=self.name, transport=transport, host=host,
                   args=len(self.cfg.get("args") or []))
+
+    async def _note_program(self) -> None:
+        """Write down again what the program this connection started is now, and what it started itself."""
+        self._stop_noting()
+        if self._child_pid is not None:
+            from row_bot import owned_processes
+            await asyncio.to_thread(owned_processes.note, owned_processes.ledger_path(APP_PROCESSES), self._child_pid)
+
+    async def _note_while_connecting(self, path: Path, pid: int) -> None:
+        """A script becomes its interpreter within moments, and a download can keep its connection waiting for minutes:
+        a Row-Bot that ends meanwhile leaves a record of what runs, not of what was started."""
+        from row_bot import owned_processes
+        wait = 0.02
+        while True:
+            await asyncio.sleep(wait)
+            await asyncio.to_thread(owned_processes.note, path, pid)
+            wait = min(wait * 2, 1.0)
+
+    def _stop_noting(self) -> None:
+        if self._noting is not None:
+            self._noting.cancel()
+            self._noting = None
 
     async def _discover_tools(self) -> None:
         if not self.session:
@@ -1322,6 +1346,7 @@ class McpServerRuntime:
         self._connected_admitted = False
         self.session = None
         self._ending.set()
+        self._stop_noting()
         if self.exit_stack:
             try:
                 await self.exit_stack.aclose()
@@ -1392,7 +1417,10 @@ def _record_app_processes() -> None:
         if server is not None and isinstance(pid, int):
             from row_bot import owned_processes
             server._child_pid = pid
-            if not owned_processes.record(owned_processes.ledger_path(APP_PROCESSES), pid, server=server.name):
+            path = owned_processes.ledger_path(APP_PROCESSES)
+            if owned_processes.record(path, pid, server=server.name):
+                server._noting = asyncio.create_task(server._note_while_connecting(path, pid))
+            else:
                 log_event("mcp.server.unrecorded_process", level=logging.WARNING, server=server.name)
         return process
     create.row_bot_records = True  # type: ignore[attr-defined]
