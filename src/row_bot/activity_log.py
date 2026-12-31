@@ -437,9 +437,12 @@ def _write_call(connection: sqlite3.Connection, call: ToolCall) -> None:
 
     mine, questions = call.call_id[:230], by_question(call)
     # A server may count its calls from 0 in every chat: an id another chat's row has gets this chat's in front.
+    # A helper's rows are kept with the chat behind it, so its run says which are its own (U175).
     own = f"{call.thread_id}:{mine}"[:230]
-    if mine and connection.execute("SELECT 1 FROM actions WHERE call_id = ? OR (call_id = ? AND conversation_id <> ?)",
-                                   (own, mine, call.thread_id[:256])).fetchone():
+    helper = _surface(call) == "agent" and bool(call.agent_run_id)
+    whose = "surface <> 'agent' OR source_id <> ?" if helper else "surface = 'agent' OR conversation_id <> ?"
+    if mine and connection.execute(f"SELECT 1 FROM actions WHERE call_id = ? OR (call_id = ? AND ({whose}))",
+                                   (own, mine, (call.agent_run_id if helper else call.thread_id)[:256])).fetchone():
         mine = own
     rows = {str(question): (str(row_id), str(outcome)) for row_id, question, outcome in connection.execute(
         "SELECT call_id, question, outcome FROM actions WHERE call_id = ? OR (call_id >= ? AND call_id < ?) ORDER BY id",
@@ -543,11 +546,15 @@ def _title(tool: str, app: Mapping[str, Any] | None, label: str) -> str:
     return label or tool_words(tool)
 
 
+def _surface(call: ToolCall) -> str:
+    return _SURFACE_OF.get(str(call.surface or "").strip().casefold(), "chat")
+
+
 def _row(call: ToolCall, question: str = "") -> tuple[Any, ...] | None:
     outcome = outcome_of(call)
     if outcome is None:
         return None
-    surface = _SURFACE_OF.get(str(call.surface or "").strip().casefold(), "chat")
+    surface = _surface(call)
     conversation = _conversation_of(call.thread_id) if surface == "agent" else str(call.thread_id or "")
     source = str(call.agent_run_id or "") if surface == "agent" else ""
     if surface == "chat":
@@ -628,6 +635,50 @@ def _filters(*, surface: str = "", outcome: str = "", conversation: str = "", ap
         where.append("at >= ?")
         values.append(float(since))
     return where, values
+
+
+@dataclass(frozen=True)
+class HelperAnswer:
+    """What became of a helper's last card: ``answer`` is "waiting", "approved" or "denied" by the person, or ""."""
+
+    thread_id: str = ""
+    answer: str = "waiting"
+
+
+def settle_helpers(answers: Callable[[list[str]], Mapping[str, HelperAnswer]]) -> None:
+    """Rows of helpers' cards that no longer wait get their answer, before the person reads the log (U175).
+
+    A no stops the helper, so its call never runs again to finish its row; nor does the call of one stopped or
+    failed while it waited. *answers* says, by run id, what became of each run's card. A run it leaves out, or
+    calls "waiting", keeps its rows as they are: a card that may still wait never reads as answered.
+    """
+
+    path = _existing()
+    if path is None:
+        return
+    still = "surface = 'agent' AND outcome = 'asked' AND status = 'pending'"
+    with _db_lock, closing(_connect(path)) as connection:
+        runs = [str(row[0]) for row in connection.execute(
+            f"SELECT DISTINCT source_id FROM actions WHERE {still} AND source_id <> ''")]
+    if not runs:
+        return
+    found = answers(runs)
+    flush(2.0)  # A helper that has ended may have rows not written yet: those know better.
+    with _db_lock, closing(_connect(path)) as connection, connection:
+        for run_id, helper in found.items():
+            for row_id, call_id, question in connection.execute(
+                    f"SELECT id, call_id, question FROM actions WHERE {still} AND source_id = ?", (run_id,)).fetchall():
+                base = str(call_id).removesuffix(f"#{question}")
+                own = f"{helper.thread_id}:{base}"[:230]
+                if helper.thread_id and connection.execute(
+                        "SELECT 1 FROM actions WHERE call_id IN (?, ?) AND source_id = ? AND question = ? AND id <> ? "
+                        "AND outcome <> 'asked'", (own, f"{own}#{question}", run_id, question, row_id)).fetchone():
+                    # An earlier version wrote the answer beside the row that waited.
+                    connection.execute("DELETE FROM actions WHERE id = ?", (row_id,))
+                elif helper.answer != "waiting":
+                    outcome = {"approved": "approved_by_you", "denied": "denied"}.get(helper.answer, "asked")
+                    connection.execute("UPDATE actions SET outcome = ?, decided_by = 'person', status = 'final' "
+                                       "WHERE id = ?", (outcome, row_id))
 
 
 def query(*, before: int = 0, limit: int = 50, **filters: Any) -> tuple[list[dict[str, Any]], int | None]:
