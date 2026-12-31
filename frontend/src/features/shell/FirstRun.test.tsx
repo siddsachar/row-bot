@@ -670,6 +670,71 @@ it('Claude in the first run offers Use my Claude plan: Claude’s own sign-in, n
   expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
 });
 
+it("searches a provider's whole catalog when it holds more than the first page", async () => {
+  mock.controller.liveProviderStatus.mockResolvedValue({
+    schema_version: 1,
+    providers: [
+      {
+        provider_id: 'openrouter',
+        configured: true,
+        group: 'api',
+        billing: 'credits',
+      },
+    ],
+  });
+  mock.controller.refreshLiveProvider.mockResolvedValue({ running: true });
+  mock.controller.liveProviderRefresh.mockResolvedValue({ running: false });
+  const row = (model_id: string, extra = {}) => ({
+    provider_id: 'openrouter',
+    model_id,
+    selection_ref: `model:openrouter:${model_id}`,
+    display_name: model_id,
+    categories: ['chat'],
+    configured: true,
+    runtime_ready: true,
+    installed: true,
+    runtime_mode: 'agent',
+    ...extra,
+  });
+  const first = Array.from({ length: 9 }, (_, index) =>
+    row(`a/model-${index}`),
+  );
+  mock.controller.modelCatalogPage.mockImplementation(
+    async (_surface: string, _provider: string, query: string) =>
+      query === 'gemini'
+        ? {
+            items: [
+              row('google/gemini-lite'),
+              row('google/gemini-off', { runtime_ready: false }),
+            ],
+          }
+        : query
+          ? { items: [] }
+          : { items: first, next_cursor: 'page-2' },
+  );
+  const actions = show();
+  fireEvent.click(screen.getByRole('button', { name: /With an API key/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^OpenRouter/ }));
+  const list = await screen.findByRole('list', {
+    name: 'OpenRouter models',
+  });
+  const search = screen.getByRole('searchbox', { name: 'Search models' });
+  fireEvent.change(search, { target: { value: 'nothing-like-it' } });
+  expect(await screen.findByText('No models match.')).toBeVisible();
+  fireEvent.change(search, { target: { value: 'gemini' } });
+  expect(screen.getByText('Searching…')).toBeVisible();
+  const found = await within(list).findByRole('button', {
+    name: /google\/gemini-lite/,
+  });
+  expect(within(list).getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(found);
+  await vi.waitFor(() =>
+    expect(actions.choose).toHaveBeenCalledWith(
+      'model:openrouter:google/gemini-lite',
+    ),
+  );
+});
+
 it("lists a connected provider's usable chat models from the assessed catalog", async () => {
   mock.controller.liveProviderStatus.mockResolvedValue({
     schema_version: 1,
