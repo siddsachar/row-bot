@@ -1327,6 +1327,9 @@ once.
 - **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
   is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
   twice. (#1520)
+- **Opened while it's off, Row-Bot comes by itself** - open Row-Bot's address, or its icon on a phone, while Row-Bot
+  isn't running, and the page says so in plain words, in light or dark. Once Row-Bot is back, it opens what you wanted,
+  with nothing to press. It used to be a bare page that stayed.
 - **A page that can't load says so in its place** - open a page while this device is offline and the sidebar stays,
   with Try again on that page. It used to replace all of Row-Bot and tell you to restart it. A chat not loaded yet says
   it opens when Row-Bot reconnects, and no longer looks empty. (#1524)

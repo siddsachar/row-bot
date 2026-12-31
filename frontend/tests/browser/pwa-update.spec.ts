@@ -1,3 +1,4 @@
+import type { TestInfo } from '@playwright/test';
 import { expect, test, writeEvidence } from './evidence';
 import {
   captureSurface,
@@ -6,6 +7,20 @@ import {
   watchReads,
 } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
+
+/** The offline page looks for Row-Bot every few seconds, and each look fails. */
+function looksInVain(testInfo: TestInfo) {
+  testInfo.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature: 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED',
+      count: 20,
+      upTo: true,
+      owner: 'service worker: the page shown while Row-Bot is off',
+      fixture: 'context.setOffline(true) for the outage window',
+    }),
+  });
+}
 
 test('manifest and installed service worker cache only immutable public assets', async ({
   context,
@@ -138,18 +153,13 @@ test('manifest and installed service worker cache only immutable public assets',
   // Home's reads the first screen doesn't show (Proactive) answer before the
   // outage: only the offline navigation itself may fail in it.
   await reads.settled();
+  looksInVain(testInfo);
   await context.setOffline(true);
   try {
     const offline = await page.goto('/app-v2/offline-proof');
     expect(offline?.status()).toBe(503);
     await expect(
-      page.getByRole('heading', { name: 'Row-Bot is offline', exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByText(
-        'Your private workspace was not cached. Reconnect, then reload this page.',
-        { exact: true },
-      ),
+      page.getByRole('heading', { name: 'Row-Bot isn’t running', exact: true }),
     ).toBeVisible();
     await expect(page.getByText('Phase 1 conversation A')).toHaveCount(0);
     await captureSurface(page, testInfo, 'pwa-cold-offline-public-shell');
@@ -167,6 +177,57 @@ test('manifest and installed service worker cache only immutable public assets',
     cacheProof,
     coldOfflineShellContainsPrivateWorkspace: false,
   });
+});
+
+test('an address opened while Row-Bot is off opens by itself once it is back', async ({
+  context,
+  page,
+}, testInfo) => {
+  const reads = watchReads(page);
+  await openHome(page);
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await reads.settled();
+  testInfo.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 503 ()',
+      count: 1,
+      owner: 'service worker: the page shown while Row-Bot is off',
+      fixture: 'intentional-public-offline-navigation-503',
+    }),
+  });
+  looksInVain(testInfo);
+  await context.setOffline(true);
+  try {
+    await page.goto('/app-v2/?tab=knowledge');
+    await expect(
+      page.getByRole('heading', { name: 'Row-Bot isn’t running', exact: true }),
+    ).toBeVisible();
+    for (const [width, height] of [
+      [1280, 800],
+      [390, 844],
+    ] as const)
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme });
+        await captureSurface(
+          page,
+          testInfo,
+          `row-bot-off-${width}-${colorScheme}`,
+        );
+      }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  } finally {
+    await context.setOffline(false);
+  }
+  // Nothing is pressed.
+  await expect(page.getByRole('region', { name: 'Knowledge' })).toBeVisible({
+    timeout: 20_000,
+  });
+  expect(new URL(page.url()).search).toBe('?tab=knowledge');
 });
 
 test('a part the network cuts off is answered as unavailable, and its screen opens once Row-Bot answers', async ({
