@@ -3325,11 +3325,14 @@ def _default_retry_executor(
     member: dict[str, Any],
     explicit_resume: bool,
 ) -> dict[str, Any]:
-    from row_bot import agent_runner, workflow_levels
+    from row_bot import agent_runner, cut_calls, workflow_levels
     from row_bot.agent_runs import get_agent_run, level_to_resume_on
     from row_bot.approval_policy import stricter_approval_mode
 
     original = get_agent_run(str(member["run_id"])) or {}
+    # It starts again from its task alone: what the earlier try sent isn't sent twice.
+    context = "\n\n".join(filter(None, (str(original.get("context_summary") or ""),
+                                        cut_calls.handover(str(original.get("thread_id") or "")))))
     # At most the level it had, its conversation's now, and that of the tool call that asks for it again.
     parent_thread_id = str(original.get("parent_thread_id") or "")
     level = level_to_resume_on(parent_thread_id, original.get("approval_mode") or orchestration.get("approval_mode"))
@@ -3355,7 +3358,7 @@ def _default_retry_executor(
         parent_message_id=str(original.get("parent_message_id") or ""),
         profile=str(original.get("profile_id") or original.get("profile_slug") or "worker"),
         display_name=str(original.get("display_name") or ""),
-        context=str(original.get("context_summary") or ""),
+        context=context,
         context_mode=str(original.get("context_mode") or "focused"),
         enabled_tool_names=list(original.get("tools_override") or []),
         model_override=str(original.get("model_override") or orchestration.get("model_ref") or ""),

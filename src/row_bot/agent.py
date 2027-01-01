@@ -922,8 +922,11 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
 def _resume_agent_graph_config(agent, config: dict) -> dict:
     """Derive a resume ceiling from checkpointed usage without resetting it."""
 
+    from row_bot import cut_calls
+
     normalized = _normalize_agent_config(config)
     state = agent.get_state(normalized)
+    resumed = cut_calls.resumed_tasks(state)
     values = dict(getattr(state, "values", None) or {})
     raw_budget = values.get("execution_budget")
     if raw_budget is None:
@@ -932,12 +935,14 @@ def _resume_agent_graph_config(agent, config: dict) -> dict:
             str(configurable.get("generation_id") or "legacy-resume")
         )
         agent.update_state(normalized, {"execution_budget": budget})
+        resumed = cut_calls.resumed_tasks(agent.get_state(normalized), state)
         logger.warning(
             "Migrated a legacy interrupted checkpoint without an execution budget: thread=%s",
             str(configurable.get("thread_id") or "")[:8],
         )
     else:
         budget = validate_execution_budget(raw_budget)
+    normalized["configurable"] = {**(normalized.get("configurable") or {}), cut_calls.RESUMED_TASKS: resumed}
     normalized["recursion_limit"] = framework_recursion_limit(
         remaining_iterations(budget)
     )
@@ -1958,6 +1963,8 @@ def _consolidate_system_messages(messages: list) -> list:
 def _repair_trimmed_tool_messages(messages: list) -> list:
     """*messages* with each tool call's result right after it, as providers require: a stand-in for a missing one, and
     no result without its call. Paired by place, not by id alone: a chat may have used an id twice."""
+    from row_bot.tools.profile_policy import only_reads
+
     repaired: list = []
     missing = index = 0
     while index < len(messages):
@@ -1977,7 +1984,10 @@ def _repair_trimmed_tool_messages(messages: list) -> list:
                 results.remove(result)
             else:
                 missing += 1
-                result = ToolMessage(content="[Result not available — earlier context was trimmed]",
+                result = ToolMessage(content="[Result not available: this call was cut off before it finished"
+                                             + ("]" if only_reads(str(call.get("name") or ""), call.get("args")) else
+                                                ", so it may have gone through or not. Look first whether it was done, "
+                                                "and do it again only if the person says yes.]"),
                                      name=call.get("name", "unknown"), tool_call_id=call_id)
             repaired.append(result)
     if missing:
@@ -2854,6 +2864,8 @@ def _legacy_rendered_result_text(text: str) -> str:
 
 def _tool_result_views(visible: list) -> list[_ToolResultView]:
     views: list[_ToolResultView] = []
+    from row_bot import cut_calls
+
     untrusted_names: frozenset[str] | None = None
     third_party: frozenset[str] = frozenset()
     for position, message in enumerate(visible):
@@ -2873,6 +2885,8 @@ def _tool_result_views(visible: list) -> list[_ToolResultView]:
                 else _is_untrusted_tool_result(name, untrusted_names) or name in third_party
             ):
                 fence = (name, None)
+        if fence is not None and cut_calls.own_words(raw):
+            fence = None
         views.append(_ToolResultView(
             position=position,
             message=message,
@@ -9210,6 +9224,9 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     unreadable = _unreadable_call_message(request.tool_call or {}, messages)
     if unreadable is not None:
         return unreadable
+    settled, execute = _from_a_saved_step(request, messages, execute)
+    if settled is not None:
+        return settled
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
@@ -9227,6 +9244,48 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     finally:
         _approval_action_var.reset(level_token)
         _current_turn_messages_var.reset(messages_token)
+
+
+def _from_a_saved_step(request: Any, messages: Any, execute: Any) -> tuple[ToolMessage | None, Any]:
+    """A call of the saved step this run goes on from (``cut_calls``): the result it gets without running, or None and
+    how to run it. A step of this run's own always runs."""
+    from langgraph.errors import GraphBubbleUp
+
+    from row_bot import cut_calls
+    from row_bot.tools.profile_policy import only_reads
+
+    config = getattr(getattr(request, "runtime", None), "config", None) or {}
+    configurable = config.get("configurable") or {}
+    resumed = configurable.get(cut_calls.RESUMED_TASKS) or {}
+    task_id = str(configurable.get("__pregel_task_id") or "")
+    call = dict(request.tool_call or {})
+    call_id, name = str(call.get("id") or ""), str(call.get("name") or "")
+    if task_id not in resumed:
+        if not only_reads(name, call.get("args")):
+            cut_calls.wait_until_saved(configurable)
+        return None, execute
+    step_id = ""
+    for message in reversed(messages or ()):
+        if isinstance(message, ToolMessage) and str(message.tool_call_id or "") == call_id:
+            return message, execute  # Saved as the turn ended: the same message, never a second one.
+        if isinstance(message, AIMessage) and any(str(made.get("id") or "") == call_id for made in message.tool_calls):
+            step_id = str(message.id or "")
+            break
+    if only_reads(name, call.get("args")):
+        return None, execute
+    place = (str(configurable.get("thread_id") or ""), step_id, call_id)
+    if not resumed[task_id] or not cut_calls.claim(*place):
+        logger.warning("A call of %s that was cut off isn't made again", name)
+        return ToolMessage(content=cut_calls.words(call), tool_call_id=call_id, name=name), execute
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return execute(*args, **kwargs)
+        except GraphBubbleUp:
+            cut_calls.release(*place)
+            raise
+
+    return None, run
 
 
 def _learning_tool_call(turn: Any, request: Any, result: Any = None, *, untrusted: bool = False,
@@ -10603,8 +10662,9 @@ def _save_stopped_browser_step(agent, config: dict, stream_iter) -> None:
 
 def _resume_value(approved: bool, interrupt_ids: list[str] | None,
                   resume_values: Mapping[str, Any] | None) -> Any:
-    """What ``Command(resume=...)`` carries: an approval for each waiting id, or a question's answer by its id."""
-    if resume_values:
+    """What ``Command(resume=...)`` carries: an approval for each waiting id, or a question's answer by its id. With
+    no answer given (an empty ``resume_values``) whatever waits asks again."""
+    if resume_values is not None:
         return dict(resume_values)
     if interrupt_ids:
         return {iid: approved for iid in interrupt_ids}

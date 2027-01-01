@@ -156,6 +156,27 @@ def action_effect(
     return "unknown"
 
 
+def only_reads(name: str, arguments: Any) -> bool:
+    """Whether a tool call, as the model wrote it, is known to only look something up. Anything else counts as a
+    change: a command, a plugin's or an app's tool nobody reviewed, a name nobody knows."""
+    if name == "tool_invoke" and isinstance(arguments, Mapping):  # A tool on demand: the one it runs counts.
+        name, arguments = str(arguments.get("name") or ""), arguments.get("arguments")
+    if not isinstance(arguments, Mapping):
+        return False
+    arguments = dict(arguments)
+    if name.startswith("mcp_"):
+        return _mcp_effect(name) == "read_only"
+    if name in _BRIDGE_READS:
+        return True
+    from row_bot.plugins import registry
+
+    if name in registry.get_plugin_tool_names():
+        return False
+    return (any(name in reads for reads in _MAIL_CALENDAR_READS.values())
+            or any(action_effect(name, arguments, source="core", parent=parent) == "read_only"
+                   for parent in {*_READ_OPERATIONS, *_RETRIEVAL_PARENTS, "developer", "browser"}))
+
+
 def read_only_refusal(name: str, arguments: dict | None, *, source: str, parent: str) -> str | None:
     """A runtime that only reads (Proactive Row-Bot's background preparation): refuse anything but a
     reviewed read, before any approval. Unknown is refused."""

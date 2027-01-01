@@ -219,7 +219,7 @@ function StepNode({ item }: { item: TranscriptTraceItem }) {
   if (isAttention(item.status))
     return (
       <span className="activity-node" data-state="failed" aria-hidden>
-        <X />
+        {item.status === 'uncertain' ? <CircleAlert /> : <X />}
       </span>
     );
   const Icon = stepIcon(item.canonical_name);

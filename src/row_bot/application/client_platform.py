@@ -784,7 +784,7 @@ class ClientPlatformService:
             if cancelled or status == "interrupted":
                 self._keep_shown_words(handle, cut=status == "interrupted")
             if status not in {"completed", "waiting_approval"}:
-                self._answer_open_calls(conversation_id, status)
+                self._answer_open_calls(conversation_id, status, closed=handle.cancel_scope.reason == "shutdown")
             # Clients reset on a checkpoint installed below and resubscribe
             # from a snapshot, which carries no queue: an update published
             # after it never reaches them and they kept "1 queued" (B97).
@@ -951,11 +951,12 @@ class ClientPlatformService:
         discard(conversation_id, f"live:{handle.pass_id}:{handle.segment_id}")
 
     @staticmethod
-    def _answer_open_calls(conversation_id: str, status: str) -> None:
-        """A turn that ended early leaves no call looking as if it still runs (B234)."""
-        from row_bot import threads
+    def _answer_open_calls(conversation_id: str, status: str, *, closed: bool = False) -> None:
+        """A turn that ended early leaves no call looking as if it still runs (B234). *closed*: Row-Bot closed."""
+        from row_bot import cut_calls, threads
+        why = cut_calls.CLOSED if closed else cut_calls.ENDED
         reason = ("Cancelled: stopped before it finished." if status == "stopped"
-                  else "Error: the turn ended before it finished.")
+                  else lambda call: cut_calls.words(call, why))
         try:
             threads.answer_open_tool_calls(conversation_id, reason)
         except Exception:
@@ -2435,6 +2436,7 @@ class ClientPlatformService:
                         metadata, data = read_attachment(reference)
                         files.append({"name": metadata["name"], "data": data})
                 from row_bot.agent import resume_stream_agent, stream_agent, stream_agent_without_backup
+                from row_bot.threads import paused_at_a_question
                 from row_bot.tools import registry as tool_registry
                 # Every enabled tool, every turn: what this message leaves out is in its app scope.
                 enabled = [tool.name for tool in tool_registry.get_enabled_tools()]
@@ -2504,6 +2506,8 @@ class ClientPlatformService:
                         # A question's answer resumes its own interrupt only (N4).
                         answered = ({"resume_values": approval_context["resume_values"]}
                                     if (approval_context or {}).get("resume_values") else {})
+                        if resume and approval_context is None and paused_at_a_question(conversation_id):
+                            answered = {"resume_values": {}}  # Row-Bot closed before its card was shown: no "no".
                         events = ((self.resume_factory or resume_stream_agent)(enabled, config,
                                   bool((approval_context or {}).get("approved")),
                                   interrupt_ids=(approval_context or {}).get("interrupt_ids"), stop_event=handle.cancel_scope.stop_event,

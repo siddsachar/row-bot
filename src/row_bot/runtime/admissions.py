@@ -713,7 +713,7 @@ def settle_send(owner_id: str, command_id: str) -> None:
 
 def recover(epoch: str) -> None:
     """Record process loss without calling providers or replaying accepted work."""
-    from row_bot import threads
+    from row_bot import cut_calls, threads
     close_leftovers()
     with transaction() as conn:
         pending = [dict(row) for row in conn.execute(
@@ -725,6 +725,10 @@ def recover(epoch: str) -> None:
             threads.put_back_first_answer(row["conversation_id"])  # Row-Bot closed while a finished job was checked.
         except Exception:
             _LOG.warning("The answer from before a check could not be put back in %s", row["conversation_id"], exc_info=True)
+        try:
+            cut_calls.settle(row["conversation_id"])  # What it was doing may have gone through: nothing does it again.
+        except Exception:
+            _LOG.warning("The calls cut off in %s could not be settled", row["conversation_id"], exc_info=True)
         try:
             saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
         except Exception:

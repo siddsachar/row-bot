@@ -13,7 +13,7 @@ import hashlib
 import threading
 from contextlib import closing, contextmanager, nullcontext
 from collections import OrderedDict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -2908,14 +2908,14 @@ def append_checkpoint_messages(thread_id: str, messages: list, *, retry_text: st
         return _append_checkpoint_messages_locked(thread_id, messages, retry_text=retry_text)
 
 
-def answer_open_tool_calls(thread_id: str, reason: str, then: list | None = None) -> bool:
+def answer_open_tool_calls(thread_id: str, reason: str | Callable[[dict], str], then: list | None = None) -> bool:
     """Give the last step's unanswered tool calls their results, then append ``then``.
 
     A turn that ends early (denied, stopped, failed) can leave a call without
     its result: providers refuse such a history and the transcript shows the
     call as still running (B234). A result the tool produced before the turn
     ended (its step's saved write, never checkpointed because the stream was
-    closed) is kept as it is; a call that produced none gets ``reason``.
+    closed) is kept as it is; a call that produced none gets ``reason``, or what it says of that call.
     """
     from langchain_core.messages import ToolMessage
 
@@ -2935,7 +2935,8 @@ def answer_open_tool_calls(thread_id: str, reason: str, then: list | None = None
             for call in messages[step].tool_calls:
                 if call.get("id") and call["id"] not in answered:
                     results.append(produced.get(call["id"]) or ToolMessage(
-                        content=reason, name=str(call.get("name") or "tool"), tool_call_id=call["id"],
+                        content=reason(call) if callable(reason) else reason,
+                        name=str(call.get("name") or "tool"), tool_call_id=call["id"],
                         id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:unanswered:{thread_id}:{call['id']}"))))
         additions = [*results, *(then or [])]
         return _append_checkpoint_messages_locked(thread_id, additions) if additions else True
