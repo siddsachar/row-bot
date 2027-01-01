@@ -25,7 +25,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 #: A whole nightly's jobs, as GitHub names them; a job skipped before its matrix is read keeps its template name.
 WHOLE_NIGHTLY = {
     "Full suite (ubuntu-24.04 1/2)": "success", "Full suite (ubuntu-24.04 2/2)": "success",
-    "Full suite (windows-latest 1/1)": "success",
+    "Full suite (windows-latest 1/2)": "success", "Full suite (windows-latest 2/2)": "success",
     "Full suite (macos-latest 1/2)": "success", "Full suite (macos-latest 2/2)": "success",
     "Browser nightly set (Chromium desktop and phone)": "success",
     "Linux package / verify-linux": "success", "Linux package / verify-windows": "skipped",
