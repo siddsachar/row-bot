@@ -11339,6 +11339,7 @@ def _stream_graph(agent, input_data, config: dict,
     # The words of a reply that may be checked before it goes out (``final_check``): a tool call shows they weren't
     # the closing, and they go out. When the check starts, they stay with its steps (``final_check``).
     _held: list[str] | None = None
+    _checking = False
     _provider_calls: list[dict[str, Any]] = []
     _current_provider_call: dict[str, Any] | None = None
     _provider_call_index = 0
@@ -11582,7 +11583,7 @@ def _stream_graph(agent, input_data, config: dict,
                 if node == "post_model_hook" and _held is not None:
                     if any(final_check.FINAL_CHECK_KEY in (getattr(m, "additional_kwargs", None) or {})
                            for m in ndata.get("messages", [])):
-                        _held = None
+                        _held, _checking = None, True
                         yield ("final_check", {})
                     else:
                         yield from _let_go()
@@ -11962,6 +11963,9 @@ def _stream_graph(agent, input_data, config: dict,
         else:
             yield ("error", _browser_msg)
         return
+
+    if _stopped_by_user and (_checking or _held is not None):
+        stream_iter.close()  # The run's last steps are saved beside it: the answer the check began from may be one.
 
     # Check if the graph paused due to an interrupt (destructive tool gate)
     state = agent.get_state(config)
