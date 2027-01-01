@@ -11,13 +11,15 @@ Every step reads a text once from its start to its end, however long it is.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Callable
 from typing import Any, NoReturn
 from urllib.parse import unquote
+from uuid import uuid4
 
-from row_bot.integrations.inputs import secret_segment, secretish
+from row_bot.integrations.inputs import key_of, secret_segment, secretish
 from row_bot.mcp_client.recipe_values import declared
 
 PLACEHOLDER = "your-key"
@@ -74,24 +76,67 @@ def without_keys(server: dict[str, Any], recipe: Callable[[], dict[str, Any]] = 
     """A copy of one app's settings without its keys, and whether it has to be signed in to again: something had to go,
     or its key is kept elsewhere. *recipe* finds the recipe it was set up from, for a value that recipe may have set."""
     kept: dict[str, Any] = {}
-    auth, known, own = server.get("auth"), declared(server), None
+    auth, known = server.get("auth"), declared(server)
     for key, value in server.items():
         if key in _VALUES:
-            kept[key] = blank = _blanked(value, known)
-            if isinstance(value, dict) and any(text and not blank[name] for name, text in value.items()):
-                own = recipe() if own is None else own
-                public = own.get(key) or {}
-                blank.update({name: text for name, text in value.items() if text and public.get(name) == text})
+            kept[key] = _blanked(value, known)
         elif key in _OWN:
             odd = value is not None and not isinstance(value, {"name": str, "auth": dict}.get(key, (dict, list, bool)))
             kept[key] = "" if odd else value if key in _NEVER_TYPED else _copied(value)
         else:
             kept[key] = _clean(value, key)
+    changed = [key for key, value in server.items() if kept[key] != value]
+    public = recipe() if changed else {}
+    for key in changed:  # What the recipe says letter by letter is public, whatever it looks like.
+        value = server[key]
+        if public.get(key) == value:
+            kept[key] = value
+        elif key in _VALUES and isinstance(value, dict):
+            kept[key].update({name: text for name, text in value.items() if text and (public.get(key) or {}).get(name) == text})
+    launch, args = server.get("managed_launch"), server.get("args") or []
+    if (public and isinstance(launch, dict) and all(server.get(key) == public.get(key) for key in ("command", "args"))
+            and all(text in args for text in launch.get("args") or [])):
+        kept["managed_launch"] = launch
     touched = any(kept[key] != value and (key not in _VALUES or not isinstance(value, dict) or any(value.values()))
                   for key, value in server.items())
     if "managed_launch" in kept and any(kept.get(key) != server.get(key) for key in ("managed_launch", *_PREPARED_FOR)):
         del kept["managed_launch"]  # Prepared for another start command: the app then says it has to be prepared again.
     return kept, touched or isinstance(auth, dict) and bool(auth.get("credential_ref"))
+
+
+def asked_again(name: str, server: dict[str, Any], before: dict[str, Any] | None = None) -> dict[str, Any]:
+    """An app the person set up themselves, as it came out of ``without_keys``: no recipe names what it needs, so each
+    value that had to go is a key to type again, as after any key's move to another computer. *before* says which were
+    there; without it (an older backup) every empty one counts."""
+    from row_bot.mcp_client.auth import McpAuthError, binding, validate_metadata
+    from row_bot.mcp_client.config import normalize_server_config
+
+    source, auth, inputs = server.get("source") or {}, server.get("auth") or {}, server.get("inputs") or []
+    if (server.get("bundle") or source.get("marketplace") in ("official", "curated") or source.get("kind") == "plugin"
+            or auth.get("mode") == "oauth"):
+        return server
+    local = normalize_server_config(name, server)["transport"] == "stdio"
+    kind, field = ("env", "env") if local else ("header", "headers")
+    asked = auth.get("bindings") or [{"kind": "input", "name": item["key"], "key": item["key"]}
+                                     for item in inputs if item.get("secret")]
+    places = {item.get("name") for item in inputs if item.get("target") == kind}
+    gone = []
+    for value_name, value in (server.get(field) or {}).items():
+        item = {"kind": kind, "name": value_name, "key": key_of(value_name), "prefix": ""}
+        if (value != "" or value_name in places or (before is not None and not before[field].get(value_name))
+                or len(asked) + len(gone) == 16 or item["key"] in {other["key"] for other in [*asked, *gone]}):
+            continue
+        with contextlib.suppress(McpAuthError):  # A name no key may have (PATH).
+            validate_metadata({"mode": "api_key", "bindings": [item]})
+            gone.append(item)
+    if not gone:
+        return server
+    names = {item["name"] for item in gone}
+    kept = {**server, field: {key: value for key, value in server[field].items() if key not in names}}
+    bound = auth.get("binding") or binding(name, normalize_server_config(name, {**kept, "auth": None}))
+    kept["auth"] = {**auth, "mode": "api_key", "credential_ref": auth.get("credential_ref") or uuid4().hex,
+                    "binding": bound, "bindings": [*asked, *gone]}
+    return kept
 
 
 def _blanked(values: Any, known: set[str] = frozenset()) -> dict[str, Any] | None:

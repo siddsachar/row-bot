@@ -26,6 +26,12 @@ pytestmark = [pytest.mark.platform, pytest.mark.mcp_transport]
 FIRST, AGAIN = "synthetic-key-before", "synthetic-key-typed-again"
 
 
+# Apps somebody adds by hand: no recipe says what they need.
+OWN = {"My web app": ({"transport": "streamable_http", "url": "https://notes.example.test/mcp"}, "headers",
+                      {"Authorization": "Bearer " + FIRST, "X-Team": "notes"}),
+       "My program": ({"transport": "stdio", "command": "synthetic", "args": ["serve"]}, "env", {"NOTES_KEY": FIRST, "WORKSPACE": "acme"})}
+
+
 def _a_bundle() -> dict:
     manifest = json.loads(json.dumps(MANIFEST))
     manifest["server"]["mcp_config"]["env"]["NOTES_SPACE"] = "${user_config.workspace}-prod"
@@ -48,7 +54,7 @@ def _connected(item: dict, given: dict) -> None:
 
 def _on_another_computer(data: Path, *, older: bool) -> None:
     """Backed up, restored and opened where the keychain has none of its keys. ``older``: the way backups were made
-    before 5.6, without any value of a header or variable."""
+    before 5.6, without any value of a header or variable, or a word about it."""
     runtime.shutdown()
     made = Path(backup.create_backup(data, data.parent / "backups")["path"])
     if older:
@@ -60,7 +66,13 @@ def _on_another_computer(data: Path, *, older: bool) -> None:
                     document = json.loads(content)
                     for server in document["servers"].values():
                         server.update({field: dict.fromkeys(server.get(field) or {}, "") for field in ("headers", "env")})
+                    for server_name, fields in OWN.items():
+                        if server_name in document["servers"]:
+                            del document["servers"][server_name]["auth"]
+                            document["servers"][server_name][fields[1]] = dict.fromkeys(fields[2], "")
                     content = json.dumps(document).encode()
+                if name == backup.MANIFEST:
+                    content = json.dumps({key: value for key, value in json.loads(content).items() if key != "asks_again"}).encode()
                 target.writestr(name, content)
         made = earlier
     backup.stage_restore(made, data, source_name=made.name)
@@ -149,6 +161,36 @@ def test_a_key_typed_again_after_a_restore_reaches_the_app(bundled, tmp_path, ap
     install_plans.start(context(inputs={**given, "api_key": AGAIN}), plan_id=str(uuid4()), item_id=row["id"], intent="settings",
                         digest=plan["digest"])
 
-    name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items() if cfg.get("auth"))
+    name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items()
+                       if cfg.get("auth") and name not in ("Synthetic", "Other"))
     launch, _options = auth.transport_options(name, saved)
     assert {field: launch[field] for field in receives} == receives
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["", "older backup"])
+@pytest.mark.parametrize("app", OWN)
+def test_an_app_added_by_hand_asks_for_all_that_was_typed_again(bundled, tmp_path, app, older):
+    """Backed up before Row-Bot was ever closed, so its key wasn't in the computer's key store yet."""
+    settings, field, values = OWN[app]
+    document = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+    document["servers"][app] = {**settings, field: dict(values), "enabled": False}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    config._config_cache = None
+
+    _on_another_computer(tmp_path, older=older)
+
+    saved = config.read_saved_configuration().document["servers"][app]
+    assert FIRST not in json.dumps(saved)
+    with pytest.raises(auth.McpAuthError, match="mcp_sign_in_required"):  # It never starts without them.
+        auth.transport_options(app, config.normalize_server_config(app, saved))
+    runtime._update_status(app, status="failed", last_error="mcp_sign_in_required")
+    row = next(row for row in facts.inventory()[0] if row["name"] == app)
+    assert row["readiness"] == "needs_key"
+    _, plan = api.read_item(owner_id="owner", item_id=row["id"], intent="settings")
+    fields = next(step for step in plan["steps"] if step["type"] == "inputs")["inputs"]
+    assert {item["name"]: item["saved"] for item in fields} == dict.fromkeys(values, False)
+    again = {item["key"]: values[item["name"]].replace(FIRST, AGAIN) for item in fields}
+    install_plans.start(context(inputs=again), plan_id=str(uuid4()), item_id=row["id"], intent="settings", digest=plan["digest"])
+
+    launch, _ = auth.transport_options(app, config.normalize_server_config(app, config.read_saved_configuration().document["servers"][app]))
+    assert launch[field] == {name: value.replace(FIRST, AGAIN) for name, value in values.items()}

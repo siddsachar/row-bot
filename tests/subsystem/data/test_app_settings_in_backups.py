@@ -13,6 +13,9 @@ from row_bot import profile_restore
 from row_bot.application import capability_configuration_controls as controls
 from row_bot.application import profile_backup as backup
 from row_bot.mcp_client import config, packages
+from row_bot.mcp_client.recipe_values import with_recipe_values
+from row_bot.plugins.mcp import read_plugin_mcp_child
+from row_bot.plugins.portable import package_id
 from tests.helpers import install_plans
 from tests.subsystem.integrations.test_declared_inputs import SECRET, api, context, declared_server, facts  # noqa: F401
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -20,6 +23,7 @@ from tests.subsystem.mcp.test_capability_configuration_controls import command, 
 from tests.subsystem.mcp.test_integration_packages import NPM, data, self_contained, tools  # noqa: F401
 from tests.subsystem.plugins.conftest import plugin_modules, plugin_modules_at  # noqa: F401
 from tests.subsystem.plugins.test_mcp_child_setup import child  # noqa: F401
+from tests.subsystem.plugins.test_portable_packages import SOURCE, package
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -166,9 +170,40 @@ def test_a_package_prepared_with_a_key_is_to_be_prepared_again_after_a_restore(o
     assert restored["Without"] == servers["Without"]
 
 
+@pytest.mark.parametrize("older", [False, True], ids=["", "older backup"])
+def test_a_packages_app_gets_what_the_package_sets_after_a_restore(plugin_modules, tmp_path, reload_for_data_dir, older):
+    """Text beside a name included: the package is still at hand, and says it itself."""
+    state, data = plugin_modules["state"], plugin_modules["state"].DATA_DIR
+    reload_for_data_dir(data, "row_bot.tasks", "row_bot.mcp_client.config")
+    source, identity = package(tmp_path / "package"), package_id(SOURCE, "example.notes")
+    env = {"NOTES_TOKEN": "${NOTES_TOKEN}", "NOTES_SPACE": "${NOTES_WORKSPACE}-prod", **({} if older else {"LOG_LEVEL": "info"})}
+    described = json.loads((source / "mcp.json").read_text(encoding="utf-8"))
+    described["mcpServers"] = {"notes": {"type": "stdio", "command": "node", "args": ["server.js"], "env": env}}
+    (source / "mcp.json").write_text(json.dumps(described), encoding="utf-8")
+    assert plugin_modules["installer"].install_plugin(identity, source_dir=source, source_ref=SOURCE).success
+    child = {"kind": "plugin", "plugin_id": identity, "server_key": "notes"}
+    before = read_plugin_mcp_child(identity, "notes")
+    page = controls.read_mcp_configuration(target=child)
+    value = command({"operation": "edit", "server_id": page.items[0].server_id,
+                     "fields": {"env": {**before["env"], "MINE": TYPED}}})
+    value["payload"]["configuration_revision"] = page.revision
+    assert controls.execute_mcp_configuration_command(owner_id="owner", key=value["command_id"], command=value, target=child,
+        validate=lambda: None, validate_review=lambda _: None)["status"] == "completed"
+
+    members = _backed_up(data, tmp_path / "backups")
+
+    assert _holding(members) == []
+    saved = json.loads(members["plugin_state.json"])
+    if older:
+        saved[identity]["mcp"]["notes"]["env"] = {**dict.fromkeys(before["env"], ""), "MINE": ""}
+    (data / "plugin_state.json").write_text(json.dumps(saved), encoding="utf-8")
+    state.reload()
+    assert with_recipe_values(read_plugin_mcp_child(identity, "notes"))["env"] == {**before["env"], "MINE": ""}
+
+
 def test_an_app_in_a_shape_of_its_own_never_stops_the_backup(owner, tmp_path):
     odd = {"List": {"command": "npx", "env": [f"API_KEY={TYPED}"]}, "Text": {"url": "https://notes.example.test", "headers": f"A: {TYPED}"},
-           "Nested": {"command": "npx", "inputs": [{"key": [TYPED]}], "tools": {"apiKey": [[TYPED]]}}, "Only a text": TYPED, "Number": 7,
+           "Nested": {"command": "npx", "inputs": [{"key": [TYPED]}], "tools": {"apiKey": [[TYPED]]}}, "Only a text": TYPED, "Number": 7, "Odd time": {"command": "npx", "connect_timeout": "soon", "env": {"A": TYPED}},
            "Strange source": {"command": "npx", "source": TYPED, "env": {"A": {"b": TYPED}}}}
     config.CONFIG_PATH.write_text(json.dumps({"servers": {**odd, "Good": {"command": "npx", "args": ["--port", "80"]}}}), encoding="utf-8")
 
@@ -176,6 +211,7 @@ def test_an_app_in_a_shape_of_its_own_never_stops_the_backup(owner, tmp_path):
 
     servers = json.loads(members["mcp_servers.json"])["servers"]
     assert _holding(members) == [] and servers["Good"] == {"command": "npx", "args": ["--port", "80"]} and set(odd) < set(servers)
+    assert servers["Odd time"] == {"command": "npx", "connect_timeout": "soon", "env": {"A": ""}}
     assert set(odd) <= {item["name"] for item in json.loads(members[backup.MANIFEST])["sign_in_again"]}
 
 

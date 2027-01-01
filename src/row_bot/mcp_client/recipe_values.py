@@ -2,7 +2,7 @@
 
 A backup leaves values out of headers and variables. Backups made before 5.6 also left out the places that the
 person's key and settings go to (``Bearer {api_key}``), so the app started without a key that was typed again. What
-the recipe says is public and still at hand: in the catalog, in the Registry's list, or in the unpacked bundle.
+the recipe says is public and still at hand: in the catalog, in the Registry's list, or in the unpacked bundle or package.
 
 Only the very recipe the person agreed to counts, and only the places of what this connection itself asks for are
 filled in. Anything else a recipe set (an address, "look things up only") is never put back unseen: the app then
@@ -65,8 +65,11 @@ def accepted_recipe(cfg: Mapping[str, Any]) -> dict[str, Any]:
 def _recipe(cfg: Mapping[str, Any]) -> dict[str, Any]:
     source = cfg.get("source") or {}
     if cfg.get("bundle"):  # Its files are checked against what was agreed to right before it starts.
-        from row_bot.mcp_client.packages import bundle_env
-        return {"env": env} if (env := bundle_env(dict(cfg))) else {}
+        from row_bot.mcp_client.packages import bundle_recipe
+        return bundle_recipe(dict(cfg))
+    if source.get("kind") == "plugin":  # A package holds its own, checked when it was added.
+        from row_bot.plugins.mcp import read_plugin_mcp_child
+        return read_plugin_mcp_child(str(source.get("plugin_id")), str(source.get("server_id")), own=True)
     from row_bot.mcp_client import marketplace
     if source.get("marketplace") == "official":
         from row_bot.integrations import index
