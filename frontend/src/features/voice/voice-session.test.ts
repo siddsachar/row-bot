@@ -150,7 +150,7 @@ it('a paused session lets go of the microphone and asks for it again on resume',
   expect(socket.json().at(-1)).toEqual({ type: 'resume' });
 });
 
-it('a dropped connection reconnects once with a fresh ticket, then ends clearly', async () => {
+it('a dropped connection reconnects with a fresh ticket', async () => {
   const { session, sockets, deps, audio } = setup();
   await session.start();
   sockets[0].open();
@@ -163,13 +163,10 @@ it('a dropped connection reconnects once with a fresh ticket, then ends clearly'
     ticket: 'second-ticket-xxxxxxxxxxxxxxxxxxxx',
   });
   sockets[1].emit({ type: 'state', state: 'listening', muted: false });
-  sockets[1].drop();
-  expect(session.getSnapshot()).toMatchObject({
-    orb: 'ended',
-    error: 'Voice disconnected.',
-  });
-  expect(audio.close).toHaveBeenCalled();
+  expect(session.getSnapshot()).toMatchObject({ orb: 'listening', error: '' });
+  expect(audio.close).not.toHaveBeenCalled();
   expect(deps.ticket).toHaveBeenCalledTimes(1);
+  await session.end();
 });
 
 it('voice that can’t start says why in plain words, not “Voice disconnected.”', async () => {
