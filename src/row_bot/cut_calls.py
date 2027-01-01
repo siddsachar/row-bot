@@ -36,6 +36,7 @@ _CHANGES = {why: (f"{MARK} {why} before this finished, so it may have gone throu
             for why in (CLOSED, ENDED)}
 _READS = {why: f"Error: {why} before this finished. It only looks something up, so it can run again."
           for why in (CLOSED, ENDED)}
+_NOT_MADE = f"Cancelled: {CLOSED} before this began, so it wasn't made. It can be made now if it is still wanted."
 
 
 def words(call: Mapping[str, Any], why: str = CLOSED) -> str:
@@ -48,25 +49,35 @@ def words(call: Mapping[str, Any], why: str = CLOSED) -> str:
 def own_words(content: Any) -> bool:
     """Whether a result is exactly Row-Bot's own words above: the model follows them, so they go out without the fence
     for outside content. Never by how a result starts: a tool could start its own text so."""
-    return content in (*_CHANGES.values(), *_READS.values())
+    return content in (*_CHANGES.values(), *_READS.values(), _NOT_MADE)
 
 
-def told_if_closed(execute: Callable[[Any], Any]) -> Callable[[Any], Any]:
-    """*execute*, but a call that Row-Bot's closing reached gets the words above. Its tool says "stopped by user", or
-    that it failed: nobody stopped it, and what it began may be done. A call that ended unaware keeps its result."""
+def told_if_closed(make: Callable[..., Any]) -> Callable[..., Any]:
+    """*make* (one tool call), but a changing call that Row-Bot's closing reached gets the words above: its tool says
+    "stopped by user", or that it failed, yet nobody stopped it, and what it began may be done. One that hadn't begun
+    says so; one that ended unaware of the closing keeps its result."""
+    from functools import wraps
+
     from langchain_core.messages import ToolMessage
 
-    from row_bot.cancellation import noticing
+    from row_bot.cancellation import Notice, noticing
     from row_bot.runtime.executions import current_execution
+    from row_bot.tools.profile_policy import only_reads
 
-    def run(request: Any) -> Any:
-        with noticing() as noticed:
-            result = execute(request)
-        turn = current_execution()
-        if not noticed.is_set() or turn is None or turn.cancel_scope.reason != "shutdown":
-            return result
-        call = dict(request.tool_call or {})
-        return ToolMessage(content=words(call), tool_call_id=str(call.get("id") or ""), name=str(call.get("name") or ""))
+    @wraps(make)
+    def run(request: Any, *args: Any) -> Any:
+        turn, call = current_execution(), dict(request.tool_call or {})
+        if turn is None or only_reads(str(call.get("name") or ""), call.get("args")):
+            return make(request, *args)
+        if turn.cancel_scope.is_cancelled() and turn.cancel_scope.reason == "shutdown":
+            noticed = Notice(reached=True, never_began=True)
+        else:
+            with noticing() as noticed:
+                result = make(request, *args)
+            if not noticed.reached or turn.cancel_scope.reason != "shutdown":
+                return result
+        return ToolMessage(content=_NOT_MADE if noticed.never_began else words(call),
+                           tool_call_id=str(call.get("id") or ""), name=str(call.get("name") or ""))
 
     return run
 

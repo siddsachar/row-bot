@@ -256,7 +256,7 @@ def test_an_approved_call_the_quit_itself_ended_may_have_gone_through(platform, 
     assert MAY_HAVE in chat.told()[0]
 
 
-def test_a_look_the_quit_itself_ended_says_it_can_run_again(platform, chat):  # noqa: F811
+def test_a_look_the_quit_itself_ended_keeps_its_tools_words(platform, chat):  # noqa: F811
     turn = chat.asked(call("workspace_read_file", "c1", file_path="notes.txt"))
     assert arrived.wait(30)
     _quit(platform)
@@ -264,7 +264,7 @@ def test_a_look_the_quit_itself_ended_says_it_can_run_again(platform, chat):  # 
     _start_again(platform)
 
     assert chat.go_on("resume") == "completed"
-    assert "it can run again" in chat.told()[0]
+    assert "MCP tool call stopped by user." in chat.told()[0]
 
 
 def test_the_persons_own_stop_keeps_the_tools_words(platform, chat):  # noqa: F811
@@ -350,10 +350,11 @@ def test_a_call_that_waited_at_its_card_runs_once_with_the_yes_after_a_restart(p
 def test_a_call_that_only_reads_runs_again(platform, chat):  # noqa: F811
     _hold("2+2")
     _gone_while(platform, chat, call("calculate", "c1", expression="2+2"))
-    held.pop("2+2")  # The one that is gone never comes back.
+    gone = held.pop("2+2")  # The one that is gone never comes back.
 
     assert chat.go_on("resume") == "completed"
 
+    gone.set()
     assert made == ["2+2", "2+2"] and chat.told() == ["Done: 2+2."]
 
 

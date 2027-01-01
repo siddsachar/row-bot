@@ -28,7 +28,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from row_bot.application.live_updates import publish as _publish_live
-from row_bot.cancellation import current_cancellation_scope
+from row_bot.cancellation import current_cancellation_scope, never_began
 from row_bot.mcp_client import config as mcp_config
 from row_bot.mcp_client.logging import log_event, redact
 from row_bot.windows_start_paths import check_start
@@ -2050,6 +2050,7 @@ def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *,
     try:
         runtime = _connected(server_name)
     except _UseStopped:
+        never_began()
         return "MCP tool call stopped by user."
     timeout = float(runtime.cfg.get("tool_timeout", 120))
     deadline = time.monotonic() + timeout
@@ -2057,13 +2058,22 @@ def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *,
     if expected is not None:
         validate = lambda: _validate_bound_runtime(server_name, expected, tool_name=tool_name)
         validate()
-    future = _schedule(runtime.call_tool(tool_name, kwargs, deadline=deadline, validate=validate))
+    first = threading.Lock()  # Calls go out one at a time. Taken as this one goes, or to call it off while it waits.
+
+    def leaves() -> None:
+        if validate is not None:
+            validate()
+        if not first.acquire(blocking=False):
+            raise InterruptedError("called_off")
+    future = _schedule(runtime.call_tool(tool_name, kwargs, deadline=deadline, validate=leaves))
     result = _future_result_with_generation_cancellation(
         future,
         timeout=max(0, deadline - time.monotonic()),
         stopped_message="MCP tool call stopped by user.",
         label=f"mcp_tool.{server_name}.{tool_name}.cancel",
     )
+    if first.acquire(blocking=False):
+        never_began()
     # Bounded here, on the agent's side, where the conversation the handle belongs to is known.
     return _bounded_for_model(result, runtime.cfg, prefixed_tool_name(server_name, tool_name))
 

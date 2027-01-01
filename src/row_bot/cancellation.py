@@ -19,16 +19,21 @@ _CURRENT_SCOPE: contextvars.ContextVar["CancellationScope | None"] = contextvars
 )
 
 
-# Set once the work in hand finds out that its scope was cancelled (``noticing``).
-_NOTICED: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
-    "row_bot_cancellation_noticed", default=None)
+@dataclass
+class Notice:
+    """What became of the work in hand (``noticing``) when its scope was cancelled."""
+
+    reached: bool = False  # It asked and was told so, or a clean-up it registered ran: it may return its own "stopped".
+    never_began: bool = False  # It said so itself (``never_began``).
+
+
+_NOTICED: contextvars.ContextVar[Notice | None] = contextvars.ContextVar("row_bot_cancellation_noticed", default=None)
 
 
 @contextlib.contextmanager
-def noticing() -> Iterator[threading.Event]:
-    """Whether a cancellation reached the work done inside: it asked and was told so, or a clean-up it registered ran.
-    What it returns may then be its own "stopped" and not its outcome. Work that ended unaware isn't noticed."""
-    noticed = threading.Event()
+def noticing() -> Iterator[Notice]:
+    """Whether a cancellation reached the work done inside. Work that ended unaware of it has its real outcome."""
+    noticed = Notice()
     token = _NOTICED.set(noticed)
     try:
         yield noticed
@@ -36,12 +41,18 @@ def noticing() -> Iterator[threading.Event]:
         _NOTICED.reset(token)
 
 
+def never_began() -> None:
+    """The work in hand was cancelled before anything of it was asked or run."""
+    if (noticed := _NOTICED.get()) is not None:
+        noticed.never_began = True
+
+
 @dataclass(frozen=True)
 class _CallbackEntry:
     token: int
     callback: CancelCallback
     label: str
-    noticed: threading.Event | None = None
+    noticed: Notice | None = None
 
 
 class CancellationScope:
@@ -60,7 +71,7 @@ class CancellationScope:
     def is_cancelled(self) -> bool:
         cancelled = self.stop_event.is_set()
         if cancelled and (noticed := _NOTICED.get()) is not None:
-            noticed.set()
+            noticed.reached = True
         return cancelled
 
     def register(self, callback: CancelCallback, label: str = "") -> CancelCallback:
@@ -112,7 +123,7 @@ class CancellationScope:
 
         for entry in callbacks:
             if entry.noticed is not None:
-                entry.noticed.set()
+                entry.noticed.reached = True
             self._run_callback(entry.callback, entry.label)
         return True
 
