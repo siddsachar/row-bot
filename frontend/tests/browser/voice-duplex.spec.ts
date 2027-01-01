@@ -178,6 +178,50 @@ for (const [size, width, height, scheme] of [
   });
 }
 
+test('Talk comes back each time its connection drops, also after seconds without a network (U198)', async ({
+  page,
+}, info) => {
+  const connections: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/v1\/voice\/stream$/, (socket) => {
+    socket.connectToServer();
+    connections.push(socket);
+  });
+  await newConversation(page);
+  const bar = await startVoice(page);
+  await expect(bar).toHaveAttribute('data-state', 'listening');
+  // Dropped, back, and dropped again within a second or two.
+  for (const back of [2, 3]) {
+    await connections.at(-1)!.close();
+    await expect.poll(() => connections.length).toBe(back);
+    await expect(bar).toHaveAttribute('data-state', 'listening');
+  }
+  // No network for a moment: the page can't ask for its new ticket either.
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature: 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED',
+      count: 10,
+      upTo: true,
+      owner: 'U198 voice without a network',
+      fixture: 'page.route refuses the voice ticket for some seconds',
+    }),
+  });
+  const ticket = /\/voice\/talk\/[^/]+\/ticket$/;
+  await page.route(ticket, (route) => route.abort('internetdisconnected'));
+  await connections.at(-1)!.close();
+  await expect(bar).toHaveAttribute('data-state', 'connecting');
+  await screenshot(page, info, 'voice-connecting-again');
+  await page.waitForTimeout(3000);
+  await expect(bar).toHaveAttribute('data-state', 'connecting');
+  await page.unroute(ticket);
+  await expect(bar).toHaveAttribute('data-state', 'listening', {
+    timeout: 15_000,
+  });
+  expect(connections).toHaveLength(4);
+  await bar.getByRole('button', { name: 'End voice' }).click();
+  await expect(bar).toBeHidden();
+});
+
 /** The bar's look in every state, from a scripted socket (no host engine). */
 const STATES = [
   { name: 'connecting', events: [] },

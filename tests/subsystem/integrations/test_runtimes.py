@@ -10,7 +10,7 @@ import pytest
 
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, plans
-from row_bot.mcp_client import config, packages
+from row_bot.mcp_client import auth, config, packages
 from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.mcp.test_bundles import signers  # noqa: F401
@@ -245,7 +245,8 @@ def test_a_picked_bundle_is_reviewed_then_unpacked_privately_and_asks_for_its_se
     assert asking["pause"] == "inputs", asking
     done = install_plans.go_on(context(inputs={"api_key": "synthetic-bundle-key", "folder": str(tmp_path)}), plan_id)
     assert done["pause"] == "access", done
-    saved = next(cfg for name, cfg in config.read_saved_configuration().document["servers"].items() if cfg.get("bundle"))
+    name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items()
+                       if cfg.get("bundle"))
     launch = saved["managed_launch"]
     root = tmp_path / "mcp_packages" / launch["id"]
     assert launch["kind"] == "mcpb" and (root / "server/index.js").is_file()
@@ -254,10 +255,12 @@ def test_a_picked_bundle_is_reviewed_then_unpacked_privately_and_asks_for_its_se
     requirements_node = requirements.managed_command_path
     requirements.managed_command_path = lambda runtime, command: "managed-node"
     try:
-        command, args = packages.launch_command(saved, args=[str(a) for a in saved["args"]])
+        launch, _ = auth.transport_options(name, saved)  # As a connection starts it, with its settings filled in.
+        command, args = packages.launch_command(saved, args=packages.arguments(launch))
     finally:
         requirements.managed_command_path = requirements_node
-    assert command == "managed-node" and args[0] == str(root) + "/server/index.js"
+    assert command == "managed-node" and args == [str(root) + "/server/index.js", "--root", str(tmp_path)]
+    assert launch["env"] == {"NOTES_TOKEN": "synthetic-bundle-key", "LOG_LEVEL": "info", "NODE_PATH": "{bundle}/server/lib"}
     (root / "server/index.js").write_text("// changed after review")
     with pytest.raises(ValueError, match="integrity_changed"):
         packages.check_launch(saved)
@@ -286,12 +289,15 @@ def test_a_bundle_runs_with_node_from_its_private_folder(bundled, tmp_path):
     plan_id = str(uuid4())
     paused = api.start_plan(context(), plan_id=plan_id, item_id=row["id"], revision=page["revision"], digest=plan["digest"])
     review = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]
-    plans.resume(context(review_digest=review["digest"]), plan_id)
-    saved = next(cfg for cfg in config.read_saved_configuration().document["servers"].values() if cfg.get("bundle"))
-    command, args = packages.launch_command(saved, args=[str(a).replace("{folder}", str(tmp_path)) for a in saved["args"]])
+    install_plans.go_on(context(review_digest=review["digest"]), plan_id)
+    install_plans.go_on(context(inputs={"api_key": "ok", "folder": str(tmp_path)}), plan_id)
+    name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items()
+                       if cfg.get("bundle"))
+    launch, _ = auth.transport_options(name, saved)
+    command, args = packages.launch_command(saved, args=packages.arguments(launch))
     result = subprocess.run([command, *args], input='{"jsonrpc":"2.0","id":1,"method":"initialize"}\n', capture_output=True,
                             text=True, timeout=30, env={**{key: value for key, value in __import__("os").environ.items()
-                                                       if key in {"SYSTEMROOT", "WINDIR", "TEMP", "TMP"}}, "NOTES_TOKEN": "ok"})
+                                                       if key in {"SYSTEMROOT", "WINDIR", "TEMP", "TMP"}}, **launch["env"]})
     assert result.returncode == 0 and result.stdout, result.stderr
     assert json.loads(result.stdout.splitlines()[0])["result"]["serverInfo"]["version"] == "ok"
 
