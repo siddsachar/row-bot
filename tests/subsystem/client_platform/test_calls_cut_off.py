@@ -27,6 +27,8 @@ arrived = threading.Event()
 
 
 def _make(what: str) -> str:
+    if what.startswith("stoppable"):
+        return _until_stopped(what)
     made.append(what)
     if what in held:
         arrived.set()
@@ -234,6 +236,24 @@ def test_a_call_the_quit_itself_ended_may_have_gone_through(platform, chat, what
     letter, parcel = chat.told()
     assert letter.startswith("Uncertain: Row-Bot closed before this finished") and MAY_HAVE in letter
     assert parcel == "Done: Paris." and chat.saved() == [letter, parcel]
+
+
+def test_an_approved_call_the_quit_itself_ended_may_have_gone_through(platform, chat):  # noqa: F811
+    from row_bot import threads
+
+    threads._set_thread_approval_mode(CONVERSATION, "approve")
+    assert chat.ended(chat.asked(call("run_command", "c1", command="stoppable"))) == "waiting_approval"
+    chat.approve()
+    assert arrived.wait(30)
+    turns = platform.registry.active(CONVERSATION)
+    _quit(platform)
+    [chat.ended(turn) for turn in turns]
+    _start_again(platform)
+
+    assert [status for status, _ in chat.steps()] == ["uncertain"]
+    assert chat.go_on("resume") == "completed"
+    assert made == ["stoppable"] and not chat.card()
+    assert MAY_HAVE in chat.told()[0]
 
 
 def test_a_look_the_quit_itself_ended_says_it_can_run_again(platform, chat):  # noqa: F811
