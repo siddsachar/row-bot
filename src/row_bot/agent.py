@@ -7233,9 +7233,10 @@ def _collect_agent_tool_candidates(
             str(record.get("runtime_name") or ""): record
             for record in plugin_registry_mod.get_enabled_plugin_tool_records()
         }
+        from_packages: set[str] = set()
         for lc_tool in plugin_tools:
             runtime_name = str(getattr(lc_tool, "name", "") or "")
-            metadata = metadata_by_name.get(runtime_name, {})
+            metadata = metadata_by_name.get(runtime_name) or _package_helper(runtime_name)
             plugin_id = str(metadata.get("plugin_id") or "plugin")
             normalized_tags = {
                 str(tag).strip().lower() for tag in (metadata.get("tags") or [])
@@ -7247,11 +7248,18 @@ def _collect_agent_tool_candidates(
             source = f"{'custom' if is_custom_tool else 'plugin'}:{plugin_id}"
             if metadata.get("source") == "mcp" and metadata.get("server_name"):
                 source += f":mcp:{metadata['server_name']}"
+                from_packages.add(runtime_name)
             external.append({
                 "tool": lc_tool,
                 "source": source,
                 "parent": str(metadata.get("parent_name") or plugin_id),
             })
+        # An app that comes with a package is among all apps too: it is kept once, as the package's. A name that two
+        # apps share stays there twice, and is left out as any shared name is (``filter_external_collisions``).
+        listed = [str(getattr(entry["tool"], "name", "") or "") for entry in external if entry["source"] == "mcp"]
+        external = [entry for entry in external if entry["source"] != "mcp"
+                    or (name := str(getattr(entry["tool"], "name", "") or "")) not in from_packages
+                    or listed.count(name) > 1]
     except Exception as exc:
         _note_unbuilt(unbuilt, "plugins", "Plugins", exc)
 
@@ -7283,6 +7291,20 @@ def _collect_agent_tool_candidates(
     tell_unbuilt(unbuilt, {entry["parent"] for entry in eager_core})
     _unbuilt_tools_var.set(unbuilt)
     return eager_core, external, destructive_names
+
+
+def _package_helper(name: str) -> dict[str, Any]:
+    """Where a resource or prompt helper of a package's app comes from, as ``get_enabled_plugin_tool_records`` says it
+    for the app's own tools; {} for any other tool."""
+    from row_bot.mcp_client import runtime as mcp_runtime
+
+    server = mcp_runtime.server_for_tool(name)
+    found = mcp_runtime.tools_named(name) if server else []
+    source = (found[0][1].get("source") or {}) if len(found) == 1 else {}
+    if source.get("kind") != "plugin" or not source.get("plugin_id"):
+        return {}
+    return {"plugin_id": source["plugin_id"], "parent_name": source.get("server_id") or server, "source": "mcp",
+            "server_name": server}
 
 
 # The tools this turn goes without because they couldn't be built: their id, their name and why.
