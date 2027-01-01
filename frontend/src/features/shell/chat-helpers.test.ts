@@ -90,6 +90,16 @@ describe('tool activity', () => {
     expect(stepVerb('wikipedia', 'pending')).toBe('Searching Wikipedia');
     // Failed or denied steps never read as done.
     expect(stepVerb('read_file', 'failed')).toBe("Couldn't read a file");
+    // Cut off while it ran: neither done nor failed.
+    expect(stepVerb('send_gmail_message', 'uncertain')).toBe(
+      'Sending an email · may have gone through',
+    );
+    expect(
+      stepVerb('mcp_post_send', 'uncertain', {
+        name: 'Post',
+        tool: 'Send parcel',
+      }),
+    ).toBe('Send parcel · may have gone through');
     expect(stepVerb('workspace_file_delete', 'cancelled')).toBe(
       "Didn't delete a file",
     );
@@ -288,6 +298,14 @@ describe('tool activity', () => {
     expect(
       activityLabel(summarizeActivity([trace('file_delete', 'cancelled')])),
     ).toBe('1 tool skipped');
+    expect(
+      activityLabel(
+        summarizeActivity([
+          trace('read_file', 'failed'),
+          trace('send_gmail_message', 'uncertain'),
+        ]),
+      ),
+    ).toBe('Used 2 tools · 1 failed · 1 may have gone through');
     expect(summary.icons).toHaveLength(2);
     expect(summary.current).toBeNull();
     const running = summarizeActivity([trace('web_search', 'pending')]);

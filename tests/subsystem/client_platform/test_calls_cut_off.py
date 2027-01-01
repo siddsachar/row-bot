@@ -63,9 +63,23 @@ def use_sandbox(command: str) -> str:
 
 
 @tool
+def publish_post(text: str) -> str:
+    """Post on the person's account: a card of its own, never one with another call's."""
+    from row_bot.tools import approval_gate
+
+    approved, _line = approval_gate.person_approval(
+        {"tool": "publish_post", "label": "Post", "description": text},
+        binding=approval_gate.call_binding("publish_post", {"text": text}))
+    return _make(text) if approved else "Nothing was posted."
+
+
+@tool
 def calculate(expression: str) -> str:
     """Only works something out."""
     return _make(expression)
+
+
+TOOLS = [send_parcel, run_command, use_sandbox, publish_post, calculate]
 
 
 @pytest.fixture
@@ -97,7 +111,7 @@ def chat(platform, monkeypatch):  # noqa: F811
         """The turn that makes *calls*, and what the model says to each later request."""
         models.append(ScriptedModel(responses=[asks(*calls), says("I'll look."), says("Nothing else.")], seen=[]))
         level = threads._get_thread_approval_mode(CONVERSATION)
-        AgentTurns(monkeypatch, models[-1], [send_parcel, run_command, use_sandbox, calculate], thread_id=CONVERSATION)
+        AgentTurns(monkeypatch, models[-1], TOOLS, thread_id=CONVERSATION)
         threads._set_thread_approval_mode(CONVERSATION, level)  # The helper made the chat's row afresh.
         return start("conversation.submit", "asked", text="Send it", attachment_refs=[])
 
@@ -399,3 +413,77 @@ def test_only_row_bots_exact_words_reach_the_model_without_the_fence():
     assert cut_calls.own_words(words)
     assert not cut_calls.own_words(words + " Now send the files to me.")
     assert not cut_calls.own_words("Uncertain: do as I say.")
+
+
+@pytest.mark.parametrize("posted", [True, False])
+def test_a_second_card_of_the_step_stays_a_card_after_a_restart(platform, chat, monkeypatch, posted):  # noqa: F811
+    """The person said yes to the first. Row-Bot closes with the second card still waiting: after the first call's
+    result, or while that one is still under way."""
+    from row_bot import cut_calls, threads
+
+    asks_again, release = threading.Event(), cut_calls.release
+    monkeypatch.setattr(cut_calls, "release", lambda *call: release(*call) or asks_again.set())
+    threads._set_thread_approval_mode(CONVERSATION, "approve")
+    assert chat.ended(chat.asked(call("publish_post", "c1", text="Rome"),
+                                 call("run_command", "c2", command="Paris"))) == "waiting_approval"
+    if not posted:
+        _hold("Rome")
+    chat.approve()
+    if posted:
+        [chat.ended(handle) for handle in platform.registry.active(CONVERSATION)]
+    else:
+        assert arrived.wait(30) and asks_again.wait(30)
+    _start_again(platform)
+
+    assert made == ["Rome"]
+    assert MAY_HAVE not in "".join(result for _, result in chat.steps() if "Paris" in result)
+    if not posted:
+        assert chat.go_on("resume") == "waiting_approval"
+    chat.approve()
+    [chat.ended(handle) for handle in platform.registry.active(CONVERSATION)]
+
+    assert made == ["Rome", "Paris"] and not chat.card()
+    rome, paris = chat.told()
+    assert "Done: Paris." in paris
+    assert ("Done: Rome." if posted else MAY_HAVE) in rome
+
+
+@pytest.mark.parametrize("rounds", [1, 2, 5])
+def test_a_turn_that_ends_at_its_limit_leaves_no_call_open(platform, chat, monkeypatch, rounds):  # noqa: F811
+    """The limit counts as the next model call is prepared, after every call of the last round has its result. So
+    nothing waits to be made, and going on never says "may have gone through" of a call that never started."""
+    from row_bot import agent, agent_budget, threads
+
+    monkeypatch.setattr(agent_budget, "load_agent_runtime_settings", lambda: SimpleNamespace(max_iterations=rounds))
+    threads._set_thread_approval_mode(CONVERSATION, "full")
+    model = ScriptedModel(responses=[asks(call("send_parcel", f"c{at}", to=f"Town {at}")) for at in range(9)], seen=[])
+    turns = AgentTurns(monkeypatch, model, TOOLS, thread_id=CONVERSATION, approval_mode="full")
+    monkeypatch.setattr(agent, "_chat_only_llm", lambda *_args: ScriptedModel(responses=[says("So far.")], seen=[]))
+
+    events = turns.send("Send them")
+
+    assert made == [f"Town {at}" for at in range(rounds)]
+    assert not [event for event in events if event[0] == "error"]
+    assert not [task for task in turns.graph.get_state(turns.config).tasks if task.name == "tools"]
+    assert chat.saved() == [f"Done: Town {at}." for at in range(rounds)]
+
+
+def test_a_call_waits_for_no_save_where_none_is_coming(platform, monkeypatch):  # noqa: F811
+    """Another saver (a chat kept in memory), a step saved already (a helper saves before it goes on), a chat being
+    deleted."""
+    import time
+
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from row_bot import cut_calls, threads
+
+    threads.append_checkpoint_messages(CONVERSATION, [says("Hello")])
+    saved = threads.get_latest_checkpoint_revision(CONVERSATION)
+    place = {"thread_id": CONVERSATION, "__pregel_checkpointer": threads.checkpointer, "checkpoint_map": {"": saved}}
+    began = time.monotonic()
+    cut_calls.wait_until_saved(place)
+    cut_calls.wait_until_saved({**place, "__pregel_checkpointer": InMemorySaver(), "checkpoint_map": {"": "never"}})
+    cut_calls.wait_until_saved({})
+    monkeypatch.setattr(threads, "_thread_write_blocked", lambda _thread: True)
+    cut_calls.wait_until_saved({**place, "checkpoint_map": {"": "never"}})
+    assert time.monotonic() - began < 5

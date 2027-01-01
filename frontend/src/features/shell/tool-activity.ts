@@ -494,6 +494,9 @@ const NOTHING_TO_DO: Record<string, [RegExp, string][]> = {
   ],
 };
 
+/** A step nobody knows the outcome of. */
+const UNSURE = 'may have gone through';
+
 /** "Searched the web", "Searching the web" or "Web search failed"; an app's tool reads as its own
  * title ("Delete page", shown after the app's name). With the step's result, a step that had
  * nothing to do says so ("No container to prepare"). */
@@ -506,6 +509,7 @@ export function stepVerb(
   const tool = app?.tool;
   if (tool) {
     if (status === 'failed') return `${tool} failed`;
+    if (status === 'uncertain') return `${tool} · ${UNSURE}`;
     if (status === 'blocked' || status === 'cancelled')
       return `${tool} skipped`;
     return tool;
@@ -516,6 +520,9 @@ export function stepVerb(
     (!known && unnamedAppTool(name)) || humanizeToken(bareName(name)) || 'Tool';
   if (status === 'pending')
     return known?.running ?? `Running ${midSentence(fallback)}`;
+  // Cut off while it ran: neither done nor failed (U201).
+  if (status === 'uncertain')
+    return `${known?.running ?? fallback} · ${UNSURE}`;
   // A step that failed or never ran must not read as done ("Deleted a file").
   const action = known && midSentence(imperative(known.running));
   if (status === 'failed')
@@ -800,6 +807,8 @@ export type ActivitySummary = {
   total: number;
   /** Steps that failed or whose outcome is uncertain. */
   failed: number;
+  /** Those of them nobody knows the outcome of (U201). */
+  unsure?: number;
   /** Steps that never ran: denied, blocked or cancelled. */
   skipped: number;
   /** Those of them that were refused, by you, the chat's level or a rule (U69). */
@@ -892,6 +901,7 @@ export function summarizeActivity(
         (step.status === 'failed' && !isCorrected(step)) ||
         step.status === 'uncertain',
     ).length,
+    unsure: steps.filter((step) => step.status === 'uncertain').length,
     skipped: steps.filter(
       (step) => step.status === 'blocked' || step.status === 'cancelled',
     ).length,
@@ -910,7 +920,7 @@ export function summarizeActivity(
 /** "Used 3 tools", "Used 2 tools · 1 failed · 1 refused" (of three), "Didn't write a file · you said no", "1 tool skipped". */
 export function activityLabel(summary: ActivitySummary): string {
   const noun = summary.total === 1 ? 'tool' : 'tools';
-  const { refused = 0 } = summary;
+  const { refused = 0, unsure = 0 } = summary;
   // Every step was refused: the closed line says what wasn't done, and why (U69).
   if (summary.total && refused === summary.total && summary.refusal)
     return summary.refusal;
@@ -930,7 +940,8 @@ export function activityLabel(summary: ActivitySummary): string {
   const used = summary.total - refused;
   return [
     `Used ${used} ${used === 1 ? 'tool' : 'tools'}`,
-    summary.failed ? `${summary.failed} failed` : '',
+    summary.failed > unsure ? `${summary.failed - unsure} failed` : '',
+    unsure ? `${unsure} ${UNSURE}` : '',
     refused ? `${refused} refused` : '',
     summary.skipped > refused ? `${summary.skipped - refused} skipped` : '',
   ]

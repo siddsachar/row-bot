@@ -110,14 +110,14 @@ def release(thread_id: str, message_id: str, call_id: str) -> None:
         logger.warning("The note of an approved call could not be taken back", exc_info=True)
 
 
-def claimed(thread_id: str, message_id: str) -> bool:
-    """Whether an approved call of this step may have been made."""
+def claimed(thread_id: str, message_id: str, call_id: str) -> bool:
+    """Whether this approved call may have been made."""
     from row_bot import threads
 
     threads._ensure_thread_db()
     with closing(sqlite3.connect(threads.DB_PATH, timeout=30)) as conn:
-        return conn.execute("SELECT 1 FROM thread_events WHERE thread_id = ? AND event_type = ? AND after_message_id = ?",
-                            (thread_id, _EVENT, message_id)).fetchone() is not None
+        return conn.execute("SELECT 1 FROM thread_events WHERE event_key = ?",
+                            (_key(thread_id, message_id, call_id),)).fetchone() is not None
 
 
 def resumed_tasks(state: Any, before: Any = None) -> dict[str, bool]:
@@ -131,8 +131,8 @@ def resumed_tasks(state: Any, before: Any = None) -> dict[str, bool]:
 
 def settle(thread_id: str) -> None:
     """At the start, for a turn Row-Bot closed on: its open calls get their words in the chat, so the person reads them
-    before Resume and whatever goes on reads them too. Left alone: a step that waits for the person, and one that only
-    reads."""
+    before Resume and whatever goes on reads them too. Left alone: a step where a card may still wait (Resume shows it,
+    and tells each call beside it for itself), and one that only reads."""
     from row_bot import threads
     from row_bot.tools.profile_policy import only_reads
 
@@ -141,7 +141,8 @@ def settle(thread_id: str) -> None:
     calls = getattr(step, "tool_calls", None) or []
     if all(only_reads(str(call.get("name") or ""), call.get("args")) for call in calls):
         return
-    if threads.paused_at_a_question(thread_id) and not claimed(thread_id, str(step.id or "")):
+    if threads.paused_at_a_question(thread_id) and not all(
+            claimed(thread_id, str(step.id or ""), str(call.get("id") or "")) for call in calls):
         return
     threads.answer_open_tool_calls(thread_id, words)
 
