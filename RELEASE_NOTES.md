@@ -150,7 +150,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   finished without asking while search runs on this computer, and **Resume all** says how many uploads go on and how
   many wait for you. With no model chosen, the document says that reading needs one.
 - **Retry always answers** - pressed while the page was still loading, **Retry** on a document could do nothing. It now
-  runs as soon as it can, and the document says so when it can't.
+  runs as soon as it can, and the document says so when it can't. A document's own page follows its reading to the end.
 - **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new
   documents are finished all the same.
 - **No second copies left behind** - with the wiki vault on, documents that were only made searchable kept their
@@ -255,6 +255,13 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
   **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
   check, such as **Check with `npm test`**, and asks before it runs it. This replaces goal mode: see **Before You Upgrade**.
+- **Larger jobs are checked before the answer** - when Row-Bot finishes a longer piece of work, it goes back once to
+  what you asked and looks at the result before it answers. Meanwhile the chat shows **Checking it against your
+  request**: open it to read the answer so far. It takes some more time and tokens, and how much it helps isn't
+  measured yet. Small jobs and questions are answered at once, as before; an app that already sent or changed
+  something in the job, also through a helper agent, isn't run again by the check, and the check starts no helpers;
+  what it runs asks by your approval level like anything else. Turn it off in Settings › Preferences › Check larger
+  jobs before answering.
 - **Local models say why you're waiting** - before a model on this computer gives its first word, the chat says
   **Loading the model…** or **Reading your message…** instead of Waiting for the model….
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
@@ -369,6 +376,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   says so if it takes longer than a second. The same counts for something added to an answer as it ends, for Send in a
   chat that is still opening, and while the connection is gone for a moment. After half a minute, or when you press
   Stop, it stays in the box, which says that it wasn't sent.
+- **A chat can be deleted while it works** - deleting a chat that was still answering, or waiting for its model, could
+  leave it in the list for good, where it opened with "That conversation was deleted." Row-Bot now stops its work and
+  its helpers first, then deletes it. **Undo** brings all of it back: what the answer had said so far, and the messages
+  that waited, which stay unsent until you send them. If the work doesn't stop within ten seconds, nothing is deleted
+  and Row-Bot says so; the same goes for a project deleted with its chats. A chat an earlier version left like that
+  opens again after the update.
 - **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
   somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
   folder as it is. Before, it stayed refused until you discarded it.
@@ -461,6 +474,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   starts from your earlier choice, and connecting right after signing in waits until it's done.
 - **Changing one app leaves the others connected** - connecting another app, or allowing one more, no longer ends an
   online app's connection at its next request.
+- **Online apps connect again by themselves** - an app that lost its connection, as after a laptop's sleep or a Wi-Fi
+  drop, stayed off until you pressed **Fix** or restarted Row-Bot. Now Row-Bot connects it again when a chat or
+  workflow next uses it, or a few minutes later. It never repeats what was cut off, and says to check whether it was
+  done. Home tells you when an app stays away.
 - **All of an app's tools** - Row-Bot reads every page of an app's tools, not only the first, so an app such as
   ElevenLabs offers all of them. After you update, such an app says "Its tools changed since you set it up" once:
   press **Fix** and look over the added tools to keep using it.
@@ -471,6 +488,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   apps' shared settings, every app could keep saying **Finishing your last change…**, with **Turn on** missing, also
   after **Retry** and a restart. Row-Bot now goes by the settings that are saved, clears the old save by itself and
   repeats nothing, also when you arrive from 5.5.2 with it. Thanks to @Dripping5384. (#2137)
+- **One badly written package no longer hides the others' apps** - when one package listed an app in a way Row-Bot
+  couldn't read, the apps of every package went missing without a word. Only that app is left out now, and its
+  package in **Settings › Apps** says which one.
 - **Apps see Row-Bot's name** - Row-Bot names itself "Row-Bot" to the online apps it connects to, with no version or
   ID, so a service that refuses unnamed programs, such as Algolia, now connects.
 - **Large apps install and start** - DBHub and Firebase now install, big apps install in about half the time, and
@@ -480,6 +500,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Removing an app frees its space** - **Remove** deletes the package downloaded for the app, and folders no app uses
   any more are cleared a day later. What npm and uv kept goes with the last app that used it, **Settings › Storage**
   has a line for **Apps**, and **Remove** also works while an app's setup waits for you.
+- **An app you turned off says Off** - also when it couldn't connect before, with **Turn on** to try again.
+- **Two apps on one address** - a second link on the same address is added under a numbered name, and for a link you
+  added before, Row-Bot says you have the app already and takes you there.
 - **An app's card always has a way on** - a card that can't load its app says so with **Open in Apps** and **Try
   again**, and an app still starting says **Connecting…**. The apps screens say what each approval level does to a
   change.
@@ -1329,6 +1352,9 @@ once.
 - **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
   is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
   twice. (#1520)
+- **Opened while it's off, Row-Bot comes by itself** - open Row-Bot's address, or its icon on a phone, while Row-Bot
+  isn't running, and the page says so in plain words, in light or dark. Once Row-Bot is back, it opens what you wanted,
+  with nothing to press. It used to be a bare page that stayed.
 - **A page that can't load says so in its place** - open a page while this device is offline and the sidebar stays,
   with Try again on that page. It used to replace all of Row-Bot and tell you to restart it. A chat not loaded yet says
   it opens when Row-Bot reconnects, and no longer looks empty. (#1524)

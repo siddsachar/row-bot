@@ -1,9 +1,8 @@
 """Projects' commands that reach past the store: deleting one with its chats, and Undo (5.6 P1).
 
 The store (``row_bot.chat_projects``) keeps the project and its chats' links. Deleting the chats too goes through
-the same path as deleting a chat with Undo: its admission closes, its work stops, and it is held until Undo ends.
-A chat whose work could not be stopped is kept and counted as blocked; it leaves the project with everything else
-when Undo ends.
+the same path as deleting a chat with Undo: its work stops, its admission closes, and it is held until Undo ends.
+When the work of one can't be stopped, nothing of the project is deleted, and that chat is counted as blocked.
 """
 
 from __future__ import annotations
@@ -121,25 +120,25 @@ def bind_default_folder(conversation_id: str, workspace_id: str) -> None:
 
 def delete_project(service: Any, project_id: str, *, delete_chats: bool) -> dict[str, Any]:
     """Delete a project with Undo on offer; its chats move out of it, or are deleted with it."""
+    from row_bot.application.client_platform import _COMMAND_LOCK
+    from row_bot.application.conversation_deletion import at_work, stopped_first
     from row_bot.runtime import admissions
     from row_bot.thread_cleanup import hold_thread_deletion
 
-    chats = chat_projects.hold_deletion(project_id)
     if not delete_chats:
+        chat_projects.hold_deletion(project_id)
         return {"project_id": project_id, "deleted_chats": 0, "blocked_chats": 0}
-    stopped: list[str] = []
-    blocked: list[str] = []
-    for conversation_id in chats:
-        admissions.close_admission(conversation_id)
-        service.registry.stop(conversation_id, reason="delete")
-        if service.registry.active(conversation_id):
-            admissions.reopen_admission(conversation_id)
-            blocked.append(conversation_id)
-        else:
-            stopped.append(conversation_id)
-    if stopped:
-        hold_thread_deletion(*stopped)
-    return {"project_id": project_id, "deleted_chats": len(stopped), "blocked_chats": len(blocked)}
+    with stopped_first(service, *chat_projects.chats_of(project_id)), _COMMAND_LOCK:
+        # Looked at again: one may have been moved here meanwhile.
+        blocked = [chat for chat in chat_projects.chats_of(project_id) if at_work(chat)]
+        if blocked:
+            return {"project_id": project_id, "deleted_chats": 0, "blocked_chats": len(blocked)}
+        chats = chat_projects.hold_deletion(project_id)
+        for conversation_id in chats:
+            admissions.close_admission(conversation_id, keep_waiting=True)
+        if chats:
+            hold_thread_deletion(*chats)
+    return {"project_id": project_id, "deleted_chats": len(chats), "blocked_chats": 0}
 
 
 def restore_project(project_id: str) -> dict[str, Any]:

@@ -559,10 +559,28 @@ def command_progress(owner_id: str, key: str, result: dict) -> None:
             raise AdmissionError("operation_uncertain")
 
 
+_NOTHING_STARTS: list[str] = []
+
+
+@contextlib.contextmanager
+def nothing_starts(*conversation_ids: str) -> Iterator[None]:
+    """No turn starts in these chats meanwhile, though they are open: their work is being stopped for a delete. Kept
+    in memory only, so a crash leaves nothing of it."""
+    with _LOCK:
+        _NOTHING_STARTS.extend(conversation_ids)
+    try:
+        yield
+    finally:
+        with _LOCK:
+            for conversation_id in conversation_ids:
+                _NOTHING_STARTS.remove(conversation_id)
+
+
 def reserve(conversation_id: str, submission_id: str, generation_id: str, *, command_id: str = "",
             queued_pass_id: str = "", resume_pending: bool = False) -> dict:
     with transaction() as conn:
-        if conn.execute("SELECT 1 FROM conversation_deletion_receipts WHERE conversation_id=?", (conversation_id,)).fetchone():
+        if (conversation_id in _NOTHING_STARTS
+                or conn.execute("SELECT 1 FROM conversation_deletion_receipts WHERE conversation_id=?", (conversation_id,)).fetchone()):
             raise AdmissionError("conversation_deleting")
         conn.execute("INSERT OR IGNORE INTO conversation_lifecycle(conversation_id) VALUES(?)", (conversation_id,))
         lifecycle = conn.execute("SELECT * FROM conversation_lifecycle WHERE conversation_id=?", (conversation_id,)).fetchone()
@@ -704,6 +722,10 @@ def recover(epoch: str) -> None:
         if row["state"] == "started" and _owner_alive(row):
             continue
         try:
+            threads.put_back_first_answer(row["conversation_id"])  # Row-Bot closed while a finished job was checked.
+        except Exception:
+            _LOG.warning("The answer from before a check could not be put back in %s", row["conversation_id"], exc_info=True)
+        try:
             saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
         except Exception:
             # One chat that can't be read keeps neither Row-Bot from starting nor its message from a later look.
@@ -805,10 +827,15 @@ def read_deletion_state(conversation_id: str) -> str:
         return str(row[0]) if row else "active"
 
 
-def close_admission(conversation_id: str) -> None:
+def close_admission(conversation_id: str, *, keep_waiting: bool = False) -> None:
+    """Admit nothing more. ``keep_waiting``: the messages that wait are paused, as after Stop, for an Undo to find."""
     with transaction() as conn:
         conn.execute("INSERT OR IGNORE INTO conversation_lifecycle(conversation_id) VALUES(?)", (conversation_id,))
         conn.execute("UPDATE conversation_lifecycle SET state='admission_closed' WHERE conversation_id=? AND state='active'", (conversation_id,))
+        if keep_waiting:
+            conn.execute("UPDATE generation_passes SET state='cancelled' WHERE conversation_id=? AND state IN ('admitting','admitted') AND queue_state=''", (conversation_id,))
+            conn.execute("UPDATE generation_passes SET queue_state='paused',queue_revision=queue_revision+1 WHERE conversation_id=? AND queue_state IN ('queued','dispatching')", (conversation_id,))
+            return
         conn.execute("UPDATE generation_passes SET state='cancelled' WHERE conversation_id=? AND state IN ('admitting','admitted')", (conversation_id,))
         conn.execute("UPDATE generation_passes SET state='cancelled',queue_state='cancelled',queue_revision=queue_revision+1 WHERE conversation_id=? AND state IN ('queue_preparing','queued')", (conversation_id,))
 
@@ -816,8 +843,15 @@ def close_admission(conversation_id: str) -> None:
 def reopen_admission(conversation_id: str) -> None:
     """Admit turns again after a delete that was undone before any cleanup began."""
     with transaction() as conn:
-        conn.execute("UPDATE conversation_lifecycle SET state='active' WHERE conversation_id=? AND state='admission_closed'",
-                     (conversation_id,))
+        conn.execute("UPDATE conversation_lifecycle SET state='active' WHERE conversation_id=? "
+                     "AND state IN ('admission_closed','stop_requested')", (conversation_id,))
+
+
+def closed_conversations() -> dict[str, bool]:
+    """Those closed for a delete, and whether anything of them was cleaned up already."""
+    with transaction() as conn:
+        return {str(row[0]): str(row[1]) not in {"admission_closed", "stop_requested"} for row in conn.execute(
+            "SELECT conversation_id,state FROM conversation_lifecycle WHERE state<>'active'")}
 
 
 def advance_deletion(conversation_id: str, phase: str) -> None:

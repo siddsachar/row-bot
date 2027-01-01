@@ -217,6 +217,7 @@ import {
   buildTranscript,
   carriedOnAfterSetup,
   foldLive,
+  liveCheck,
   finishedLiveSteps,
   isPersonsMessage,
   keepUnchanged,
@@ -3894,11 +3895,22 @@ export default function Conversation({
   const liveKey = JSON.stringify([liveCardList.map(cardKey), liveMediaList]);
   // Finals first for the turn in flight: its working files fold, a draft it
   // brings moves here.
+  // A finished job being checked (5.6): the live line stands for the check,
+  // with the steps it has saved so far.
+  const jobCheck =
+    isRunning || generation?.status === 'waiting_approval'
+      ? liveCheck(items)
+      : undefined;
   const shown = useMemo(
-    () => foldLive(items, liveCardList, liveMediaList),
+    () =>
+      foldLive(
+        jobCheck ? items.slice(0, -1) : items,
+        liveCardList,
+        liveMediaList,
+      ),
     // liveKey stands for the live cards and media: they change together.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, liveKey],
+    [items, liveKey, jobCheck],
   );
   const pendingCards = shown.cards;
   const pendingMedia = shown.media;
@@ -4469,6 +4481,7 @@ export default function Conversation({
             cards={item.cards}
             working={item.working}
             agents={item.agents}
+            firstAnswer={item.firstAnswer}
             turnStart={turns.starts[index]}
             offerBrowser={turns.browser[index]}
             toolbar={turns.ends[index]}
@@ -4510,6 +4523,7 @@ export default function Conversation({
             cards={item.cards}
             working={item.working}
             agents={item.agents}
+            firstAnswer={item.firstAnswer}
             turnStart={turns.starts[index]}
             latest={index === lastAssistant && !turnInFlight}
             reasonBelow={item.row.id === signInRun}
@@ -5360,7 +5374,17 @@ export default function Conversation({
                     <div className="transcript-content">
                       <TranscriptTrace
                         conversation={id}
-                        groups={liveTraceGroups}
+                        groups={
+                          jobCheck
+                            ? [...jobCheck.traces, ...liveTraceGroups]
+                            : liveTraceGroups
+                        }
+                        check={
+                          jobCheck && {
+                            id: jobCheck.row.message_id ?? jobCheck.row.id,
+                            answer: jobCheck.firstAnswer!,
+                          }
+                        }
                         computer={computerLine}
                         browser={browserLive ? browserWait : ''}
                         live={{

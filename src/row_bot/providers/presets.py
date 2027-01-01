@@ -55,6 +55,8 @@ class ProviderPreset:
     # request may carry under "supported_parameters". Other lists carry fields of these names too, and are read
     # by their own.
     openrouter_rows: bool = False
+    # Where it answers whether a key works, when its model list is public and so takes any key.
+    key_check_path: str = "/models"
 
 
 PRESETS: dict[str, ProviderPreset] = {
@@ -87,7 +89,7 @@ PRESETS: dict[str, ProviderPreset] = {
         ProviderPreset("martllm", "MartLLM", "https://api.martllm.com/v1", "MARTLLM_API_KEY",
                        "credits", "ML", risk_label="third_party_router"),
         ProviderPreset("trustedrouter", "TrustedRouter", "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY",
-                       "credits", "TR", risk_label="third_party_router", openrouter_rows=True),
+                       "credits", "TR", risk_label="third_party_router", openrouter_rows=True, key_check_path="/key"),
     )
 }
 
@@ -293,11 +295,12 @@ def model_infos_from_catalog(preset: ProviderPreset, payload: Any, *, verified_a
 
 
 def validate_preset_key(provider_id: str, api_key: str) -> bool:
-    """Ask the provider whether the key works by listing its models."""
+    """Ask the provider whether the key works: by listing its models, or at its own address for that."""
     import httpx
 
     preset = PRESETS[provider_id]
-    response = httpx.get(models_url(preset), headers={"Authorization": f"Bearer {api_key}"}, timeout=10)
+    response = httpx.get(f"{preset.base_url}{preset.key_check_path}", headers={"Authorization": f"Bearer {api_key}"},
+                         timeout=10)
     if response.status_code in (401, 403):
         return False
     response.raise_for_status()

@@ -2460,6 +2460,64 @@ def _turn_steps_stream(text: str, config: dict):
         call["quiesced"] = True
 
 
+# ── A finished job checked before its answer goes out (5.6) ──
+# Five steps of work, its closing folded into the check as the agent folds it, two steps of the check (the second
+# waits behind the turn's barrier), then the answer.
+_CHECKED_WORK = ("prices.md", "opening-times.md", "index.html", "contact.html", "style.css")
+_CHECKED_CLOSING = ("The three pages are up to date: the new prices, the opening times for spring, and your new phone "
+                    "number.\n\n- `index.html` has the prices from `prices.md`\n- `contact.html` has the opening times")
+_CHECKED_FINAL = ("The three pages are up to date: the new prices, the opening times for spring, and your new phone "
+                  "number. The contact page still had the old number at the bottom; I corrected it.")
+
+
+def _checked_job_stream(text: str, config: dict):
+    from row_bot import final_check
+    from row_bot.runtime import admissions
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_messages, get_latest_checkpoint_revision
+
+    call = predecessor._record("submit", config, "checked-job")
+    thread = call["conversation_id"]
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
+    identity = f"checked-job:{call['generation_id']}"
+    input_id = call["submission_id"] or fixture_id(identity + ":user")
+    if not any(str(message.id) in {input_id, "user:submission:" + input_id}
+               for message in get_latest_checkpoint_messages(thread)):
+        append_checkpoint_messages(thread, [HumanMessage(content=text, id=input_id)])
+
+    def step(name: str, args: dict, content: str, *, wait: bool = False):
+        key = f"{identity}:{name}:{args['file_path']}"
+        tool_id, result_id = fixture_id(key), fixture_id(key + ":result")
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(key + ":call"), content="",
+                                                      tool_calls=[{"id": tool_id, "name": name, "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": name, "args": args}
+        if wait and not predecessor._barriers[call["barrier_id"]].wait(180):
+            raise TimeoutError("The checked-job fixture was not released")
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=tool_id, name=name, content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": name, "args": args,
+                            "content": content}
+
+    try:
+        yield "thinking", None
+        yield "platform_segment", {"segment_id": admissions.start_segment(pass_id)}
+        for file_path in _CHECKED_WORK:
+            yield from step("workspace_write_file", {"file_path": file_path}, "Saved.")
+        append_checkpoint_messages(thread, [final_check.fold(
+            AIMessage(id=fixture_id(identity + ":closing"), content=_CHECKED_CLOSING))])
+        yield "final_check", {}
+        yield "platform_segment", {"segment_id": admissions.start_segment(pass_id)}
+        yield from step("workspace_read_file", {"file_path": "index.html"}, "Prices from 3 March.")
+        yield from step("workspace_read_file", {"file_path": "contact.html"}, "Open Tuesday to Sunday.", wait=True)
+        segment, final_id = admissions.start_segment(pass_id), fixture_id(identity + ":final")
+        yield "platform_segment", {"segment_id": segment}
+        append_checkpoint_messages(thread, [AIMessage(id=final_id, content=_CHECKED_FINAL)])
+        yield "token", _CHECKED_FINAL
+        yield "output_binding", {"native_message_id": final_id, "segment_id": segment,
+                                 "checkpoint_revision": get_latest_checkpoint_revision(thread)}
+        yield "done", _CHECKED_FINAL
+    finally:
+        call["quiesced"] = True
+
+
 def _document_reading_stream(text: str, config: dict):
     """5.6 H4: a turn that reads a document in full, held on section 12 of 41."""
     from row_bot.runtime import admissions
@@ -4705,6 +4763,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         return
     if text.strip() == "document reading fixture":
         yield from _document_reading_stream(text, config)
+        return
+    if text.strip() == "checked job fixture":
+        yield from _checked_job_stream(text, config)
         return
     if text.strip() == "turn steps fixture":
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.

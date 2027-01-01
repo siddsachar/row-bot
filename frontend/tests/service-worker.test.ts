@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // The real public/service-worker.js, run against a fake worker scope.
 const source = readFileSync(resolve('public/service-worker.js'), 'utf8');
@@ -11,10 +11,11 @@ type Listener = (event: Record<string, unknown>) => void;
 function worker(
   windows: Array<Record<string, unknown>> = [],
   network: { caches?: unknown; fetch?: unknown } = {},
+  origin = ORIGIN,
 ) {
   const listeners = new Map<string, Listener>();
   const scope = {
-    location: new URL(`${ORIGIN}/app-v2/service-worker.js`),
+    location: new URL(`${origin}/app-v2/service-worker.js`),
     addEventListener: (type: string, listener: Listener) =>
       listeners.set(type, listener),
     registration: { showNotification: vi.fn().mockResolvedValue(undefined) },
@@ -43,6 +44,15 @@ function worker(
         },
       });
       await waited;
+    },
+    /** The answer the worker gives when an address is opened. */
+    async open(path: string) {
+      let answer!: Promise<Response>;
+      listeners.get('fetch')!({
+        request: { method: 'GET', mode: 'navigate', url: `${origin}${path}` },
+        respondWith: (promise: Promise<Response>) => (answer = promise),
+      });
+      return answer;
     },
     /** The answer the worker gives a page's request for an image, a script... */
     answer(path: string, destination: RequestDestination = 'image') {
@@ -299,4 +309,121 @@ it('takes over as soon as it is installed: no page has to ask for it', async () 
   const sw = worker([{ url: `${ORIGIN}/app-v2/` }]);
   await sw.fire('install', {});
   expect(sw.scope.skipWaiting).toHaveBeenCalledTimes(1);
+});
+
+describe('an address opened while Row-Bot is off', () => {
+  afterEach(() => vi.useRealTimers());
+
+  const off = () => Promise.reject(new TypeError('Failed to fetch'));
+  const running = async () =>
+    new Response('{}', {
+      headers: { 'Content-Type': 'application/manifest+json' },
+    });
+  const opened = async (origin?: string) => {
+    const response = await worker([], { fetch: off }, origin).open(
+      '/app-v2/conversations/chat-1',
+    );
+    return {
+      response,
+      page: new DOMParser().parseFromString(await response.text(), 'text/html'),
+    };
+  };
+
+  /** The page with its own script running, and Row-Bot answering as `fetch` does. */
+  async function waiting(fetch: () => Promise<Response>) {
+    vi.useFakeTimers();
+    const { page } = await opened();
+    let hidden = false;
+    Object.defineProperty(page, 'hidden', { get: () => hidden });
+    const looks = vi.fn((_url: string, _init: RequestInit) => fetch());
+    const reload = vi.fn();
+    new Function(
+      'document',
+      'location',
+      'fetch',
+      'addEventListener',
+      page.querySelector('script')!.textContent!,
+    )(page, { reload }, looks, vi.fn());
+    return {
+      page,
+      looks,
+      reload,
+      show: (shown: boolean) => {
+        hidden = !shown;
+        page.dispatchEvent(new Event('visibilitychange'));
+      },
+    };
+  }
+
+  it('says so in plain words, on a page that needs nothing from outside', async () => {
+    const here = await opened('http://127.0.0.1:8080');
+    expect(here.page.querySelector('h1')!.textContent).toBe(
+      'Row-Bot isn’t running',
+    );
+    const elsewhere = await opened();
+    expect(elsewhere.page.querySelector('h1')!.textContent).toBe(
+      'Row-Bot can’t be reached',
+    );
+    for (const { page, response } of [here, elsewhere]) {
+      expect(response.status).toBe(503);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(page.querySelectorAll('[src], [href]')).toHaveLength(0);
+      expect(page.body.textContent).toContain('as soon as it’s back');
+    }
+  });
+
+  it('opens the address by itself once Row-Bot is back', async () => {
+    let answer: () => Promise<Response> = off;
+    const { looks, reload } = await waiting(() => answer());
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(looks.mock.calls.length).toBeGreaterThan(3);
+    // Row-Bot itself is asked: never a copy the browser kept.
+    expect(looks.mock.calls[0]![1].cache).toBe('no-store');
+    expect(reload).not.toHaveBeenCalled();
+    answer = running;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['an error', async () => new Response('Bad gateway', { status: 502 })],
+    [
+      'a sign-in page',
+      async () =>
+        new Response('<form>', { headers: { 'Content-Type': 'text/html' } }),
+    ],
+  ])('waits on when something else answers with %s', async (_what, answer) => {
+    const { looks, reload } = await waiting(answer);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(looks.mock.calls.length).toBeGreaterThan(3);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('gives up a look that gets no answer, and looks again', async () => {
+    const { looks } = await waiting(() => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(looks).toHaveBeenCalledTimes(1);
+    expect(looks.mock.calls[0]![1].signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(looks.mock.calls[0]![1].signal!.aborted).toBe(true);
+  });
+
+  it('looks only while it is showing, and at once when it shows again', async () => {
+    const { looks, reload, show } = await waiting(running);
+    show(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(looks).not.toHaveBeenCalled();
+    show(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(looks).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the address again on Try again', async () => {
+    const { page, reload } = await waiting(off);
+    page.querySelector('button')!.click();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
 });

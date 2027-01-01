@@ -130,7 +130,7 @@ const starRank = (routes: ModelRoutes<ListedModel>) =>
   );
 
 /** How long typing rests before the whole catalogue is searched. */
-const SEARCH_DELAY_MS = 200;
+export const SEARCH_DELAY_MS = 200;
 
 /**
  * The one searchable model list (U12): the composer's picker, the default

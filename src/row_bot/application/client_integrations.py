@@ -347,6 +347,8 @@ def resolve_reference(*, owner_id: str, reference: str, kind: str = "", validate
                     required=True))
                 segments[index] = "{" + key + "}"
         link = urlunsplit((parts.scheme, parts.netloc, "/".join(segments), "", ""))
+        if not declared and (added := _added_by_link(link)) is not None:
+            return _page(_remember(owner_id, _digest(["added", added["id"]]), [added], [], {}), 0, 1)
         install = {"transport": "streamable_http", "url": link, **({"inputs": declared} if declared else {})}
         entry_ = MarketplaceEntry(id="link-" + _digest(link)[:12], name=parts.hostname, description="A connection you added by link.",
             source="link", url=link if not declared else "", transport="streamable_http", install=install, publisher=parts.hostname,
@@ -406,9 +408,25 @@ def _resolve(owner_id: str, item_id: str, revision: str, validate: Callable[[], 
     if listed is None:
         raise ClientPlatformError("not_found")
     added = _already_added(listed[0])
+    if added is None and listed[0]["kind"] == "mcp" and listed[0]["source"] == "link" and not listed[1]["entry"].install.get("inputs"):
+        added = _added_by_link(listed[1]["entry"].install["url"])
     # Already added from this entry (a setup that stopped part way, or its catalog card): carry on with that
     # one; adding it again would collide with it.
     return (added, {"cfg": plans._saved(added["target"], added["owner_ref"])[1]}) if added else listed
+
+
+def _added_by_link(link: str) -> dict | None:
+    """The app added from this very link, if there is one. Another link at its address is another app, and so may be
+    one with a key in it, which isn't looked at here."""
+    def plain(url: str) -> tuple:
+        parts = urlsplit(url)
+        return parts.netloc.lower(), parts.path or "/"
+    for item in facts.inventory()[0]:
+        if item["kind"] == "mcp" and item["source"] == "link" and item["target"] in (None, {"kind": "standalone"}):
+            cfg = plans._saved(item["target"], item["owner_ref"])[1]
+            if not cfg.get("inputs") and plain(str(cfg.get("url") or "")) == plain(link):
+                return item
+    return None
 
 
 def _already_added(row: dict, installed: list[dict] | None = None) -> dict | None:

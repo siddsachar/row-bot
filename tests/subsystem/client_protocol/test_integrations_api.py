@@ -108,6 +108,11 @@ def test_inventory_http_auth_and_read_have_no_effects(service, isolated, monkeyp
     (False, True, {}, "connected", "off", "ready", "turn_on"),
     (True, True, {}, "connected", "installed", "ready", "try"),
     (True, True, {}, "failed", "installed", "attention", "fix"),
+    (False, True, {}, "failed", "off", "ready", "turn_on"),  # Turned off after it couldn't connect: off, not broken.
+    (True, False, {}, "failed", "off", "ready", "turn_on"),
+    (False, True, {}, "error", "off", "ready", "turn_on"),
+    (False, True, None, "failed", "off", "attention", "fix"),  # Its setup never finished.
+    (False, True, {}, "cleanup_incomplete", "off", "attention", "retry"),  # Something of it may still run.
     (True, True, {}, "disconnected", "installed", "needs_setup", "continue_setup"),
 ])
 def test_mcp_inventory_readiness_requires_accepted_tools_and_active_policy(

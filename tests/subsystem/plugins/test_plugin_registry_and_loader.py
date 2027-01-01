@@ -228,6 +228,61 @@ def test_plugin_mcp_overlay_uses_enabled_manifests_and_resolves_config(
     assert server_name not in disabled_cfg["servers"]
 
 
+@pytest.mark.parametrize("wrong", [
+    {"args": None}, {"connect_timeout": "30s"}, {"output_limit": "lots"}, {"tools": ["search_mail"]},
+    {"portable": True, "env": None}])
+def test_one_badly_written_app_entry_leaves_out_only_that_app_and_says_which(
+    plugin_modules: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    wrong: dict[str, Any],
+) -> None:
+    """U192: every package's apps disappeared, and nothing said why."""
+    state, registry = plugin_modules["state"], plugin_modules["registry"]
+    from row_bot.integrations import facts
+    from row_bot.mcp_client import runtime
+    from row_bot.plugins import installer
+    from row_bot.plugins.manifest import parse_manifest
+    from row_bot.plugins.mcp import plugin_mcp_server_name
+
+    bad = "bad-" + "-".join(wrong).replace("_", "-")
+    monkeypatch.setattr(installer, "PLUGINS_DIR", tmp_path / "plugins")
+    for plugin_id, entries in {
+        "good-kit": [{"id": "mail", "url": "https://mail.example/mcp"}],
+        bad: [{"id": "notes", "url": "https://notes.example/mcp", **wrong},
+                    {"id": "files", "url": "https://files.example/mcp"}],
+    }.items():
+        folder = write_plugin(tmp_path / "plugins", plugin_id, manifest=manifest_payload(plugin_id, provides={
+            "native_tools": [], "mcp_servers": entries, "channels": [], "skills": []}))
+        registry.register_plugin(manifest=parse_manifest(folder), tools=[], skills=[])
+        state.set_plugin_enabled(plugin_id, True)
+        for entry in entries:
+            accept_child(state, plugin_id, entry["id"])
+    monkeypatch.setattr(runtime.mcp_config, "get_config", lambda: {"enabled": True, "servers": {
+        "Own": {"enabled": True, "transport": "stdio", "command": "own"}}})
+
+    with caplog.at_level("WARNING"):
+        listed = [set(runtime.get_status_summary()["servers"]) for _ in range(2)][-1]
+    assert listed == {"Own", plugin_mcp_server_name("good-kit", "mail"), plugin_mcp_server_name(bad, "files")}
+    # Said once in the log, by the package and its app, and never what the entry holds.
+    [said] = [record.getMessage() for record in caplog.records if "app entry" in record.getMessage()]
+    assert bad in said and "notes" in said and "notes.example" not in said
+
+    # The person reads which one in Apps.
+    package = facts._package({
+        "plugin_id": bad, "name": "Bad kit", "description": "", "enabled": True, "installed": True,
+        "setup_complete": True, "health": "passed", "package_format": "row-bot-v2", "version": "1.0.0",
+        "children": [{"kind": "mcp", "owner_ref": key, "server_key": key, "name": key.title()} for key in ("notes", "files")],
+    }, lambda: None)
+    notes, files = package["children"]
+    assert [item["message"] for item in notes["blockers"]] == [
+        "Its entry in this package is badly written, so Row-Bot left it out. The package's publisher needs to fix it."]
+    assert files["blockers"] == [] and files["_mcp"]["cfg"]["url"] == "https://files.example/mcp"
+    shown = facts._live(package, {}, lambda: None, {})
+    assert any(item["message"].startswith("Notes: Its entry in this package is badly written") for item in shown["blockers"])
+
+
 def test_registry_detects_tool_and_skill_name_collisions(
     plugin_modules: dict[str, Any],
     tmp_path: Path,
