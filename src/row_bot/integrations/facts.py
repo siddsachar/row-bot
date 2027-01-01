@@ -486,6 +486,7 @@ def _app(refs: list[str]) -> dict | None:
 def _package(plugin: dict, validate: Callable[[], None]) -> dict:
     from row_bot.application.capability_configuration_controls import read_mcp_configuration
     from row_bot.mcp_client import config
+    from row_bot.plugins.mcp import PluginAppEntryError
     from row_bot.plugins.state import get_mcp_child_overrides
     identity = "plugin:" + plugin["plugin_id"]
     app = _app(apps.repository_refs(plugin.get("source_identity", "")))
@@ -518,6 +519,9 @@ def _package(plugin: dict, validate: Callable[[], None]) -> dict:
                 excluded = get_mcp_child_overrides(plugin["plugin_id"], child["server_key"]).get("enabled") is False
                 row.update(revision=revision, enabled=plugin["enabled"] and cfg.get("enabled") is True, upkeep=upkeep.saved(cfg),
                     _mcp={"name": name, "cfg": cfg, "active": plugin["enabled"], "excluded": excluded})
+            except PluginAppEntryError:
+                row.update(blockers=[blocker("included_attention", "Its entry in this package is badly written, so Row-Bot "
+                                             "left it out. The package's publisher needs to fix it.")])
             except (OSError, ValueError, KeyError, TypeError, StopIteration):
                 row.update(blockers=[blocker("included_attention", "This included connection is unavailable. Review its setup.")])
         children.append(row)
