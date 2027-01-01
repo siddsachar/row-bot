@@ -836,8 +836,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   before it replaces it. Before, the earlier one went on with the new version's files, and its chats and settings
   failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
   new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
-- **Quit on a Mac** - Quit checks that the window and the Row-Bot it closes are still Row-Bot's own programs. When it
-  can't be sure, for example after the app was moved while it ran, it asks Row-Bot to close instead.
+- **Quit on a Mac** - Quit no longer opens your browser on a page that is already gone. It also checks that the window
+  and the Row-Bot it closes are still Row-Bot's own programs. When it can't be sure, for example after the app was moved
+  while it ran, it asks Row-Bot to close instead.
 - **The public tunnel after a crash** - when Row-Bot ends unexpectedly while its ngrok tunnel is still opening, ngrok
   no longer stays behind: it ends with Row-Bot on Windows, and the next start stops it on a Mac and Linux. Before, it
   could keep running, and ngrok could then refuse a new tunnel.
