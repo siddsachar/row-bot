@@ -339,6 +339,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A waiting message stays until you send it** - if Row-Bot stopped just as it was about to send a message you had
   waiting, or couldn't save it to the chat, the message locked or disappeared after a restart. It now stays above the
   message box until you send, edit or discard it. Thanks to @Dripping5384. (#2132)
+- **A huge sum no longer freezes Row-Bot** - asked for something like the factorial of a billion, the calculator kept
+  all of Row-Bot waiting, **Stop** included. It now says at once that the number is too big.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
