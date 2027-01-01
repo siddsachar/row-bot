@@ -1387,6 +1387,47 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   expect(chat.project_id).toBe('p-writing');
 });
 
+it('deletes nothing of a project while one of its chats does not stop, and says so in the dialog (U194)', async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 1));
+      fixture.conversations[2].project_id = 'p-writing';
+    },
+    { path: '/projects/p-writing' },
+  );
+  let answer = (_: Awaited<ReturnType<typeof transport.deleteProject>>) => {};
+  vi.spyOn(transport, 'deleteProject').mockImplementation(
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  await user.click(
+    await screen.findByRole('button', { name: 'Project actions' }),
+  );
+  await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+  const dialog = await screen.findByRole('dialog', {
+    name: "Delete 'Writing'?",
+  });
+  await user.click(
+    within(dialog).getByRole('radio', { name: /^Delete the chat too/ }),
+  );
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete project' }),
+  );
+  expect(
+    await within(dialog).findByRole('button', {
+      name: 'Stopping its chats and deleting…',
+    }),
+  ).toBeDisabled();
+  answer({ project_id: 'p-writing', deleted_chats: 0, blocked_chats: 1 });
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Nothing was deleted: 1 chat has not stopped working. Stop it, then delete again.',
+  );
+  expect(
+    within(dialog).getByRole('button', { name: 'Delete project' }),
+  ).toBeEnabled();
+  expect(screen.queryByText("Deleted 'Writing'.")).toBeNull();
+});
+
 it.each([
   [
     1,
