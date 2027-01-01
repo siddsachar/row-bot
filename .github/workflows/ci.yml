@@ -139,7 +139,8 @@ jobs:
   platform:
     name: Platform (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Windows takes 17 to 27 minutes, and more than 30 on a slow runner, with every test passing.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:

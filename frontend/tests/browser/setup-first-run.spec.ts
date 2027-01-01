@@ -291,6 +291,33 @@ test('API key: recommended first, a key link, checked before it is saved', async
   await expectFirstChat(page);
 });
 
+test('a message typed before there was a model is still there after Use (U173)', async ({
+  page,
+}, testInfo) => {
+  await openFresh(page, 'running&models=fixture-local:8b');
+  await page.getByRole('button', { name: 'Set up later' }).click();
+  await expectHome(page);
+  await clickNewChat(page);
+  const message = page.getByRole('textbox', { name: 'Message' });
+  await message.fill('Hello, who are you?');
+  const chat = page.url();
+  await page.getByRole('button', { name: 'Set up a model' }).click();
+  await expect(page).toHaveURL(/\/app-v2\/setup$/);
+  await page.getByRole('button', { name: /On this computer/ }).click();
+  await page
+    .getByRole('list', { name: 'Models on this computer', exact: true })
+    .getByRole('button')
+    .first()
+    .click();
+  await expect(page).toHaveURL(chat, { timeout: 15_000 });
+  await expect(message).toHaveValue('Hello, who are you?');
+  // On the chosen model, without a reload.
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeEnabled();
+  await screenshot(page, testInfo, 'back-to-the-message');
+});
+
 test('custom endpoint and Set up later: nothing traps the person', async ({
   page,
   browserName,

@@ -8,6 +8,7 @@ import type {
 import { ChangeNotSavedError } from '../../api/errors';
 import { OverlayProvider } from '../../ui/overlays';
 import ComposerControls from './ComposerControls';
+import { setupOpenedFrom } from './first-chat';
 
 const mock = vi.hoisted(() => ({
   state: {
@@ -814,10 +815,11 @@ it.each([
     expect(
       models.getByText('No models yet. Choose how Row-Bot thinks in Setup.'),
     ).toBeVisible();
-    expect(
-      models.getByRole('button', { name: 'Set up a model' }),
-    ).toBeVisible();
     expect(mock.controller.intent).not.toHaveBeenCalled();
+    // Setup knows this chat, to come back to it (U173).
+    fireEvent.click(models.getByRole('button', { name: 'Set up a model' }));
+    expect(mock.navigate).toHaveBeenCalledWith('/setup');
+    expect(setupOpenedFrom()).toBe('conversation-a');
   },
 );
 

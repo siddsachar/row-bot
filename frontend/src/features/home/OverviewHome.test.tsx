@@ -395,8 +395,8 @@ it('first run: the "Choose a model" step is the only thing under the greeting', 
       dismissed_home_card: true,
     }),
     conversations: [conversation('chat-a', 'Old chat')],
-    loadApprovals: vi.fn().mockResolvedValue(approvals(approval())),
-    loadAttention: attention(problem()),
+    loadApprovals: vi.fn().mockResolvedValue(approvals()),
+    loadAttention: attention(),
     monitor: learned(4),
   });
   expect(
@@ -417,6 +417,44 @@ it('first run: the "Choose a model" step is the only thing under the greeting', 
   expect(screen.queryByRole('textbox', { name: 'Ask Row-Bot' })).toBeNull();
   expect(screen.queryByRole('group', { name: 'Quick starts' })).toBeNull();
   expect(sections()).toEqual([]);
+});
+
+it('without a model, what needs you is listed under the "Choose a model" step (U177)', async () => {
+  show({
+    setup: setupSnapshot({ needs_model: true }),
+    conversations: [conversation('chat-a', 'Old chat')],
+    loadApprovals: vi
+      .fn()
+      .mockResolvedValue(
+        approvals(
+          approval(),
+          approval({ id: 'approval-post', goes_out: 'post', title: 'Daily X' }),
+        ),
+      ),
+    loadAttention: attention(
+      problem({
+        id: 'workspace:missing',
+        title: "Your workspace folder isn't here",
+        place: 'data',
+      }),
+    ),
+    monitor: learned(4),
+  });
+  const needs = await screen.findByRole('list', { name: 'Needs you' });
+  expect(within(needs).getAllByRole('listitem')).toHaveLength(3);
+  expect(needs).toHaveTextContent('Send an email to Riverside Flour');
+  expect(needs).toHaveTextContent("Your workspace folder isn't here");
+  // The model comes first, and nothing that isn't waiting joins it.
+  const step = screen.getByRole('region', { name: 'Continue setup' });
+  expect(
+    step.compareDocumentPosition(needs) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.queryByRole('textbox', { name: 'Ask Row-Bot' })).toBeNull();
+  // "Go to Review" has somewhere to go.
+  expect(
+    within(needs).getByRole('button', { name: 'Go to Review' }),
+  ).toBeVisible();
+  expect(sections()).toEqual(['Needs you3', 'Review1']);
 });
 
 it('first run: the step follows a model Row-Bot is downloading', async () => {

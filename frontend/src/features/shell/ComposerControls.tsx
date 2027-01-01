@@ -78,6 +78,7 @@ import {
   type ApprovalLevel,
 } from './approval-levels';
 import { ATTACHMENT_LIMITS } from './attachment-limits';
+import { openedSetupFrom } from './first-chat';
 import { useIncognitoSwitch } from './incognito';
 import { currentThinkingLabel } from './slash-arguments';
 import { targetGroups, type TargetKind } from './ResourceTargets';
@@ -1419,7 +1420,10 @@ export default function ComposerControls({
         onReconnect={() => providerSheet(controls.model_selection?.provider_id)}
         onManage={() => navigate('/settings/models')}
         onModelSettings={(modelRef) => navigate(modelSettingsPath(modelRef))}
-        onSetup={() => navigate('/setup')}
+        onSetup={() => {
+          openedSetupFrom(state.selectedConversationId);
+          navigate('/setup');
+        }}
         onVisibility={(item, action) => void changeVisibility(item, action)}
         search={searchModels}
         anchor={singleLine ? anchor : undefined}

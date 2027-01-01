@@ -751,6 +751,7 @@ const SETTING_NAMES: Record<string, string> = {
   notification_details: 'Notification details',
   desktop_notifications: 'Desktop notifications',
   keep_awake: 'Keep the computer awake',
+  check_larger_jobs: 'Check larger jobs before answering',
 };
 
 export function keyArgument(

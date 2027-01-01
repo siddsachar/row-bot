@@ -114,7 +114,7 @@ With `--output-dir`, the folder gets:
 
 - **`trajectory.json`**: the conversation as an [ATIF](https://harborframework.com/docs/trajectory-format) trajectory, Harbor's Agent Trajectory Interchange Format. It has the task, each model reply with its reasoning and tool calls, each tool result tied to its call, and per-reply token counts. `final_metrics` totals every model call in the run, background ones included: prompt, completion and cached tokens, and the cost where the provider reports one.
 - **`answer.md`**: the final answer.
-- **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the stand-in name on a commit, if any, the token and cost totals by purpose, the harness text, and timings.
+- **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the stand-in name on a commit, if any, whether the finished work was checked against the task (`final_check`, with the number of steps it took), the token and cost totals by purpose, the harness text, and timings.
 - **`row-bot.log`**: the run's log.
 
 If the run is stopped from outside with SIGTERM, as a benchmark harness does at its time limit, or with Ctrl+C (or Ctrl+Break on Windows), it still writes these files with what it did so far, and exits with code `4`. It ends the request or command it is waiting for and gives it 5 seconds to stop; a second signal skips that wait. No signal interrupts the writing itself, which may take 60 seconds at most.

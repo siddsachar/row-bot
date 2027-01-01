@@ -1985,6 +1985,13 @@ SETTINGS: tuple[Setting, ...] = (
                             lambda on: ("The computer stays awake while Row-Bot keeps going and it's plugged in."
                                         if on else "The computer sleeps as usual while Row-Bot keeps going.")),
             _switch_now("preferences", "keep_awake")),
+    Setting("check_larger_jobs", "Check larger jobs before answering", "preferences", "Preferences",
+            "check_larger_jobs", "preference",
+            "'on' or 'off' (goes back to the request once before the answer to a larger job)",
+            _switch_setting("preferences", "check_larger_jobs", ("check_larger_jobs",),
+                            lambda on: ("Row-Bot checks a larger job against your request before it answers."
+                                        if on else "Row-Bot answers without that check.")),
+            _switch_now("preferences", "check_larger_jobs")),
     # Downloads the person asks for: only the person approves them, under every level.
     Setting("voice_setup", "Talk", "voice", "Voice", "talk", "download",
             "'now' downloads what Talk, Dictate and spoken replies still need (row_bot_status 'voice' lists it)",

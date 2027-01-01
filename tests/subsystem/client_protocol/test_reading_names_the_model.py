@@ -319,6 +319,119 @@ def test_the_model_changed_since_a_batch_started(library):
     assert not library.received
 
 
+def read_in_full(library, box, kind):
+    """A batch a model on this computer read, whose last step is left: search over what it learned."""
+    batch = reading(library, box, kind)
+    first, _ = library.owner.list_jobs(batch)
+    library.owner.adopt_earlier_batches()
+    worker = jobs.DocumentSupervisor(library.owner)
+    while (job := library.owner.claim_next("synthetic-worker")) is not None:
+        worker._process_job(job)
+    library.owner.release_lease("synthetic-worker")
+    assert {job.status for job in library.owner.list_jobs(library.owner.get_job(first.id).batch_id)} == {"completed"}
+    return library.owner.get_job(first.id).batch_id
+
+
+def last_step(library, monkeypatch, change, during):
+    """The last step as the worker does it, with *change* made before it or in the middle of it."""
+    from row_bot import knowledge_graph
+
+    real = knowledge_graph.repair_projections
+
+    def repair(**options):
+        monkeypatch.setattr(knowledge_graph, "repair_projections", real)
+        change()
+        return real(**options)
+
+    if during:
+        monkeypatch.setattr(knowledge_graph, "repair_projections", repair)
+    else:
+        change()
+    worker = jobs.DocumentSupervisor(library.owner)
+    for _ in range(3):  # As often as the worker looks again.
+        assert library.owner.claim_next("synthetic-worker") is None
+        worker._finalize_ready_batches()
+    library.owner.release_lease("synthetic-worker")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["earlier", "uploaded"])
+@pytest.mark.parametrize("during", [False, True])
+def test_documents_read_in_full_are_finished_though_the_model_changed(library, box, monkeypatch, kind, during):
+    batch = read_in_full(library, box, kind)
+    last_step(library, monkeypatch, lambda: library.read_with("remote"), during)
+    assert (row(library, batch)["status"], row(library, batch)["reason"]) == ("completed", None)
+    assert not library.received
+
+
+@pytest.mark.parametrize("kind", ["earlier", "uploaded"])
+@pytest.mark.parametrize("during", [False, True])
+def test_a_search_model_elsewhere_still_asks_before_the_last_step(library, box, monkeypatch, kind, during):
+    """What a document taught goes to the search model: with that one elsewhere it waits, and names only that one."""
+    batch = read_in_full(library, box, kind)
+    before = len(library.providers["embed"])
+
+    def change():
+        library.read_with("remote")
+        library.providers["config"].update(provider="cloud")
+
+    last_step(library, monkeypatch, change, during)
+    waiting = row(library, batch)
+    assert (waiting["status"], waiting["sends_to"]) == ("paused", "OpenAI API")
+    assert waiting["reason"] in {"asks", "changed", "approval"}
+    assert len(library.providers["embed"]) == before and not library.received
+
+
+def test_a_stopped_batch_with_nothing_left_to_read_names_nobody_and_goes_on(library, box):
+    """As an earlier Row-Bot left it. The person's own pause stays."""
+    batch = read_in_full(library, box, "uploaded")
+    control(library, "document.batch.pause", batch)
+    run(library)
+    assert row(library, batch)["status"] == "paused"
+    control(library, "document.batch.resume", batch)
+    library.owner.stop_batch(batch, "asks")
+    library.read_with("remote")
+    waiting = row(library, batch)
+    assert (waiting["status"], waiting["sends_to"]) == ("paused", None)
+    run(library)
+    assert row(library, batch)["status"] == "completed" and not library.received
+
+
+@pytest.mark.slow
+def test_documents_read_in_full_are_finished_after_a_restart(library, box, restart):
+    batch = read_in_full(library, box, "uploaded")
+    library.read_with("remote")
+    restart()
+    wait_until(lambda: row(library, batch)["status"] == "completed", seconds=30)
+    assert not library.received
+
+
+@pytest.mark.parametrize("kind", ["earlier", "uploaded"])
+def test_without_a_model_a_waiting_document_says_so_and_names_nobody(library, kind):
+    from row_bot.application import client_monitor
+    from row_bot.application.document_processing import who_gets_documents
+    from row_bot.providers.saved_model_settings import update_saved_model_settings
+
+    if kind == "uploaded":
+        batch = uploaded(library)
+        start(library, batch, asks=True)
+    update_saved_model_settings(lambda current: {key: value for key, value in current.items() if key != "model"})
+    if kind == "earlier":
+        job = earlier(library, status="failed")
+        control(library, "document.job.retry", job.id)
+        batch = job.batch_id
+    assert nothing_sent(library)
+    waiting = row(library, batch)
+    assert (waiting["status"], waiting["reason"], waiting["sends_to"]) == ("paused", "no_model", None)
+    assert who_gets_documents() == "" and client_monitor._document_problems() == []
+
+    library.read_with("remote")  # Chosen now: its name is asked about, as always.
+    waiting = row(library, batch)
+    assert waiting["reason"] in {"asks", "approval", "changed"} and waiting["sends_to"] == "Far box"
+    start(library, batch, asks=kind == "earlier")
+    assert not library.received
+
+
 def test_a_yes_is_for_the_document_and_the_model_and_its_address(library, box):
     batch = uploaded(library)
     start(library, batch, asks=True)

@@ -123,9 +123,11 @@ def test_lazy_content_pages_preserve_all_ordered_unicode_blocks(platform):
     assert json.loads(b"".join(chunks)) == content
 
 
-def test_delete_closes_admission_before_uninterruptible_stop(platform):
-    from row_bot.application.client_platform import ClientPlatformError
+def test_delete_leaves_a_conversation_open_whose_work_does_not_stop(platform, monkeypatch):
     from row_bot.runtime import admissions
+    from row_bot.application import conversation_deletion
+
+    monkeypatch.setattr(conversation_deletion, "STOP_SECONDS", 0.2)
     barrier = StreamBarrier()
     fake = ScriptedAgentStream((barrier,))
     accepted = submit(platform, fake, "delete-live")
@@ -135,12 +137,12 @@ def test_delete_closes_admission_before_uninterruptible_stop(platform):
         result = platform.execute(owner_id="owner", idempotency_key="delete", target="conversation-a",
                                   command=command("conversation.delete", "delete"))
         assert result["status"] == "DeleteBlocked"
-        assert admissions.deletion_state("conversation-a") == "admission_closed"
+        assert admissions.deletion_state("conversation-a") == "active"
     finally:
         barrier.release.set()
         assert handle.producer_done.wait(10)
-    with pytest.raises(ClientPlatformError, match="conversation_deleting"):
-        submit(platform, ScriptedAgentStream(()), "after-delete")
+    again = submit(platform, ScriptedAgentStream((("done", "Hello"),)), "after-delete")
+    assert platform.registry.get(again["execution_id"]).producer_done.wait(10)
 
 
 def test_terminal_publication_precedes_quiescence_and_next_admission(platform, monkeypatch):

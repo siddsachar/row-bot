@@ -463,10 +463,11 @@ def _mcp_problems() -> list[dict[str, str]]:
         return []
     enabled = int(status.get("enabled_server_count") or 0)
     # Only an app that tried and failed: one still starting or connecting (every app, just after Row-Bot
-    # starts) isn't a problem yet (B400), and one the person stopped while it started isn't one at all.
+    # starts) isn't a problem yet (B400), nor is one whose lost connection comes back when it is next used (U193),
+    # and one the person stopped while it started isn't one at all.
     failed = sum(1 for server in (status.get("servers") or {}).values()
                  if server.get("enabled") and server.get("status") in _MCP_FAILED
-                 and server.get("start_problem") != "check_stopped")
+                 and server.get("start_problem") != "check_stopped" and not server.get("reconnects"))
     if not status.get("enabled") or not enabled or not failed:
         return []
     return [_problem("mcp", "An app isn't connected" if failed == 1 else f"{failed} apps aren't connected",
@@ -577,7 +578,8 @@ def _document_problems() -> list[dict[str, Any]]:
     doing = "Reading" if memory_switch.memory_on() else "Making"
     title = f"{waiting[0].name or 'A document'} waits for you" if count == 1 else f"{count} documents wait for you"
     them = ("it" if count == 1 else "them") + ("" if doing == "Reading" else " searchable")
-    return [_problem("documents", title, f"{doing} {them} sends {'its' if count == 1 else 'their'} text to {waiting[0].sends_to}.",
+    sends_to = max((item.sends_to for item in waiting), key=len)  # One read in full names only the search model.
+    return [_problem("documents", title, f"{doing} {them} sends {'its' if count == 1 else 'their'} text to {sends_to}.",
                      "data", _open("/?tab=knowledge&view=documents", "Documents"))]
 
 

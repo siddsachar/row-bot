@@ -25,7 +25,11 @@ import { useNotify, useOptionalOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 import { plural } from './home-format';
 import { DocumentProcessingPanel } from '../knowledge/DocumentProcessingPanel';
-import { waitsForYou, type DocumentQueueItem } from '../knowledge/DocumentJobs';
+import {
+  useUploadsUnderWay,
+  waitsForYou,
+  type DocumentQueueItem,
+} from '../knowledge/DocumentJobs';
 import {
   goOnOrAsk,
   selectBatch,
@@ -298,6 +302,12 @@ export default function KnowledgeDocuments({
     row.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   }, [focusId, openDocument, reads]);
 
+  // A document's own page has no list of uploads: it follows them itself.
+  const pageQueue = openDocument ? queue : undefined;
+  const underWay = useUploadsUnderWay(pageQueue?.session);
+  useEffect(() => {
+    pageQueue?.loadInitial();
+  }, [pageQueue]);
   const queueMoved = useEffectEvent(readAgain);
   useEffect(() => {
     if (!queue) return;
@@ -441,13 +451,22 @@ export default function KnowledgeDocuments({
   // The library processes on its own, never through whichever chat was open last.
   const processBatch = (
     batch: ReadableBatch & Partial<Pick<DocumentQueueItem, 'reason'>>,
+    pressed = false,
   ) => {
     try {
       if (processing) {
         selectBatch(processing, batch);
         // They asked for this one before: only a question it still has holds it.
-        if (batch.reason)
-          void goOnOrAsk(processing).then((asks) => {
+        // One never started asks in any case.
+        const asked = batch.reason
+          ? goOnOrAsk(processing)
+          : pressed &&
+            processing.review().then(
+              () => true,
+              () => true,
+            );
+        if (asked)
+          void asked.then((asks) => {
             if (asks && mounted.current)
               root.current
                 ?.querySelector('.document-processing')
@@ -533,6 +552,7 @@ export default function KnowledgeDocuments({
           id={openDocument}
           at={citedPlace(search)}
           changes={changes}
+          underWay={underWay}
           onBack={phone ? undefined : closeDocument}
           onRemove={
             removals
@@ -575,7 +595,9 @@ export default function KnowledgeDocuments({
         {queue && (
           <DocumentQueuePanel
             owner={queue}
-            onProcess={processing ? processBatch : undefined}
+            onProcess={
+              processing ? (batch) => processBatch(batch, true) : undefined
+            }
             memoryOff={settings.memoryOff}
           />
         )}

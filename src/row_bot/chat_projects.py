@@ -376,6 +376,18 @@ def follow_project_of(thread_id: str, conversation_id: str) -> None:
             "WHERE thread_id = ?", (str(conversation_id or ""), str(thread_id or "")))
 
 
+def _chats_of(conn: sqlite3.Connection, project_id: str) -> list[str]:
+    return [row[0] for row in conn.execute(
+        "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = '' "
+        "AND COALESCE(thread_type, '') <> 'proactive'", (project_id,))]
+
+
+def chats_of(project_id: str) -> list[str]:
+    """The ids of the chats that deleting a project with its chats deletes."""
+    with closing(_connect()) as conn:
+        return _chats_of(conn, str(project_id or ""))
+
+
 @_publishes_live("projects", "conversations")
 def hold_deletion(project_id: str) -> list[str]:
     """Delete a project with Undo on offer; returns its chats' ids, for a caller that deletes them too."""
@@ -387,9 +399,7 @@ def hold_deletion(project_id: str) -> list[str]:
                             "WHERE id = ? AND deleted_at = ''", (_deleted_now(), str(project_id or ""))).rowcount
         if not held:
             raise ChatProjectError("not_found")
-        chats = [row[0] for row in conn.execute(
-            "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = '' "
-            "AND COALESCE(thread_type, '') <> 'proactive'", (project_id,))]
+        chats = _chats_of(conn, project_id)
     start_purge_timer()
     return chats
 

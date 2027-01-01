@@ -1054,6 +1054,50 @@ def test_connecting_a_catalog_entry_saves_it_at_consent_and_reports_the_installe
     assert config.read_saved_configuration().document["servers"][saved_name]["enabled"] is False
 
 
+def add_by_link(link):
+    page = api.resolve_reference(owner_id="owner", reference=link)
+    item_id = page["items"][0]["id"]
+    _, plan = api.read_item(owner_id="owner", item_id=item_id, revision=page["revision"])
+    paused = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item_id, revision=page["revision"], digest=plan["digest"])
+    assert paused["pause"] == "access", paused
+    access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
+    done = install_plans.go_on(ctx(tools_digest=access["tools_digest"]), paused["plan_id"])
+    assert done["state"] == "completed", done
+    facts.invalidate()
+    return page, done["installed_id"]
+
+
+def test_a_second_app_by_link_on_the_same_address_gets_a_free_name(owner, monkeypatch):
+    from row_bot.mcp_client import auth as auth_module
+    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True, "dcr": True})
+
+    ids = [add_by_link(f"https://signs-in.example.test/{path}")[1] for path in ("mcp1", "other", "third")]
+
+    servers = config.read_saved_configuration().document["servers"]
+    assert {name: cfg["url"] for name, cfg in servers.items() if name != "Synthetic"} == {
+        "signs-in.example.test": "https://signs-in.example.test/mcp1",
+        "signs-in.example.test 2": "https://signs-in.example.test/other",
+        "signs-in.example.test 3": "https://signs-in.example.test/third"}
+    assert len(set(ids)) == 3 and all(facts.read(item_id)["readiness"] == "ready" for item_id in ids)
+
+
+def test_the_very_same_link_finds_the_app_that_is_there(owner, monkeypatch):
+    from row_bot.mcp_client import auth as auth_module
+    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True, "dcr": True})
+    link = "https://signs-in.example.test/mcp1"
+    first, installed_id = add_by_link(link)
+    before = config.CONFIG_PATH.read_bytes()
+
+    again = api.resolve_reference(owner_id="owner", reference="https://Signs-In.example.test/mcp1")["items"]
+
+    assert [(row["id"], row["installed"]) for row in again] == [(installed_id, True)]
+    # The page of the link itself, still open or gone back to, is that app's too.
+    detail, _ = api.read_item(owner_id="owner", item_id=first["items"][0]["id"], revision=first["revision"])
+    assert detail["entry"]["id"] == installed_id
+    assert api.resolve_reference(owner_id="owner", reference="https://signs-in.example.test/mcp2")["items"][0]["installed"] is False
+    assert config.CONFIG_PATH.read_bytes() == before
+
+
 # --- Tools that use the account's credits ------------------------------------
 
 VOICE = "https://voice.example.test/mcp"

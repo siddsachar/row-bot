@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { CircleX, Eye, Files, RefreshCw } from 'lucide-react';
 import { Button, IconButton } from '../../ui/primitives';
 import { clientError } from '../../api/errors';
@@ -35,6 +35,7 @@ export type DocumentQueueItem = {
     | 'approval'
     | 'saving'
     | 'asks'
+    | 'no_model'
     | 'other_process'
     | null;
   /** Who a waiting batch would be sent to, when that isn't this computer. */
@@ -82,6 +83,8 @@ function batchStatus(
       ? `Waits for you: making ${them} searchable sends ${them} to ${item.sends_to}`
       : `Waits for you: reading sends ${them} to ${item.sends_to}`;
   }
+  if (item.status === 'paused' && item.reason === 'no_model')
+    return `Waits for you: ${memoryOff ? `making ${them} searchable` : 'reading'} needs a model. Choose one first.`;
   if (item.status === 'paused' && item.failed_count) {
     const failed = `${status} · ${item.failed_count} failed`;
     if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
@@ -196,6 +199,16 @@ function outcomeWords(receipt: DocumentControlReceipt) {
     default:
       return 'Done.';
   }
+}
+
+/** What "Resume all" did: how many uploads go on, and how many still wait for the person. */
+function resumedWords(goOn: number, wait: number) {
+  if (!wait) return 'Resumed.';
+  const uploads = (count: number) => `${count} upload${count === 1 ? '' : 's'}`;
+  const waits = wait === 1 ? 'waits for you.' : 'wait for you.';
+  return goOn
+    ? `${uploads(goOn)} ${goOn === 1 ? 'goes' : 'go'} on, ${wait} ${waits}`
+    : `${uploads(wait)} ${waits}`;
 }
 
 /** What the actions that can't be taken back ask first; the others just run. */
@@ -566,6 +579,13 @@ export function createDocumentJobsSession(
 }
 export type DocumentJobsSession = ReturnType<typeof createDocumentJobsSession>;
 
+/** The uploads "Resume all" was pressed for: its last receipt and how many of them wait, once it is done. */
+type Resumed = {
+  ids: string[];
+  receipt: DocumentControlReceipt | null;
+  wait: number;
+};
+
 /** A batch's dot: working, waiting for you, or finished. */
 function batchTone(item: DocumentQueueItem) {
   if (item.status === 'running') return 'info' as const;
@@ -574,6 +594,37 @@ function batchTone(item: DocumentQueueItem) {
   if (item.status === 'completed') return 'success' as const;
   if (item.status === 'completed_with_errors') return 'danger' as const;
   return undefined;
+}
+
+const nothing = () => () => {};
+
+/** The uploads waiting to be read or being read: the queue is read again by itself until they finish. */
+export function useUploadsUnderWay(
+  session: DocumentJobsSession | undefined,
+): string[] {
+  const state = useSyncExternalStore(session?.subscribe ?? nothing, () =>
+    session?.getSnapshot(),
+  );
+  const underWay = (
+    !state?.revoked && state?.batches?.items ? state.batches.items : []
+  )
+    .filter(
+      (item) =>
+        item.status === 'queued' ||
+        item.status === 'running' ||
+        (item.cancel_requested && !terminal.has(item.status)),
+    )
+    .map((item) => item.id);
+  const active = underWay.length > 0;
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(
+      () => void session?.poll().catch(() => undefined),
+      QUEUE_POLL_MS,
+    );
+    return () => clearInterval(timer);
+  }, [active, session]);
+  return underWay;
 }
 
 /**
@@ -619,32 +670,33 @@ export function DocumentJobs({
       );
     if (waiting) onProcess?.(waiting);
   };
+  // Counted once all of them are done: until then nothing is said.
+  const [resumed, setResumed] = useState<Resumed | null>(null);
+  const waitingOf = (ids: string[], rows: DocumentQueueItem[]) =>
+    rows.filter((item) => ids.includes(item.id) && waitsForYou(item)).length;
   const resumeAll = async () => {
-    for (const item of paused)
-      await session.start('document.batch.resume', item.id);
-    askIfWaiting(paused.map((item) => item.id));
+    const ids = paused.map((item) => item.id);
+    setResumed({ ids, receipt: null, wait: 0 });
+    try {
+      for (const id of ids) {
+        await session.start('document.batch.resume', id);
+        // One that wasn't done, or isn't sure: that is what to say.
+        if (session.getSnapshot().receipt?.status !== 'completed')
+          return setResumed(null);
+      }
+    } catch (error) {
+      setResumed(null);
+      throw error;
+    }
+    const { batches, receipt } = session.getSnapshot();
+    setResumed({ ids, receipt, wait: waitingOf(ids, batches?.items ?? []) });
+    askIfWaiting(ids);
   };
   const retry = async (item: DocumentQueueItem) => {
     await session.start('document.job.retry', item.id);
     askIfWaiting([item.batch_id ?? '']);
   };
-  // Documents waiting or being read: check on them until they finish.
-  const active =
-    !state.revoked &&
-    items.some(
-      (item) =>
-        item.status === 'queued' ||
-        item.status === 'running' ||
-        (item.cancel_requested && !terminal.has(item.status)),
-    );
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(
-      () => void session.poll().catch(() => undefined),
-      QUEUE_POLL_MS,
-    );
-    return () => clearInterval(timer);
-  }, [active, session]);
+  useUploadsUnderWay(session);
   const ask = state.review && CONFIRM[state.review.action];
   // Tried again or resumed, but it waits for the person: its row says so, not "Trying again."
   const receiptWaits =
@@ -653,6 +705,18 @@ export function DocumentJobs({
       (item) =>
         state.receipt?.batch_ids?.includes(item.id) && waitsForYou(item),
     );
+  let said =
+    state.receipt?.status === 'completed'
+      ? outcomeWords(state.receipt)
+      : state.receipt?.status === 'partial'
+        ? "Row-Bot couldn't confirm that yet."
+        : "That wasn't done. Try again.";
+  let silent = !state.receipt || receiptWaits;
+  if (resumed && (!resumed.receipt || resumed.receipt === state.receipt)) {
+    said = resumedWords(resumed.ids.length - resumed.wait, resumed.wait);
+    // Under way, or one of those that waited was started since.
+    silent = !resumed.receipt || waitingOf(resumed.ids, items) !== resumed.wait;
+  }
   // An empty queue says nothing: the documents list below already does (U39).
   // Neither does one that hasn't loaded yet, so nothing moves the list down.
   if (!items.length && !state.error) return null;
@@ -930,13 +994,9 @@ export function DocumentJobs({
           </Button>
         </div>
       )}
-      {state.receipt && !receiptWaits && (
+      {!silent && (
         <p role="status" className="settings-divided document-queue-note">
-          {state.receipt.status === 'completed'
-            ? outcomeWords(state.receipt)
-            : state.receipt.status === 'partial'
-              ? "Row-Bot couldn't confirm that yet."
-              : "That wasn't done. Try again."}
+          {said}
         </p>
       )}
     </section>

@@ -103,6 +103,37 @@ it('deletes a confirmed conversation at once, so a page closed during Undo canno
   expect(screen.queryByText("Deleted 'Tides'.")).toBeNull();
 });
 
+it('says that it stops the chat when that takes a while, and shows the chat again when it did not stop (U194)', async () => {
+  let answer = (_: unknown) => {};
+  setup(owner(() => new Promise((resolve) => (answer = resolve))));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Tides' }));
+  await act(async () => vi.advanceTimersByTimeAsync(900));
+  expect(screen.queryByText(/^Stopping/)).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  expect(
+    screen.getByText("Stopping the work in 'Tides' before deleting it…"),
+  ).toBeVisible();
+  answer({ status: 'DeleteBlocked' });
+  await settle();
+  expect(
+    screen.getByText(
+      'Running work has not stopped. Stop it, then delete again.',
+    ),
+  ).toBeVisible();
+  expect(leaving()).toHaveTextContent('');
+});
+
+it('says nothing about stopping when the delete is quick', async () => {
+  setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Tides' }));
+  await settle();
+  await act(async () => vi.advanceTimersByTimeAsync(1_500));
+  expect(screen.queryByText(/^Stopping/)).toBeNull();
+  expect(screen.getByText("Deleted 'Tides'.")).toBeVisible();
+  await act(async () => vi.advanceTimersByTimeAsync(ACTION_NOTICE_MS + 100));
+  expect(leaving()).toHaveTextContent('');
+});
+
 const lostLine = async () => {
   throw networkFailure();
 };

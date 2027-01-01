@@ -1,7 +1,13 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
-import { composer, newConversation, openAddResource } from './unified-helpers';
+import {
+  composer,
+  finishReplies,
+  newConversation,
+  openAddResource,
+  replyBegun,
+} from './unified-helpers';
 
 /*
  * F18 · Prepare sandbox. The conversation's code folder is a Python project
@@ -174,6 +180,9 @@ test('a test run that lacked pytest offers Prepare sandbox, which installs with 
     await chat();
     await ready.scrollIntoViewIfNeeded();
   });
+  // Row-Bot goes on by itself once the container is ready.
+  await replyBegun(page);
+  await finishReplies(page);
 });
 
 test('Docker mode offers to download the image, and Safety boundaries explains the network', async ({

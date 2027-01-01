@@ -64,6 +64,7 @@ _MESSAGES = {
     "key_required": "Connect the account for this connection before testing its tools.",
     "inputs_required": "Add the settings this connection needs.",
     "connection_failed": "The connection failed or its cleanup needs attention.",
+    "connection_lost": "Its connection was lost. Row-Bot connects again when it's next used.",
     "cleanup_incomplete": "The connection failed or its cleanup needs attention.",
     "missing_runtime": "Finish the required runtime setup.",
     "package_preparation": "Finish the required runtime setup.",
@@ -277,8 +278,12 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     if state == "connecting" and runtime.get("checking") is not None:
         found.append(blocker("checking_files", checking(runtime["checking"])))
     problem = START_PROBLEMS.get(runtime.get("start_problem") or "", "")
-    if state == "error" and runtime.get("tools_changed"):
+    if not enabled and setup["catalog_accepted"] and state != "cleanup_incomplete":
+        pass  # Turned off: how its last connection ended is over. Turning it on connects again, and says so if it can't.
+    elif state == "error" and runtime.get("tools_changed"):
         found.append(blocker("tools_changed", _tools_changed(runtime["tools_changed"])))
+    elif state in {"failed", "stopped"} and runtime.get("reconnects"):
+        found.append(blocker("connection_lost"))  # Nothing to act on: chats go on offering it.
     elif state in _FAILED and not runtime.get("sign_in_failed"):
         found.append(blocker("cleanup_incomplete") if state == "cleanup_incomplete" else
                      blocker({"files_changed": "connection_failed", "check_stopped": "start_stopped"}.get(
@@ -484,6 +489,7 @@ def _app(refs: list[str]) -> dict | None:
 def _package(plugin: dict, validate: Callable[[], None]) -> dict:
     from row_bot.application.capability_configuration_controls import read_mcp_configuration
     from row_bot.mcp_client import config
+    from row_bot.plugins.mcp import PluginAppEntryError
     from row_bot.plugins.state import get_mcp_child_overrides
     identity = "plugin:" + plugin["plugin_id"]
     app = _app(apps.repository_refs(plugin.get("source_identity", "")))
@@ -516,6 +522,9 @@ def _package(plugin: dict, validate: Callable[[], None]) -> dict:
                 excluded = get_mcp_child_overrides(plugin["plugin_id"], child["server_key"]).get("enabled") is False
                 row.update(revision=revision, enabled=plugin["enabled"] and cfg.get("enabled") is True, upkeep=upkeep.saved(cfg),
                     _mcp={"name": name, "cfg": cfg, "active": plugin["enabled"], "excluded": excluded})
+            except PluginAppEntryError:
+                row.update(blockers=[blocker("included_attention", "Its entry in this package is badly written, so Row-Bot "
+                                             "left it out. The package's publisher needs to fix it.")])
             except (OSError, ValueError, KeyError, TypeError, StopIteration):
                 row.update(blockers=[blocker("included_attention", "This included connection is unavailable. Review its setup.")])
         children.append(row)

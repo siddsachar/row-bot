@@ -61,9 +61,15 @@ import ClaudePlanSetup, {
 } from '../settings/ClaudePlanSetup';
 import ProviderSettingsPanel from '../settings/ProviderSettingsPanel';
 import { RECOMMENDED_KEY_PROVIDERS } from '../settings/provider-keys';
-import { BillingTag } from './ModelList';
+import { BillingTag, SEARCH_DELAY_MS } from './ModelList';
 import { useWorkspaceActions } from './workspace-actions';
-import { importWaiting, keepImportWaiting, markFirstChat } from './first-chat';
+import {
+  importWaiting,
+  keepImportWaiting,
+  markFirstChat,
+  openedSetupFrom,
+  setupOpenedFrom,
+} from './first-chat';
 import { modelUsable } from './model-choices';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
@@ -759,22 +765,49 @@ function ModelOptions({
   label,
   title,
   options,
+  search,
   onPick,
 }: {
   label: string;
   /** A short heading over the list (a short list among others). */
   title?: string;
   options: Option[];
+  /** Finds models past the ones listed, when these are only the first of them. */
+  search?: (query: string, signal: AbortSignal) => Promise<Option[]>;
   onPick: (modelRef: string, label: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const shown = options.filter((option) =>
-    option.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+  const text = query.trim();
+  const [found, setFound] = useState<{ text: string; options: Option[] }>();
+  useEffect(() => {
+    if (!search || !text) return;
+    const abort = new AbortController();
+    const timer = window.setTimeout(() => {
+      search(text, abort.signal)
+        // The listed models still match when the wider search fails.
+        .catch((): Option[] => [])
+        .then((options) => {
+          if (!abort.signal.aborted) setFound({ text, options });
+        });
+    }, SEARCH_DELAY_MS);
+    return () => {
+      abort.abort();
+      window.clearTimeout(timer);
+    };
+  }, [search, text]);
+  const searched = found?.text === text;
+  const listed = options.filter((option) =>
+    option.name.toLocaleLowerCase().includes(text.toLocaleLowerCase()),
   );
+  const refs = new Set(listed.map((option) => option.ref));
+  const shown = [
+    ...listed,
+    ...(searched ? found.options : []).filter(({ ref }) => !refs.has(ref)),
+  ];
   return (
     <div className="first-run-models">
       {title && <h4 className="first-run-models-title">{title}</h4>}
-      {options.length > 8 && (
+      {(search || options.length > 8) && (
         <Input
           type="search"
           aria-label="Search models"
@@ -807,9 +840,27 @@ function ModelOptions({
           </li>
         ))}
       </ul>
-      {!shown.length && <p role="status">No models match.</p>}
+      {!shown.length && (
+        <p role="status">
+          {search && text && !searched ? 'Searching…' : 'No models match.'}
+        </p>
+      )}
     </div>
   );
+}
+
+function usableChat(rows: readonly CachedModelRow[] = []): CachedModelRow[] {
+  return rows.filter(
+    (row) => row.categories.includes('chat') && modelUsable(row),
+  );
+}
+
+function providerOption(row: CachedModelRow): Option {
+  return {
+    ref: row.selection_ref,
+    name: row.display_name || row.model_id,
+    chatOnly: row.runtime_mode === 'chat_only' || row.tool_calling === false,
+  };
 }
 
 /** A connected provider's chat models, after its catalog is read. */
@@ -827,11 +878,26 @@ function ProviderModels({
 }) {
   const { controller } = useRuntime();
   const [rows, setRows] = useState<CachedModelRow[] | null>(null);
+  const [partial, setPartial] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const search = useCallback(
+    async (query: string, signal: AbortSignal) => {
+      const page = await controller.modelCatalogPage(
+        'chat',
+        providerId,
+        query,
+        undefined,
+        signal,
+      );
+      return usableChat(page?.items).map((row) => providerOption(row));
+    },
+    [controller, providerId],
+  );
   useEffect(() => {
     let stopped = false;
     setRows(null);
+    setPartial(false);
     setError('');
     void (async () => {
       try {
@@ -851,9 +917,8 @@ function ProviderModels({
           undefined,
         );
         if (stopped) return;
-        const usable = (page?.items ?? []).filter(
-          (row) => row.categories.includes('chat') && modelUsable(row),
-        );
+        const usable = usableChat(page?.items);
+        setPartial(!free && !!page?.next_cursor);
         setRows(free ? freeFirst(usable) : usable);
       } catch (cause) {
         if (!stopped) setError(clientError(cause).message);
@@ -896,12 +961,10 @@ function ProviderModels({
       <ModelOptions
         label={free ? 'Free models' : `${label} models`}
         options={rows.map((row, index) => ({
-          ref: row.selection_ref,
-          name: row.display_name || row.model_id,
-          chatOnly:
-            row.runtime_mode === 'chat_only' || row.tool_calling === false,
+          ...providerOption(row),
           tags: free ? (index ? ['Free'] : ['Recommended', 'Free']) : undefined,
         }))}
+        search={partial ? search : undefined}
         onPick={onPick}
       />
     </div>
@@ -1516,10 +1579,27 @@ export default function FirstRun({
 
   /**
    * Straight into a chat with one suggested first message (U3; on the desktop
-   * too, First run P2-2): the "it works" moment.
+   * too, First run P2-2): the "it works" moment. The person who was in a chat
+   * goes back to it, where their message waits (U173): it stays the open one
+   * behind Setup, until it is deleted or they open another.
    */
   function openFirstChat() {
     keepImportWaiting(null);
+    const open = controller.getSnapshot?.()?.selectedConversationId;
+    const from = setupOpenedFrom();
+    openedSetupFrom(null);
+    if (open) {
+      const { text, attachments } = controller.getDraft(open);
+      if (open === from || text.trim() || attachments.length) {
+        markFirstChat();
+        // It was read before there was a model.
+        void controller.refreshWorkspace();
+        navigate(`/conversations/${encodeURIComponent(open)}`, {
+          replace: true,
+        });
+        return;
+      }
+    }
     if (workspace?.newChat) {
       markFirstChat();
       workspace.newChat();

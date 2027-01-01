@@ -208,7 +208,7 @@ If setting up the new one stopped halfway, **Finish the new one** opens it. When
 
 Both are in the app's **⋯** menu.
 
-- **Turn off** stops Row-Bot using the app and ends its connection. Its settings and saved keys are kept, and **Turn on** brings it back.
+- **Turn off** stops Row-Bot using the app and ends its connection. Its settings and saved keys are kept, and **Turn on** brings it back, also for an app that couldn't connect: Row-Bot then tries again.
 - **Remove…** opens **Remove _app_** and removes the app with its settings and access choices. Its saved sign-in and keys stay in your system keychain unless you switch on **Also delete saved keys and data**, which is offered when it has any.
 - **Removing a package** removes it and everything it brought, but keeps its saved data and keys: its card then says **Removed**, and **Delete saved data** deletes them. Switch on **Also delete saved keys and data** to delete them straight away. An app that came with a package can be turned off, but is removed with its package.
 
@@ -217,6 +217,8 @@ Removing never revokes access at the service; do that in the service's own setti
 ## Add From Link Or File
 
 **Add from link or file** adds something that isn't in a catalog. Paste an https link (an app's address, a GitHub repository or a skill page; Row-Bot detects which, and **This is** lets you change it), or choose a .zip or .skill file (up to 20 MB) for skills and packages, or a .mcpb bundle (up to 128 MB).
+
+A second link on the same address is a second app; Row-Bot numbers its name, such as "mcp.example.com 2". For a link you added before, it says **You have this app already** and takes you there.
 
 A bundle is checked as soon as you choose it: Row-Bot reads its manifest, checks that it runs on this computer and, if it is signed, that the signature matches its contents. A bundle with a broken signature, or made for another system, is refused. The settings a bundle asks for become its **Add your settings** step. A key pasted as part of a link is never saved with the address: Row-Bot asks for it as a key instead.
 

@@ -9,8 +9,10 @@ import {
 import {
   blockFixtureServiceWorkers,
   composer,
+  finishReplies,
   newConversation,
   openConversation,
+  replyBegun,
 } from './unified-helpers';
 
 // A phone with its on-screen keyboard open: the app follows the visual
@@ -102,6 +104,8 @@ test('one tap on Send sends in a chat with history while the keyboard is open', 
 
   await expect(sent).toHaveCount(1);
   await expect(composer(page)).toHaveValue('');
+  await replyBegun(page);
+  await finishReplies(page);
 });
 
 test('Keep going, switched on, stays inside the round message field', async ({

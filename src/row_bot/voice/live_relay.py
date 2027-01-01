@@ -31,7 +31,7 @@ import logging
 from typing import Any
 from uuid import uuid4
 
-from row_bot.voice.closing import close_apart
+from row_bot.voice.closing import close_apart, end_lost
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,7 @@ async def run_live_socket(transport: Any, redeemed: Any, *, link: Any, receive: 
     owner, handle = redeemed.owner, redeemed.handle
     loop = asyncio.get_running_loop()
     ended = asyncio.Event()
+    await end_lost(transport.held(redeemed))
     kind, provider, instructions = transport.attach(redeemed, lambda: loop.call_soon_threadsafe(ended.set))
     relay: Any = None
     stop_requested = False

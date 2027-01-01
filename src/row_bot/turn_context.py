@@ -39,6 +39,13 @@ METADATA_KEY = TAG
 MESSAGE_ID_PREFIX = "row-bot-turn-context-"
 # On a reply cut short (an error, Row-Bot closing), kept with the words it had: Resume asks the model to go on from them.
 CUT_REPLY_KEY = "row_bot_cut_reply"
+# On a finished job's closing that Row-Bot checks before it answers (``final_check``): its words while they are folded
+# into the check's steps, True once they are the answer again. A longer closing than this goes out unchecked.
+FINAL_CHECK_KEY = "row_bot_final_check"
+# Beside it, while folded: that closing's content exactly as its provider sent it, when it was more than those words
+# (thinking blocks with signatures, a Responses item with its id).
+FIRST_ANSWER_CONTENT_KEY = "row_bot_final_check_content"
+MAX_FIRST_ANSWER_BYTES = 32 * 1024
 # On the empty reply that stands for one Claude took back: its turn, question included, goes to no model again
 # (``without_declined``). It holds the turn's first message ("from") and the tools that had run ("ran").
 DECLINED_KEY = "row_bot_declined"
@@ -136,6 +143,15 @@ def without_turn_contexts(messages: Iterable[Any]) -> list[Any]:
 def is_declined(message: Any) -> bool:
     """Whether *message* stands for a reply Claude took back."""
     return _type_of(message) in {"ai", "assistant"} and isinstance(_kwargs_of(message).get(DECLINED_KEY), Mapping)
+
+
+def reply_content(message: Any) -> Any:
+    """A message's content as its model wrote it, also while a check keeps it folded (``final_check``)."""
+    kept = _kwargs_of(message)
+    words = kept.get(FINAL_CHECK_KEY)
+    if not isinstance(words, str):
+        return getattr(message, "content", "")
+    return kept.get(FIRST_ANSWER_CONTENT_KEY, words)
 
 
 def turn_start(messages: Sequence[Any], end: int, first_id: str = "") -> int:

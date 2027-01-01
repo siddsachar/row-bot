@@ -11,7 +11,9 @@ import {
   blockFixtureServiceWorkers,
   composer,
   dismissNotices,
+  finishReplies,
   newConversation,
+  replyBegun,
 } from './unified-helpers';
 
 /*
@@ -247,5 +249,7 @@ test('four windows showing a chat each still get an answer', async ({
         return answer.status;
       }),
     ).toBe(200);
+  await replyBegun(page);
+  await finishReplies(page);
   for (const open of windows.slice(1)) await open.close();
 });

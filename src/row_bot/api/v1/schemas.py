@@ -1811,6 +1811,8 @@ class PreferenceSettingsSnapshot(WireModel):
     desktop_notifications: bool = True
     # Keep the computer awake while Row-Bot keeps going and it is plugged in (5.6 K3).
     keep_awake: bool = True
+    # Go back to the request once and check a larger job before the answer goes out (5.6, ``final_check``).
+    check_larger_jobs: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
     updates: UpdateSettingsSnapshot
     migration: MigrationSettingsSnapshot
@@ -4189,7 +4191,7 @@ class DocumentQueueItem(WireModel):
     # A batch's failed documents; one failure pauses the rest (B330).
     failed_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
     # Why Row-Bot stopped a batch, or what a queued one waits for.
-    reason: Literal["restarted", "changed", "approval", "saving", "asks", "other_process"] | None = None
+    reason: Literal["restarted", "changed", "approval", "saving", "asks", "no_model", "other_process"] | None = None
     # Who a waiting upload would be sent to, when that isn't this computer.
     sends_to: str | None = Field(default=None, max_length=256)
 
@@ -11935,7 +11937,7 @@ class ProjectDeleteRequest(WireModel):
 class ProjectDeleteResult(WireModel):
     project_id: OpaqueId
     deleted_chats: int = Field(ge=0)
-    # Chats still working that could not be stopped: they are kept.
+    # Chats whose work could not be stopped: then nothing was deleted.
     blocked_chats: int = Field(ge=0)
 
 
@@ -12358,6 +12360,9 @@ class TranscriptRow(WireModel):
     # The provider stopped this reply at its output token limit: the client
     # says so under it. The saved reply itself is the model's own text.
     cut_short: bool = False
+    # A finished job's answer from before Row-Bot checked it against the request (``final_check``). It is shown with
+    # the check's steps, which are the ones after this row; the row has no words of its own.
+    first_answer: str | None = Field(default=None, max_length=32 * 1024)
     # Learning (preview): the reply came from the person's personal model ("Answered
     # by your personal model").
     answered_by: Literal["personal_model"] | None = None

@@ -47,19 +47,23 @@ const browserLive = vi.fn(async function* (
   };
   await new Promise((resolve) => signal.addEventListener('abort', resolve));
 });
-vi.mock('../../runtime', () => ({
-  useRuntime: () => ({
-    controller: {
-      approval,
-      intent,
-      pendingApprovals,
-      browserLive,
-      createApprovalRule,
-      dryRunApprovalRule,
-      getSnapshot: () => getSnapshot(),
-    },
-  }),
-}));
+vi.mock('../../runtime', () => {
+  // One controller for the page, as in the app: a render reads nothing again.
+  let controller: object | undefined;
+  return {
+    useRuntime: () => ({
+      controller: (controller ??= {
+        approval,
+        intent,
+        pendingApprovals,
+        browserLive,
+        createApprovalRule,
+        dryRunApprovalRule,
+        getSnapshot: () => getSnapshot(),
+      }),
+    }),
+  };
+});
 vi.mock('../../ui/overlays', () => ({
   useOverlay: () => ({ open, notify: vi.fn(), close: vi.fn(), dismiss }),
 }));
@@ -1657,4 +1661,60 @@ it('sets a download card aside on Home as Later, never a second Not now', async 
   expect(screen.getAllByText('Not now')).toHaveLength(1);
   await userEvent.click(await screen.findByText('Later'));
   expect(later).toHaveBeenCalled();
+});
+
+/** A helper's card in the chat that started it (U174). */
+async function helperCard(props: { review?: boolean } = {}) {
+  render(<ApprovalCard id="approval-a" notice {...props} />);
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled(),
+  );
+}
+
+it.each([
+  ['Deny', 'Denied.'],
+  ['Approve', 'Approved.'],
+])(
+  'a helper’s card says the answer once it counted, with no buttons left: %s',
+  async (press, says) => {
+    await helperCard();
+    // The request no longer waits: every later read of it says so.
+    approval.mockRejectedValue(clientError({ code: 'approval_expired' }));
+    await userEvent.click(screen.getByRole('button', { name: press }));
+    expect(await screen.findByText(says)).toBeVisible();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(/submitted/)).toBeNull();
+  },
+);
+
+it('a helper’s card whose answer didn’t count keeps its buttons and never says it was answered', async () => {
+  await helperCard();
+  intent.mockRejectedValue(clientError({ code: 'busy' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+  expect(screen.queryByText('Denied.')).toBeNull();
+});
+
+it('a helper’s card whose answer still waits its turn is not said to be answered yet', async () => {
+  intent.mockResolvedValue({ status: 'accepted' });
+  await helperCard();
+  await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  expect(await screen.findByText('Denial submitted.')).toBeVisible();
+  expect(screen.queryByText('Denied.')).toBeNull();
+});
+
+it('a helper’s card answered in its Review says so in the chat too', async () => {
+  approval.mockResolvedValue({ ...view, cut: true });
+  render(<ApprovalCard id="approval-a" notice />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Review' }));
+  const { content } = open.mock.calls[0]![0] as { content: React.ReactElement };
+  const review = render(content);
+  const deny = () =>
+    within(review.container).getByRole('button', { name: 'Deny' });
+  await waitFor(() => expect(deny()).toBeEnabled());
+  await userEvent.click(deny());
+  review.unmount();
+  expect(await screen.findByText('Denied.')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
 });

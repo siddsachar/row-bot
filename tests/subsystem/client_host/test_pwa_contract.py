@@ -70,6 +70,8 @@ def test_service_worker_caches_only_same_origin_immutable_build_assets() -> None
     assert "response.type === 'basic'" in source
     assert "immutable" in source
     assert "fetch(request).catch(offline)" in source
+    # The page shown while Row-Bot is off follows light or dark: no media address.
+    source = source.replace("@media (prefers-color-scheme:", "").replace('media="(prefers-color-scheme:', "")
     for private_boundary in (
         "/api/",
         "transcript",

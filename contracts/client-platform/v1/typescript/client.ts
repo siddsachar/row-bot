@@ -2061,7 +2061,7 @@ export type DocumentQueueItem = {
   "index_total": number | null;
   "name": string;
   "pause_requested": boolean;
-  "reason"?: "restarted" | "changed" | "approval" | "saving" | "asks" | "other_process" | null;
+  "reason"?: "restarted" | "changed" | "approval" | "saving" | "asks" | "no_model" | "other_process" | null;
   "revision": string;
   "sends_to"?: string | null;
   "stage": string | null;
@@ -4760,6 +4760,7 @@ export type PluginTogglePayload = {
 };
 export type PreferenceSettingsSnapshot = {
   "availability": "available" | "unavailable";
+  "check_larger_jobs"?: boolean;
   "desktop_notifications"?: boolean;
   "dream_cycle": DreamCycleSettingsSnapshot;
   "identity": IdentitySettingsSnapshot;
@@ -6799,6 +6800,7 @@ export type TranscriptRow = {
   "content_ref"?: string | null;
   "content_status"?: "inline" | "lazy" | "oversized" | null;
   "cut_short"?: boolean;
+  "first_answer"?: string | null;
   "from_editor"?: FromEditor | null;
   "held"?: Array<HeldMessage>;
   "id": string;
@@ -15140,7 +15142,7 @@ const wireDefs: Record<string, any> = {
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "pause_requested": {"title":"Pause Requested","type":"boolean"},
-"reason": {"anyOf":[{"enum":["approval","asks","changed","other_process","restarted","saving"],"type":"string"},{"type":"null"}],"default":null,"title":"Reason"},
+"reason": {"anyOf":[{"enum":["approval","asks","changed","no_model","other_process","restarted","saving"],"type":"string"},{"type":"null"}],"default":null,"title":"Reason"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "sends_to": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Sends To"},
 "stage": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Stage"},
@@ -19936,6 +19938,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "availability": {"enum":["available","unavailable"],"title":"Availability","type":"string"},
+"check_larger_jobs": {"default":true,"title":"Check Larger Jobs","type":"boolean"},
 "desktop_notifications": {"default":true,"title":"Desktop Notifications","type":"boolean"},
 "dream_cycle": {"$ref":"#/$defs/DreamCycleSettingsSnapshot"},
 "identity": {"$ref":"#/$defs/IdentitySettingsSnapshot"},
@@ -23539,6 +23542,7 @@ const wireDefs: Record<string, any> = {
 "content_ref": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Content Ref"},
 "content_status": {"anyOf":[{"enum":["inline","lazy","oversized"],"type":"string"},{"type":"null"}],"default":null,"title":"Content Status"},
 "cut_short": {"default":false,"title":"Cut Short","type":"boolean"},
+"first_answer": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"First Answer"},
 "from_editor": {"anyOf":[{"$ref":"#/$defs/FromEditor"},{"type":"null"}],"default":null},
 "held": {"items":{"$ref":"#/$defs/HeldMessage"},"maxItems":10,"title":"Held","type":"array"},
 "id": {"maxLength":1024,"minLength":1,"title":"Id","type":"string"},

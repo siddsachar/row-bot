@@ -2,7 +2,12 @@ import type { Page, Route, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
 import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
-import { composer, newConversation } from './unified-helpers';
+import {
+  composer,
+  finishReplies,
+  newConversation,
+  replyBegun,
+} from './unified-helpers';
 
 // Opening a chat on a phone (5.6): asked for on the tap, once, whichever way
 // the person came; the chat left behind never shows on the way, and keeps what
@@ -496,6 +501,9 @@ for (const way of ['the sidebar', 'Ctrl+K'] as const)
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     await expect(log).not.toContainText('Half a thought');
     expect(requests).toEqual([nextId]);
+    // The letter and its Enter went to the chat that was picked.
+    await replyBegun(page);
+    await finishReplies(page);
     await page.goto(`/app-v2/conversations/${old}`);
     await expect(log).toContainText('Message 59.');
     await expect(composer(page)).toHaveValue('Half a thought');

@@ -403,6 +403,75 @@ it('resumes every paused batch from one "Resume all", each through its own revie
   expect(transport.execute).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  [['one', 'two', 'three'], '3 uploads wait for you.'],
+  [['one'], '2 uploads go on, 1 waits for you.'],
+  [['one', 'three'], '1 upload goes on, 2 wait for you.'],
+  [[], 'Resumed.'],
+])(
+  '"Resume all" says what happened when these still wait: %j',
+  async (waits, words) => {
+    const { session, transport } = fixture();
+    const rows = new Map<string, DocumentQueueItem>(
+      ['one', 'two', 'three'].map((id) => [
+        id,
+        { ...batch, id, status: 'paused', pause_requested: true },
+      ]),
+    );
+    vi.mocked(transport.batches).mockImplementation(async () =>
+      page([...rows.values()]),
+    );
+    vi.mocked(transport.review).mockImplementation(async (action, payload) => ({
+      review_id: 'review',
+      action,
+      target_id: String(payload.target_id),
+      batch_ids: [String(payload.target_id)],
+      revision: 'review-revision',
+      intent_digest: 'digest',
+      provider_work: true,
+      retains_work: false,
+    }));
+    const said = new Set<string | null>();
+    vi.mocked(transport.execute).mockImplementation(async (command) => {
+      const id = String(command.payload.target_id);
+      said.add(screen.queryByRole('status')?.textContent ?? null);
+      const waiting = waits.includes(id);
+      rows.set(id, {
+        ...rows.get(id)!,
+        status: waiting ? 'paused' : 'queued',
+        pause_requested: waiting,
+        reason: waiting ? 'asks' : null,
+        sends_to: waiting ? 'Far box' : null,
+      });
+      return {
+        command_id: command.command_id,
+        status: 'completed',
+        outcome: 'resumed',
+        target_id: id,
+        batch_ids: [id],
+        saved_status: waiting ? 'paused' : 'queued',
+        count: 1,
+        retained_work: false,
+      };
+    });
+    render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+    await act(() => session.load());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Resume all' }));
+    });
+    expect(transport.execute).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('status')).toHaveTextContent(words);
+    expect([...said]).toEqual([null]); // Nothing before all of them are done.
+
+    // Started since: the count no longer holds, so it goes.
+    const [first] = waits;
+    if (!first) return;
+    rows.set(first, { ...rows.get(first)!, status: 'running', reason: null });
+    await act(() => session.poll());
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  },
+);
+
 it('names each upload by its files and says why a document failed, in words', async () => {
   const { session, transport } = fixture();
   vi.mocked(transport.batches).mockResolvedValue(
@@ -598,6 +667,44 @@ it.each([
     );
     await session.load();
     render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+    expect(screen.getByText(words)).toBeVisible();
+  },
+);
+
+it.each([
+  [false, 1, 'Waits for you: reading needs a model. Choose one first.'],
+  [
+    true,
+    2,
+    'Waits for you: making them searchable needs a model. Choose one first.',
+  ],
+])(
+  'says that an upload waits for a model when none is chosen (memory off: %s)',
+  async (memoryOff, document_count, words) => {
+    const { session, transport } = fixture();
+    vi.mocked(transport.batches).mockResolvedValue(
+      page([
+        {
+          ...batch,
+          id: 'client_1',
+          name: 'Boiler manual.pdf',
+          status: 'paused',
+          pause_requested: true,
+          document_count,
+          failed_count: 1,
+          reason: 'no_model',
+          sends_to: null,
+        },
+      ]),
+    );
+    await session.load();
+    render(
+      <DocumentJobs
+        session={session}
+        onProcess={vi.fn()}
+        memoryOff={memoryOff}
+      />,
+    );
     expect(screen.getByText(words)).toBeVisible();
   },
 );

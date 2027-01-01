@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -197,6 +198,38 @@ it('Retry names who gets the document, and nothing starts before the yes', async
   );
 });
 
+it('Start reading brings the question of an upload never started into view', async () => {
+  const { controller, show } = library(true);
+  const read = controller.documentQueue.getMockImplementation()!;
+  controller.documentQueue.mockImplementation(async (query) => {
+    const found = await read(query);
+    return {
+      ...found,
+      items: found.items.map((item) => ({
+        ...item,
+        status: 'paused',
+        pause_requested: true,
+      })),
+    };
+  });
+  const seen: string[] = [];
+  const before = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    seen.push(this.textContent ?? '');
+  };
+  try {
+    show(<KnowledgeDocuments scope="" projectNames={{}} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start reading notes.md' }),
+    );
+    await waitFor(() => expect(seen).toHaveLength(1));
+    expect(seen[0]).toContain('Reading them sends their content to Far box.');
+    expect(controller.executeDocumentProcessing).not.toHaveBeenCalled();
+  } finally {
+    Element.prototype.scrollIntoView = before;
+  }
+});
+
 it('Retry pressed before the queue was read runs once it is', async () => {
   const { controller, show } = library(true);
   const read = controller.documentQueue.getMockImplementation()!;
@@ -285,3 +318,69 @@ it('Retry on a document’s own page starts it, and leads to its question', asyn
   ).toHaveTextContent('Far box');
   expect(controller.executeDocumentProcessing).not.toHaveBeenCalled();
 });
+
+it.each(['Retry pressed there', 'opened while it is being read'])(
+  'A document’s own page follows its reading to the end: %s',
+  async (way) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { controller, show } = library(false);
+      const detail = controller.documentDetail.getMockImplementation()!;
+      const queue = controller.documentQueue.getMockImplementation()!;
+      let batch = way.startsWith('Retry') ? '' : 'running';
+      let status = 'searchable';
+      // Its upload's yes still holds: Retry runs at once, and the page stays.
+      const execute =
+        controller.executeDocumentControl.getMockImplementation()!;
+      controller.executeDocumentControl.mockImplementation(async (command) => {
+        batch = 'running';
+        return execute(command);
+      });
+      controller.documentQueue.mockImplementation(async (query) => {
+        const found = await queue(query);
+        return batch && query.kind === 'batches'
+          ? {
+              ...found,
+              items: found.items.map((item) => ({
+                ...item,
+                status: batch,
+                pause_requested: false,
+                reason: null,
+              })),
+            }
+          : found;
+      });
+      controller.documentDetail.mockImplementation(async (id) => {
+        const found = await detail(id);
+        return batch
+          ? {
+              ...found,
+              document: { ...found.document, status },
+              summary: status === 'completed' ? 'The boiler, in short.' : '',
+            }
+          : found;
+      });
+      show(<KnowledgeDocuments scope="" projectNames={{}} />, '/?doc=one');
+      if (way.startsWith('Retry'))
+        fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+      await screen.findByText(/only searchable, so it has no summary/);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+      // Read, while another document of its upload still goes on.
+      status = 'completed';
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      expect(screen.getByText('The boiler, in short.')).toBeVisible();
+
+      // Its upload is done: nothing is asked for any more.
+      batch = 'completed';
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      controller.documentQueue.mockClear();
+      controller.documentDetail.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(controller.documentQueue).not.toHaveBeenCalled();
+      expect(controller.documentDetail).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
