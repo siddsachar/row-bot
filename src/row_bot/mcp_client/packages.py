@@ -491,14 +491,15 @@ def bundle_install(upload: str, bundle: Bundle) -> dict:
         raise ValueError("bundle_runtime_unsupported")
     return {"transport": "stdio", "command": command, "args": list(bundle.args), "env": dict(bundle.env),
             "bundle": {"upload": upload, "sha256": "sha256:" + bundle.sha256},
-            **({"inputs": list(bundle.inputs)} if bundle.inputs else {}),
-            **({"requirements": ["uv"]} if command.startswith("python") else {})}
+            **({"inputs": list(bundle.inputs)} if bundle.inputs else {})}
 
 
 def _bundle(cfg: dict):
     from row_bot.integrations import uploads
     from row_bot.mcp_client import bundles
     path = uploads.path(str(cfg["bundle"].get("upload", "")))
+    if not path.is_file():  # Picked again since, it is kept under its checksum.
+        path = uploads.path(str(cfg["bundle"].get("sha256", "")).removeprefix("sha256:")[:32] + ".mcpb")
     if not path.is_file() or path.stat().st_size > bundles.MAX_BYTES:
         raise ValueError("mcp_bundle_unavailable")  # Picked files are kept a day; pick it again.
     data = path.read_bytes()
