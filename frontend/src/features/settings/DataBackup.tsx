@@ -502,7 +502,7 @@ export function DataBackup({
         label="Back up now"
         help={`Saves conversations, memories, workflows, designs and settings ${
           remote ? `on ${server}` : `to the ${state.folder} folder`
-        }. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files.`}
+        }. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files. Links and start commands of apps you added yourself are kept, without the keys Row-Bot recognises. Look at them before you share a backup.`}
         bind={false}
         status={
           <>

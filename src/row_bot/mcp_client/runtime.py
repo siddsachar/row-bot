@@ -131,7 +131,7 @@ class McpServerStatus:
 
 # Its files aren't as reviewed; one couldn't be read; checking them took too long; the person stopped it; it
 # didn't answer in time.
-START_PROBLEMS = {"files_changed", "files_unreadable", "check_too_long", "check_stopped", "no_answer"}
+START_PROBLEMS = {"files_changed", "files_unreadable", "check_too_long", "check_stopped", "no_answer", "settings_left_out"}
 _loop: asyncio.AbstractEventLoop | None = None
 _thread: threading.Thread | None = None
 _runtime_lock = threading.RLock()
@@ -230,12 +230,13 @@ def _failure(exc: BaseException) -> str:
 def _start_problem(exc: BaseException) -> str:
     """Which of START_PROBLEMS ended a start, or "" for any other error."""
     from row_bot.mcp_client import package_check
+    from row_bot.mcp_client.recipe_values import LEFT_OUT
     code = str(exc) if isinstance(exc, ValueError) else ""
     if isinstance(exc, TimeoutError):
         return "no_answer"
     if code == package_check.CHANGED or code.startswith("package_") or code == "unsafe_package_path":
         return "files_changed"
-    return {package_check.UNREADABLE: "files_unreadable", package_check.TOO_LONG: "check_too_long"}.get(code, "")
+    return {LEFT_OUT: "settings_left_out", package_check.UNREADABLE: "files_unreadable", package_check.TOO_LONG: "check_too_long"}.get(code, "")
 
 
 def _get_effective_config() -> dict[str, Any]:

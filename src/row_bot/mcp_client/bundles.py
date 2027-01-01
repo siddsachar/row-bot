@@ -340,7 +340,7 @@ def _read(data: bytes, platform: str | None) -> tuple[Bundle, bytes]:
         raise ValueError("bundle_invalid")
     if server["type"] not in _TYPES or (server["type"] == "uv" and manifest.get("manifest_version") != "0.4"):
         raise ValueError("bundle_runtime_unsupported")
-    platform = platform or {"win32": "win32", "darwin": "darwin"}.get(sys.platform, "linux")
+    platform = platform or _here()
     if platform not in _PLATFORMS or platform not in platforms:
         raise ValueError("bundle_platform_unsupported")
     try:
@@ -357,6 +357,15 @@ def _read(data: bytes, platform: str | None) -> tuple[Bundle, bytes]:
         entry_point=entry)
     _LOG.info("Checked MCP bundle %s %s (%s)", name, version, signature["status"])
     return bundle, zipped
+
+
+def _here() -> str:
+    return {"win32": "win32", "darwin": "darwin"}.get(sys.platform, "linux")
+
+
+def environment(manifest: bytes) -> dict[str, str]:
+    """The variables the manifest of a bundle that was checked before sets on this computer, as templates."""
+    return _launch(json.loads(manifest.decode("utf-8-sig"))["server"]["mcp_config"], _here())[2]
 
 
 def read(data: bytes, *, platform: str | None = None) -> Bundle:

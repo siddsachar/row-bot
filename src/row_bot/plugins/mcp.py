@@ -60,9 +60,9 @@ def plugin_mcp_servers() -> dict[str, dict[str, Any]]:
     return servers
 
 
-def _read_entry(manifest: Any, entry: dict[str, Any], server_id: str) -> dict[str, Any]:
+def _read_entry(manifest: Any, entry: dict[str, Any], server_id: str, *, own: bool = False) -> dict[str, Any]:
     try:
-        return _server_config_from_entry(manifest, entry, server_id)
+        return _server_config_from_entry(manifest, entry, server_id, own=own)
     except (TypeError, ValueError, AttributeError, KeyError, OverflowError) as exc:
         raise PluginAppEntryError("plugin_app_entry_unreadable") from exc
 
@@ -89,7 +89,8 @@ def with_plugin_mcp_servers(config: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
-def _server_config_from_entry(manifest: Any, entry: dict[str, Any], server_id: str) -> dict[str, Any]:
+def _server_config_from_entry(manifest: Any, entry: dict[str, Any], server_id: str, *, own: bool = False) -> dict[str, Any]:
+    """*own*: as the package has it, without what the person set."""
     plugin_id = str(manifest.id)
     plugin_path = Path(getattr(manifest, "path", "") or ".")
     transport = str(entry.get("transport") or ("streamable_http" if entry.get("url") else "stdio"))
@@ -155,20 +156,22 @@ def _server_config_from_entry(manifest: Any, entry: dict[str, Any], server_id: s
     cfg["tools"].setdefault("include", [])
     cfg["tools"].setdefault("exclude", [])
     from row_bot.plugins.state import get_mcp_child_overrides
-    overrides = get_mcp_child_overrides(plugin_id, server_id)
+    overrides = {} if own else get_mcp_child_overrides(plugin_id, server_id)
     for key in ("enabled", "tools", "auth", "label", "managed_launch", "input_values", "sign_in_scopes"):
         if key in overrides:
             cfg[key] = copy.deepcopy(overrides[key])
     for key in ("env", "headers"):
         cfg[key].update(overrides.get(key, {}))
+    if entry.get("portable"):  # Where it is on this computer now: a saved one can be empty or another computer's.
+        cfg["env"].update(PLUGIN_ROOT=str(plugin_path.resolve()), PLUGIN_DATA=cfg["plugin_data"])
     # A package's server runs only once the person has turned it on with its tools accepted, never on the
     # package's word alone.
     cfg["enabled"] = cfg["enabled"] and overrides.get("enabled") is True and isinstance(cfg["tools"].get("catalog"), dict)
     return cfg
 
 
-def read_plugin_mcp_child(plugin_id: str, server_key: str) -> dict:
-    """Read an installed declaration for setup even while its parent is off."""
+def read_plugin_mcp_child(plugin_id: str, server_key: str, *, own: bool = False) -> dict:
+    """Read an installed declaration for setup even while its parent is off. *own*: without what the person set."""
     from row_bot.plugins.installer import _source_for_preparation
     from row_bot.plugins.manifest import parse_manifest
     manifest = parse_manifest(_source_for_preparation(plugin_id))
@@ -177,7 +180,7 @@ def read_plugin_mcp_child(plugin_id: str, server_key: str) -> dict:
     entry = next((s for s in manifest.provides.mcp_servers if s["id"] == server_key), None)
     if entry is None:
         raise ValueError("plugin_child_unavailable")
-    return _read_entry(manifest, entry, server_key)
+    return _read_entry(manifest, entry, server_key, own=own)
 
 
 def _resolve_mapping(plugin_id: str, raw: Any) -> dict[str, str]:

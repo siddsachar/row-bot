@@ -17,6 +17,7 @@ from row_bot import profile_restore
 from row_bot.application import client_data_backup as data
 from row_bot.application import profile_backup
 from tests.subsystem.client_protocol.test_protocol_security import _native_proof, bootstrap, client_app
+from tests.subsystem.mcp.test_capability_configuration_controls import command, execute, intent
 
 pytestmark = pytest.mark.subsystem
 
@@ -235,6 +236,66 @@ def test_another_device_downloads_the_last_backup_it_was_shown(places):
         active["value"] = False
         signed_out = client.get(DOWNLOAD, headers=headers)
         assert signed_out.status_code == 401 and signed_out.json()["code"] == "authentication_required"
+
+
+def _an_app_added(profile: Path, monkeypatch, typed: str) -> None:
+    """A server added in Settings › Apps › Advanced, then a second one: the first save's file was replaced."""
+    from row_bot import tasks
+    from row_bot.mcp_client import config
+    monkeypatch.setattr(config, "CONFIG_PATH", profile / "mcp_servers.json")
+    monkeypatch.setattr(config, "DATA_DIR", profile)
+    monkeypatch.setattr(config, "_config_cache", None)
+    monkeypatch.setattr(tasks, "_DB_PATH", str(profile / "tasks.db"))
+    for setup in (intent("Notes", env={"NOTES_KEY": typed}),
+                  intent("Board", transport="streamable_http", command="", url="https://board.example.test/mcp",
+                         headers={"Authorization": f"Bearer {typed}"})):
+        assert execute(command(setup))["status"] == "completed"
+
+
+@pytest.mark.platform
+@pytest.mark.parametrize("remote", [False, True], ids=["Back up now", "Download"])
+def test_a_backup_right_after_adding_a_server_holds_nothing_typed_for_it(places, monkeypatch, remote):
+    profile, backups = places
+    typed = "k7Qx9vR2mP4tL8wZ3nB6"
+    client, _service, _active = client_app(remote=remote)
+    with client:
+        headers = bootstrap(client)[1] if remote else _native_proof(client)[1]
+        _an_app_added(profile, monkeypatch, typed)
+        archive = _backed_up(client, headers, backups)
+        content = archive.read_bytes()
+        if remote:
+            content = client.get(DOWNLOAD, params={"name": archive.name}, headers=headers).content
+    with zipfile.ZipFile(io.BytesIO(content)) as bundle:
+        held = {name: bundle.read(name) for name in bundle.namelist()}
+    assert {"mcp_servers.json", "tasks.db"} <= set(held)
+    assert [name for name, body in held.items() if typed.encode() in body or ".row-bot-edit-recovery" in name] == []
+    again = json.loads(held[profile_backup.MANIFEST])["sign_in_again"]
+    assert [item["name"] for item in again if item["kind"] == "mcp"] == ["Notes", "Board"]
+
+
+def test_an_older_backup_restores_without_what_its_saves_had_replaced(places):
+    profile, _backups = places
+    typed, packed = "k7Qx9vR2mP4tL8wZ3nB6", io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as bundle:
+        bundle.writestr(profile_backup.MANIFEST, json.dumps({
+            "format": profile_backup.FORMAT, "format_version": 1, "app_version": "5.5.2",
+            "created_at": "2026-12-01T09:00:00+00:00"}))
+        bundle.writestr("mcp_servers.json", '{"servers": {"Notes": {"command": "notes", "env": {"NOTES_KEY": ""}}}}')
+        for name in ("previous", "candidate"):
+            bundle.writestr(f".row-bot-edit-recovery/{uuid4()}/{name}",
+                            json.dumps({"servers": {"Notes": {"command": "notes", "env": {"NOTES_KEY": typed}}}}))
+    client, _service, _active = client_app(remote=True)
+    with client:
+        _handshake, headers = bootstrap(client)
+        upload = _uploaded(client, headers, packed.getvalue())
+        reviewed = _command(client, headers, "inspect_restore", upload_id=upload)
+        assert reviewed.status_code == 200, reviewed.text
+        confirmed = _command(client, headers, "restore", review_id=reviewed.json()["review"]["review_id"])
+        assert confirmed.status_code == 200, confirmed.text
+        assert _settled(client, headers)["job"]["status"] == "completed"
+    assert profile_restore.apply_pending(profile)["status"] == "applied"
+    assert json.loads((profile / "mcp_servers.json").read_text(encoding="utf-8"))["servers"]["Notes"]["command"] == "notes"
+    assert [path for path in profile.rglob("*") if path.is_file() and typed.encode() in path.read_bytes()] == []
 
 
 def test_a_downloaded_name_is_sent_safely_in_both_header_forms(places):

@@ -558,7 +558,7 @@ def _about(row: dict, validate: Callable[[], None], plan: dict | None, cfg: dict
     about = {"license": row["license"], "source_url": row["source_url"], "pin": row["pin"], "identifier": row["id"],
              "destination": setup.get("destination", "") if setup.get("execution") == "hosted" else "",
              "runs_locally": setup.get("execution", "local") == "local" and row["kind"] != "skill",
-             "saved_key": bool(setup.get("credential_configured")) and setup.get("auth_mode") == "api_key",
+             "saved_key": plans.key_saved(cfg or {}, setup),
              "signs_in": setup.get("auth_mode") == "oauth", "signed_in": bool(setup.get("credential_configured")),
              "requirements": [{"label": r["label"][:96], "available": bool(r["available"])} for r in setup.get("requirements", [])][:16],
              "access": plans.current_access(row), "package": "", "files": [], "profiles": [], "ways": _ways(row),

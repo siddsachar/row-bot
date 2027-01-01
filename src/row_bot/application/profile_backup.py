@@ -32,8 +32,8 @@ from typing import TYPE_CHECKING, Iterable
 
 from row_bot import file_replace, kept_copies, profile_restore
 from row_bot.chat_file_delete import HELD
-from row_bot.profile_restore import (SECRET_ENTRIES, SECRET_NAMES, beside_a_database, is_outside, kept_in_place,
-                                     outside_profile)
+from row_bot.profile_restore import (SECRET_ENTRIES, SECRET_NAMES, beside_a_database, is_outside, kept_by_a_save,
+                                     kept_in_place, outside_profile)
 
 if TYPE_CHECKING:
     from row_bot.disk_space import Shortfall
@@ -111,7 +111,7 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
             if path.is_symlink() or not path.is_file():
                 continue
             relative = path.relative_to(data_dir)
-            if any(SECRET_NAMES.fullmatch(part) for part in relative.parts):
+            if any(SECRET_NAMES.fullmatch(part) for part in relative.parts) or kept_by_a_save(relative.parts):
                 continue
             if is_outside(relative.parts, outside):
                 continue  # the workspace and this backup's own folder, when they sit in the data folder
@@ -185,25 +185,63 @@ def _scrub_workflows(database: Path) -> int:
     return scrubbed
 
 
+def _without_keys(servers: object) -> list[str]:
+    """Take the keys out of these apps' settings, in place (``archived_settings``); the apps that had one. An app whose
+    settings can't be taken apart keeps only its name: it never stops the backup, and is never copied as it is."""
+    from row_bot.mcp_client.archived_settings import without_keys
+    from row_bot.mcp_client.recipe_values import accepted_recipe
+
+    touched = []
+    if servers is None:
+        return touched
+    if not isinstance(servers, dict):
+        raise ValueError("unexpected shape")
+    for name, server in servers.items():
+        try:
+            servers[name], had = without_keys(server, lambda server=server: accepted_recipe(server))
+        except Exception as error:
+            logger.warning("Backup holds only the name of an app whose settings couldn't be read: %s", type(error).__name__)
+            servers[name], had = {"enabled": False}, True
+        if had:
+            touched.append(str(name))
+    return touched
+
+
 def _scrub_mcp(text: str) -> tuple[str, list[str]]:
-    """Blank MCP header and environment values (they can hold keys)."""
-    try:
-        document = json.loads(text)
-    except ValueError:
-        return text, []
-    touched: list[str] = []
-    servers = document.get("servers") if isinstance(document, dict) else None
-    if isinstance(servers, dict):
-        for name, server in servers.items():
-            if not isinstance(server, dict):
-                continue
-            for key in ("headers", "env"):
-                values = server.get(key)
-                if isinstance(values, dict) and any(values.values()):
-                    server[key] = {item: "" for item in values}
-                    if name not in touched:
-                        touched.append(str(name))
+    """The apps' settings without their keys, and the apps that had one."""
+    document = json.loads(text)
+    if not isinstance(document, dict):
+        raise ValueError("unexpected shape")
+    touched = _without_keys(document.get("servers"))
     return json.dumps(document, indent=2), touched
+
+
+def _leave_to_the_package(plugin_id: str, children: object) -> None:
+    """Drop what was saved for a plugin's apps exactly as the plugin itself has it: it is filled in from there."""
+    from row_bot.mcp_client.recipe_values import accepted_recipe
+
+    for key, child in children.items() if isinstance(children, dict) else ():
+        fields = [field for field in ("env", "headers") if isinstance(child, dict) and isinstance(child.get(field), dict)]
+        recipe = accepted_recipe({"source": {"kind": "plugin", "plugin_id": plugin_id, "server_id": key}}) if fields else {}
+        for field in fields:
+            said = recipe.get(field) or {}
+            child[field] = {name: value for name, value in child[field].items() if name not in said or said[name] != value}
+
+
+def _scrub_plugins(text: str) -> tuple[str, list[str]]:
+    """The plugins' settings, the same way: a plugin's apps keep what the person set for them there."""
+    document = json.loads(text)
+    if not isinstance(document, dict):
+        raise ValueError("unexpected shape")
+    touched: list[str] = []
+    for plugin_id, record in document.items():
+        if isinstance(record, dict):
+            _leave_to_the_package(plugin_id, record.get("mcp"))
+            touched += _without_keys(record.get("mcp"))
+    return json.dumps(document, indent=2), touched
+
+
+_APP_SETTINGS = {"mcp_servers.json": _scrub_mcp, "plugin_state.json": _scrub_plugins}
 
 
 def _sign_in_again(data_dir: Path, mcp: list[str], webhooks: int) -> list[dict]:
@@ -310,8 +348,15 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
                     archive.write(copy, arcname)
                     total += copy.stat().st_size
                     copy.unlink()
-                elif arcname == "mcp_servers.json":
-                    text, mcp = _scrub_mcp(path.read_text(encoding="utf-8"))
+                elif arcname in _APP_SETTINGS:
+                    try:
+                        text, touched = _APP_SETTINGS[arcname](path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError, RecursionError) as error:
+                        # What it holds can't be told, so it isn't copied as it is.
+                        logger.warning("Backup left out %s: %s", arcname, type(error).__name__)
+                        skipped.append(arcname)
+                        continue
+                    mcp += [name for name in touched if name not in mcp]
                     archive.writestr(arcname, text)
                     total += len(text.encode())
                 else:
@@ -395,7 +440,7 @@ def inspect_backup(archive: Path, *, app_version: str | None = None) -> dict:
                     raise BackupError("backup_invalid")
                 # Machine-local files (caches, logs, locks) that another version
                 # still wrote are skipped, never restored (B181).
-                if kept_in_place(parts[0]):
+                if kept_in_place(parts[0]) or kept_by_a_save(parts):
                     continue
                 size += member.file_size
             if size > MAX_BYTES:
@@ -449,6 +494,8 @@ def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                     continue
                 if kept_in_place(PurePosixPath(member.filename).parts[0]):
                     continue  # machine-local: never restored (B181)
+                if kept_by_a_save(PurePosixPath(member.filename).parts):
+                    continue  # an older backup that held it
                 if beside_a_database(PurePosixPath(member.filename).name):
                     continue  # an older backup's journal of a write in progress: its databases are whole without it
                 if is_outside(PurePosixPath(member.filename).parts, kept):

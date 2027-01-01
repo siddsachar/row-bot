@@ -205,6 +205,14 @@ def _index(ref: str) -> dict | None:
         raise McpAuthError("mcp_credentials_unavailable") from None
 
 
+def credentials_missing(ref: str) -> bool:
+    """Whether nothing is saved for *ref* here, as after a restore on another computer. False when that can't be told."""
+    try:
+        return _index(ref) is None
+    except (McpAuthError, secret_store.SecretStoreError):
+        return False
+
+
 @_serialized
 def read_credentials(ref: str) -> dict:
     value = _index(ref)
@@ -626,7 +634,8 @@ def discover_sign_in(url: str, *, reviewed: bool = False) -> dict:
 
 def transport_options(name: str, cfg: dict, *, validate=lambda: None) -> tuple[dict, dict]:
     """Resolve explicit secret bindings at use, leaving saved configs redacted."""
-    effective = copy.deepcopy(cfg)
+    from row_bot.mcp_client.recipe_values import with_recipe_values
+    effective = copy.deepcopy(with_recipe_values(cfg))
     metadata = validate_metadata(cfg.get("auth"))
     ref = metadata.get("credential_ref")
     options = {}
