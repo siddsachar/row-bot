@@ -56,6 +56,11 @@ export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
     notice:
       "Your requests go to TrustedRouter, which passes them to the model's provider.",
   },
+  quicksilverpro: {
+    url: 'https://quicksilverpro.io/dashboard/',
+    notice:
+      'Your requests go to QuickSilver Pro, which passes them to the compute partners that run its models.',
+  },
 };
 
 /** Recommended first in Setup; every other API-key provider sits under "More providers". */
