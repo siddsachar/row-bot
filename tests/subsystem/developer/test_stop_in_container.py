@@ -173,7 +173,8 @@ def test_the_script_ends_a_commands_whole_tree_and_no_other(tmp_path):
         _until(lambda: runs[0].poll() is not None)
         _gone, alive = psutil.wait_procs(families[0], timeout=5)
         assert not [item for item in alive if item.status() != psutil.STATUS_ZOMBIE]
-        assert subprocess.run(script, capture_output=True, text=True, timeout=20, check=False).stdout.strip() == "0"
+        # The child's last ``sleep 0.2`` may have begun after the script looked. Row-Bot repeats it until nothing is left.
+        _until(lambda: subprocess.run(script, capture_output=True, text=True, timeout=20, check=False).stdout.strip() == "0")
         assert all(item.is_running() for item in families[1])
     finally:
         for run in runs:
