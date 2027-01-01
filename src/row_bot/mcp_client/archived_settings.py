@@ -230,8 +230,8 @@ def _text(value: str, name: str = "") -> str:
                 begin = len(value) - len(rest[1:].lstrip())
                 return value[:begin] + _clean(value[begin:], label[1])
     if name.lower() in ("header", "headers") and (sent := re.match(r"[A-Za-z0-9_-]+:\s*", value)):
-        plain = sent[0].rstrip(": ").lower() in ("accept", "content-type", "user-agent") or _elsewhere(value[sent.end():])
-        return value if plain else sent[0] + PLACEHOLDER
+        if any(_names_a_key(part) for part in re.split(r"[-_]", sent[0].rstrip(": "))):  # ``X-Auth-User: …``
+            return sent[0] + _clean(value[sent.end():], "authorization")
     return _line(value)
 
 
