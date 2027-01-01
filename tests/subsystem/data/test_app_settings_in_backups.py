@@ -203,7 +203,7 @@ def test_a_packages_app_gets_what_the_package_sets_after_a_restore(plugin_module
 
 def test_an_app_in_a_shape_of_its_own_never_stops_the_backup(owner, tmp_path):
     odd = {"List": {"command": "npx", "env": [f"API_KEY={TYPED}"]}, "Text": {"url": "https://notes.example.test", "headers": f"A: {TYPED}"},
-           "Nested": {"command": "npx", "inputs": [{"key": [TYPED]}], "tools": {"apiKey": [[TYPED]]}}, "Only a text": TYPED, "Number": 7, "Odd time": {"command": "npx", "connect_timeout": "soon", "env": {"A": TYPED}},
+           "Nested": {"command": "npx", "inputs": [{"key": [TYPED]}], "tools": {"apiKey": [[TYPED]]}}, "Only a text": TYPED, "Number": 7,
            "Strange source": {"command": "npx", "source": TYPED, "env": {"A": {"b": TYPED}}}}
     config.CONFIG_PATH.write_text(json.dumps({"servers": {**odd, "Good": {"command": "npx", "args": ["--port", "80"]}}}), encoding="utf-8")
 
@@ -211,7 +211,6 @@ def test_an_app_in_a_shape_of_its_own_never_stops_the_backup(owner, tmp_path):
 
     servers = json.loads(members["mcp_servers.json"])["servers"]
     assert _holding(members) == [] and servers["Good"] == {"command": "npx", "args": ["--port", "80"]} and set(odd) < set(servers)
-    assert servers["Odd time"] == {"command": "npx", "connect_timeout": "soon", "env": {"A": ""}}
     assert set(odd) <= {item["name"] for item in json.loads(members[backup.MANIFEST])["sign_in_again"]}
 
 

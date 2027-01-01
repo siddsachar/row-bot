@@ -16,20 +16,17 @@ from row_bot.integrations import facts
 from row_bot.integrations import index
 from row_bot.mcp_client import auth, config, marketplace, runtime
 from row_bot.mcp_client.recipe_values import LEFT_OUT, with_recipe_values
+from row_bot.mcp_client.secret_migration import migrate
+from row_bot.plugins.portable import package_id
 from tests.helpers import install_plans
 from tests.subsystem.integrations.test_runtimes import bundled, context  # noqa: F401
 from tests.subsystem.mcp.test_bundles import MANIFEST, archive
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
-from tests.subsystem.plugins.conftest import MemoryKeyring
+from tests.subsystem.plugins.conftest import MemoryKeyring, plugin_modules_at  # noqa: F401
+from tests.subsystem.plugins.test_portable_packages import SOURCE, package
 
 pytestmark = [pytest.mark.platform, pytest.mark.mcp_transport]
 FIRST, AGAIN = "synthetic-key-before", "synthetic-key-typed-again"
-
-
-# Apps somebody adds by hand: no recipe says what they need.
-OWN = {"My web app": ({"transport": "streamable_http", "url": "https://notes.example.test/mcp"}, "headers",
-                      {"Authorization": "Bearer " + FIRST, "X-Team": "notes"}),
-       "My program": ({"transport": "stdio", "command": "synthetic", "args": ["serve"]}, "env", {"NOTES_KEY": FIRST, "WORKSPACE": "acme"})}
 
 
 def _a_bundle() -> dict:
@@ -54,7 +51,7 @@ def _connected(item: dict, given: dict) -> None:
 
 def _on_another_computer(data: Path, *, older: bool) -> None:
     """Backed up, restored and opened where the keychain has none of its keys. ``older``: the way backups were made
-    before 5.6, without any value of a header or variable, or a word about it."""
+    before 5.6, without any value of a header or variable."""
     runtime.shutdown()
     made = Path(backup.create_backup(data, data.parent / "backups")["path"])
     if older:
@@ -66,13 +63,7 @@ def _on_another_computer(data: Path, *, older: bool) -> None:
                     document = json.loads(content)
                     for server in document["servers"].values():
                         server.update({field: dict.fromkeys(server.get(field) or {}, "") for field in ("headers", "env")})
-                    for server_name, fields in OWN.items():
-                        if server_name in document["servers"]:
-                            del document["servers"][server_name]["auth"]
-                            document["servers"][server_name][fields[1]] = dict.fromkeys(fields[2], "")
                     content = json.dumps(document).encode()
-                if name == backup.MANIFEST:
-                    content = json.dumps({key: value for key, value in json.loads(content).items() if key != "asks_again"}).encode()
                 target.writestr(name, content)
         made = earlier
     backup.stage_restore(made, data, source_name=made.name)
@@ -161,36 +152,88 @@ def test_a_key_typed_again_after_a_restore_reaches_the_app(bundled, tmp_path, ap
     install_plans.start(context(inputs={**given, "api_key": AGAIN}), plan_id=str(uuid4()), item_id=row["id"], intent="settings",
                         digest=plan["digest"])
 
-    name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items()
-                       if cfg.get("auth") and name not in ("Synthetic", "Other"))
+    name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items() if cfg.get("auth"))
     launch, _options = auth.transport_options(name, saved)
     assert {field: launch[field] for field in receives} == receives
 
 
-@pytest.mark.parametrize("older", [False, True], ids=["", "older backup"])
-@pytest.mark.parametrize("app", OWN)
-def test_an_app_added_by_hand_asks_for_all_that_was_typed_again(bundled, tmp_path, app, older):
-    """Backed up before Row-Bot was ever closed, so its key wasn't in the computer's key store yet."""
-    settings, field, values = OWN[app]
+WEB = {"transport": "streamable_http", "url": "https://notes.example.test/mcp"}
+
+
+def _from_a_package(entry: dict):
+    def add(tmp_path: Path, modules_at) -> str:
+        source, identity = package(tmp_path / "package"), package_id(SOURCE, "example.notes")
+        described = json.loads((source / "mcp.json").read_text(encoding="utf-8"))
+        (source / "mcp.json").write_text(json.dumps({**described, "mcpServers": {"packed": entry}}), encoding="utf-8")
+        modules = modules_at(tmp_path)
+        assert modules["installer"].install_plugin(identity, source_dir=source, source_ref=SOURCE).success
+        return "packed"
+    return add
+
+
+def _from_the_catalog(tmp_path: Path, modules_at) -> str:
+    entry = next(entry for entry in marketplace.CURATED_STARTER_CATALOG
+                 if (entry.metadata or {}).get("auth_bindings") and (entry.install or {}).get("url"))
+    _saved_as(entry.name, marketplace.entry_to_server_config(entry))
+    return entry.name
+
+
+def _by_hand(tmp_path: Path, modules_at) -> str:
+    """Its key as typed, and then Row-Bot is opened again, which puts it in the computer's key store."""
+    _saved_as("By hand", {**WEB, "headers": {"Authorization": "Bearer " + FIRST}})
+    migrate()
+    config._config_cache = None
+    assert FIRST not in config.CONFIG_PATH.read_text(encoding="utf-8")
+    return "By hand"
+
+
+def _saved_as(name: str, cfg: dict) -> None:
     document = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
-    document["servers"][app] = {**settings, field: dict(values), "enabled": False}
+    document["servers"][name] = {**cfg, "enabled": False}
     config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
     config._config_cache = None
+    facts.invalidate()
 
-    _on_another_computer(tmp_path, older=older)
 
-    saved = config.read_saved_configuration().document["servers"][app]
-    assert FIRST not in json.dumps(saved)
-    with pytest.raises(auth.McpAuthError, match="mcp_sign_in_required"):  # It never starts without them.
-        auth.transport_options(app, config.normalize_server_config(app, saved))
-    runtime._update_status(app, status="failed", last_error="mcp_sign_in_required")
-    row = next(row for row in facts.inventory()[0] if row["name"] == app)
-    assert row["readiness"] == "needs_key"
-    _, plan = api.read_item(owner_id="owner", item_id=row["id"], intent="settings")
-    fields = next(step for step in plan["steps"] if step["type"] == "inputs")["inputs"]
-    assert {item["name"]: item["saved"] for item in fields} == dict.fromkeys(values, False)
-    again = {item["key"]: values[item["name"]].replace(FIRST, AGAIN) for item in fields}
-    install_plans.start(context(inputs=again), plan_id=str(uuid4()), item_id=row["id"], intent="settings", digest=plan["digest"])
+@pytest.mark.parametrize(("add", "typed", "field", "receives"), [
+    pytest.param(_from_a_package({"type": "streamable-http", "url": WEB["url"],
+                                  "headers": {"Authorization": "Bearer ${STANDIN_KEY}", "X-Team": "${STANDIN_TEAM}"}}),
+                 {"standin_key": "{}", "standin_team": "red"}, "headers", {"Authorization": "Bearer {}", "X-Team": "red"}, id="a package's web app"),
+    pytest.param(_from_a_package({"type": "stdio", "command": "node", "args": ["server.js"],
+                                  "env": {"API_KEY": "${MY_KEY}", "SPACE": "${MY_TEAM}-prod"}}),
+                 {"my_key": "{}", "my_team": "red"}, "env", {"API_KEY": "{}", "SPACE": "red-prod"}, id="a package's program"),
+    pytest.param(_from_the_catalog, {"": "{}"}, "headers", {"": "{}"}, id="a web app of the catalog"),
+    pytest.param(_by_hand, {"authorization": "Bearer {}"}, "headers", {"Authorization": "Bearer {}"}, id="a web app added by hand"),
+])
+def test_a_key_reaches_its_own_place_before_and_after_a_restore(bundled, plugin_modules_at, tmp_path, add, typed, field, receives):
+    def received(key: str) -> dict:
+        facts.invalidate()
+        rows = facts.inventory()[0]
+        row = next(row for row in [*rows, *(child for row in rows for child in row["children"])]
+                   if row["kind"] == "mcp" and row["name"] == name)
+        _, plan = api.read_item(owner_id="owner", item_id=row["id"], intent="settings")
+        asked = [item["key"] for item in next(step for step in plan["steps"] if step["type"] == "inputs")["inputs"]]
+        given = {known or asked[0]: value.replace("{}", key) for known, value in typed.items()}
+        assert set(asked) == set(given)
+        shown = install_plans.start(context(inputs=given), plan_id=(plan_id := str(uuid4())), item_id=row["id"], intent="settings",
+                                    digest=plan["digest"])
+        if shown["pause"] == "access":
+            step = next(step for step in shown["steps"] if step["id"] == shown["current_step"])
+            shown = install_plans.go_on(context(tools_digest=step["access"]["tools_digest"]), plan_id)
+        assert shown["state"] == "completed", shown
+        target = row["target"] if row["target"].get("plugin_id") else None
+        saved_name, cfg = next((saved, cfg) for saved, cfg in config.read_saved_configuration(target).document["servers"].items()
+                               if saved == name or cfg.get("source", {}).get("server_id") == name)
+        sent = auth.transport_options(saved_name, config.normalize_server_config(saved_name, cfg))[0][field]
+        return {header: value for header, value in sent.items() if not header.startswith("PLUGIN_")}
 
-    launch, _ = auth.transport_options(app, config.normalize_server_config(app, config.read_saved_configuration().document["servers"][app]))
-    assert launch[field] == {name: value.replace(FIRST, AGAIN) for name, value in values.items()}
+    name = add(tmp_path, plugin_modules_at)
+    first = received(FIRST)
+    if "" not in receives:
+        assert first == {header: value.replace("{}", FIRST) for header, value in receives.items()}
+    assert FIRST in json.dumps(first)
+
+    _on_another_computer(tmp_path, older=False)
+    plugin_modules_at(tmp_path)
+
+    assert received(AGAIN) == {header: value.replace(FIRST, AGAIN) for header, value in first.items()}

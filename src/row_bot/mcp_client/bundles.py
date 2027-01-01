@@ -363,10 +363,9 @@ def _here() -> str:
     return {"win32": "win32", "darwin": "darwin"}.get(sys.platform, "linux")
 
 
-def launch(manifest: bytes) -> dict:
-    """How the manifest of a bundle that was checked before starts it on this computer, as templates."""
-    command, args, env, _found = _launch(json.loads(manifest.decode("utf-8-sig"))["server"]["mcp_config"], _here())
-    return {"command": command, "args": args, "env": env}
+def environment(manifest: bytes) -> dict[str, str]:
+    """The variables the manifest of a bundle that was checked before sets on this computer, as templates."""
+    return _launch(json.loads(manifest.decode("utf-8-sig"))["server"]["mcp_config"], _here())[2]
 
 
 def read(data: bytes, *, platform: str | None = None) -> Bundle:

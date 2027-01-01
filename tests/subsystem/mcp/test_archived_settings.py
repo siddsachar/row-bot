@@ -7,8 +7,7 @@ import time
 
 import pytest
 
-from row_bot.mcp_client import auth
-from row_bot.mcp_client.archived_settings import PLACEHOLDER, asked_again, without_keys
+from row_bot.mcp_client.archived_settings import PLACEHOLDER, without_keys
 
 pytestmark = pytest.mark.subsystem
 
@@ -192,30 +191,6 @@ def test_headers_or_variables_in_a_shape_of_their_own_go_whole(value):
     for field in ("headers", "env"):
         assert without_keys({"command": "npx", field: value}) == ({"command": "npx", field: {}}, True)
     assert without_keys({"command": "npx", "env": None}) == ({"command": "npx", "env": None}, False)
-
-
-def test_what_its_recipe_says_letter_by_letter_stays():
-    """A long ID in a public address, or an image by its digest, can look like a key."""
-    link, image = f"https://notes.example.test/api/apps/{LONG}/mcp", f"ghcr.io/notes/mcp@sha256:{LONG * 2}"
-    public = {"url": link, "command": "docker", "args": ["run", "--key", image], "source": {"url": link}}
-    server = {**public, "managed_launch": {"id": "a1", "args": ["--key", image]}}
-    assert without_keys(server, lambda: public) == (server, False)
-    assert LONG not in json.dumps(without_keys(server)[0])
-    typed = {**server, "args": [*server["args"], "--token", SHORT]}
-    kept, touched = without_keys(typed, lambda: public)
-    assert touched and SHORT not in json.dumps(kept) and kept["url"] == link and "managed_launch" not in kept
-
-
-def test_an_emptied_value_is_asked_for_again_unless_something_else_fills_it_in():
-    typed = {"command": "synthetic", "env": {"NOTES_KEY": SHORT, "TEAM": "7", "EMPTY": "", "PATH": "/opt"}}
-    asked = asked_again("Notes", without_keys(typed)[0], typed)
-    assert asked["env"] == {"EMPTY": "", "PATH": ""}  # Empty before, and one no key may set.
-    assert [item["name"] for item in asked["auth"]["bindings"]] == ["NOTES_KEY", "TEAM"] and auth.validate_metadata(asked["auth"])
-    for other in ({"source": {"marketplace": "curated"}}, {"bundle": {"upload": "a"}}, {"auth": {"mode": "oauth"}}):
-        server = {**typed, **other, "env": {"TEAM": ""}}
-        assert asked_again("Notes", server) == server
-    saved = {**typed, "env": {"TEAM": ""}, "auth": {**asked["auth"], "bindings": asked["auth"]["bindings"][:1]}}
-    assert asked_again("Notes", saved)["auth"] == asked["auth"]  # A key already kept elsewhere stays what it was.
 
 
 def test_an_app_whose_key_is_in_this_computers_key_store_is_to_be_signed_in_to_again():

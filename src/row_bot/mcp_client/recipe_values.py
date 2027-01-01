@@ -65,8 +65,8 @@ def accepted_recipe(cfg: Mapping[str, Any]) -> dict[str, Any]:
 def _recipe(cfg: Mapping[str, Any]) -> dict[str, Any]:
     source = cfg.get("source") or {}
     if cfg.get("bundle"):  # Its files are checked against what was agreed to right before it starts.
-        from row_bot.mcp_client.packages import bundle_recipe
-        return bundle_recipe(dict(cfg))
+        from row_bot.mcp_client.packages import bundle_env
+        return {"env": env} if (env := bundle_env(dict(cfg))) else {}
     if source.get("kind") == "plugin":  # A package holds its own, checked when it was added.
         from row_bot.plugins.mcp import read_plugin_mcp_child
         return read_plugin_mcp_child(str(source.get("plugin_id")), str(source.get("server_id")), own=True)

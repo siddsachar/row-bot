@@ -17,7 +17,6 @@ device is validated the same way, from a staging file in the kept-in-place
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
@@ -186,11 +185,10 @@ def _scrub_workflows(database: Path) -> int:
     return scrubbed
 
 
-def _without_keys(servers: object, *, own: bool = True) -> list[str]:
+def _without_keys(servers: object) -> list[str]:
     """Take the keys out of these apps' settings, in place (``archived_settings``); the apps that had one. An app whose
-    settings can't be taken apart keeps only its name: it never stops the backup, and is never copied as it is. *own*:
-    these are whole apps, not what was set for a plugin's."""
-    from row_bot.mcp_client.archived_settings import asked_again, without_keys
+    settings can't be taken apart keeps only its name: it never stops the backup, and is never copied as it is."""
+    from row_bot.mcp_client.archived_settings import without_keys
     from row_bot.mcp_client.recipe_values import accepted_recipe
 
     touched = []
@@ -200,11 +198,7 @@ def _without_keys(servers: object, *, own: bool = True) -> list[str]:
         raise ValueError("unexpected shape")
     for name, server in servers.items():
         try:
-            kept, had = without_keys(server, lambda server=server: accepted_recipe(server))
-            if had and own:
-                with contextlib.suppress(ValueError, TypeError, KeyError, AttributeError):  # It is cleaned already.
-                    kept = asked_again(str(name), kept, server)
-            servers[name] = kept
+            servers[name], had = without_keys(server, lambda server=server: accepted_recipe(server))
         except Exception as error:
             logger.warning("Backup holds only the name of an app whose settings couldn't be read: %s", type(error).__name__)
             servers[name], had = {"enabled": False}, True
@@ -243,7 +237,7 @@ def _scrub_plugins(text: str) -> tuple[str, list[str]]:
     for plugin_id, record in document.items():
         if isinstance(record, dict):
             _leave_to_the_package(plugin_id, record.get("mcp"))
-            touched += _without_keys(record.get("mcp"), own=False)
+            touched += _without_keys(record.get("mcp"))
     return json.dumps(document, indent=2), touched
 
 
@@ -390,7 +384,6 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
                 "documents_left_out": documents,
                 "sign_in_again": _sign_in_again(data_dir, mcp, webhooks),
                 "skipped": skipped,
-                "asks_again": True,
             }
             archive.writestr(MANIFEST, json.dumps(manifest, indent=2))
         file_replace.replace(partial, target)
@@ -481,23 +474,6 @@ def saved_tool_settings(archive: Path) -> bytes | None:
             return None
 
 
-def _ask_again(settings: Path, names: set[str]) -> None:
-    """An older backup left the values of these apps empty without saying that they have to be typed again."""
-    from row_bot.mcp_client.archived_settings import asked_again
-
-    try:
-        document = json.loads(settings.read_text(encoding="utf-8"))
-        servers = document["servers"]
-        for name in names & servers.keys():
-            try:
-                servers[name] = asked_again(name, servers[name])
-            except (ValueError, TypeError, KeyError, AttributeError) as error:
-                logger.warning("An app of an older backup stays as it was saved: %s", type(error).__name__)
-        settings.write_text(json.dumps(document, indent=2), encoding="utf-8")
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        logger.warning("The apps of an older backup stay as they were saved: %s", type(error).__name__)
-
-
 def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                   app_version: str | None = None, outside: Iterable[Path] = ()) -> dict:
     """Unpack a validated archive for the next start; the profile is untouched.
@@ -530,8 +506,6 @@ def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(member) as source, open(target, "wb") as sink:
                     shutil.copyfileobj(source, sink)
-            if json.loads(bundle.read(MANIFEST)).get("asks_again") is not True:
-                _ask_again(staged / "mcp_servers.json", {item["name"] for item in info["sign_in_again"] if item["kind"] == "mcp"})
     except BaseException:
         profile_restore.cancel(data_dir)
         raise
