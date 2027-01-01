@@ -537,20 +537,38 @@ def test_throwing_one_change_away_leaves_the_others_waiting_with_their_files(imp
 
 
 def test_a_change_is_not_thrown_away_while_its_import_runs(imports, monkeypatch):
+    """A discard from a second window before each file of the import: refused, and the import ends whole."""
     d = imports
-    change = d.pending({"file.txt": "before\n"}, {"file.txt": "after\n"})
+    change = d.pending({"one.txt": "1\n", "two.txt": "2\n"}, {"one.txt": "1 new\n", "two.txt": "2 new\n"})
     review = d.imports.review_workspace_import(d.workspace.id, "chat", change.id)
-    prepare, refused = d.edits.prepare_reviewed_patch, []
+    publish, refused = d.edits.publish_text_revision, []
 
     def meanwhile(*args, **kwargs):
         with pytest.raises(ValueError) as caught:
             _throw_away(d, change)
         refused.append(str(caught.value))
-        return prepare(*args, **kwargs)
-    monkeypatch.setattr(d.edits, "prepare_reviewed_patch", meanwhile)
-    assert d.apply(review).status == "imported"
-    assert refused == ["operation_pending"]
-    assert (d.root / "file.txt").read_bytes() == b"after\n"
+        return publish(*args, **kwargs)
+    monkeypatch.setattr(d.edits, "publish_text_revision", meanwhile)
+    result = d.apply(review)
+    assert result.status == "imported" and set(result.files_applied) == {"one.txt", "two.txt"}
+    assert refused == ["operation_pending"] * 2
+    assert (d.root / "one.txt").read_bytes() == b"1 new\n" and (d.root / "two.txt").read_bytes() == b"2 new\n"
+    with pytest.raises(ValueError, match="sandbox_change_unavailable"):  # "Those container changes are gone."
+        _throw_away(d, change)
+
+
+def test_a_change_is_not_thrown_away_while_another_chat_works_in_the_folder(imports):
+    from row_bot import agent_runs
+
+    d = imports
+    change = d.pending({"file.txt": "before\n"}, {"file.txt": "after\n"})
+    agent_runs.create_agent_run(run_id="theirs", kind="workflow", status="running", thread_id="other chat")
+    assert agent_runs.acquire_agent_write_lock(f"developer:{d.workspace.id}", "theirs", thread_id="other chat")
+    with pytest.raises(ValueError, match="operation_pending"):
+        _throw_away(d, change)
+    assert d.sandbox.get_pending_change(change.id).waiting
+    agent_runs.release_agent_write_lock(run_id="theirs")
+    assert _throw_away(d, change).total == 0
 
 
 def test_an_import_does_not_start_while_its_change_is_thrown_away(imports, monkeypatch):
