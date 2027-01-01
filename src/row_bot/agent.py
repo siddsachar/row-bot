@@ -35,6 +35,7 @@ from row_bot.providers import deferred_tools
 from row_bot.providers.capabilities import PROMPT_CACHE_SYSTEM_BREAKPOINT_ROUTES, prompt_cache_route
 from row_bot.providers.inline_thinking import InlineThinking, split_inline_thinking
 from row_bot import prompt_prefix_diff
+from row_bot import cut_calls
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
@@ -9436,6 +9437,7 @@ def _computer_other_work(call: dict[str, Any]) -> Iterator[None]:
         yield
 
 
+@cut_calls.told_if_closed
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     from row_bot.application.attachment_context import tool_attachment_scope
     from row_bot.runtime.executions import current_execution, generation_registry
