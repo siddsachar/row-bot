@@ -488,6 +488,7 @@ def _outbound_names() -> set[str]:
 
 def actions(conversation_id: str, first_message_id: str) -> list[dict[str, Any]]:
     """What this run's turns did outside Row-Bot, read from the tool results in its conversation."""
+    from row_bot import cut_calls
     from row_bot.tools.x_posting import _NOT_SURE
     messages = _run_messages(conversation_id, first_message_id)
     if not messages:
@@ -504,7 +505,8 @@ def actions(conversation_id: str, first_message_id: str) -> list[dict[str, Any]]
         first, _newline, rest = content.partition("\n")
         said = rest if first.startswith("Approval: ") else content
         found.append({"tool": name, "title": _title(name), "result": _first_line(said) or "Done.",
-                      "link": link.group(0).rstrip(".,") if link else "", "unsure": _NOT_SURE in content})
+                      "link": link.group(0).rstrip(".,") if link else "",
+                      "unsure": _NOT_SURE in content or content.startswith(cut_calls.MARK)})
     return found
 
 

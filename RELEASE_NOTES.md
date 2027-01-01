@@ -336,6 +336,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   blink, and the docked Buddy shows a turn's progress as it happens.
 - **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
   **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
+- **Nothing is sent twice after a restart** - if Row-Bot closed while it was sending, ordering or changing something,
+  that step now says it may have gone through or not. Whether you press **Resume**, try again or write on, Row-Bot looks
+  first and asks you before it does it again. Before, **Resume** could do it a second time without a word.
 - **A waiting message stays until you send it** - if Row-Bot stopped just as it was about to send a message you had
   waiting, or couldn't save it to the chat, the message locked or disappeared after a restart. It now stays above the
   message box until you send, edit or discard it. Thanks to @Dripping5384. (#2132)
