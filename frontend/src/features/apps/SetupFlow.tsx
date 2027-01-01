@@ -813,9 +813,15 @@ export function hostOf(place: string) {
   }
 }
 
+/** What an app that has its access already keeps, in the server's words; '' for one still to be asked about. */
+function keepsAccess(plan: InstallPlan) {
+  return plan.steps.find((step) => step.type === 'access')?.access?.keeps ?? '';
+}
+
 /** Setting up an app that signs in: what it may do is asked first, so its sign-in asks for only that. */
 function asksAccess(plan: InstallPlan) {
   return (
+    !keepsAccess(plan) &&
     ['connect', 'turn_on', 'fix', 'switch'].includes(plan.intent) &&
     plan.steps.some(
       (step) =>
@@ -844,7 +850,7 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
   if (plan.intent === 'sign_in')
     lines.push(
       `You sign in to ${name} in your browser, and choose what to allow.`,
-      'What you chose for its tools stays as it is.',
+      keepsAccess(plan) || 'What you chose for its tools stays as it is.',
     );
   if (['connect', 'add', 'fix', 'turn_on', 'switch'].includes(plan.intent)) {
     for (const destination of consent.destinations)
@@ -874,7 +880,9 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
           ? 'You’re signed in already. It can only do what you allowed then; its Access can allow more later.'
           : 'You’re signed in already.',
       );
-    if (
+    if (types.get('access') === 'pending' && keepsAccess(plan))
+      lines.push(keepsAccess(plan));
+    else if (
       types.get('access') === 'pending' &&
       !asksAccess(plan) &&
       !signedIn?.limited

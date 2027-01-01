@@ -472,6 +472,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Clearer app sign-ins** - when a service stops taking an app's sign-in or key, the chat says so at once and shows
   the app's card, instead of waiting two minutes for an empty error. A refused sign-in says why, **Sign in again**
   starts from your earlier choice, and connecting right after signing in waits until it's done.
+- **Fix keeps an app's access and says what it is** - **Fix**, **Sign in again** and **Change settings** no longer ask
+  what the app can do again. They say what it keeps, such as "Keeps the access you gave it: Ask before changes", and
+  show new or changed actions first: a change among them needs approval or is off.
 - **Changing one app leaves the others connected** - connecting another app, or allowing one more, no longer ends an
   online app's connection at its next request.
 - **Online apps connect again by themselves** - an app that lost its connection, as after a laptop's sleep or a Wi-Fi

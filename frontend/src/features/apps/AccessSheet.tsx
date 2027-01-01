@@ -99,7 +99,7 @@ export default function AccessSheet({
     if (open && access) {
       setPreset(access.preset);
       // A custom policy stays as it is until the person changes a tool.
-      setOverrides(asSet(access));
+      setOverrides(access.keeps ? {} : asSet(access));
     }
   }, [open, access]);
   const tools = access?.tools ?? [];
@@ -113,7 +113,14 @@ export default function AccessSheet({
       tool.state === 'ask' &&
       (readsOnly ? tool.effect !== 'read_only' : tool.effect === 'spends'),
   );
-  const choosing = changes && !readsOnly && !(chosen && !change);
+  // It has its access already: what it may do stays, and only its new or changed tools are shown to be allowed.
+  const keeps = change ? '' : (access?.keeps ?? '');
+  const choosing = changes && !readsOnly && !(chosen && !change) && !keeps;
+  // What it says comes from what its tools do, never from the choice alone.
+  const makes = tools.filter(
+    (tool) => tool.effect !== 'read_only' && tool.state !== 'off',
+  );
+  const unasked = makes.some((tool) => tool.state === 'use');
   const title = change
     ? `Change what ${name} can do`
     : `Here's what ${name} can do`;
@@ -122,21 +129,28 @@ export default function AccessSheet({
       open={open}
       title={title}
       description={
-        choosing
-          ? 'Choose how much it can do on its own. You can change this later.'
-          : !changes
-            ? 'It only looks things up: it cannot change anything.'
-            : readsOnly || access?.preset === 'read_only'
-              ? credits.length
-                ? 'It looks things up, as you chose. Its Access can allow changes later.'
-                : 'It looks things up only, as you chose. Its Access can allow changes later.'
-              : 'Its changes need approval, as you chose. You can change this later.'
+        keeps
+          ? 'Look over what is new, then allow it. You can change this later.'
+          : choosing
+            ? 'Choose how much it can do on its own. You can change this later.'
+            : !changes
+              ? 'It only looks things up: it cannot change anything.'
+              : unasked
+                ? 'It can make changes without asking. You can change this later.'
+                : !makes.length ||
+                    ((readsOnly || access?.preset === 'read_only') &&
+                      makes.length === credits.length)
+                  ? credits.length
+                    ? 'It looks things up, as you chose. Its Access can allow changes later.'
+                    : 'It looks things up only, as you chose. Its Access can allow changes later.'
+                  : 'Its changes need approval, as you chose. You can change this later.'
       }
       onOpenChange={(value) => {
         if (!value) onCancel();
       }}
     >
       <div className="stack">
+        {keeps && <p>{keeps}</p>}
         {choosing && (
           <fieldset className="access-presets">
             <legend className="visually-hidden">Access</legend>
@@ -180,7 +194,7 @@ export default function AccessSheet({
             the first time in each chat.
           </p>
         )}
-        {!choosing && credits.length > 0 && (
+        {!choosing && !keeps && credits.length > 0 && (
           <p className="settings-help">
             You allowed it to use your credits. It asks{' '}
             {credits.every((tool) => tool.effect === 'spends')
@@ -210,7 +224,7 @@ export default function AccessSheet({
                   </span>
                   <Select
                     aria-label={`What ${readable(tool)} may do`}
-                    value={overrides[tool.name] ?? ''}
+                    value={overrides[tool.name] ?? (keeps ? tool.state : '')}
                     onChange={(event) => {
                       const value = event.target.value as
                         PlanTool['state'] | '';
@@ -220,7 +234,7 @@ export default function AccessSheet({
                       setOverrides(next);
                     }}
                   >
-                    {preset !== 'custom' && (
+                    {preset !== 'custom' && !keeps && (
                       <option value="">As chosen above</option>
                     )}
                     {!tool.always_asks && (
@@ -261,17 +275,22 @@ export default function AccessSheet({
             disabled={busy || !access}
             onClick={() =>
               access &&
-              onAllow({
-                // Every tool says its own state; only one its sign-in doesn't cover signs in again.
-                preset:
-                  preset !== 'custom'
-                    ? preset
-                    : access.limited
-                      ? 'read_only'
-                      : 'ask',
-                overrides,
-                tools_digest: access.tools_digest,
-              })
+              onAllow(
+                keeps
+                  ? // Only what was changed here: everything else stays as it is.
+                    { overrides, tools_digest: access.tools_digest }
+                  : {
+                      // Every tool says its own state; only one its sign-in doesn't cover signs in again.
+                      preset:
+                        preset !== 'custom'
+                          ? preset
+                          : access.limited
+                            ? 'read_only'
+                            : 'ask',
+                      overrides,
+                      tools_digest: access.tools_digest,
+                    },
+              )
             }
           >
             {change ? 'Save' : 'Allow'}
