@@ -308,7 +308,7 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
     saved = cfg.get("input_values") or {}
     help_url = app.key_url if app else ""
     keep = (app.name,) if app else ()
-    stored = bool(setup.get("credential_configured")) and setup.get("auth_mode") == "api_key"
+    stored = key_saved(cfg, setup)
     found = [{"key": b["key"], "label": "API key" if b["key"] in {"api_key", "token"} else inputs.label(b["name"], keep),
               "secret": True, "required": True, "target": b["kind"], "name": b["name"], "template": b.get("prefix", "") + "{value}",
               "default": "", "choices": [], "help_url": help_url, "description": "", "format": "string", "saved": stored}
@@ -322,6 +322,13 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
                       "description": description, "format": item.get("format", "string"),
                       "saved": item["secret"] and stored})
     return found[:32]
+
+
+def key_saved(cfg: dict, setup: dict) -> bool:
+    """Whether its key is on this computer: a restored connection names one that stayed behind."""
+    from row_bot.mcp_client.auth import credentials_missing
+    return (bool(setup.get("credential_configured")) and setup.get("auth_mode") == "api_key"
+            and not credentials_missing(str((cfg.get("auth") or {}).get("credential_ref") or "")))
 
 
 def _unseen(cfg: dict, setup: dict) -> bool:
@@ -1359,7 +1366,7 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
     legacy = [b for b in setup["bindings"] if b["kind"] != "input"]
     keys = {b["key"]: given.get(b["key"], "").strip() for b in legacy}
     # Changing settings later: a saved key left blank is kept; typing any key replaces them all.
-    keeping = (record["intent"] == "settings" and setup["credential_configured"] and setup["auth_mode"] == "api_key"
+    keeping = (record["intent"] == "settings" and key_saved(cfg, setup)
                and not any(keys.values()) and not any(given.get(i["key"], "").strip() for i in declared if i["secret"]))
     if keeping:
         declared = [dict(item, required=False) if item["secret"] else item for item in declared]

@@ -1,6 +1,7 @@
 """An app's saved settings as a backup holds them: without what signs in.
 
-Header and variable values are always blanked. A link and a start command stay readable, so the app can still be
+Header and variable values are blanked, unless they only name values kept elsewhere (``Bearer {api_key}``): that is
+where a key typed again after a restore goes. A link and a start command stay readable, so the app can still be
 recognised after a restore; only the part that works like a password is replaced (``PLACEHOLDER``). What a pasted
 setup brought besides is checked the same way. A text that names a key and can't be taken apart safely (a quote left
 open, JSON cut short) is replaced whole: a placeholder too many is better than a key. Around a placeholder the text
@@ -46,6 +47,7 @@ _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 _WAY = re.compile(r"(bearer|basic|token|apikey)\s+", re.IGNORECASE)  # The word before the key in ``Authorization``.
 # A name for a value kept elsewhere: ``{token}``, ``${NOTES_KEY}``, ``${input:notes}``, ``$NOTES_KEY``, ``%NOTES_KEY%``.
 _ELSEWHERE = re.compile(r"\$?\{(?:(?:env|input):)?[A-Za-z_][A-Za-z0-9_.-]*\}|\$[A-Z][A-Z0-9_]*(?![A-Za-z0-9])|%[A-Z][A-Z0-9_]*%")
+_PLAIN = re.compile(r"[A-Za-z]{1,15}|[A-Za-z0-9]{1,4}|\d{1,7}")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _LABEL = re.compile(r"(?:\$|--?|/)?(?:env:)?([A-Za-z_][A-Za-z0-9_.\[\]-]*)", re.IGNORECASE)
 _BEFORE_JSON = re.compile(r"-{0,2}[A-Za-z_][A-Za-z0-9_.-]*[:=]\s*(?=[\[{])")
@@ -63,11 +65,14 @@ class _Unclear(Exception):
 
 
 def without_keys(server: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """A copy of one app's settings without its keys, and whether anything had to go."""
+    """A copy of one app's settings without its keys, and whether it has to be signed in to again: something had to go,
+    or its key is kept elsewhere."""
     kept: dict[str, Any] = {}
+    inputs, auth = server.get("inputs"), server.get("auth")
+    declared = {"bundle", *(item.get("key") for item in inputs if isinstance(item, dict))} if isinstance(inputs, list) else set()
     for key, value in server.items():
         if key in _VALUES and isinstance(value, dict):
-            kept[key] = {name: "" for name in value}
+            kept[key] = _blanked(value, declared)
         elif key in _OWN:
             kept[key] = value if key in _NEVER_TYPED else _copied(value)
         else:
@@ -75,7 +80,19 @@ def without_keys(server: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     touched = any(kept[key] != value and (key not in _VALUES or any(value.values())) for key, value in server.items())
     if "managed_launch" in kept and any(kept.get(key) != server.get(key) for key in ("managed_launch", *_PREPARED_FOR)):
         del kept["managed_launch"]  # Prepared for another start command: the app then says it has to be prepared again.
-    return kept, touched
+    return kept, touched or isinstance(auth, dict) and bool(auth.get("credential_ref"))
+
+
+def _blanked(values: dict[str, Any], declared: set[Any] = frozenset()) -> dict[str, Any]:
+    """Headers or variables without their values. Text beside a name (``{workspace}-prod``) is an app's own template
+    only when the app declares what it names; anywhere else it could be a password with braces in it."""
+    kept = {}
+    for name, value in values.items():
+        stays = isinstance(value, str) and (_elsewhere(value) or (
+            bool(names := _ELSEWHERE.findall(value)) and all(text[:1] == "{" and text[1:-1] in declared for text in names)
+            and all(_PLAIN.fullmatch(piece) for piece in re.split(r"[^A-Za-z0-9]+", _ELSEWHERE.sub(" ", value)) if piece)))
+        kept[name] = value if stays else ""
+    return kept
 
 
 def _copied(value: Any) -> Any:
@@ -101,7 +118,7 @@ def _clean(value: Any, name: str = "") -> Any:
     """*value* without its keys. *name* is what it is saved under, or the flag before it."""
     if isinstance(value, dict):
         if name.lower() in ("header", *_VALUES):
-            return {key: "" for key in value}
+            return _blanked(value)
         return {key: _clean(inner, str(key)) for key, inner in value.items()}
     if isinstance(value, list):
         return [_clean(inner, name) for inner in value] if _names_a_key(name) else _arguments(value)

@@ -846,6 +846,13 @@ def bundle_root(cfg: dict) -> str:
     return str(_folder(launch["id"])) if kind(cfg) == "mcpb" and _PACKAGE_ID.fullmatch(str(launch.get("id", ""))) else ""
 
 
+def bundle_env(cfg: dict) -> dict[str, str]:
+    """The variables an unpacked bundle sets on this computer, as templates."""
+    from row_bot.mcp_client import bundles
+    root = bundle_root(cfg)
+    return bundles.environment(contained_path(Path(root), "manifest.json").read_bytes()) if root else {}
+
+
 def check_launch(cfg: dict, *, check: Callable[[], None] = lambda: None,
                  progress: Callable[[int, int], None] = lambda done, total: None) -> None:
     """The launch gate: read every file of a reviewed package again and refuse one that isn't as reviewed. It comes

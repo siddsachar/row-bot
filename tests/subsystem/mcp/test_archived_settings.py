@@ -139,7 +139,7 @@ KEPT = {
     "ordinary JSON": _args('{"region":"eu", "folders":["/data"],"deep":{"on":true}}'),
     "names of values kept elsewhere": _args("--api-key", "${NOTES_KEY}", "--header", "Authorization: Bearer {token}",
                                             "--token=${env:NOTES_TOKEN}", '{"apiKey":"${input:notes}"}', "--password", "%NOTES_PASS%"),
-    "what Row-Bot saved": {"inputs": [{"key": "notes_token", "name": "NOTES_TOKEN", "secret": True, "default": ""}], "auth": {"credential_ref": "9f3c1be27a4d4e0c8b6f2a7d51e0c3aa"}, 
+    "what Row-Bot saved": {"inputs": [{"key": "notes_token", "name": "NOTES_TOKEN", "secret": True, "default": ""}], "auth": {"mode": "api_key", "binding": "9f3c1be27a4d4e0c8b6f2a7d51e0c3aa" * 2}, 
                            "tools": {"enabled": {"get_token": True}, "catalog": {"get_token": LONG}},
                            "managed_launch": {"id": GUID, "digest": "sha256:9f3c1be27a4d4e0c8b6f2a7d51e0c3aa", "args": ["--port", "80"]},
                            "bundle": {"sha256": "sha256:9f3c1be27a4d4e0c8b6f2a7d51e0c3aa", "url": f"{SITE}/notes.mcpb"}},
@@ -162,6 +162,19 @@ def test_a_key_is_left_out_and_the_rest_stays(name):
 @pytest.mark.parametrize("name", KEPT)
 def test_a_setting_that_is_no_key_stays_as_it_is(name):
     assert without_keys(KEPT[name]) == (KEPT[name], False)
+
+
+def test_a_header_or_variable_that_only_names_values_kept_elsewhere_stays():
+    server = {"headers": {"Authorization": "Bearer {api_key}", "X-Site": "{site}-prod", "X-Typed": f"{{site}}{LONG}", "X-Plain": "fast"},
+              "env": {"NOTES_TOKEN": "${NOTES_TOKEN}", "LIB": "{bundle}/server/lib", "NOTES_PASSWORD": "Pa{ss}word"},
+              "inputs": [{"key": "api_key"}, {"key": "site"}]}
+    kept, touched = without_keys(server)
+    assert touched and kept["headers"] == {**server["headers"], "X-Typed": "", "X-Plain": ""}
+    assert kept["env"] == {**server["env"], "NOTES_PASSWORD": ""}
+    ready = {"env": {"NOTES_TOKEN": "{api_key}"}, "inputs": server["inputs"]}
+    assert without_keys(ready) == (ready, False)
+    saved = {**ready, "auth": {"credential_ref": "9f3c1be27a4d4e0c8b6f2a7d51e0c3aa"}}
+    assert without_keys(saved) == (saved, True)  # Its key stays in this computer's key store.
 
 
 @pytest.mark.parametrize("change", [{"args": ["--api-key", LONG]}, {"args": ["run", f"--token={SHORT}"]}, {"url": f"{SITE}/?key={SHORT}"}])
