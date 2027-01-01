@@ -226,6 +226,7 @@ export class WorkspaceImportsSession {
     });
   }
   async discard(io: WorkspaceImportsProps, row: WorkspaceImportSummary) {
+    if (this.state.reading) return; // A second press while the first one runs.
     await this.query(async () => ({
       page: await io.discard(row),
       shifted: false,

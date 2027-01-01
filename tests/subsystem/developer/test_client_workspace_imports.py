@@ -5,6 +5,7 @@ import os
 import subprocess
 import copy
 import uuid
+from dataclasses import replace
 
 import pytest
 from tests.subsystem.developer.test_client_workspace_edits import domain as domain
@@ -533,6 +534,58 @@ def test_throwing_one_change_away_leaves_the_others_waiting_with_their_files(imp
     shadow = _in_the_container(d, {"file.txt": "three\n", "only.txt": "b\n"})
     assert [item.pending_change_id for item in _throw_away(d, first).items] == [second.id]
     assert (shadow / "file.txt").read_bytes() == b"three\n" and (shadow / "only.txt").read_bytes() == b"a\n"
+
+
+def test_a_change_is_not_thrown_away_while_its_import_runs(imports, monkeypatch):
+    d = imports
+    change = d.pending({"file.txt": "before\n"}, {"file.txt": "after\n"})
+    review = d.imports.review_workspace_import(d.workspace.id, "chat", change.id)
+    prepare, refused = d.edits.prepare_reviewed_patch, []
+
+    def meanwhile(*args, **kwargs):
+        with pytest.raises(ValueError) as caught:
+            _throw_away(d, change)
+        refused.append(str(caught.value))
+        return prepare(*args, **kwargs)
+    monkeypatch.setattr(d.edits, "prepare_reviewed_patch", meanwhile)
+    assert d.apply(review).status == "imported"
+    assert refused == ["operation_pending"]
+    assert (d.root / "file.txt").read_bytes() == b"after\n"
+
+
+def test_an_import_does_not_start_while_its_change_is_thrown_away(imports, monkeypatch):
+    d = imports
+    change = d.pending({"file.txt": "before\n"}, {"file.txt": "after\n"})
+    review = d.imports.review_workspace_import(d.workspace.id, "chat", change.id)
+    discard, results = d.sandbox.discard_pending_change, []
+
+    def meanwhile(*args, **kwargs):
+        results.append(d.apply(review))
+        return discard(*args, **kwargs)
+    monkeypatch.setattr(d.sandbox, "discard_pending_change", meanwhile)
+    assert _throw_away(d, change).total == 0
+    assert [(result.imported, result.files_applied) for result in results] == [(False, ())]
+    assert (d.root / "file.txt").read_bytes() == b"before\n"
+    # The code folder is free again afterwards.
+    later = d.pending({"file.txt": "before\n"}, {"file.txt": "later\n"})
+    assert d.apply(d.imports.review_workspace_import(d.workspace.id, "chat", later.id)).status == "imported"
+
+
+def test_another_chat_s_or_folder_s_change_is_never_thrown_away(imports):
+    d = imports
+    mine = d.pending({"file.txt": "before\n"}, {"file.txt": "mine\n"})
+    theirs = d.sandbox._record_pending_change(d.workspace, "other chat", "theirs", {"file.txt": "mine\n"}, {"file.txt": "theirs\n"})
+    elsewhere = d.sandbox._record_pending_change(replace(d.workspace, id="dev_elsewhere"), "chat", "elsewhere",
+                                                 {"file.txt": "a\n"}, {"file.txt": "b\n"})
+    shadow = _in_the_container(d, {"file.txt": "theirs\n"})
+    for change in (theirs, elsewhere):
+        raw = next(raw for raw in d.sandbox._load_pending_payload()["changes"] if raw["id"] == change.id)
+        with pytest.raises(ValueError, match="sandbox_change_unavailable"):
+            d.imports.discard_workspace_import(d.workspace.id, "chat", change.id,
+                                               expected_revision=d.sandbox.pending_change_revision(raw))
+    assert _throw_away(d, mine).total == 0
+    assert d.sandbox.get_pending_change(theirs.id).waiting and d.sandbox.get_pending_change(elsewhere.id).waiting
+    assert (shadow / "file.txt").read_bytes() == b"theirs\n"
 
 
 def test_only_a_waiting_change_as_it_was_shown_is_thrown_away(imports, monkeypatch):

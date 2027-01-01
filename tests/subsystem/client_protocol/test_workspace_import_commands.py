@@ -130,3 +130,18 @@ def test_partial_import_recovers_original_after_expired_nonce_without_republishi
         assert final.status_code == 200 and final.json()['status'] == 'imported', final.text
         assert (d.root / 'file.txt').stat().st_ino == identity
         assert len(d.ledger.list_change_sets(workspace_id=d.workspace.id)) == 1
+
+
+def test_only_the_person_can_throw_a_change_away(imports):
+    """A request from this computer without the person's sign-in, such as a command Row-Bot runs, changes nothing."""
+    d = imports
+    pending = d.pending({'file.txt': 'before\n'}, {'file.txt': 'after\n'})
+    binding = d.resources.list_bindings('chat').bindings[0].binding_id
+    revision = d.imports.list_workspace_imports(d.workspace.id, 'chat').items[0].revision
+    app = create_client_platform_app(_isolated_service(), choices=lambda: {'models': [], 'capabilities': []})
+    with TestClient(app, base_url='http://localhost', client=('127.0.0.1', 12345)) as client:
+        _, headers = bootstrap(client)
+        answer = client.post(f'/api/v1/conversations/chat/workspaces/{binding}/imports/discard', headers=headers,
+                             json={'pending_change_id': pending.id, 'expected_revision': revision})
+        assert answer.status_code in {401, 403}, answer.text
+    assert d.sandbox.get_pending_change(pending.id).waiting

@@ -124,6 +124,30 @@ it('throws a refused change away, after asking', async () => {
   expect(screen.queryByLabelText('Saved patch')).toBeNull();
   expect(screen.getByText('No saved container changes.')).toBeVisible();
 });
+it('throws a change away once, however fast the second press comes', async () => {
+  const p = props({
+    discard: vi
+      .fn()
+      .mockResolvedValueOnce({
+        items: [],
+        snapshot_revision: 'empty',
+        next_cursor: null,
+        total: 0,
+      })
+      .mockRejectedValue({ code: 'sandbox_change_unavailable' }),
+  });
+  const session = new WorkspaceImportsSession(p.scope);
+  render(<WorkspaceImports {...p} session={session} />);
+  await selectPatch();
+  await act(() =>
+    Promise.all([session.discard(p, row), session.discard(p, row)]),
+  );
+  expect(p.discard).toHaveBeenCalledOnce();
+  expect(p.onImported).toHaveBeenCalledOnce();
+  expect(
+    screen.getByText('Thrown away. Your code folder is unchanged.'),
+  ).toBeVisible();
+});
 it("keeps the change when it can't be thrown away yet, and says why", async () => {
   const p = props({
     discard: vi.fn().mockRejectedValue({ code: 'generation_active' }),
