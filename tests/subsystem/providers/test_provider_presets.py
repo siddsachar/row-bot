@@ -221,8 +221,35 @@ def test_trustedrouter_reads_modalities_and_parameters_and_gets_only_the_bearer_
     assert get_provider_definition("trustedrouter").risk_label == "third_party_router"
 
 
-# Fields only TrustedRouter's list is read by, as another list might carry them: saying the opposite of the row's
-# own fields, missing, or in a shape nobody expects.
+def test_aigrow_lists_its_chat_models_with_their_tools_images_and_context(monkeypatch, cloud_cache):
+    # The row shape AIGROW's /v1/models answers: every row is "type": "model", described as OpenRouter's rows are.
+    def row(model_id, name, inputs, outputs, context, **extra):
+        return {"id": model_id, "object": "model", "type": "model", "name": name, "display_name": name,
+                "context_window": context, "context_length": context,
+                "architecture": {"input_modalities": inputs, "output_modalities": outputs}, **extra}
+
+    seen = _serve(monkeypatch, "aigrow", {"object": "list", "data": [
+        row("gpt-6.1-sol", "GPT-6.1 Sol", ["text", "image", "file"], ["text"], 1_050_000,
+            supported_parameters=["max_tokens", "reasoning_effort", "tools", "tool_choice"]),
+        row("example-text", "Example Text", ["text"], ["text"], 131_072, supported_parameters=["max_tokens"]),
+        row("example-canvas", "Example Canvas", ["text", "image"], ["image"], 32_000),
+    ]})
+
+    assert models.fetch_cloud_models("aigrow") == 2
+    assert seen["url"] == "https://aigrow.gg/v1/models"
+    assert seen["headers"] == {"Authorization": "Bearer aigrow-key"}
+    listed = {key for key in cloud_cache if key.startswith("model:aigrow:")}
+    assert listed == {"model:aigrow:gpt-6.1-sol", "model:aigrow:example-text"}
+    seeing = _snapshot("aigrow", "gpt-6.1-sol")
+    assert seeing["tool_calling"] is True and "image" in seeing["input_modalities"]
+    assert models.get_cloud_model_context("model:aigrow:gpt-6.1-sol") == 1_050_000
+    text_only = _snapshot("aigrow", "example-text")
+    assert text_only["tool_calling"] is False and "image" not in text_only["input_modalities"]
+    assert get_provider_definition("aigrow").risk_label == "third_party_router"
+
+
+# Fields only the lists of OpenRouter's shape (TrustedRouter's and AIGROW's) are read by, as another list might carry
+# them: saying the opposite of the row's own fields, missing, or in a shape nobody expects.
 @pytest.mark.parametrize("extra", [
     {"architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]},
      "supported_parameters": ["temperature"]},
@@ -231,8 +258,8 @@ def test_trustedrouter_reads_modalities_and_parameters_and_gets_only_the_bearer_
     {"architecture": None, "supported_parameters": None},
     {"architecture": "transformer", "supported_parameters": {"tools": True}},
 ], ids=["no-tools-no-text", "sees-images", "null", "odd"])
-@pytest.mark.parametrize("provider_id", sorted(set(PRESETS) - {"trustedrouter"}))
-def test_no_other_list_is_read_by_trustedrouters_fields(monkeypatch, provider_id, extra):
+@pytest.mark.parametrize("provider_id", sorted(preset.id for preset in PRESETS.values() if not preset.openrouter_rows))
+def test_no_other_list_is_read_by_those_fields(monkeypatch, provider_id, extra):
     from row_bot.providers import capability_catalog
 
     catalogue = {name: {"known/reader-1": {"context": 64_000, "output": ["text"], "tool_call": True},

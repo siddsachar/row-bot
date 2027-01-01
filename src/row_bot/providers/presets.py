@@ -90,6 +90,8 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "ML", risk_label="third_party_router"),
         ProviderPreset("trustedrouter", "TrustedRouter", "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY",
                        "credits", "TR", risk_label="third_party_router", openrouter_rows=True, key_check_path="/key"),
+        ProviderPreset("aigrow", "AIGROW", "https://aigrow.gg/v1", "AIGROW_API_KEY",
+                       "credits", "AG", risk_label="third_party_router", openrouter_rows=True),
     )
 }
 
