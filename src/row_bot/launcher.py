@@ -3085,11 +3085,13 @@ def _wait_for_window_ready(proc: subprocess.Popen, ready_file: Path) -> str:
 
 
 def _open_browser_if_window_fails(window: subprocess.Popen, port: int) -> threading.Thread:
-    """A window that crashes after it opened opens the browser, once: closing or quitting it doesn't."""
+    """A window that crashes after it opened opens the browser, once: closing or quitting it doesn't.
+
+    The Mac's Quit asks the window to end (SIGTERM) before this launcher hears of it: that is no crash either."""
 
     def watch() -> None:
         code = window.wait()
-        if (code in (0, _WINDOW_QUIT_EXIT_CODE) or window.pid in _ENDED_HERE or _EXIT_REQUESTED.is_set()
+        if (code in (0, _WINDOW_QUIT_EXIT_CODE, -signal.SIGTERM) or window.pid in _ENDED_HERE or _EXIT_REQUESTED.is_set()
                 or _BROWSER_AFTER_WINDOW_FAILED.is_set()):
             return
         _BROWSER_AFTER_WINDOW_FAILED.set()
