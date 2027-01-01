@@ -89,6 +89,13 @@ export function createWorkspaceImportSessions(controller: ClientController) {
             signal,
           ),
         ),
+      discard: (row) =>
+        query(() =>
+          controller.discardWorkspaceImport(conversation, binding.binding_id, {
+            pending_change_id: row.pending_change_id,
+            expected_revision: row.revision,
+          }),
+        ),
       review: async (row, signal) =>
         checkReview(
           await query(() =>

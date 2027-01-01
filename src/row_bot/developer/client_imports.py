@@ -202,6 +202,18 @@ def _pending(rows: list[dict], identity: str) -> dict:
     return value
 
 
+def discard_workspace_import(resource_id: str, conversation_id: str, pending_change_id: str, *, expected_revision: str,
+                             validate: Callable[[], None] = lambda: None) -> WorkspaceImportPage:
+    """Throw a change away that wasn't imported, and return what is left. The code folder isn't touched."""
+    from row_bot.runtime import executions
+    workspace, _, rows = _saved(resource_id, conversation_id, validate)
+    _pending(rows, pending_change_id)
+    if executions.generation_registry.active(conversation_id):  # Its command may be working on those copies.
+        raise ValueError("generation_active")
+    sandbox_runtime.discard_pending_change(workspace, pending_change_id, expected_revision=expected_revision)
+    return list_workspace_imports(resource_id, conversation_id, validate=validate)
+
+
 def _bounded_patch(row: dict) -> str:
     try:
         patch = row["patch"]

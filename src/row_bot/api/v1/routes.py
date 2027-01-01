@@ -13227,6 +13227,29 @@ def create_router(
         return await respond(request, dto.WorkspaceImportPatch, asdict(result))
 
     @router.post(
+        "/conversations/{conversation_id}/workspaces/{binding_id}/imports/discard"
+    )
+    async def workspace_import_discard(
+        conversation_id: str, binding_id: str, request: Request
+    ) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.WorkspaceImportDiscardRequest, 4096)
+        identity, validate = await import_authority(
+            conversation_id, binding_id, request, current
+        )
+        from row_bot.developer.client_imports import discard_workspace_import
+
+        result = await call(
+            discard_workspace_import,
+            identity,
+            conversation_id,
+            body.pending_change_id,
+            expected_revision=body.expected_revision,
+            validate=validate,
+        )
+        return await respond(request, dto.WorkspaceImportPage, asdict(result))
+
+    @router.post(
         "/conversations/{conversation_id}/workspaces/{binding_id}/imports/review"
     )
     async def workspace_import_review(

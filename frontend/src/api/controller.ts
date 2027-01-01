@@ -7021,6 +7021,21 @@ export class ClientController {
       throw clientError({ code: 'protocol_incompatible' });
     return result;
   };
+  discardWorkspaceImport = (
+    conversation: string,
+    binding: string,
+    change: import('./types').WorkspaceImportDiscardRequest,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.discardWorkspaceImport)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.discardWorkspaceImport(
+        conversation,
+        binding,
+        change,
+        signal,
+      );
+    });
   reviewWorkspaceImport = (
     conversation: string,
     binding: string,

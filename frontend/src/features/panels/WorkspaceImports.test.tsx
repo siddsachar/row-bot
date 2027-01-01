@@ -4,8 +4,10 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { OverlayProvider } from '../../ui/overlays';
 import WorkspaceImports, {
   WorkspaceImportsSession,
   type WorkspaceImportsProps,
@@ -86,6 +88,7 @@ function props(
       result(id),
     ),
     receipt: vi.fn().mockResolvedValue(null),
+    discard: vi.fn().mockResolvedValue({ ...page, items: [], total: 0 }),
     onImported: vi.fn(),
     ...overrides,
   };
@@ -96,6 +99,43 @@ async function selectPatch() {
   );
   await screen.findByLabelText('Saved patch');
 }
+it('throws a refused change away, after asking', async () => {
+  const p = props();
+  render(
+    <OverlayProvider>
+      <WorkspaceImports {...p} />
+    </OverlayProvider>,
+  );
+  await selectPatch();
+  fireEvent.click(screen.getByRole('button', { name: 'Throw away' }));
+  const question = await screen.findByRole('alertdialog');
+  expect(question).toHaveTextContent("This can't be undone.");
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  expect(p.discard).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'Throw away' }));
+  fireEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Throw away',
+    }),
+  );
+  await screen.findByText('Thrown away. Your code folder is unchanged.');
+  expect(p.discard).toHaveBeenCalledExactlyOnceWith(row);
+  expect(p.onImported).toHaveBeenCalledOnce();
+  expect(screen.queryByLabelText('Saved patch')).toBeNull();
+  expect(screen.getByText('No saved container changes.')).toBeVisible();
+});
+it("keeps the change when it can't be thrown away yet, and says why", async () => {
+  const p = props({
+    discard: vi.fn().mockRejectedValue({ code: 'generation_active' }),
+  });
+  const session = new WorkspaceImportsSession(p.scope);
+  render(<WorkspaceImports {...p} session={session} />);
+  await selectPatch();
+  await act(() => session.discard(p, row));
+  expect(screen.getByText(/Row-Bot is still answering/)).toBeVisible();
+  expect(p.onImported).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Saved patch')).toBeVisible();
+});
 it('opens only saved metadata and renders plain patch text without importing', async () => {
   const p = props();
   render(<WorkspaceImports {...p} />);

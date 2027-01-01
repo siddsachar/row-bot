@@ -117,7 +117,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "ApprovalRuleDraft", "ApprovalRuleView", "ApprovalRulePage", "ApprovalRuleCreate", "ApprovalRuleUpdate",
     "ApprovalRuleDryRunRequest", "ApprovalRuleCounts", "ApprovalRuleExample", "ApprovalRuleDryRun",
     "ArtifactBrandSuggestionRequest", "ArtifactBrandSuggestion", "WorkspaceEditableFile", "WorkspaceEditResult",
-    "WorkspaceImportPage", "WorkspaceImportPatch", "WorkspaceImportReviewRequest", "WorkspaceImportReview", "WorkspaceImportResult",
+    "WorkspaceImportPage", "WorkspaceImportPatch", "WorkspaceImportReviewRequest", "WorkspaceImportDiscardRequest", "WorkspaceImportReview", "WorkspaceImportResult",
     "WorkspaceUndoReviewRequest", "WorkspaceUndoReview", "WorkspaceUndoResult",
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
@@ -594,6 +594,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/editing", None, "WorkspaceEditableFile"),
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/imports", None, "WorkspaceImportPage"),
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/imports/patch", None, "WorkspaceImportPatch"),
+    ("post", "/conversations/{conversation_id}/workspaces/{binding_id}/imports/discard", "WorkspaceImportDiscardRequest", "WorkspaceImportPage"),
     ("post", "/conversations/{conversation_id}/workspaces/{binding_id}/imports/review", "WorkspaceImportReviewRequest", "WorkspaceImportReview"),
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/imports/commands/{command_id}", None, "WorkspaceImportResult"),
     ("post", "/conversations/{conversation_id}/workspaces/{binding_id}/imports/commands/{command_id}/review", "EmptyPayload", "WorkspaceImportReview"),
@@ -1798,6 +1799,8 @@ export const getWorkspaceImports = (base: string, proof: SessionProof, conversat
   jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports` + query({cursor}), 'WorkspaceImportPage', proof, 'GET', undefined, undefined, signal);
 export const getWorkspaceImportPatch = (base: string, proof: SessionProof, conversation: string, binding: string, pending: string, revision: string, offset: number, signal?: AbortSignal): Promise<WorkspaceImportPatch> =>
   jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports/patch` + query({pending_change_id:pending, revision, offset}), 'WorkspaceImportPatch', proof, 'GET', undefined, undefined, signal);
+export const discardWorkspaceImport = (base: string, proof: SessionProof, conversation: string, binding: string, change: WorkspaceImportDiscardRequest, signal?: AbortSignal): Promise<WorkspaceImportPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports/discard`, 'WorkspaceImportPage', proof, 'POST', change, undefined, signal);
 export const reviewWorkspaceImport = (base: string, proof: SessionProof, conversation: string, binding: string, pending: string, signal?: AbortSignal): Promise<WorkspaceImportReview> =>
   jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports/review`, 'WorkspaceImportReview', proof, 'POST', {pending_change_id:pending}, undefined, signal);
 export const getWorkspaceImportReceipt = (base: string, proof: SessionProof, conversation: string, binding: string, command: string, signal?: AbortSignal): Promise<WorkspaceImportResult> =>

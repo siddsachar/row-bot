@@ -414,6 +414,25 @@ def set_pending_change_aside(change_id: str, reason: str) -> None:
             return
 
 
+@_pending_mutation
+def discard_pending_change(workspace: DeveloperWorkspace, change_id: str, *, expected_revision: str) -> None:
+    """Throw a change away that wasn't imported, and put the container's copies of its files back to the code folder's."""
+    payload = _load_pending_payload()
+    row = next((raw for raw in payload["changes"] if raw.get("id") == change_id and not raw.get("imported")), None)
+    if row is None:
+        raise ValueError("sandbox_change_unavailable")
+    if pending_change_revision(row) != expected_revision:
+        raise ValueError("sandbox_change_revision_conflict")
+    payload["changes"] = [raw for raw in payload["changes"] if raw is not row]
+    _save_pending_payload(payload)
+    # A file that another waiting change has too stays as that change left it.
+    kept = {path for other in list_pending_changes(workspace_id=workspace.id) for path in other.files}
+    try:
+        restore_shadow_files(workspace, [path for path in row["files"] if path not in kept])
+    except (OSError, ValueError):
+        logger.warning("The container's copies were not put back after a change was thrown away", exc_info=True)
+
+
 def carry_over_pending_change(change: SandboxPendingChange, host_root: pathlib.Path) -> dict[str, str | None] | None:
     """The code folder's files with this change merged in, or None when it can't be carried over (B334).
 

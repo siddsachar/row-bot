@@ -428,6 +428,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Stop counts on the first press** - pressed just after the chat had changed, such as its name or approval level, Stop
   could be refused with "This changed somewhere else", and the answer went on until you pressed again. It now always
   stops it, and so does **Stop** on a helper.
+- **Throw away a container's changes** - changes you had refused waited for ever, and Save, Rebuild and Clean up stayed
+  greyed out with no reason. **Container changes** now has **Throw away** beside **Import selected changes**, and the
+  settings say why they're greyed out. Your code folder isn't touched.
 - **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer,
   Row-Bot asked for the same picture or video again, up to twice with OpenAI and Requesty and up to four times with
   Gemini Omni, though it may already have been made. It now asks again only when the provider says it's too busy to
