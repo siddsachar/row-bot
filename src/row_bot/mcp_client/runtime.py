@@ -148,6 +148,29 @@ _statuses: dict[str, McpServerStatus] = {}
 _stderr_tails: dict[str, list[str]] = {}  # What a server that failed to start last wrote, secrets masked (F22).
 
 
+# A web app that had connected and lost its connection (U193) is connected again when it is next used, and once by
+# itself some minutes later. Tries are spaced, each wait twice the last, so an app that stays away or drops every call
+# never loops; after a few that failed the person is told. Nothing here ever repeats a call.
+_RECONNECT_FIRST_WAIT, _RECONNECT_LONGEST_WAIT = 30.0, 600.0
+_RECONNECT_BY_ITSELF = 300.0
+_RECONNECT_STEADY = 600.0  # Connected this long, its next loss is a new one.
+_RECONNECT_TOLD_AFTER = 3
+_WEB_TRANSPORTS = {"streamable_http", "http", "streamable-http", "sse"}
+_reconnect_clock = time.monotonic
+
+
+@dataclass
+class _Lost:
+    """One app's lost connection: which one, how often it was tried again, and when it may be next."""
+    runtime: "McpServerRuntime"
+    tries: int = 0
+    failed: int = 0  # In a row.
+    next_at: float = 0.0
+
+
+_lost: dict[str, _Lost] = {}  # Kept while its new connection is up, so that one lost soon again still waits.
+
+
 class _StderrTail:
     """The last lines a stdio program writes to stderr, so a failed start can say why (F22)."""
 
@@ -840,10 +863,23 @@ class McpSignInEnded(RuntimeError):
                          "again, or change the key, on its page in Settings > Apps.")
 
 
+def _session_gone(exc: BaseException | None) -> bool:
+    """Whether a web app's connection is over though it still looks open: the service doesn't know its session (HTTP
+    404), or its stream has closed (SSE). Every later call would get the same answer."""
+    error = getattr(exc, "error", None)
+    return ((getattr(error, "code", None), getattr(error, "message", "")) in {
+                (32600, "Session terminated"), (-32000, "Connection closed")}
+            or type(exc).__name__ in {"ClosedResourceError", "BrokenResourceError"})
+
+
 class McpServerRuntime:
     def __init__(self, name: str, cfg: dict[str, Any]) -> None:
         self.name = name
         self.cfg = cfg
+        self.line: object = object()  # Shared with the connection that takes over when this one is lost.
+        self._again = False  # It takes over from a lost one.
+        self._up_at: float | None = None  # When it was ready for use.
+        self._loss_noted = False
         self._redact: tuple[str, ...] = ()  # Secret values this connection was given, never shown in its errors.
         self._stderr: _StderrTail | None = None
         self.runtime_id = str(uuid.uuid4())
@@ -938,14 +974,20 @@ class McpServerRuntime:
                 await self._discover_tools()
                 self._validate_launch()
             self._connected_admitted = True
+            self._up_at = _reconnect_clock()
+            with _runtime_lock:
+                if self._again and (lost := _lost.get(self.name)) is not None:
+                    lost.failed = 0
             self._ready.set()
             await self.stop_event.wait()
         except asyncio.CancelledError:
             raise
         except McpStdioCommandNotFound as exc:
+            self._note_loss(exc)
             self._status(status="dependency_missing", last_error=redact(str(exc), self._redact))
             log_event("mcp.server.dependency_missing", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact))
         except Exception as exc:
+            self._note_loss(exc)
             self._status(status="failed", last_error=redact(_failure(exc), self._redact), start_problem=_start_problem(exc))
             await self._keep_stderr()
             log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(_failure(exc), self._redact),
@@ -961,6 +1003,35 @@ class McpServerRuntime:
                     _servers.pop(self.name, None)
             self._finished.set()
             self._ready.set()
+
+    def _note_loss(self, exc: BaseException | None) -> None:
+        """How this connection ended, before its status says so: whether it may be connected again. Only a web app's
+        that was ready for use may (a local program is never started again by itself), and not after a refused sign-in,
+        while its changed tools wait for the person, or when it was stopped."""
+        refused = exc is not None and any(code in _failure(exc) for code in (*_SIGN_IN_FAILURES, "403 Forbidden"))
+        if (self._loss_noted and not refused) or not (self._up_at is not None or self._again):
+            return
+        self._loss_noted = True
+        with _runtime_lock:
+            if _servers.get(self.name) not in (None, self):
+                return
+            status = _statuses.get(self.name)
+            if (refused or self._stop_requested.is_set() or (status is not None and status.tools_changed)
+                    or str(self.cfg.get("transport") or "stdio") not in _WEB_TRANSPORTS):
+                _lost.pop(self.name, None)
+                return
+            lost = _lost.get(self.name)
+            if self._up_at is None:  # A try that didn't open.
+                if lost is not None:
+                    lost.failed += 1
+                return
+            if lost is not None and self._again and _reconnect_clock() - self._up_at < _RECONNECT_STEADY:
+                lost.runtime = self
+                return
+            lost = _lost[self.name] = _Lost(self)
+        with contextlib.suppress(RuntimeError):  # Once by itself; without a loop here (a test) only when used.
+            loop = asyncio.get_running_loop()
+            loop.call_later(_RECONNECT_BY_ITSELF, lambda: loop.run_in_executor(None, _reconnect_by_itself, self.name, lost))
 
     async def _check_files(self) -> None:
         """Read a reviewed package's files again, as the last thing before its program starts: only the right to
@@ -1213,10 +1284,19 @@ class McpServerRuntime:
         try:
             await asyncio.wait({asking, ending}, return_when=asyncio.FIRST_COMPLETED)
             if asking.done() and (asking.cancelled() or asking.exception() is None or not self._ending.is_set()):
-                return asking.result()
+                if (asking.cancelled() or not _session_gone(asking.exception())
+                        or str(self.cfg.get("transport") or "stdio") not in _WEB_TRANSPORTS):
+                    return asking.result()
+                # After a night asleep, or the service's own restart: this connection is over too.
+                if self.stop_event is not None:
+                    self.stop_event.set()
         finally:
             for task in (asking, ending):
                 task.cancel()
+        await self._why_it_ended()
+
+    async def _why_it_ended(self) -> None:
+        """Raise what a request that got no answer says, once the connection has closed."""
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._ended.wait(), timeout=5)  # Why it ended is known once it has closed.
         failure = _failure(self._exit_error) if self._exit_error is not None else ""
@@ -1387,6 +1467,7 @@ class McpServerRuntime:
                     self._status(status="cleanup_incomplete", last_error="MCP transport cleanup is unconfirmed")
                     return
                 self._exit_error = exc
+                self._note_loss(exc)
                 if not self._stop_requested.is_set():  # Stopped on request, it is stopped, not failed.
                     self._status(status="failed", last_error=redact(_failure(exc), self._redact))
             except asyncio.CancelledError:
@@ -1400,6 +1481,7 @@ class McpServerRuntime:
             from row_bot import owned_processes
             owned_processes.forget(owned_processes.ledger_path(APP_PROCESSES), self._child_pid)
             self._child_pid = None
+        self._note_loss(None)
         with _runtime_lock:
             current_status = _statuses.get(self.name)
             preserve_status = current_status and current_status.status in {"failed", "dependency_missing"}
@@ -1500,8 +1582,9 @@ def discover_enabled_servers() -> None:
             running = name in _servers
             status = _statuses.get(name)
             failed_until_refresh = status is not None and status.status == "failed" and not status.untried
-            if failed_until_refresh or running:
-                continue
+            if failed_until_refresh or running or (name in _lost and not (status is not None and status.untried)):
+                continue  # A lost one is connected again when it is used (_connected).
+            _lost.pop(name, None)
             runtime = McpServerRuntime(name, server_cfg)
             runtime._start_admitted = True
             _servers[name] = runtime
@@ -1543,6 +1626,7 @@ def _stop_server(name: str, *, expected_runtime_id: str | None, wait_seconds: fl
         if expected_runtime_id is not None and (runtime is None or runtime.runtime_id != expected_runtime_id):
             raise ValueError("mcp_runtime_identity_changed")
         _catalog.pop(name, None)
+        _lost.pop(name, None)  # Stopped, it stays stopped.
         if runtime is None:
             return
         runtime._stop_requested.set()
@@ -1625,6 +1709,7 @@ def launch_server_owned(name: str, cfg: dict[str, Any], *, before_start: Callabl
     with _runtime_lock:
         if name in _servers:
             raise ValueError("mcp_runtime_busy")
+        _lost.pop(name, None)
         runtime._start_admitted = True
         _servers[name] = runtime
         runtime._status(status="connecting", enabled=bool(cfg.get("enabled", False)), transport=str(cfg.get("transport", "stdio")))
@@ -1679,6 +1764,7 @@ def shutdown() -> None:
     global _loop, _thread
     with _runtime_lock:
         names = list(_servers)
+        _lost.clear()
         for runtime in _servers.values():
             runtime._stop_requested.set()  # Every start under way ends now, not one after another.
     for name in names:
@@ -1803,7 +1889,8 @@ def _authority_revision(server_name: str, cfg: dict[str, Any], tool_name: str = 
 def _bind_authority(server_name: str, tool_name: str = "") -> _BoundAuthority:
     cfg = _get_effective_config()
     with _runtime_lock:
-        return _BoundAuthority(_servers.get(server_name, object()),
+        lost = _lost.get(server_name)
+        return _BoundAuthority(_servers.get(server_name) or (lost.runtime if lost is not None else object()),
                                _authority_revision(server_name, cfg, tool_name))
 
 
@@ -1817,6 +1904,10 @@ def _validate_bound_runtime(server_name: str, expected: Any, *, tool_name: str =
     prepared = resolve_prepared_plugin_mcp_launch(server_name, server_cfg)
     with _runtime_lock:
         bound_runtime = expected.runtime if isinstance(expected, _BoundAuthority) else expected
+        current = _servers.get(server_name)
+        if (isinstance(expected, _BoundAuthority) and isinstance(bound_runtime, McpServerRuntime)
+                and isinstance(current, McpServerRuntime) and current.line is bound_runtime.line):
+            bound_runtime = current  # It took over from the one bound; the policy and tool below must still be the same.
         if (isinstance(bound_runtime, McpServerRuntime) and bound_runtime._start_admitted
                 and (not bound_runtime._connected_admitted or bound_runtime._stop_requested.is_set()
                      or bound_runtime._cleanup_failed)):
@@ -1866,13 +1957,100 @@ def _bounded_for_model(text: str, cfg: dict[str, Any], source: str) -> str:
     return prefix + bounded(body, tool_name=source, max_chars=max(1, limit - len(prefix)), external=True)
 
 
-def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *, expected: Any = None) -> str:
+def _same_app(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether two configurations reach the same address with the same account."""
+    from row_bot.mcp_client.auth import binding
+    one, other = (mcp_config.normalize_server_config("", cfg) for cfg in (one, other))
+    return (binding("", one) == binding("", other)
+            and all((one.get(key) or {}) == (other.get(key) or {}) for key in ("auth", "headers")))
+
+
+def _reconnect(name: str, *, by_itself: _Lost | None = None) -> McpServerRuntime | None:
+    """Connect a lost app again as at any start, from what is saved now; None when it isn't lost, isn't on any more,
+    or was tried too short a while ago. An app that is connected or connecting is left as it is."""
+    cfg = _get_effective_config()
+    server_cfg = cfg.get("servers", {}).get(name) if cfg.get("enabled") else None
+    with _runtime_lock:
+        if name in _servers:
+            return _servers[name]
+        lost = _lost.get(name)
+        if lost is None or (by_itself is not None and lost is not by_itself):
+            return None
+        if not isinstance(server_cfg, dict) or not server_cfg.get("enabled") or not _same_app(server_cfg, lost.runtime.cfg):
+            _lost.pop(name, None)
+            return None
+        now = _reconnect_clock()
+        if now < lost.next_at and by_itself is None:
+            return None
+        lost.next_at = now + min(_RECONNECT_FIRST_WAIT * 2 ** min(lost.tries, 10), _RECONNECT_LONGEST_WAIT)
+        lost.tries += 1
+        runtime = McpServerRuntime(name, copy.deepcopy(server_cfg))
+        runtime.line, runtime._again, runtime._start_admitted = lost.runtime.line, True, True
+
+        def still_on() -> None:  # Turned off (or changed) while it connects, it never opens.
+            if runtime._up_at is not None:
+                return
+            current = _get_effective_config()
+            saved = current.get("servers", {}).get(name) if current.get("enabled") else None
+            if not isinstance(saved, dict) or not saved.get("enabled") or not _same_app(saved, runtime.cfg):
+                raise RuntimeError("It was turned off or changed while it was connecting")
+        runtime._launch_validate = still_on
+        _servers[name] = runtime
+        runtime._status(status="connecting", enabled=True)
+    log_event("mcp.server.reconnecting", server=name, attempt=lost.tries, by_itself=by_itself is not None)
+    coroutine = runtime.start()
+    try:
+        _schedule(coroutine)
+    except Exception:
+        coroutine.close()
+        runtime._stop_requested.set()
+        runtime._status(status="cleanup_incomplete", last_error="MCP start admission is unconfirmed")
+        return None
+    return runtime
+
+
+def _reconnect_by_itself(name: str, lost: _Lost) -> None:
+    try:
+        _reconnect(name, by_itself=lost)
+    except Exception:
+        logger.warning("An app that lost its connection couldn't be connected again", exc_info=True)
+
+
+class _UseStopped(Exception):
+    """The person stopped the turn while the app was being connected again."""
+
+
+def _connected(server_name: str) -> McpServerRuntime:
+    """The connection to use now, connecting a lost app again first. Nothing was asked of the app yet."""
     with _runtime_lock:
         runtime = _servers.get(server_name)
-    if not runtime:
-        if get_passive_server_statuses((server_name,)).get(server_name, {}).get("sign_in_failed"):
-            raise McpSignInEnded(server_name)  # It ended at an earlier call, or since.
-        raise RuntimeError(f"MCP server '{server_name}' is not running")
+        ending = isinstance(runtime, McpServerRuntime) and runtime._ending.is_set()
+    if ending:  # Lost a moment ago: it is let go once it has closed.
+        runtime._finished.wait(5)
+    runtime = _reconnect(server_name) if ending or runtime is None else runtime
+    if isinstance(runtime, McpServerRuntime) and runtime._again and not runtime._ready.is_set():
+        scope = current_cancellation_scope()
+        ends = time.monotonic() + float(runtime.cfg.get("connect_timeout", 30)) + 10
+        while not runtime._ready.wait(0.1) and time.monotonic() < ends:
+            if scope is not None and scope.is_cancelled():
+                raise _UseStopped
+    with _runtime_lock:
+        current, lost = _servers.get(server_name), server_name in _lost
+    if current is not None and (current is not runtime or not getattr(current, "_again", False) or current._ready.is_set()):
+        return current
+    if get_passive_server_statuses((server_name,)).get(server_name, {}).get("sign_in_failed"):
+        raise McpSignInEnded(server_name)  # It ended at an earlier call, or since.
+    if lost:
+        raise RuntimeError(f"Row-Bot lost its connection to {server_name} and couldn't connect again just now, so this wasn't "
+                           "done. It tries again when the app is used a little later.")
+    raise RuntimeError(f"MCP server '{server_name}' is not running")
+
+
+def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *, expected: Any = None) -> str:
+    try:
+        runtime = _connected(server_name)
+    except _UseStopped:
+        return "MCP tool call stopped by user."
     timeout = float(runtime.cfg.get("tool_timeout", 120))
     deadline = time.monotonic() + timeout
     validate = None
@@ -1919,10 +2097,10 @@ async def _authorized_operation(server_name: str, expected: Any, feature: str,
 def _make_resource_list_func(server_name: str, *, enforce_policy: bool = False) -> Callable[[], str]:
     expected = _bind_authority(server_name) if enforce_policy else None
     def _run() -> str:
-        with _runtime_lock:
-            runtime = _servers.get(server_name)
-        if not runtime:
-            raise RuntimeError(f"MCP server '{server_name}' is not running")
+        try:
+            runtime = _connected(server_name)
+        except _UseStopped:
+            return "MCP resource listing stopped by user."
         deadline = time.monotonic() + float(runtime.cfg.get("tool_timeout", 120))
         future = _schedule(_authorized_operation(server_name, expected, "resources_enabled", runtime.list_resources, deadline))
         return _future_result_with_generation_cancellation(
@@ -1937,10 +2115,10 @@ def _make_resource_list_func(server_name: str, *, enforce_policy: bool = False) 
 def _make_resource_read_func(server_name: str, *, enforce_policy: bool = False) -> Callable[..., str]:
     expected = _bind_authority(server_name) if enforce_policy else None
     def _run(uri: str) -> str:
-        with _runtime_lock:
-            runtime = _servers.get(server_name)
-        if not runtime:
-            raise RuntimeError(f"MCP server '{server_name}' is not running")
+        try:
+            runtime = _connected(server_name)
+        except _UseStopped:
+            return "MCP resource read stopped by user."
         deadline = time.monotonic() + float(runtime.cfg.get("tool_timeout", 120))
         future = _schedule(_authorized_operation(server_name, expected, "resources_enabled", lambda: runtime.read_resource(uri), deadline))
         result = _future_result_with_generation_cancellation(
@@ -1956,10 +2134,10 @@ def _make_resource_read_func(server_name: str, *, enforce_policy: bool = False) 
 def _make_prompt_list_func(server_name: str, *, enforce_policy: bool = False) -> Callable[[], str]:
     expected = _bind_authority(server_name) if enforce_policy else None
     def _run() -> str:
-        with _runtime_lock:
-            runtime = _servers.get(server_name)
-        if not runtime:
-            raise RuntimeError(f"MCP server '{server_name}' is not running")
+        try:
+            runtime = _connected(server_name)
+        except _UseStopped:
+            return "MCP prompt listing stopped by user."
         deadline = time.monotonic() + float(runtime.cfg.get("tool_timeout", 120))
         future = _schedule(_authorized_operation(server_name, expected, "prompts_enabled", runtime.list_prompts, deadline))
         return _future_result_with_generation_cancellation(
@@ -1974,10 +2152,10 @@ def _make_prompt_list_func(server_name: str, *, enforce_policy: bool = False) ->
 def _make_prompt_get_func(server_name: str, *, enforce_policy: bool = False) -> Callable[..., str]:
     expected = _bind_authority(server_name) if enforce_policy else None
     def _run(name: str, arguments: dict[str, Any] | None = None) -> str:
-        with _runtime_lock:
-            runtime = _servers.get(server_name)
-        if not runtime:
-            raise RuntimeError(f"MCP server '{server_name}' is not running")
+        try:
+            runtime = _connected(server_name)
+        except _UseStopped:
+            return "MCP prompt read stopped by user."
         deadline = time.monotonic() + float(runtime.cfg.get("tool_timeout", 120))
         future = _schedule(_authorized_operation(server_name, expected, "prompts_enabled", lambda: runtime.get_prompt(name, arguments), deadline))
         return _future_result_with_generation_cancellation(
@@ -2053,7 +2231,7 @@ def get_langchain_tools(
                                           key=lambda item: (str(item[0]).casefold(), str(item[0]))):
         if not _server_source_plugin_allowed(server_cfg, source_plugin_id):
             continue
-        if server_name not in _servers:
+        if server_name not in _servers and not (server_name in _lost and server_cfg.get("enabled")):
             continue
         tools_cfg = server_cfg.get("tools", {})
         safe_server = sanitize_name_component(server_name)
@@ -2139,9 +2317,11 @@ def tool_info(server_name: str, tool_name: str) -> McpToolInfo | None:
 
 def view_operation(server_name: str, operation: Callable[["McpServerRuntime", float], Any], *, timeout: float = 60) -> Any:
     """Run one view operation (read its HTML, call one of its tools) on that server's own connection."""
-    with _runtime_lock:
-        runtime = _servers.get(server_name)
-    if runtime is None or runtime.session is None:
+    try:
+        runtime = _connected(server_name)
+    except _UseStopped:
+        return "Stopped."
+    if runtime.session is None:
         raise RuntimeError("server_not_running")
     deadline = time.monotonic() + timeout
     return _future_result_with_generation_cancellation(_schedule(operation(runtime, deadline)), timeout=timeout + 1,
@@ -2336,6 +2516,12 @@ _SIGN_IN_FAILURES = ("mcp_sign_in_required", "mcp_credentials_unavailable", "mcp
                      "OAuthTokenError")
 
 
+def _comes_back(name: str) -> bool:
+    """Whether an app's lost connection is expected back by itself, so that it is nothing to act on yet."""
+    lost = _lost.get(name)
+    return lost is not None and name not in _servers and lost.failed < _RECONNECT_TOLD_AFTER
+
+
 def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, Any]]:
     """Read bounded instantiated status only, without refreshing its authority."""
     if len(names) > 50:
@@ -2355,6 +2541,7 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
                 "status": told["status"] if type(told["status"]) is str and told["status"] in states else "unknown",
                 "tool_count": count if type(count) is int and 0 <= count <= 10000 else None,
                 "connection_present": name in _servers,
+                "reconnects": _comes_back(name),
                 # A refused or expired account; the error text itself never leaves.
                 "sign_in_failed": any(code in str(told.get("last_error", "")) for code in _SIGN_IN_FAILURES),
                 "tools_changed": {key: min(value, 10000) for key, value in changed.items()
@@ -2376,7 +2563,7 @@ def get_status_summary() -> dict[str, Any]:
         # that was removed is listed only while it still runs.
         configured = cfg.get("servers", {})
         on = {name for name, server in configured.items() if server.get("enabled")}
-        statuses = {name: {**_told(status, on=name in on), "enabled": name in on}
+        statuses = {name: {**_told(status, on=name in on), "enabled": name in on, "reconnects": _comes_back(name)}
                     for name, status in _statuses.items()
                     if name in configured or name in _servers or name in _catalog}
         catalog = {
