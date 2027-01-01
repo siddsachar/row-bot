@@ -108,6 +108,19 @@ const SWITCHES: readonly SwitchDefinition[] = [
         : null,
   },
   {
+    id: 'check-larger-jobs',
+    label: 'Checking larger jobs before answering',
+    verb: 'is',
+    phrases: ['check larger jobs', 'check before answering', 'double-check'],
+    href: '/settings/preferences#check_larger_jobs',
+    page: 'preferences',
+    field: 'check_larger_jobs',
+    read: (snapshot) =>
+      snapshot.preferences.availability === 'available'
+        ? snapshot.preferences.check_larger_jobs !== false
+        : null,
+  },
+  {
     id: 'self-improvement',
     label: 'Creating skills while chatting',
     verb: 'is',

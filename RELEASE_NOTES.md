@@ -255,6 +255,13 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
   **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
   check, such as **Check with `npm test`**, and asks before it runs it. This replaces goal mode: see **Before You Upgrade**.
+- **Larger jobs are checked before the answer** - when Row-Bot finishes a longer piece of work, it goes back once to
+  what you asked and looks at the result before it answers. Meanwhile the chat shows **Checking it against your
+  request**: open it to read the answer so far. It takes some more time and tokens, and how much it helps isn't
+  measured yet. Small jobs and questions are answered at once, as before; an app that already sent or changed
+  something in the job, also through a helper agent, isn't run again by the check, and the check starts no helpers;
+  what it runs asks by your approval level like anything else. Turn it off in Settings › Preferences › Check larger
+  jobs before answering.
 - **Local models say why you're waiting** - before a model on this computer gives its first word, the chat says
   **Loading the model…** or **Reading your message…** instead of Waiting for the model….
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
