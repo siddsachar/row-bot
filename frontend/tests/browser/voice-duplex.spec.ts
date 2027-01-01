@@ -85,6 +85,67 @@ async function startVoice(page: Page) {
   return page.getByRole('region', { name: 'Voice conversation' });
 }
 
+test('Talk starts again at once after the network ended it, while the server still holds the lost one (U198)', async ({
+  page,
+}, info) => {
+  let down = false;
+  let startOutage = () => {};
+  const outage = new Promise<void>((resolve) => (startOutage = resolve));
+  // An open stream outlives a route change, so its first request waits for the outage.
+  await page.route(
+    (url) => url.pathname.startsWith('/api/v1/'),
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (!down && path === '/api/v1/events') await outage;
+      // The lost Talk's stop never comes, not even late.
+      if (down || /\/voice\/talk\/[^/]+\/stop$/.test(path))
+        await route.abort('internetdisconnected').catch(() => undefined);
+      else await route.continue().catch(() => undefined);
+    },
+  );
+  const connections: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/v1\/voice\/stream$/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => socket.send(message));
+    // The server never hears that the page's end is gone.
+    socket.onClose(() => undefined);
+    server.onClose(() => void socket.close());
+    connections.push(socket);
+  });
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature: 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED',
+      count: 60,
+      upTo: true,
+      owner: 'U198 voice after the network went',
+      fixture: 'page.route refuses /api/v1/ for the outage',
+    }),
+  });
+  await newConversation(page);
+  const bar = await startVoice(page);
+  await expect(bar).toHaveAttribute('data-state', 'listening');
+
+  down = true;
+  startOutage();
+  await connections[0].close();
+  await expect(page.locator('.reconnecting-notice')).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(bar).toBeHidden();
+
+  down = false;
+  await expect(page.locator('.reconnecting-notice')).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  await startVoice(page);
+  await expect(bar).toHaveAttribute('data-state', 'listening');
+  expect(connections).toHaveLength(2);
+  await bar.getByRole('button', { name: 'End voice' }).click();
+  await expect(bar).toBeHidden();
+});
+
 test('a spoken turn reaches the chat, is answered aloud, and ending releases the microphone', async ({
   page,
 }, info) => {
