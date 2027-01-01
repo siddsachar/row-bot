@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 
 import pytest
 from langchain_core.tools import tool
 
+from row_bot.cancellation import CancellationScope
 from tests.contracts.client_platform.test_headless_lifecycle import platform  # noqa: F401
 from tests.helpers.learning_turns import call
 from tests.helpers.turn_workers import wait_until
@@ -71,6 +73,21 @@ def test_an_apps_call_may_have_gone_through_and_the_one_behind_it_never_left(pla
     first, second = chat.told() if went == "Rome" else reversed(chat.told())
     assert MAY_HAVE in first and NOT_MADE in second
     assert sorted(shown) == ["cancelled", "uncertain"]
+
+
+def test_a_call_that_waits_its_turn_never_leaves_once_row_bot_quits(platform, chat, app, monkeypatch):  # noqa: F811
+    """Ending the first call makes room for the second before the second is ended itself."""
+    ends = CancellationScope._run_callback
+
+    def one_by_one(scope, callback, label):
+        ends(scope, callback, label)
+        time.sleep(0.2)
+    monkeypatch.setattr(CancellationScope, "_run_callback", one_by_one)
+    turn = chat.asked(call("send_by_app", "c1", to="Rome"), call("send_by_app", "c2", to="Paris"))
+    assert wait_until(lambda: made)
+
+    assert sorted(_quit_and_resume(platform, chat, turn)) == ["cancelled", "uncertain"]
+    assert len(made) == 1
 
 
 @pytest.mark.slow

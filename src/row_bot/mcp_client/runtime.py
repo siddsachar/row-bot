@@ -2059,8 +2059,11 @@ def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *,
         validate = lambda: _validate_bound_runtime(server_name, expected, tool_name=tool_name)
         validate()
     first = threading.Lock()  # Calls go out one at a time. Taken as this one goes, or to call it off while it waits.
+    scope = current_cancellation_scope()
 
     def leaves() -> None:
+        if scope is not None and scope.is_cancelled():  # The call before it was ended first, which made room for this one.
+            raise asyncio.CancelledError
         if validate is not None:
             validate()
         if not first.acquire(blocking=False):
