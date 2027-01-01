@@ -103,6 +103,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
   While the search model is busy, a new memory waits to be added to search and is still found by its words.
+- **An earlier version says more** - where an earlier version replaced what a memory said with one new fact, Knowledge
+  shows what the older copy on this computer still has, and you pick what to add back.
 
 ### Documents
 
@@ -131,7 +133,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   with **Put back**, then deletes them. The second name Row-Bot gave each document's file while finishing it goes too.
 - **Removing a document keeps what you added** - the memories learned only from it are deleted for good, and the
   question names them. One that you, a chat or another document added to stays, and so does one from before 5.6 that was
-  changed since. **Show** lists what stayed.
+  changed since. **Show** lists what stayed. Row-Bot also no longer joins a memory you wrote with one from a document:
+  in 5.5.2, removing that document could delete yours too.
 - **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes every copy it made
   of the file 30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
@@ -276,9 +279,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Containers, not sandboxes, for code folders** - a code folder's Docker mode is now called a container everywhere:
   its settings are under **Where commands run**, with **Container network**, **Container image**, **Prepare
   container** and **Rebuild container**. "Sandbox" now means only Row-Bot's own Sandbox.
+  A container goes on running after you quit Row-Bot, until you choose **Clean up container**. It works on its own copy
+  of the folder: after you edit files yourself, choose **Rebuild container** to take your edits over.
 - **Throw away a container's changes** - changes you had refused waited for ever, and Save, Rebuild and Clean up stayed
   greyed out with no reason. **Container changes** now has **Throw away** beside **Import selected changes**, and the
-  settings say why they're greyed out. Your code folder isn't touched.
+  settings say why they're greyed out. Your code folder isn't touched. It also works for changes too large to import,
+  and those no longer stop the **Git** tab from working.
 - **Sandbox outboxes say what they are** - in a sandbox, a workflow's messages go to the **Telegram outbox** or
   **Email outbox**, and each line on a run says **Saved here, not sent**. Sandbox workflows saved before move over by
   themselves. A new Sandbox you don't name gets its own name: Sandbox, Sandbox 2, and so on.
@@ -397,6 +403,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   folder as it is. Before, it stayed refused until you discarded it.
 - **New design and New code folder close when they're done** - the window no longer stays on top of the chat it opened,
   and the next one starts fresh.
+- **A click in the sidebar opens the chat you clicked** - also when another chat moves above it at that moment.
+- **Long chats take less memory and disk space** - Row-Bot kept earlier copies of a long chat in memory, and saved the
+  whole chat once more for each tool it used in a step. Both are gone, and a step in a very long chat is quicker.
 
 ### Video And Pictures
 
@@ -539,6 +548,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
   and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
   sign-in still in use, or one you chose to keep, stays.
+- **Apps left by a crash are stopped** - when Row-Bot ends unexpectedly, the next start also stops an app's program that
+  a script had started. Before, it could stay behind, mostly on a Mac and on Linux.
 
 ### Models And Providers
 
@@ -633,6 +644,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   saved; what you typed stays in the field, so you can try again.
 - **Row-Bot says when it can't tell if a model sees pictures** - with a server you added yourself that doesn't say it,
   Row-Bot no longer claims the model can't see images. **Open endpoint** takes you to **Vision input** to turn it on.
+- **The first setup searches every model** - with a large provider, search only looked through the first page of its
+  models. Thanks to @philchacko.
 
 ### Accounts And Chat Apps
 
@@ -708,6 +721,16 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Talk starts smoothly** - the first Talk of a session no longer stalls the rest of Row-Bot, and **Show details**
   splits a reply's time between hearing you, thinking and speaking. A broken voice note or sound file can't stall
   Row-Bot.
+- **ElevenLabs' newer voices** - ElevenLabs announced the end of its older ready-made voices for 31 December 2026.
+  Row-Bot now offers the ones ElevenLabs suggests in their place, and a voice you chose moves to its replacement. They
+  need a paid ElevenLabs plan. Thanks to @aivoicedb-dev.
+- **Talk after a short break** - when voice loses its connection for a moment, Row-Bot tries for about 20 seconds to get
+  it back. Captions show again, and mute, a pause and a held button stay as they were. If Talk ends all the same,
+  pressing **Talk** starts it again at once; it could be refused for minutes.
+  Before, captions could stay hidden and mute could be lost. An approval card that waited says that it needs a tap on
+  **Approve**.
+- **End voice stays on the screen** - on a phone, the last buttons of the voice bar could be cut off, **End voice** among
+  them. They now share the row.
 
 ### Learning
 
@@ -911,8 +934,53 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   moment, then says what stayed and where, and deletes it at its next start. It says so too when your keychain wouldn't
   delete the sandbox's keys.
 
+### Security
+
+These faults were in 5.5.2 and earlier. 5.6 fixes them.
+
+- **No means no** - if you switched a chat to Hands-off while an approval card waited and then pressed **Deny**, the
+  action ran anyway.
+- **A chat can't get around its own approval level** - at Ask or Block, Row-Bot could make, change or start a workflow
+  that ran at a looser level, or pass work to another chat with a looser level or to its goal, without your yes. Work it
+  starts is now never looser than the chat it comes from, unless you approve it. At Block it is refused.
+- **File changes that never asked** - even at Ask and Block, Row-Bot could save or edit files in your workspace, save
+  charts and exports, undo its changes in a code folder, or give a helper a folder you hadn't added, without asking. Some
+  commands that change things or show keys counted as only reading. All of these now follow the chat's approval level.
+- **Git's own files** - a file edit could write inside a `.git` folder, which can make Git run a program later.
+- **Allow in this chat** - a yes to one small command also covered commands that replaced, emptied or moved your files,
+  or wrote outside the folder. Commands that change existing files now need a yes of their own, which then covers that
+  folder, and one that writes outside it asks each time.
+- **Your workspace, code folders and home folder can't be deleted** - a command could delete or empty one of them, at
+  Hands-off without asking. Row-Bot now refuses that in every chat, at every level.
+- **Sandboxes don't get your GitHub sign-in** - commands in a sandbox could use the GitHub sign-in on your computer. They
+  no longer get it, unless you choose **Lend your GitHub sign-in** in that sandbox's **More** menu (Settings › Data ›
+  Sandboxes).
+- **Apps don't get Row-Bot's own keys** - an app added with a pasted setup could ask for Row-Bot's own keys without the
+  review saying so, and apps in a sandbox could use your sign-ins. A pasted setup is now added without those keys, the
+  review names what it asked for, and apps in a sandbox no longer get your sign-ins.
+- **Documents wait for your yes** - after a retry, a restart or a change of model, a document added before 5.0 that hadn't
+  been fully read could go to a model on another computer without asking. Row-Bot now says who would get it and waits
+  for your yes.
+- **Spoken approvals** - in Talk, a "yes" could count before Row-Bot had said what a card asks for, when an earlier card
+  was answered or an answer was stopped midway. This only concerned small actions that can be undone. A yes now counts
+  only after the card's own words.
+- **Backups leave an app's keys out** - a backup could hold, in readable text, a key you had typed for a server of your
+  own. See **Look at older backups** below.
+- **Replaced text stays out of Git** - when you saved a file in a code folder's panel or imported a container's changes
+  there, Row-Bot kept the text it replaced beside the file, and Git took it for new files. **Commit changes** could
+  commit it, with a key you had just taken out. Git now skips those copies. See **Look in your code folders** below.
+
 ### Before You Upgrade
 
+- **Look at older backups** - if you added your own server under **Apps** with a key and made a backup with 5.0 to 5.5.2,
+  that file may hold the key in readable text. Delete the old backup and make a new one. If you shared it or keep it
+  online, replace the key at its service. Backups made with 5.6 leave it out.
+- **Look in your code folders** - if you saved files in a code folder's panel, or imported a container's changes there,
+  with 5.5.2 or earlier, look there for folders named `.row-bot-edit-recovery` before you commit. They hold older text
+  of those files. If one was already pushed and held a key, change that key.
+- **After restoring a backup, check your own apps** - keys are never in a backup, so type them again. In an app you added
+  yourself, headers and variables come back empty too. It can say **Ready** without its key if the backup was made
+  before Row-Bot's next start. Remove it, then add it again.
 - **Goal mode is now Keep going** - the goal card, its turn and time limits and **Most rounds for a goal** in Settings
   › Models are gone. An unfinished goal carries on with no limit. With a paid model, watch the cost in the Keep going
   row, and press **Stop** when you have what you need.
