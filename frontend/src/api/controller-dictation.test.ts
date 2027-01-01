@@ -157,6 +157,40 @@ it('does not duplicate an already applied utterance when Start is replayed for t
   expect(client.getDraft(scope.conversationId).text).toBe('spoken addition');
 });
 
+it.each(['in the middle of the stop', 'before it'])(
+  'a stop the network lost (%s) is sent once when the page is back, so nothing holds voice (U198)',
+  async (when) => {
+    const { client, scope, result, stop } = await setup();
+    const handle = result.snapshot.handle;
+    if (when === 'before it') await client.setOnline(false);
+    else stop.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(client.stopDictation(scope, handle)).rejects.toBeDefined();
+    stop.mockClear();
+    await client.setOnline(false);
+    expect(stop).not.toHaveBeenCalled();
+    await client.setOnline(true);
+    await vi.waitFor(() =>
+      expect(stop).toHaveBeenCalledWith(handle, undefined),
+    );
+    await client.setOnline(false);
+    await client.setOnline(true);
+    await client.selectConversation('conversation-2');
+    expect(stop).toHaveBeenCalledOnce();
+  },
+);
+
+it('a stop the server refused is not sent again', async () => {
+  const { client, scope, result, stop } = await setup();
+  const refused = { code: 'voice_session_expired', status: 410 };
+  stop.mockRejectedValueOnce(refused);
+  await expect(
+    client.stopDictation(scope, result.snapshot.handle),
+  ).rejects.toBe(refused);
+  await client.setOnline(false);
+  await client.setOnline(true);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
 it('validates transcript identity before allowing application', async () => {
   const { client, transport, scope, result } = await setup();
   Object.assign(transport, {

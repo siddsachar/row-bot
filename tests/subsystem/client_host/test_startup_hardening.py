@@ -425,6 +425,9 @@ def test_a_window_that_never_loads_is_ended_and_the_browser_opens(window_start, 
     (3221225477, False, 1),  # crashed: the browser opens
     (0, False, 0),  # closed: Row-Bot stays in the tray
     (launcher._WINDOW_QUIT_EXIT_CODE, False, 0),  # quit from the window
+    (-signal.SIGTERM, False, 0),  # asked to end, as the Mac's Quit does before the launcher hears of it
+    (-11, False, 1),  # crashed, on a Mac or Linux (SIGSEGV)
+    (-9, False, 1),  # killed, as when memory runs out
     (1, True, 0),  # ended by this launcher (quit, reopen, update)
 ])
 def test_a_window_that_ends_after_it_opened_opens_the_browser_only_when_it_failed(

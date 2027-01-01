@@ -339,6 +339,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A waiting message stays until you send it** - if Row-Bot stopped just as it was about to send a message you had
   waiting, or couldn't save it to the chat, the message locked or disappeared after a restart. It now stays above the
   message box until you send, edit or discard it. Thanks to @Dripping5384. (#2132)
+- **Apps that come with a package work in chats** - such an app said "Ready", but no chat could find or use its tools
+  while **Apps** was on.
 - **A huge sum no longer freezes Row-Bot** - asked for something like the factorial of a billion, the calculator kept
   all of Row-Bot waiting, **Stop** included. It now says at once that the number is too big.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
@@ -428,6 +430,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Stop counts on the first press** - pressed just after the chat had changed, such as its name or approval level, Stop
   could be refused with "This changed somewhere else", and the answer went on until you pressed again. It now always
   stops it, and so does **Stop** on a helper.
+- **Stop ends a command in a container** - with a code folder in a container, the command went on in there after Stop,
+  and the chat waited until it had ended by itself. Stop now ends that command and what it started, in a few seconds.
+  The container goes on, and what the command had changed waits to be imported.
 - **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer,
   Row-Bot asked for the same picture or video again, up to twice with OpenAI and Requesty and up to four times with
   Gemini Omni, though it may already have been made. It now asks again only when the provider says it's too busy to
@@ -836,8 +841,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   before it replaces it. Before, the earlier one went on with the new version's files, and its chats and settings
   failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
   new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
-- **Quit on a Mac** - Quit checks that the window and the Row-Bot it closes are still Row-Bot's own programs. When it
-  can't be sure, for example after the app was moved while it ran, it asks Row-Bot to close instead.
+- **Quit on a Mac** - Quit no longer opens your browser on a page that is already gone. It also checks that the window
+  and the Row-Bot it closes are still Row-Bot's own programs. When it can't be sure, for example after the app was moved
+  while it ran, it asks Row-Bot to close instead.
 - **The public tunnel after a crash** - when Row-Bot ends unexpectedly while its ngrok tunnel is still opening, ngrok
   no longer stays behind: it ends with Row-Bot on Windows, and the next start stops it on a Mac and Linux. Before, it
   could keep running, and ngrok could then refuse a new tunnel.

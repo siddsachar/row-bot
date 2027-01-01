@@ -85,7 +85,8 @@ def stage(data: bytes, filename: str) -> dict:
     for index, old in enumerate(kept):  # Picked files are kept a day at most, and only the latest few.
         if index >= MAX_KEPT - 1 or time.time() - old.stat().st_mtime > KEEP_SECONDS:
             old.unlink(missing_ok=True)
-    upload = uuid4().hex + (".mcpb" if kind == "mcpb" else ".zip")
+    # A bundle is kept under its checksum: picked again, it is there again for the app that was added from it.
+    upload = bundle.sha256[:32] + ".mcpb" if bundle is not None else uuid4().hex + ".zip"
     write_atomic(root / upload, data)
     return {"upload": upload, "kind": kind, "name": name, "bundle": bundle}
 
