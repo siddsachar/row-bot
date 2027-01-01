@@ -306,6 +306,93 @@ def test_a_page_takes_its_own_voice_back_before_the_server_notices_its_lost_conn
     _start(voice.client, other, voice.conversation, {**voice.body, "request_id": str(uuid4())})
 
 
+@pytest.mark.parametrize("noticed", [False, True])
+def test_pressing_talk_again_takes_the_place_of_the_pages_lost_voice(voice, noticed):
+    """U198: the network went and Talk ended in the page, whose stop never came. The server holds that session, for
+    minutes once it has *noticed* the lost connection: the page's next Talk starts at once, and it lets go."""
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    _, other = bootstrap(voice.client)  # The same person's other window.
+    url = f"/api/v1/conversations/{voice.conversation}/voice/talk"
+    with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as lost:
+        lost.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+        _until(lost, "ready")
+        # Dictate beside a Talk that runs never ends it.
+        dictate = voice.client.post(f"/api/v1/conversations/{voice.conversation}/voice/dictation",
+                                    headers=voice.headers, json={"request_id": str(uuid4())})
+        assert dictate.status_code == 429 and dictate.json()["code"] == "voice_session_busy"
+        if noticed:
+            lost.close()
+            assert _soon(lambda: not voice.service.voice_live(voice.conversation))
+        again = _start(voice.client, voice.headers, voice.conversation, {**voice.body, "request_id": str(uuid4())})
+        # The one it replaced is over for good, should it come back.
+        refused = _fresh_ticket(voice, started, voice.headers)
+        assert refused.status_code == 410 and refused.json()["code"] == "voice_session_expired"
+        with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
+            socket.send_text(json.dumps({"type": "hello", "ticket": again["ticket"]}))
+            _until(socket, "ready")
+            if not noticed:
+                deadline = time.monotonic() + EVENT_SECONDS
+                while receive_before(lost, "the lost connection to close", deadline)["type"] != "websocket.close":
+                    pass
+            assert voice.service.voice_live(voice.conversation)
+            busy = voice.client.post(url, headers=other, json={**voice.body, "request_id": str(uuid4())})
+            assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
+            _end(socket)
+
+
+@pytest.mark.slow
+def test_a_card_that_waits_stays_when_talk_starts_again_and_a_yes_does_not_answer_it(service):
+    """U198: the new Talk never asked about the card, so what is said in it is the person's next message."""
+    _bind(service, "Tidy my files", "Yes, go ahead.")
+    said, answers = [], []
+
+    def stream(text, _enabled, _config, *, stop_event=None):
+        said.append(text)
+        if len(said) == 1:
+            yield "interrupt", [{"__interrupt_id": "card-1", "tool": "workspace_move_file",
+                                 "label": "Move / rename file", "description": "Move / rename file: 'a.md'",
+                                 "args": {"source_path": "a.md", "destination_path": "notes/a.md"}}]
+        else:
+            yield "token", "Yes to what?"
+            yield "done", None
+
+    def resume(_enabled, _config, approved, *, interrupt_ids=None, stop_event=None):
+        answers.append(approved)
+        yield "done", None
+
+    service.stream_factory, service.resume_factory = stream, resume
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation, body = _conversation(client, headers)
+        started = _start(client, headers, conversation, body)
+        with client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as lost:
+            lost.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+            _until(lost, "ready")
+            for frame in [VOICED] * 30 + [SILENT] * 20:
+                lost.send_bytes(frame)
+            card = _until(lost, "approval", limit=2000)["approval_id"]
+            for run in service.registry.active(conversation):
+                assert run.producer_done.wait(EVENT_SECONDS)
+            again = _start(client, headers, conversation, {**body, "request_id": str(uuid4())})
+            with client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
+                socket.send_text(json.dumps({"type": "hello", "ticket": again["ticket"]}))
+                _until(socket, "ready")
+                assert service.get_approval(card)["status"] == "pending"
+                for frame in [VOICED] * 30 + [SILENT] * 20:
+                    socket.send_bytes(frame)
+                assert _caption(socket, role="assistant")["text"] == "Yes to what?"
+                _end(socket)
+        assert said == ["Tidy my files", "Yes, go ahead."] and answers == []
+    service.close_voice()
+
+
+def _soon(happened) -> bool:
+    deadline = time.monotonic() + EVENT_SECONDS
+    while not happened() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return happened()
+
+
 def test_another_devices_voice_session_is_never_taken_over(voice):
     _start(voice.client, voice.headers, voice.conversation, voice.body)
     transport = voice.service.dictation

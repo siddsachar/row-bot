@@ -192,9 +192,10 @@ class DuplexTalkTransport:
     # ── a live socket ───────────────────────────────────────────────────
 
     def held(self, redeemed: RedeemedTicket) -> OpenSocket | None:
-        """The socket this session has already."""
+        """The socket this session has already, or the one of the session before it."""
         with self.coordinator._dictation_lock:
-            return self._live.get(redeemed.handle.lease_id)
+            lease = self._lease(redeemed.owner, redeemed.handle)
+            return lease.socket or lease.before
 
     def attach(self, redeemed: RedeemedTicket, end: Callable[[], None]) -> None:
         """Bind a socket to its lease; ``end`` closes it when the lease is stopped."""
@@ -202,8 +203,7 @@ class DuplexTalkTransport:
             lease = self._lease(redeemed.owner, redeemed.handle)
             if redeemed.handle.lease_id in self._live:
                 raise DictationError("voice_session_busy")
-            self._live[redeemed.handle.lease_id] = OpenSocket(end)
-            lease.connected = True
+            lease.socket = self._live[redeemed.handle.lease_id] = OpenSocket(end)
 
     def detach(self, redeemed: RedeemedTicket, *, stop: bool) -> None:
         with self.coordinator._dictation_lock:
@@ -211,7 +211,7 @@ class DuplexTalkTransport:
             self._listeners.pop(redeemed.owner.conversation_id, None)
             lease = self.coordinator._dictation_lease
             if lease is not None and lease.handle == redeemed.handle:
-                lease.connected = False
+                lease.socket = None
                 if stop:
                     self._transport._invalidate(lease)
         if held is not None:

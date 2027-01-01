@@ -48,6 +48,7 @@ class FakeRelay:
         self.said = threading.Event()
         self.events: queue.Queue = queue.Queue()
         self.closed = False
+        self.beside = 0  # How many others were open when it opened.
 
     async def send_audio(self, pcm16: bytes) -> None:
         self.audio.append(pcm16)
@@ -109,6 +110,7 @@ def live(service):
 
     async def open_relay(text, *, connect=None):
         relay = FakeRelay(text)
+        relay.beside = sum(not earlier.closed for earlier in relays)
         relays.append(relay)
         return relay
 
@@ -366,6 +368,32 @@ def test_a_page_takes_its_own_live_voice_back_before_the_server_notices_its_lost
             busy = live.client.post(live.base, headers=other, json={**start_body, "request_id": str(uuid4())})
             assert busy.status_code == 429 and busy.json()["code"] == "voice_session_busy"
             back.send_text(json.dumps({"type": "end"}))
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_starting_live_voice_again_never_has_two_paid_connections(live, monkeypatch, ended):
+    """U198: a page whose voice was lost (or *ended* a moment ago) starts it again. The earlier connection to the
+    provider is closed before the next one opens, however long it takes to close."""
+    async def slowly(relay) -> None:
+        relay.events.put(None)  # Its reader's thread ends, however this does.
+        await asyncio.sleep(0.3)
+        relay.closed = True
+
+    monkeypatch.setattr(FakeRelay, "close", slowly)
+    started = start(live, "gemini")
+    with live.client.websocket_connect(LIVE, headers=ORIGIN) as lost:
+        hello(lost, started)
+        if ended:
+            assert live.client.post(lease_url(live, started, "stop"), headers=live.headers,
+                                    json=identity(started)).status_code == 200
+        again = start(live, "gemini")
+        refused = live.client.post(lease_url(live, started, "ticket"), headers=live.headers, json=identity(started))
+        assert refused.status_code == 410 and refused.json()["code"] == "voice_session_expired"
+        with live.client.websocket_connect(LIVE, headers=ORIGIN) as socket:
+            hello(socket, again)
+            assert [(relay.closed, relay.beside) for relay in live.relays] == [(True, 0), (False, 0)]
+            socket.send_text(json.dumps({"type": "end"}))
+    assert live.relays[1].closes()
 
 
 @pytest.mark.slow
