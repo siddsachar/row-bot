@@ -266,7 +266,7 @@ class CanonicalDeveloperRepositoryBackend:
     def sandbox(self, workspace: Any, conversation_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         from row_bot.developer import sandbox_runtime
 
-        pending_payload = _safe_file(sandbox_runtime.PENDING_CHANGES_PATH)
+        pending_payload = _safe_file(sandbox_runtime.PENDING_CHANGES_PATH, maximum=sandbox_runtime.PENDING_CHANGES_BYTES)
         pending_rows = [] if pending_payload is None else pending_payload.get("changes") if isinstance(pending_payload, dict) else None
         if not isinstance(pending_rows, list) or len(pending_rows) > 4096:
             raise _error("sandbox_history_unavailable")

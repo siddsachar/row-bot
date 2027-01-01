@@ -9993,7 +9993,8 @@ class WorkspaceProcessCleanupPayload(WireModel):
 class WorkspaceImportSummary(WireModel):
     pending_change_id: OpaqueId
     revision: KnowledgeRevision
-    file_count: int = Field(ge=0, le=100)
+    # Any number: a command may write more files than one import takes, and the change must still be listed.
+    file_count: int = Field(ge=0, le=9007199254740991)
     imported: bool
     created_at: str = Field(max_length=80)
     set_aside: bool = False

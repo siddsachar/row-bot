@@ -527,6 +527,18 @@ def test_a_refused_change_can_be_thrown_away_and_the_container_goes_back_to_the_
     assert (d.root / "file.txt").read_bytes() == b"before\n" and not (d.root / "new.txt").exists()
 
 
+def test_large_saved_changes_leave_the_repository_panel_working(imports):
+    from row_bot.application.developer_repository_commands import CanonicalDeveloperRepositoryBackend
+    d = imports
+    made = [d.pending({f"made{n}.txt": None}, {f"made{n}.txt": "a long line of text\n" * 40_000}) for n in range(2)]
+    assert d.sandbox.PENDING_CHANGES_PATH.stat().st_size > 1024 * 1024
+    panel = CanonicalDeveloperRepositoryBackend()
+    assert panel.sandbox(d.workspace, "chat")[0]["pending_imports"] == 2
+    assert panel.sandbox(d.workspace, "another chat")[0]["pending_imports"] == 0
+    _throw_away(d, made[0])
+    assert panel.sandbox(d.workspace, "chat")[0]["pending_imports"] == 1
+
+
 def test_throwing_one_change_away_leaves_the_others_waiting_with_their_files(imports):
     d = imports
     first = d.pending({"file.txt": "one\n", "only.txt": "a\n"}, {"file.txt": "two\n", "only.txt": "b\n"})

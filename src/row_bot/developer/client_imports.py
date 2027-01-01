@@ -233,7 +233,9 @@ def discard_workspace_import(resource_id: str, conversation_id: str, pending_cha
 def _bounded_patch(row: dict) -> str:
     try:
         patch = row["patch"]
-        if not patch or len(patch.encode("utf-8")) > PATCH_BYTES or "\0" in patch:
+        if len(patch.encode("utf-8")) > PATCH_BYTES:
+            raise ValueError("sandbox_import_too_large")
+        if not patch or "\0" in patch:
             raise ValueError
         unsupported = ("GIT binary patch", "Binary files ", "old mode ", "new mode ",
                        "rename from ", "rename to ", "copy from ", "copy to ")
@@ -242,7 +244,7 @@ def _bounded_patch(row: dict) -> str:
             raise ValueError("sandbox_import_format_unavailable")
         return patch
     except ValueError as exc:
-        if str(exc) == "sandbox_import_format_unavailable":
+        if str(exc) in {"sandbox_import_format_unavailable", "sandbox_import_too_large"}:
             raise
         raise ValueError("sandbox_patch_unavailable") from None
     except UnicodeError:
@@ -274,7 +276,9 @@ def _capture(workspace, row):
         paths = edits.paths_from_patch(root, patch)
     except (ValueError, OSError):
         raise ValueError("workspace_path_denied") from None
-    if (not paths or len(paths) > IMPORT_FILES or len({path.casefold() for path in paths}) != len(paths)
+    if len(paths) > IMPORT_FILES:
+        raise ValueError("sandbox_import_too_large")
+    if (not paths or len({path.casefold() for path in paths}) != len(paths)
             or set(paths) != set(row["files"])):
         raise ValueError("sandbox_patch_unavailable")
     # Names occur in public review, private preimages, and each file proof. This

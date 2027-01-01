@@ -9,7 +9,7 @@
           "type": "string"
         },
         "file_count": {
-          "maximum": 100,
+          "maximum": 9007199254740991,
           "minimum": 0,
           "title": "File Count",
           "type": "integer"
