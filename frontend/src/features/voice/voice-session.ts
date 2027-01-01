@@ -7,6 +7,7 @@
  * spoken turn and this side sends one.
  */
 import { setBuddyListening, setBuddyVoiceLevel } from '../buddy/living/voice';
+import { clientError } from '../../api/errors';
 import type { VoiceSocket } from '../../api/types';
 import { BrowserVoiceAudio, type VoiceAudio } from './voice-audio';
 import { approvalQuestion } from '../shell/tool-activity';
@@ -140,6 +141,31 @@ export function askingForMic(asking: (on: boolean) => void) {
 const BACKLOG_FRAMES = 750;
 /** Unsent audio past which live frames are dropped rather than queued, to keep latency low. */
 const SEND_LIMIT = 64 * 1024;
+
+/**
+ * A connection that is lost is tried again for this long, with these pauses in between (the last one repeats),
+ * and at once when the browser is online again.
+ */
+const TRY_FOR_MS = 20_000;
+const TRY_PAUSES_MS = [0, 1000, 2000, 3000, 4000, 5000];
+/** One try waits this long for its ticket and its socket. */
+const ONE_TRY_MS = 5000;
+/** A connection that worked this long starts the count afresh; the most tries without one that did. */
+const STEADY_MS = 5000;
+const MOST_TRIES = 12;
+
+/** Why the host won't give this page its voice back, in words; '' when it may yet (it wasn't reached, or is busy). */
+function refusal(error: unknown): string {
+  const { code = '', status = 0 } = (error ?? {}) as {
+    code?: string;
+    status?: number;
+  };
+  if (!code && !status) return '';
+  const later = status >= 500 || status === 408 || status === 429;
+  // Other windows hold every voice there is: waiting some seconds doesn't change that.
+  if (later && code !== 'voice_session_limit') return '';
+  return NOT_STARTED[code] ?? clientError(error).message;
+}
 
 /** A chosen cloud service standing in for: "listen" (speech to text) or "speak" (its voice). */
 export type VoiceFallback = { part: 'listen' | 'speak'; company: string };
@@ -305,7 +331,15 @@ export class VoiceSession {
   private pendingCaptions = new Map<number, VoiceCaption>();
   private reported = new Set<number>();
   private ended = false;
-  private reconnected = false;
+  /** When this connection began to work: null before it does, and while a lost one is tried again. */
+  private worksSince: number | null = null;
+  /** A connection of this session worked once: a lost one is tried again. */
+  private worked = false;
+  private lostAt = 0;
+  private tries = 0;
+  /** Counts up whenever a try is over: what an earlier one still brings is not for this one. */
+  private attempt = 0;
+  private trying: ReturnType<typeof setTimeout> | undefined;
   /**
    * The person muted, or voice paused (its microphone let go of). Kept here:
    * a new host session starts out listening, whatever the last one knew.
@@ -399,38 +433,108 @@ export class VoiceSession {
     this.reported.clear();
     socket.binaryType = 'arraybuffer';
     socket.onopen = () => {
+      if (this.socket !== socket) return;
+      // It answers now: loading its speech models may take it longer than one try.
+      if (this.worked) this.giveUpAfter(TRY_FOR_MS);
       socket.send(JSON.stringify({ type: 'hello', ticket }));
       // It hears of these before any sound.
       if (this.muted) this.send({ type: 'mute', muted: true });
       if (this.snapshot.held) this.send({ type: 'hold', held: true });
     };
-    socket.onmessage = (message) => this.receive(message.data);
+    socket.onmessage = (message) => {
+      if (this.socket === socket) this.receive(message.data);
+    };
     socket.onclose = () => {
       if (this.socket !== socket || this.ended) return;
       this.socket = null;
-      // One quiet retry with a fresh ticket covers a dropped phone connection.
-      if (!this.reconnected && this.snapshot.orb !== 'connecting') {
-        this.reconnected = true;
-        this.audio.flush();
-        const { you, approval } = this.snapshot;
-        this.set({
-          orb: 'connecting',
-          // Half heard: the new host session never gets the rest.
-          you: you?.final ? you : null,
-          // Only the host session that asked about a card takes a spoken answer to it.
-          approval: approval && { ...approval, voice: false, left: true },
-          // The new one says it again if it still holds.
-          error: '',
-        });
-        this.deps
-          .ticket()
-          .then((next) => !this.ended && this.connect(next))
-          .catch(() => this.finish('disconnected'));
-        return;
-      }
-      this.finish('disconnected');
+      if (!this.worked) this.finish('disconnected');
+      else if (this.worksSince === null) this.tryLater();
+      else this.lost();
     };
   }
+
+  /** The host listens on this connection. */
+  private works() {
+    if (this.worksSince !== null) return;
+    this.worksSince = Date.now();
+    this.worked = true;
+    clearTimeout(this.trying);
+    window.removeEventListener('online', this.online);
+  }
+
+  /** The connection is gone (a phone between two networks): what it left is put away, and it is tried again. */
+  private lost() {
+    this.lostAt = Date.now();
+    if (this.lostAt - (this.worksSince ?? 0) >= STEADY_MS) this.tries = 0;
+    this.worksSince = null;
+    this.audio.flush();
+    const { you, approval } = this.snapshot;
+    this.set({
+      orb: 'connecting',
+      // Half heard: the new host session never gets the rest.
+      you: you?.final ? you : null,
+      // Only the host session that asked about a card takes a spoken answer to it.
+      approval: approval && { ...approval, voice: false, left: true },
+      // The new one says it again if it still holds.
+      error: '',
+    });
+    window.addEventListener('online', this.online);
+    this.tryLater();
+  }
+
+  /** The try that runs is over, if one does; the next comes after its pause, until the time is up. */
+  private tryLater() {
+    this.dropTry();
+    const pause = TRY_PAUSES_MS[Math.min(this.tries, TRY_PAUSES_MS.length - 1)];
+    if (
+      this.tries >= MOST_TRIES ||
+      Date.now() + pause - this.lostAt > TRY_FOR_MS
+    ) {
+      this.finish('disconnected');
+      return;
+    }
+    this.tries += 1;
+    if (pause) this.trying = setTimeout(() => void this.tryAgain(), pause);
+    else void this.tryAgain();
+  }
+
+  /** Never two connections at a time: the one still opening is closed before another is asked for. */
+  private dropTry() {
+    clearTimeout(this.trying);
+    this.attempt += 1;
+    const socket = this.socket;
+    this.socket = null;
+    if (!socket) return;
+    socket.onclose = null;
+    socket.close();
+  }
+
+  private giveUpAfter(ms: number) {
+    clearTimeout(this.trying);
+    this.trying = setTimeout(() => this.tryLater(), ms);
+  }
+
+  /** One try: a fresh ticket, then a socket for it. */
+  private async tryAgain() {
+    const attempt = this.attempt;
+    this.giveUpAfter(ONE_TRY_MS);
+    try {
+      const ticket = await this.deps.ticket();
+      if (attempt === this.attempt) this.connect(ticket);
+    } catch (error) {
+      if (attempt !== this.attempt) return;
+      const words = refusal(error);
+      if (words) this.finish('disconnected', words);
+      else this.tryLater();
+    }
+  }
+
+  /** The browser is online again: no pause is waited out, nor a try made while it wasn't. */
+  private online = () => {
+    if (this.socket?.readyState === OPEN) return;
+    this.dropTry();
+    void this.tryAgain();
+  };
 
   private receive(data: unknown) {
     if (data instanceof ArrayBuffer) {
@@ -473,6 +577,7 @@ export class VoiceSession {
         break;
       case 'state': {
         const orb = String(event.state) as VoiceOrb;
+        if (orb !== 'connecting') this.works();
         if (orb === 'paused') this.paused = true;
         this.set({
           orb: this.shown(orb),
@@ -546,6 +651,15 @@ export class VoiceSession {
       }
       case 'error': {
         const code = String(event.code ?? '');
+        // This page's own earlier try still holds voice: another window's would have been refused a ticket.
+        if (
+          code === 'voice_session_busy' &&
+          this.worked &&
+          this.worksSince === null
+        ) {
+          this.tryLater();
+          break;
+        }
         // Before voice is ready an error is why it couldn't start: the host closes next, so voice
         // ends here with that reason rather than a bare "Voice disconnected."
         if (!this.ready || ENDING.has(code))
@@ -718,12 +832,8 @@ export class VoiceSession {
     this.backlog = null;
     // However it ends, the host's lease goes too, so voice can start again.
     this.stopped = this.deps.stop().catch(() => undefined);
-    const socket = this.socket;
-    this.socket = null;
-    if (socket) {
-      socket.onclose = null;
-      socket.close();
-    }
+    window.removeEventListener('online', this.online);
+    this.dropTry();
     this.audio.close();
     // Ending voice stops sharing: the camera or screen is released at once.
     this.share.stop('', false);

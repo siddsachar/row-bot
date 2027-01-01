@@ -286,6 +286,8 @@ def resolve(cfg: dict, secrets: dict, *, partial: bool = False) -> dict:
     found = {item["key"]: item.get("default", "") for item in declared}
     found.update({key: str(value) for key, value in (cfg.get("input_values") or {}).items() if type(value) is str})
     found.update({key: value for key, value in secrets.items() if key in found})
+    if cfg.get("bundle"):
+        found.setdefault("bundle", "{bundle}")  # Its own unpacked folder, filled in when it starts.
     for item in declared:
         if item["required"] and not found.get(item["key"]) and not (partial and item["secret"]):
             raise InputError("mcp_inputs_required")

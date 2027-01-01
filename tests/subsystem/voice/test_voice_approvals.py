@@ -5,11 +5,14 @@ The real conversation owner with scripted agent streams and disposable data; no 
 # ruff: noqa: F811 -- shared isolated fixture.
 from __future__ import annotations
 
+import threading
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from row_bot.voice.approvals import approval_notice, voice_may_answer
+from row_bot.voice.client_duplex import ConversationVoiceHost
 from tests.subsystem.client_protocol.test_protocol_application import service  # noqa: F401
 from tests.subsystem.voice.test_client_voice_admission import setup
 
@@ -43,6 +46,13 @@ def _waiting(service, item: dict):
 
 def _status(service, approval_id: str) -> str:
     return service.get_approval(approval_id)["status"]
+
+
+def _host(service, adapter, owner) -> ConversationVoiceHost:
+    """A voice session that never heard of the card: one that came back, or a new one."""
+    transport = SimpleNamespace(_admission=adapter, coordinator=service.dictation.coordinator, _clock=lambda: 0.0,
+                                _lease=lambda *_args: SimpleNamespace(last_activity=0.0))
+    return ConversationVoiceHost(transport, owner, SimpleNamespace(voice_session_id=1), lambda: None)
 
 
 def _resumed(service, owner) -> None:
@@ -86,10 +96,6 @@ def test_a_withdrawn_card_cannot_be_answered(service):
 
 def test_a_yes_to_a_session_that_never_asked_about_the_card_answers_nothing(service):
     """After a reconnect the new session knows no card: a yes is a message, which replaces the turn that waited."""
-    from types import SimpleNamespace
-
-    from row_bot.voice.client_duplex import ConversationVoiceHost
-
     adapter, owner, approval, answers = _waiting(service, MOVE)
     said: list[str] = []
 
@@ -98,13 +104,37 @@ def test_a_yes_to_a_session_that_never_asked_about_the_card_answers_nothing(serv
         yield "done", "Yes to what?"
 
     service.stream_factory = stream
-    transport = SimpleNamespace(_admission=adapter, coordinator=service.dictation.coordinator, _clock=lambda: 0.0,
-                                _lease=lambda *_args: SimpleNamespace(last_activity=0.0))
-    host = ConversationVoiceHost(transport, owner, SimpleNamespace(voice_session_id=1), lambda: None)
-    assert host.take_turn("yes", str(uuid4())).kind == "submitted"
+    assert _host(service, adapter, owner).take_turn("yes", str(uuid4())).kind == "submitted"
     _resumed(service, owner)
     assert said == ["yes"] and answers == []
     assert _status(service, approval) == "cancelled"
+
+
+def test_a_yes_said_while_the_turn_that_asked_still_ends_waits_as_a_follow_up(service):
+    """The card is up, but its turn has not let go of the chat yet: the words wait their turn and the card waits on."""
+    adapter, owner, _lease = setup(service)
+    asked, ending, answers = threading.Event(), threading.Event(), []
+
+    def stream(_text, _enabled, _config, *, stop_event=None):
+        yield "interrupt", [{"__interrupt_id": "card-1", **MOVE}]
+        asked.set()
+        assert ending.wait(30)
+
+    def resume(_enabled, _config, approved, *, interrupt_ids=None, stop_event=None):
+        answers.append(approved)
+        yield "done", "Done."
+
+    service.stream_factory, service.resume_factory = stream, resume
+    run = adapter.submit(owner, "Tidy my files", str(uuid4()), lambda: None)
+    handle = service.registry.conversation_generation(owner.conversation_id, run)
+    try:
+        assert asked.wait(5)
+        outcome = _host(service, adapter, owner).take_turn("Yes, go ahead.", str(uuid4()))
+    finally:
+        ending.set()
+    assert (outcome.kind, outcome.control) == ("control", "follow_up")
+    assert handle.producer_done.wait(5)
+    assert answers == [] and _status(service, handle.approval_id) == "pending"
 
 
 @pytest.mark.parametrize("item, voice", [

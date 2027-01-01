@@ -144,6 +144,54 @@ def _digest(value: Any) -> str:
 
 # --- Plan computation --------------------------------------------------------
 
+def _before(cfg: dict, *, accepted: bool, keeps: bool = True) -> dict:
+    """A plan's access before its tools are read: what the app may do now, and that it keeps that."""
+    tools = cfg.get("tools") or {}
+    kept = keeps and _has_access(tools)
+    return {"preset": presets.current(tools) if accepted else presets.DEFAULT, "tools": [], "tools_digest": "", "note": "",
+            **({"keeps": _keeps(tools)} if kept else {})}
+
+
+def _has_access(tools: dict) -> bool:
+    """Whether the person has already said what this app may do: checking it again asks that of nothing it had."""
+    return bool(tools.get("accepted_names") and tools.get("catalog"))
+
+
+def _keeps(tools: dict, new: list[tuple[dict, str]] = ()) -> str:
+    """What an app that keeps its access may do, from its tools as they are, never from a choice; and which of its
+    tools are ``new`` or changed, each with what it will do."""
+    names = tools["accepted_names"]
+    states = {name: presets.actual(tools, name) for name in names}
+    now = {"read_only": "Read only", "ask": "Ask before changes", "full": "Full access"}.get(presets.current(tools))
+    if now is None:
+        free = sum(state in {"use", "first"} and not _looks_up(tools["catalog"].get(name) or {}) for name, state in states.items())
+        now = (f"{sum(state != 'off' for state in states.values())} of {len(names)} actions on, {free or 'none'} that "
+               f"{'make' if free > 1 else 'makes'} changes without asking")
+    said = f"Keeps the access you gave it: {now}."
+    if new:
+        words = [_words(tool["name"]) for tool, _ in new]
+        words = [word if len(word) <= 32 else word[:31] + "…" for word in words]
+        listed = ", ".join(words[:3]) + (f" and {len(words) - 3} more" if len(words) > 3 else "")
+        said += f" New or changed: {listed}."
+        does = {state for tool, state in new if not _looks_up(tool)}
+        if does:
+            said += (" Those that make changes are off." if does == {"off"} else
+                     " Those that make changes need approval, or are off." if "off" in does else " Changes need approval.")
+    return said
+
+
+def _looks_up(tool: dict) -> bool:
+    return tool.get("effect") == "read_only" and not presets.spends(tool) and not presets.locked(tool)
+
+
+def _within(tools: dict, limited: bool) -> str:
+    """What new tools of an app that keeps its access start from: they ask before a change, or are off when nothing
+    it has may change anything."""
+    changes = any(presets.actual(tools, name) != "off" and not _looks_up(tools["catalog"].get(name) or {})
+                  for name in tools["accepted_names"])
+    return presets.DEFAULT if changes and not limited else "read_only"
+
+
 def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dict]:
     name = (row["app"] or {}).get("name") or row["name"]
     requirements = facts._requirements(cfg)
@@ -177,8 +225,7 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
         # connection is checked again, new tools wait for acceptance, and it reconnects only if it was on.
         steps = [steps[0], _step("inputs", title="Change settings", inputs=fields, plain_http=plain_http(cfg, fields)),
                  _step("test", title="Check the connection"),
-                 _step("access", title=f"Choose what {name} can do", access={"preset": presets.current(cfg.get("tools") or {}),
-                                                                            "tools": [], "tools_digest": "", "note": ""}),
+                 _step("access", title=f"Choose what {name} can do", access=_before(cfg, accepted=True)),
                  _step("enable", title="Save settings")]
         return steps, {"destinations": [], "runs_locally": not hosted, "downloads": [], "access_preset": presets.DEFAULT,
                        "turns_on_mcp": False, "cleanup": False}, {"settings": [f["key"] for f in fields]}
@@ -199,8 +246,7 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
         # new one is saved. Tools accepted before stay as they are, and new ones wait for the person.
         steps = [steps[0], _step("sign_in", title="Sign in to " + name, sign_in={"method": method, "authorization_url": None}),
                  _step("test", title="Check the connection"),
-                 _step("access", title=f"Choose what {name} can do", access={"preset": presets.current(cfg.get("tools") or {}),
-                                                                            "tools": [], "tools_digest": "", "note": ""}),
+                 _step("access", title=f"Choose what {name} can do", access=_before(cfg, accepted=True)),
                  _step("enable", title="Finish signing in")]
         return steps, {"destinations": [], "runs_locally": False, "downloads": [], "access_preset": presets.DEFAULT,
                        "turns_on_mcp": False, "cleanup": False}, {"sign_in": (cfg.get("auth") or {}).get("credential_ref")}
@@ -223,8 +269,7 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     checked = installed and accepted and not (intent == "fix" and retest)
     steps.append(_step("test", "done" if checked or intent == "access" else "pending", "Check the connection"))
     steps.append(_step("access", "done" if checked and intent != "access" else "pending", f"Choose what {name} can do",
-                       access={"preset": presets.current(cfg.get("tools") or {}) if accepted else presets.DEFAULT,
-                               "tools": [], "tools_digest": "", "note": ""}))
+                       access=_before(cfg, accepted=accepted, keeps=intent != "access")))
     steps.append(_step("enable", "pending" if intent == "access" else "done" if row["lifecycle"] == "installed"
                        and row["readiness"] == "ready" else "pending", "Save access" if intent == "access" else "Turn on " + name))
     if intent == "access":  # Saving access changes access only; setup still to do needs its own consent.
@@ -620,16 +665,18 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         reference.update(source_url=row["source_url"], pin=row["pin"], lifecycle=row["lifecycle"],
                          identity=row["canonical_identity"])
     plan_id, chosen = plan_id or str(uuid4()), preset
-    if plan["intent"] in _KEEPS_STATE and not preset:
-        current = next(s["access"]["preset"] for s in plan["steps"] if s["type"] == "access")
-        # Set tool by tool: those stay, and this is for new ones, within what its sign-in was made for.
-        limited = installed and row["kind"] == "mcp" and _limited({"target": target, "server_id": row["owner_ref"]})
-        preset = current if current in presets.PRESETS else "read_only" if limited else presets.DEFAULT
+    keeps, within = False, ""
+    if installed and row["kind"] == "mcp" and plan["intent"] not in {"access", *_DONE}:
+        # Its tools stay as they are: this is for new ones, within what it may do and what its sign-in was made for.
+        owned = {"target": target, "server_id": row["owner_ref"]}
+        saved = _saved(target, row["owner_ref"])[1].get("tools") or {}
+        limited, keeps = _limited(owned), _has_access(saved)
+        within = _within(saved, limited) if keeps else "read_only" if limited and plan["intent"] in _KEEPS_STATE else ""
     if not preset and (plan["consent"].get("signed_in") or {}).get("limited"):
         preset = "read_only"  # Chosen when signing in: more than that couldn't be accepted with this sign-in.
     elif replaces and not preset:
         preset = plan["consent"]["access_preset"]
-    record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
+    record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or within or presets.DEFAULT,
               "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
               "_chose": bool(chosen), "_spends": sorted(set(spends or ())), "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
               "target": None if target in (None, {"kind": "standalone"}) else target,
@@ -671,7 +718,7 @@ def resume(ctx: Context, plan_id: str, *, preset: str = "", overrides: dict | No
     if preset:
         if preset not in presets.PRESETS:
             raise PlanError("invalid_access_preset")
-        record["preset"] = preset
+        record["preset"], record["_picked"] = preset, True
     if overrides is not None:
         record["overrides"] = _overrides(overrides)
     return _launch(ctx, record, background)
@@ -1484,7 +1531,9 @@ def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
                          label=record["name"], validate=ctx.validate, target=record["target"])
     # Reads only when the person chose to look things up before signing in, or its last sign-in did. Signing in
     # again asks for what that one asked for, never less: it may have been given less, or be set to look things up.
-    asked = permissions.asked_reads_only(_saved(record["target"], record["server_id"])[1]) if record["intent"] == "sign_in" else None
+    cfg = _saved(record["target"], record["server_id"])[1]
+    again = record["intent"] == "sign_in" or not record.get("_chose") and _has_access(cfg.get("tools") or {})
+    asked = permissions.asked_reads_only(cfg) if again else None
     read_only = step["type"] == "sign_in" and (
         asked if asked is not None else record["preset"] == "read_only" or not record.get("_chose") and _limited(record))
     # Permissions that use credits: those ticked now; with nothing chosen now, those its last sign-in had.
@@ -1861,10 +1910,14 @@ def _tools(ctx: Context | None, record: dict) -> list[dict]:
                         else "plan_changed") from None
 
 
+def _words(name: str) -> str:
+    """A tool's name in words as chats say it ("createJiraIssue" -> "Create jira issue"), never squashed into one word."""
+    words = " ".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).replace("_", " ").replace("-", " ").split())
+    return words[:1].upper() + words[1:].lower()
+
+
 def _tool_view(tool: dict, state: str, cfg: dict) -> dict:
-    # In words as chats name it ("createJiraIssue" -> "Create jira issue"), never squashed into one word.
-    words = " ".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tool["name"]).replace("_", " ").replace("-", " ").split())
-    return {"name": tool["name"][:256], "title": (words[:1].upper() + words[1:].lower())[:128],
+    return {"name": tool["name"][:256], "title": _words(tool["name"])[:128],
             "description": sources.plain_text(tool.get("description", ""), 512),
             "effect": "spends" if presets.spends(tool) else tool["effect"], "state": state,
             "uses_credits": presets.pays(tool), "beyond_sign_in": _beyond_sign_in(cfg, tool["name"], tool),
@@ -1890,13 +1943,19 @@ def current_access(row: dict) -> dict | None:
             "limited": _limited(record)}
 
 
+_STRICTEST = ("off", "ask", "first", "use")
+
+
 def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
     tools = _tools(ctx, record)
     digest, chosen = _digest(tools), record.get("overrides") or {}
-    # A re-check keeps the tools accepted before as they are; the preset applies to new ones.
+    # An app that has its access keeps it: tools exactly as accepted stay as they are, and a new or changed one does no
+    # more than ask. A choice that was made is followed for all of them, but gives none more than it had.
     cfg = _marked(record)[1]
     saved = (cfg.get("tools") or {}) if record.get("_test") else {}
     kept, limited = set(saved.get("accepted_names") or []), _limited(record)
+    keeps = record["intent"] != "access" and _has_access(saved)
+    picked = bool(record.get("_chose") or record.get("_picked"))
 
     def unchanged(tool: dict) -> bool:  # Accepted before, exactly as it is now.
         old = (saved.get("catalog") or {}).get(tool["name"])
@@ -1908,10 +1967,17 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
         if tool["name"] in chosen:
             return chosen[tool["name"]]
         if tool["name"] in kept:
-            return presets.actual(saved, tool["name"])
+            had = presets.actual(saved, tool["name"])
+            if not keeps or unchanged(tool) and not picked:
+                return had
+            most = presets.tool_state(record["preset"], tool)
+            if not unchanged(tool) and most in {"use", "first"} and not _looks_up(tool):
+                most = "ask"
+            return min(had, most, key=_STRICTEST.index)
         if ticked(tool):
             return "ask"
-        return presets.tool_state(record["preset"], tool)
+        new = presets.tool_state(record["preset"], tool)
+        return "ask" if keeps and new in {"use", "first"} and not _looks_up(tool) else new
 
     def ticked(tool: dict) -> bool:
         """Looking things up, with this use of credits ticked (now, or for the sign-in it has): it asks, every time
@@ -1925,9 +1991,12 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             limited or permissions.uses(cfg, tool["name"], record.get("_spends") or []))
     step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t), cfg) for t in _listed(tools)],
                       "note": _note(record["target"], record["server_id"], record["name"], tools), "limited": limited}
+    fresh = [tool for tool in tools if not unchanged(tool)]
+    if keeps and not picked:
+        step["access"]["keeps"] = _keeps(saved, [(tool, state(tool)) for tool in fresh])
     # Checked again (new settings, or a sign-in that allows changes): tools exactly as accepted need no new review.
     if ctx.tools_digest == digest or (
-            record["intent"] in {"access", *_KEEPS_STATE} and record.get("_test") and all(unchanged(t) for t in tools)):
+            (keeps or record["intent"] in {"access", *_KEEPS_STATE}) and record.get("_test") and not fresh):
         if limited and record["intent"] != "access" and _wants_changes(record):
             # Its sign-in can't make changes: allowing them is its own sign-in, from its Access later.
             why = _reads_why(_saved(record["target"], record["server_id"])[1], record["name"])
@@ -1935,6 +2004,8 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             return "access"
         if any(map(ticked, tools)):  # Accepted with that choice, as if made tool by tool.
             record["overrides"] = {**{t["name"]: "ask" for t in tools if ticked(t)}, **chosen}
+        if keeps:  # Accepting them again leaves earlier tools alone: what each does now, as shown, is said for it.
+            record["overrides"] = {**{t["name"]: state(t) for t in tools if picked or not unchanged(t)}, **chosen}
         step["message"] = ""
         return "done"
     step["message"] = "The tools changed. Review them again." if ctx.tools_digest else "Review what this app can do, then allow it."

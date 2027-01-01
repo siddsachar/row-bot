@@ -39,15 +39,15 @@ const FIRST_SCREEN_BUDGET = 24;
 //   its stream, retires the old subscription and re-reads the conversation and
 //   its workspace (five requests, beside its acknowledgement). Steps saved
 //   close together arrive as one snapshot, so a slower runner sees more resets
-//   for the same reply: measured 2 locally, 3 on a CI runner.
+//   for the same reply: measured 3-5 locally, 6 once on a CI runner.
 // - The rest: measured 27-28 locally, 31-32 when a finished generation was
 //   seen on its own rather than within a reset's snapshot (one more re-read of
 //   the workspace, with the queue and composer reads that follow it). A real
 //   extra request per step still trips it.
 const REPLY_BUDGET = 34;
-// Resets during the reply: one per saved step at most (four steps and the
-// settled answer).
-const REPLY_RESET_BUDGET = 5;
+// Resets during the reply: one per save at most (the message sent, four steps
+// and the settled answer).
+const REPLY_RESET_BUDGET = 6;
 const PER_RESET = 5;
 const ACK = /^PUT \/api\/v1\/subscriptions\/[^/]+\/ack$/;
 const SUBSCRIBE = /^POST \/api\/v1\/conversations\/[^/]+\/subscriptions$/;

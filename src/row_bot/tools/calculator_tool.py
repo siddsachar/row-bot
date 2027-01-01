@@ -26,18 +26,72 @@ def _sum(first: object, *rest: object, start: object = 0) -> object:
     return sum(items)
 
 
+# A sum runs to its end in one piece, which holds up all of Row-Bot: Stop, other chats, every window. What could take
+# long is refused before it starts. Whole numbers may have up to about 300,000 digits on the way to a result.
+_MOST_BITS = 1_000_000
+_MOST_MODULUS_BITS = 10_000
+
+
+def _fits(bits: float) -> None:
+    if bits > _MOST_BITS:
+        raise ValueError("this number is too big to work out here")
+
+
+def _power(base: object, exponent: object, modulus: object = None) -> object:
+    numbers = [number for number in (base, exponent, modulus) if number is not None]
+    if all(isinstance(number, int) for number in numbers):
+        if modulus is not None:
+            if max(number.bit_length() for number in numbers) > _MOST_MODULUS_BITS:
+                raise ValueError("these numbers are too big to work out here")
+        elif abs(base) > 1:
+            _fits(abs(exponent) * base.bit_length())
+    return pow(base, exponent, modulus)
+
+
+def _factorial(number: int) -> int:
+    if number > 1:
+        _fits(number * math.log2(number))
+    return math.factorial(number)
+
+
+def _comb(among: int, chosen: int) -> int:
+    fewer = min(chosen, among - chosen)
+    if fewer > 1:
+        _fits(fewer * math.log2(among))
+    return math.comb(among, chosen)
+
+
+def _perm(among: int, chosen: int | None = None) -> int:
+    places = among if chosen is None else min(chosen, among)
+    if places > 1:
+        _fits(places * math.log2(among))
+    return math.perm(among, chosen)
+
+
+def _round(number: object, digits: int | None = None) -> object:
+    if digits is not None and abs(digits) > 1000:
+        raise ValueError("round() takes up to 1000 digits")
+    return round(number, digits)
+
+
+def _remainder(number: object, by: object) -> object:
+    if isinstance(number, (str, bytes)):  # Python would read it as a format, of any width.
+        raise TypeError("% works with numbers")
+    return number % by
+
+
 # Functions exposed to the expression evaluator
 _MATH_FUNCTIONS = {
     # Basic
     "abs": abs,
-    "round": round,
+    "round": _round,
     "min": min,
     "max": max,
     "sum": _sum,
     "int": int,
     "float": float,
     # Powers & roots
-    "pow": pow,
+    "pow": _power,
     "sqrt": math.sqrt,
     "cbrt": math.cbrt,
     # Logarithms
@@ -59,9 +113,9 @@ _MATH_FUNCTIONS = {
     "floor": math.floor,
     "trunc": math.trunc,
     # Combinatorics
-    "factorial": math.factorial,
-    "comb": math.comb,
-    "perm": math.perm,
+    "factorial": _factorial,
+    "comb": _comb,
+    "perm": _perm,
     # Other
     "gcd": math.gcd,
     "lcm": math.lcm,
@@ -183,8 +237,9 @@ def _evaluator(names: dict[str, object]):
                     raise IterableTooLong("Sorry, I will not evaluate something that long.")
         return safe_mult(a, b)
 
-    evaluator = SimpleEval(operators={**DEFAULT_OPERATORS, ast.Mult: multiply},
-                           functions={**_MATH_FUNCTIONS, **_DATE_FUNCTIONS}, names=names)
+    evaluator = SimpleEval(
+        operators={**DEFAULT_OPERATORS, ast.Mult: multiply, ast.Pow: _power, ast.Mod: _remainder},
+        functions={**_MATH_FUNCTIONS, **_DATE_FUNCTIONS}, names=names)
     evaluator.nodes.update({ast.List: items, ast.Tuple: items})
     return evaluator
 

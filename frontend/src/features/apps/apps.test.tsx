@@ -2978,6 +2978,60 @@ it('puts Stop in the same row as what the plan waits for', async () => {
   ).toBeVisible();
 });
 
+const KEEPS =
+  'Keeps the access you gave it: 5 of 5 actions on, 1 that makes changes without asking.';
+
+it.each([
+  ['fix', 'Sign in again'],
+  ['sign_in', 'Sign in again'],
+])(
+  'says which access an app keeps instead of asking for it again: %s',
+  async (intent, label) => {
+    const kept = plan({
+      intent: intent as InstallPlan['intent'],
+      item_id: 'mcp:notion',
+      steps: [
+        step('consent', 'pending'),
+        step('sign_in', 'pending'),
+        step('access', 'pending', {
+          access: {
+            preset: 'custom' as never,
+            tools: [],
+            tools_digest: '',
+            note: '',
+            keeps: KEEPS,
+          },
+        }),
+        step('enable', 'pending'),
+      ],
+    });
+    const signedOut = entry({
+      id: 'mcp:notion',
+      installed: true,
+      lifecycle: 'installed',
+      readiness: 'needs_sign_in',
+      next_action: { kind: 'sign_in', label },
+    });
+    const { controller } = show('/settings/apps/item?id=mcp%3Anotion', {
+      integrationDetail: vi.fn(async () =>
+        detail({ entry: signedOut, plan: kept }),
+      ),
+      reviewInstallPlan: vi.fn(async () => kept),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: label }));
+    const sheet = await screen.findByRole('dialog');
+    expect(within(sheet).getByText(KEEPS)).toBeVisible();
+    expect(within(sheet).queryByRole('radio')).toBeNull();
+    expect(within(sheet).queryByText(/you choose what it can do/)).toBeNull();
+    fireEvent.click(within(sheet).getAllByRole('button').at(-1) as HTMLElement);
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = vi.mocked(controller.startInstallPlan!).mock.calls[0];
+    expect(sent).not.toHaveProperty('preset');
+  },
+);
+
 it('starts the fix at once when opened from Needs you, and only once', async () => {
   const signedOut = entry({
     id: 'mcp:notion',
