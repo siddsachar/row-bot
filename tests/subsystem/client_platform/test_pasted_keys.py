@@ -145,10 +145,11 @@ def test_only_known_key_shapes_are_removed_and_cleaning_twice_changes_nothing(tm
         "sk-" + "b2" * 24: "", "AIza" + "c3" * 17 + "c": "google", "xai-" + "d4" * 20: "xai",
         "gsk_" + "e5" * 20: "groq", "ghp_" + "f6" * 18: "", "github_pat_" + "g7" * 20: "", "hf_" + "h8" * 17: "",
         "AKIA" + "J9" * 8: "", "oc_sk_" + "k1" * 20: "opencode_zen",
+        "ag_" + "Ab1-_" * 8 + "c2D": "aigrow",
     }
     names = {"anthropic": "Anthropic API ", "openrouter": "OpenRouter ", "openai": "OpenAI API ", "": "",
              "google": "Google AI API ", "xai": "xAI API ", "groq": "Groq ",
-             "opencode_zen": "OpenCode Console "}
+             "opencode_zen": "OpenCode Console ", "aigrow": "AIGROW "}
     for key, provider in shapes.items():
         cleaned = scrub(f"key: {key}.")
         model_key = provider or key.startswith("sk-")
@@ -161,5 +162,6 @@ def test_only_known_key_shapes_are_removed_and_cleaning_twice_changes_nothing(tm
                      "We use sk-learn for this", "The sk-ant colony", "sk-ant-colony-optimization-algorithm",
                      "sk-learn-pipeline-for-text-classification", "AWS keys start with AKIA, see the docs",
                      "AKIA1234 is too short", "open hf_model_weights.bin", "gsk_client = Groq(api_key=key)",
+                     "test_a_drag_is_real_mouse_input_and_done_only_when_2_fingers_lift",
                      "ghp_ tokens are GitHub's", "The order 1234-5678-AB is late", "Summarise this: abc123DEF456"):
         assert scrub(ordinary) == type(scrub(ordinary))(ordinary), ordinary

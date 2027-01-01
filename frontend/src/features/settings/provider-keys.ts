@@ -56,6 +56,11 @@ export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
     notice:
       "Your requests go to TrustedRouter, which passes them to the model's provider.",
   },
+  aigrow: {
+    url: 'https://aigrow.gg/dashboard/api',
+    notice:
+      'Your requests go to AIGROW, which passes them on through independent providers. A provider may be able to read what you send.',
+  },
 };
 
 /** Recommended first in Setup; every other API-key provider sits under "More providers". */
