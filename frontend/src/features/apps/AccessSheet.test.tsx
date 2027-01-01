@@ -198,3 +198,72 @@ it('groups tools that use credits, and lets one the sign-in allowed ask the firs
     screen.getByRole('option', { name: 'Needs approval', hidden: true }),
   ).toBeDisabled();
 });
+
+const kept: PlanAccess = {
+  ...access,
+  limited: false,
+  note: '',
+  keeps:
+    'Keeps the access you gave it: Full access. New or changed: Archive page. Changes need approval.',
+  tools: [
+    {
+      ...access.tools[0]!,
+      name: 'archive',
+      title: 'Archive page',
+      state: 'ask',
+      beyond_sign_in: false,
+    },
+    {
+      ...access.tools[0]!,
+      name: 'comment',
+      title: 'Add comment',
+      state: 'use',
+      beyond_sign_in: false,
+    },
+  ],
+};
+
+it('says what an app keeps, shows what each action does now, and sends only what was changed', () => {
+  const onAllow = vi.fn();
+  render(
+    <AccessSheet
+      open
+      name="Notion"
+      access={kept}
+      change={false}
+      chosen
+      busy={false}
+      onAllow={onAllow}
+      onCancel={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(kept.keeps!)).toBeVisible();
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(screen.queryByText(/as you chose/)).toBeNull();
+  const [archive, comment] = screen.getAllByRole('combobox', { hidden: true });
+  expect(archive).toHaveDisplayValue('Needs approval');
+  expect(comment).toHaveDisplayValue('Use without asking');
+  fireEvent.change(comment!, { target: { value: 'off' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+  expect(onAllow).toHaveBeenCalledWith({
+    overrides: { comment: 'off' },
+    tools_digest: kept.tools_digest,
+  });
+});
+
+it('never says less than the actions may do', () => {
+  render(
+    <AccessSheet
+      open
+      name="Notion"
+      access={{ ...kept, keeps: undefined, preset: 'read_only' }}
+      change={false}
+      chosen
+      busy={false}
+      onAllow={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText(/looks things up/)).toBeNull();
+  expect(screen.getByText(/make changes without asking/)).toBeVisible();
+});

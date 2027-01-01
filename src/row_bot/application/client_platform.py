@@ -1721,7 +1721,10 @@ class ClientPlatformService:
             return {"conversation_id": target, "status": "completed"}
         row = self._metadata(target)
         expected = command.get("expected_revision")
-        if expected is None or str(expected) != str(row["client_revision"]):
+        # A Stop changes nothing in the chat, and a new turn doesn't move its revision: one pressed on a page that
+        # hasn't read the latest change yet (another approval level, a new name) counts all the same.
+        if kind not in {"conversation.stop", "agent.stop"} and (
+                expected is None or str(expected) != str(row["client_revision"])):
             raise MovedOn("revision_conflict", str(row["client_revision"]))
         if kind == "resource.discard":
             from row_bot.application.conversation_resource_commands import discard

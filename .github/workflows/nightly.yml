@@ -68,7 +68,7 @@ jobs:
     if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_linux }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    # In one job each, Linux took up to 88 minutes and macOS 82; Windows takes about 50. Linux's first
+    # In one job each, Linux took up to 88 minutes, macOS 82 and Windows more than 90. Linux's first
     # shard also runs the nightly tier's other checks.
     strategy:
       fail-fast: false
@@ -179,7 +179,11 @@ jobs:
           - os: windows-latest
             python: "3.13"
             tier: deterministic
-            shard: "1/1"
+            shard: "1/2"
+          - os: windows-latest
+            python: "3.13"
+            tier: deterministic
+            shard: "2/2"
     steps: *full-suite
 
   python-macos:

@@ -4548,6 +4548,7 @@ export type Place = {
   "kind": "this_computer" | "hosted" | "server";
 };
 export type PlanAccess = {
+  "keeps"?: string;
   "limited"?: boolean;
   "note"?: string;
   "preset": "read_only" | "ask" | "full" | "custom";
@@ -19551,6 +19552,7 @@ const wireDefs: Record<string, any> = {
 "PlanAccess": {
 "additionalProperties": false,
 "properties": {
+"keeps": {"default":"","maxLength":300,"title":"Keeps","type":"string"},
 "limited": {"default":false,"title":"Limited","type":"boolean"},
 "note": {"default":"","maxLength":256,"title":"Note","type":"string"},
 "preset": {"enum":["ask","custom","full","read_only"],"title":"Preset","type":"string"},

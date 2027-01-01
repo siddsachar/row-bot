@@ -1192,6 +1192,29 @@ def test_signing_in_after_the_sign_in_ended_starts_from_the_last_choice_and_foll
     assert done["state"] == "completed"
 
 
+@pytest.mark.parametrize("ended", [False, True])  # Sign in again on its page; Fix after its sign-in ended.
+@pytest.mark.parametrize(("preset", "overrides", "scope"), [
+    ("full", None, "read:jira write:jira"), ("ask", None, "read:jira write:jira"),
+    ("ask", {"get_record": "off"}, "read:jira write:jira"), ("read_only", None, "read:jira")])
+def test_signing_in_again_keeps_the_access_it_had_and_asks_for_as_much(hosted, ended, preset, overrides, scope):
+    from row_bot.mcp_client import runtime
+    hosted(dcr=True, scopes=["read:jira", "write:jira"])
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    assert "keeps" not in next(s for s in plan["steps"] if s["type"] == "access")["access"]
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset=preset, overrides=overrides)
+    before = tools()
+    if ended:
+        runtime._update_status("Notes", status="failed", last_error="mcp_sign_in_required")
+        facts.invalidate()
+
+    _, again = api.read_item(owner_id="owner", item_id=item_id(), intent="fix" if ended else "sign_in")
+    says = next(s for s in again["steps"] if s["type"] == "access")["access"]["keeps"]
+    query, _ = sign_in_and_allow(str(uuid4()), digest=again["digest"], intent=again["intent"])
+
+    assert says.startswith("Keeps the access you gave it: ")
+    assert query["scope"] == [scope] and tools() == before
+
+
 def test_signing_in_again_asks_for_as_much_when_the_access_was_set_to_read_only_since(hosted):
     server = hosted(dcr=True, scopes=["read:jira", "write:jira", "admin:jira"], grants="read:jira write:jira")
     _, plan = api.read_item(owner_id="owner", item_id=item_id())

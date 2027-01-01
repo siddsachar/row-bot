@@ -285,6 +285,12 @@
     "PlanAccess": {
       "additionalProperties": false,
       "properties": {
+        "keeps": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Keeps",
+          "type": "string"
+        },
         "limited": {
           "default": false,
           "title": "Limited",
