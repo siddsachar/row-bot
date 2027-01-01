@@ -283,7 +283,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   of the folder: after you edit files yourself, choose **Rebuild container** to take your edits over.
 - **Throw away a container's changes** - changes you had refused waited for ever, and Save, Rebuild and Clean up stayed
   greyed out with no reason. **Container changes** now has **Throw away** beside **Import selected changes**, and the
-  settings say why they're greyed out. Your code folder isn't touched.
+  settings say why they're greyed out. Your code folder isn't touched. It also works for changes too large to import,
+  and those no longer stop the **Git** tab from working.
 - **Sandbox outboxes say what they are** - in a sandbox, a workflow's messages go to the **Telegram outbox** or
   **Email outbox**, and each line on a run says **Saved here, not sent**. Sandbox workflows saved before move over by
   themselves. A new Sandbox you don't name gets its own name: Sandbox, Sandbox 2, and so on.
@@ -965,12 +966,18 @@ These faults were in 5.5.2 and earlier. 5.6 fixes them.
   only after the card's own words.
 - **Backups leave an app's keys out** - a backup could hold, in readable text, a key you had typed for a server of your
   own. See **Look at older backups** below.
+- **Replaced text stays out of Git** - when you saved a file in a code folder's panel or imported a container's changes
+  there, Row-Bot kept the text it replaced beside the file, and Git took it for new files. **Commit changes** could
+  commit it, with a key you had just taken out. Git now skips those copies. See **Look in your code folders** below.
 
 ### Before You Upgrade
 
 - **Look at older backups** - if you added your own server under **Apps** with a key and made a backup with 5.0 to 5.5.2,
   that file may hold the key in readable text. Delete the old backup and make a new one. If you shared it or keep it
   online, replace the key at its service. Backups made with 5.6 leave it out.
+- **Look in your code folders** - if you saved files in a code folder's panel, or imported a container's changes there,
+  with 5.5.2 or earlier, look there for folders named `.row-bot-edit-recovery` before you commit. They hold older text
+  of those files. If one was already pushed and held a key, change that key.
 - **After restoring a backup, check your own apps** - keys are never in a backup, so type them again. In an app you added
   yourself, headers and variables come back empty too. It can say **Ready** without its key if the backup was made
   before Row-Bot's next start. Remove it, then add it again.
