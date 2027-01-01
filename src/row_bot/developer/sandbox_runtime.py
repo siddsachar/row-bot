@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from row_bot import file_replace, text_files
+from row_bot.cancellation import current_cancellation_scope
 from row_bot.developer import container_files, sandbox_egress
 from row_bot.developer.executables import resolve_docker, resolve_podman
 from row_bot.developer.state import DeveloperWorkspace
@@ -583,8 +584,18 @@ def run_docker_sandbox_command(
             returncode=None,
             stderr=str(exc),
         )
+    scope = current_cancellation_scope()
+    if scope is not None and scope.is_cancelled():
+        return SandboxCommandOutcome(command=command, cwd="/workspace", returncode=130,
+                                     stderr="Command stopped before it started.")
     before, links = _snapshot(shadow)
-    docker_args = _docker_exec_args(probe.binary, container_name, command)
+    mark = uuid.uuid4().hex
+    docker_args = _docker_exec_args(probe.binary, container_name, command, mark)
+    ended = threading.Event()
+    stopper = threading.Thread(target=_end_in_container, args=(probe.binary, container_name, mark, ended),
+                               name="row-bot-container-stop", daemon=True)
+    # Ending Docker's own program here would leave the command running in the container. Ended in there, this returns.
+    unregister = scope.register(stopper.start, "container.command") if scope is not None else None
     started = time.perf_counter()
     try:
         completed = subprocess.run(
@@ -611,6 +622,13 @@ def run_docker_sandbox_command(
             sandbox_workspace=str(shadow),
             container_name=container_name,
         )
+    finally:
+        ended.set()
+        if unregister is not None:
+            unregister()
+    stopped = scope is not None and scope.is_cancelled()
+    if stopped and stopper.ident is not None:
+        stopper.join(STOP_SECONDS)  # What it left behind may still be writing.
     elapsed = time.perf_counter() - started
     if elapsed > 5:
         logger.info("developer sandbox command completed in %.3fs workspace=%s", elapsed, workspace.id)
@@ -619,10 +637,10 @@ def run_docker_sandbox_command(
     return SandboxCommandOutcome(
         command=command,
         cwd="/workspace",
-        returncode=completed.returncode,
+        returncode=130 if stopped else completed.returncode,
         stdout=(completed.stdout or "")[-20_000:],
         stderr=_with_network_note(workspace.id, "\n".join(filter(None, [
-            (completed.stderr or "")[-20_000:], skipped]))),
+            (completed.stderr or "")[-20_000:], "Command stopped by user." if stopped else "", skipped]))),
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -1013,8 +1031,60 @@ def docker_caller(binary: str) -> sandbox_egress.Docker:
     return call
 
 
-def _docker_exec_args(binary: str, container_name: str, command: str) -> list[str]:
-    return [binary, "exec", *sandbox_env_args(), container_name, "/bin/sh", "-lc", command]
+def _docker_exec_args(binary: str, container_name: str, command: str, mark: str) -> list[str]:
+    return [binary, "exec", *sandbox_env_args(), "-e", f"{RUN_MARK}={mark}", container_name, "/bin/sh", "-lc", command]
+
+
+# A command in the container carries its own mark in its environment, and so does whatever it starts.
+RUN_MARK = "ROW_BOT_RUN"
+STOP_SECONDS = 15
+# Ends one marked command: every process with the mark, and their children (one may have dropped its environment or
+# run as another user), asked first and a second later forced. Prints how many it found. Nothing else in the container
+# is touched.
+_STOP_SCRIPT = r'''
+pids=" "
+for entry in $(grep -l "$1" /proc/[0-9]*/environ 2>/dev/null); do
+  entry=${entry#/proc/}; pids="$pids${entry%%/*} "
+done
+more=1
+while [ -n "$more" ]; do
+  more=
+  for entry in /proc/[0-9]*; do
+    pid=${entry#/proc/}
+    case "$pids" in *" $pid "*) continue;; esac
+    { read -r stat < "$entry/stat"; } 2>/dev/null || continue
+    set -- ${stat##*) }
+    case "$pids" in *" $2 "*) pids="$pids$pid "; more=1;; esac
+  done
+done
+set -- $pids
+echo $#
+[ $# -eq 0 ] && exit
+kill -TERM "$@" 2>/dev/null
+sleep 1
+kill -KILL "$@" 2>/dev/null
+'''
+
+
+def _stop_args(binary: str, container_name: str, mark: str) -> list[str]:
+    return [binary, "exec", container_name, "/bin/sh", "-c", _STOP_SCRIPT, "sh", f"{RUN_MARK}={mark}"]
+
+
+def _end_in_container(binary: str, container_name: str, mark: str, ended: threading.Event) -> None:
+    """End the marked command in the container, until nothing of it is left there."""
+    deadline = time.monotonic() + STOP_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            found = subprocess.run(_stop_args(binary, container_name, mark), capture_output=True, text=True,
+                                   timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("Docker didn't answer when a container command was stopped", exc_info=True)
+            return
+        # Not there yet while Docker is still starting it, so look again until it ends.
+        if ended.is_set() and (found.stdout or "").strip() in {"", "0"}:
+            return
+        ended.wait(0.5)
+    logger.warning("A stopped container command may still be running in %s", container_name)
 
 
 def _docker_image_exists(binary: str, image: str) -> bool:
