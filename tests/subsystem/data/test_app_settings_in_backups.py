@@ -12,11 +12,12 @@ import pytest
 from row_bot import profile_restore
 from row_bot.application import capability_configuration_controls as controls
 from row_bot.application import profile_backup as backup
-from row_bot.mcp_client import config
+from row_bot.mcp_client import config, packages
 from tests.helpers import install_plans
 from tests.subsystem.integrations.test_declared_inputs import SECRET, api, context, declared_server, facts  # noqa: F401
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.mcp.test_capability_configuration_controls import command, execute, intent
+from tests.subsystem.mcp.test_integration_packages import NPM, data, self_contained, tools  # noqa: F401
 from tests.subsystem.plugins.conftest import plugin_modules, plugin_modules_at  # noqa: F401
 from tests.subsystem.plugins.test_mcp_child_setup import child  # noqa: F401
 
@@ -137,9 +138,37 @@ def test_a_backup_made_right_after_a_plugins_app_is_set_up_holds_none_of_what_wa
     assert "notes" in json.loads(members["plugin_state.json"])[child["plugin_id"]]["mcp"]
 
 
+def test_a_package_prepared_with_a_key_is_to_be_prepared_again_after_a_restore(owner, tools, tmp_path, monkeypatch):
+    """Preparing a package keeps the start command's arguments a second time, beside what was prepared."""
+    self_contained(monkeypatch)
+    servers = {}
+    for name, extra in (("With a key", ["--api-key", TYPED]), ("Without", ["--port", "8123"])):
+        cfg = {**NPM, "args": [*NPM["args"], *extra], "tools": {"catalog": {"search": "1" * 64}}}
+        shown = packages.inspect("owner", cfg, packages.resolve(cfg))
+        servers[name] = {**cfg, "managed_launch": packages.reviewed_launch("owner", shown["preview_id"], cfg, shown["digest"])}
+    assert servers["With a key"]["managed_launch"]["args"][-1] == TYPED
+    config.CONFIG_PATH.write_text(json.dumps({"version": config.CURRENT_VERSION, "servers": servers}), encoding="utf-8")
+
+    archive, elsewhere = Path(backup.create_backup(tmp_path, tmp_path / "backups")["path"]), tmp_path / "another"
+    elsewhere.mkdir()
+
+    assert _holding(_members(archive)) == []
+    backup.stage_restore(archive, elsewhere, source_name=archive.name)
+    assert profile_restore.apply_pending(elsewhere)["status"] == "applied"
+    restored = json.loads((elsewhere / "mcp_servers.json").read_text(encoding="utf-8"))["servers"]
+    waits = {}
+    for name, server in restored.items():
+        setup = facts.mcp_setup({"requirements": []}, config.normalize_server_config(name, server))
+        waits[name] = [item["code"] for item in facts.mcp_blockers(setup, {"state": "disabled"}, enabled=False)]
+    assert "package_preparation" in waits["With a key"] and "package_preparation" not in waits["Without"]
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(elsewhere))
+    packages.check_launch(restored["Without"])
+    assert restored["Without"] == servers["Without"]
+
+
 @pytest.mark.parametrize("content", [
     pytest.param('{"servers": {"Cut": {"env": {"KEY": "' + TYPED, id="cut short"),
-    pytest.param(json.dumps({"servers": {"Long": {"args": ["a:" * 20_000 + TYPED]}}}), id="nested too deep"),
+    pytest.param('{"servers": {"Deep": {"args": ' + "[" * 100_000 + f'"{TYPED}"' + "]" * 100_000 + "}}}", id="nested too deep"),
 ])
 def test_settings_nobody_can_read_are_named_and_left_out(owner, tmp_path, content):
     config.CONFIG_PATH.write_text(content, encoding="utf-8")
