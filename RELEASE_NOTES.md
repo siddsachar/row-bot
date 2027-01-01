@@ -423,6 +423,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
+- **Stop counts on the first press** - pressed just after the chat had changed, such as its name or approval level, Stop
+  could be refused with "This changed somewhere else", and the answer went on until you pressed again. It now always
+  stops it, and so does **Stop** on a helper.
 - **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer,
   Row-Bot asked for the same picture or video again, up to twice with OpenAI and Requesty and up to four times with
   Gemini Omni, though it may already have been made. It now asks again only when the provider says it's too busy to

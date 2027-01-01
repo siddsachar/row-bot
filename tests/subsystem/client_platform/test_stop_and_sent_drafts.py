@@ -52,6 +52,44 @@ def test_stop_before_any_text_leaves_the_message_unanswered(platform):  # noqa: 
     assert _rows(platform)[-1]["role"] == "user"
 
 
+@pytest.mark.parametrize("change", ["level", "name"])
+def test_stop_counts_however_old_the_page_that_sent_it_is(platform, change):  # noqa: F811
+    """Found in the browser smoke: Stop right after another approval level was refused as out of date."""
+    barrier = StreamBarrier(release_on_cancel=True)
+    receipt = submit(platform, ScriptedAgentStream((("token", "Tides"), barrier)), "answer")
+    assert barrier.entered.wait(10)
+    shown = platform.get_conversation(CONVERSATION)["revision"]
+    if change == "level":
+        from row_bot.threads import set_approval_mode_elsewhere
+        set_approval_mode_elsewhere(CONVERSATION, "block")
+    else:
+        rename = command("conversation.rename", "rename", {"title": "Tides"}, shown)
+        platform.execute(owner_id="owner", idempotency_key=rename["command_id"], target=CONVERSATION, command=rename)
+    assert platform.get_conversation(CONVERSATION)["revision"] != shown
+
+    stop = command("conversation.stop", "stop", {}, shown)
+    stopped = platform.execute(owner_id="owner", idempotency_key=stop["command_id"], target=CONVERSATION, command=stop)
+
+    assert stopped["status"] == "cancel_requested"
+    assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+    assert _text(_rows(platform)[-1]) == "Tides" + MARKER
+
+
+def test_a_helpers_stop_counts_however_old_the_page_that_sent_it_is(platform):  # noqa: F811
+    from row_bot import agent_runs
+    from row_bot.threads import set_approval_mode_elsewhere
+
+    run = agent_runs.create_agent_run(kind="subagent", status="running", parent_thread_id=CONVERSATION,
+                                      thread_id="helper-of-a", prompt="Look it up", display_name="Helper")
+    shown = platform.get_conversation(CONVERSATION)["revision"]
+    set_approval_mode_elsewhere(CONVERSATION, "block")
+
+    stop = command("agent.stop", "stop-helper", {"run_id": run["id"]}, shown)
+    platform.execute(owner_id="owner", idempotency_key=stop["command_id"], target=CONVERSATION, command=stop)
+
+    assert agent_runs.get_agent_run(run["id"])["status"] == "stopped"
+
+
 def _save(platform, text, refs, revision):  # noqa: F811
     from row_bot import threads
     from row_bot.application.conversation_drafts import save_draft
