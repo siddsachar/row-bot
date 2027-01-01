@@ -155,7 +155,8 @@ def test_the_script_ends_a_commands_whole_tree_and_no_other(tmp_path):
     from row_bot.developer.sandbox_runtime import RUN_MARK, _stop_args
 
     # A child in its own session that ignores the polite signal, and one started without the command's environment.
-    tree = "setsid sh -c 'trap \"\" TERM; while :; do sleep 0.2; done' & env -i sleep 61 & echo ready; wait"
+    # None of them ends by itself while the test looks, so whatever is gone was ended by the script.
+    tree = "setsid sh -c 'trap \"\" TERM; sleep 62; :' & env -i sleep 61 & echo ready; wait"
     runs = [subprocess.Popen(["/bin/sh", "-c", tree], env={**os.environ, RUN_MARK: mark}, stdout=subprocess.PIPE, text=True)
             for mark in ("mine", "other")]
     import psutil
@@ -173,7 +174,7 @@ def test_the_script_ends_a_commands_whole_tree_and_no_other(tmp_path):
         _until(lambda: runs[0].poll() is not None)
         _gone, alive = psutil.wait_procs(families[0], timeout=5)
         assert not [item for item in alive if item.status() != psutil.STATUS_ZOMBIE]
-        # The child's last ``sleep 0.2`` may have begun after the script looked. Row-Bot repeats it until nothing is left.
+        # A process that was forced may take a moment to go. Row-Bot repeats the script until nothing is left.
         _until(lambda: subprocess.run(script, capture_output=True, text=True, timeout=20, check=False).stdout.strip() == "0")
         assert all(item.is_running() for item in families[1])
     finally:
