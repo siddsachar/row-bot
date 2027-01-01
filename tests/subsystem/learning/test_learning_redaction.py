@@ -124,15 +124,17 @@ def test_a_tool_call_with_a_key_and_a_reply_echoing_a_token_leave_no_secret_anyw
     assert arguments["api_key"] == arguments["password"] == arguments["headers"] == redaction.REDACTED
 
 
-def test_an_unsaved_opencode_key_in_a_tool_result_is_stored_redacted(writer, chats, learning_on):
-    """An oc_sk_ key that is neither pasted nor saved (a file the model read, a tool's output) is caught by its
-    shape, as prose and as an env-style line."""
-    key = "_".join(("oc", "sk", "Ab3dEf0123456789GhIjKlMn"))
+@pytest.mark.parametrize("key", [
+    "_".join(("oc", "sk", "Ab3dEf0123456789GhIjKlMn")), "_".join(("ag", "Ab1-_" * 8 + "c2D")),
+], ids=["opencode", "aigrow"])
+def test_an_unsaved_provider_key_in_a_tool_result_is_stored_redacted(writer, chats, learning_on, key):
+    """A key that is neither pasted nor saved (a file the model read, a tool's output) is caught by its shape, as
+    prose and as an env-style line."""
     chats.chat("chat-oc")
     turn = writer.begin_turn(thread_id="chat-oc", surface="normal_chat", person_message=True)
     call = {"id": "c1", "name": "read_file", "args": {"path": ".env"}}
     writer.tool_call(turn, call=call, result=ToolMessage(
-        content=f"here is my key {key}\nOPENCODE_API_KEY={key}\n", tool_call_id="c1"))
+        content=f"here is my key {key}\nPROVIDER_API_KEY={key}\n", tool_call_id="c1"))
     writer.end_turn(turn, "completed")
     writer.drain()
 
