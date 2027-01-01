@@ -289,6 +289,34 @@ def test_keys_typed_into_a_servers_settings_move_into_the_keychain_and_it_starts
     assert not any(secret in json.dumps(servers) for secret in MCP_SECRETS)
 
 
+def test_the_first_start_after_5_0_0_clears_the_copies_its_saves_kept(v5, monkeypatch):
+    """5.0.0 never cleared them. Its records say which saves finished, and name no program that ran one."""
+    import sqlite3
+    from contextlib import closing
+    from row_bot.mcp_client import secret_migration
+    from row_bot.runtime import admissions
+    path = _with_a_typed_variable(v5, monkeypatch)
+    finished = [f"1d2c3b4a-0000-4000-8000-00000000001{number}" for number in range(3)]
+    cut_short = "1d2c3b4a-0000-4000-8000-000000000020"
+    with closing(sqlite3.connect(v5.root / "tasks.db")) as conn, conn:
+        conn.execute("CREATE TABLE client_commands (owner_id TEXT NOT NULL, key TEXT NOT NULL, command_id TEXT NOT NULL, "
+                     "target TEXT NOT NULL, type TEXT NOT NULL, verifier TEXT NOT NULL, status TEXT NOT NULL, "
+                     "result_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(owner_id,key), UNIQUE(owner_id,command_id))")
+        for number in (*finished, cut_short):
+            conn.execute("INSERT INTO client_commands VALUES ('owner',?,?,'settings:mcp','mcp.configuration.save','v',?,'{}')",
+                         (number, number, "admitting" if number == cut_short else "completed"))
+    for number in finished:
+        kept = v5.root / ".row-bot-edit-recovery" / number
+        kept.mkdir(parents=True)
+        for name in ("previous", "candidate"):
+            (kept / name).write_bytes(path.read_bytes())
+
+    admissions.recover("the first start")  # In start-up's order.
+    assert secret_migration.migrate() == {"migrated": 2, "kept": 0}
+
+    assert _holding(v5, *MCP_SECRETS) == []
+
+
 def test_keys_the_keychain_cannot_keep_stay_in_the_settings_and_move_at_the_next_start(v5, monkeypatch):
     from row_bot.mcp_client import secret_migration
     path = _with_a_typed_variable(v5, monkeypatch)

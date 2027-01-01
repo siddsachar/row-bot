@@ -83,6 +83,8 @@ START_PROBLEMS = {
                       "again when less is running.",
     "check_stopped": "You stopped it before it started.",
     "no_answer": "It didn't answer in time. Try again.",
+    "settings_left_out": "One of its settings is empty, as after restoring a backup, so Row-Bot didn't start it. Remove it, "
+                         "then add it again.",
 }
 _FAILED = {"failed", "error", "sdk_missing", "cleanup_incomplete"}
 _LOCK = threading.RLock()
@@ -286,8 +288,8 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
         found.append(blocker("connection_lost"))  # Nothing to act on: chats go on offering it.
     elif state in _FAILED and not runtime.get("sign_in_failed"):
         found.append(blocker("cleanup_incomplete") if state == "cleanup_incomplete" else
-                     blocker({"files_changed": "connection_failed", "check_stopped": "start_stopped"}.get(
-                         runtime["start_problem"], "start_failed") if problem else "connection_failed", problem))
+                     blocker({"files_changed": "connection_failed", "settings_left_out": "connection_failed",
+                              "check_stopped": "start_stopped"}.get(runtime["start_problem"], "start_failed") if problem else "connection_failed", problem))
     if state == "dependency_missing" or any(not r["available"] for r in setup["requirements"]):
         found.append(blocker("missing_runtime"))
     if setup["package_required"]:

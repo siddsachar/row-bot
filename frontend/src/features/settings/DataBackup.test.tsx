@@ -697,7 +697,7 @@ it.each([
     expect(backUp).toHaveClass('secondary');
     expect(
       screen.getByText(
-        `Saves conversations, memories, workflows, designs and settings on ${server}. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files.`,
+        `Saves conversations, memories, workflows, designs and settings on ${server}. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files. Links and start commands of apps you added yourself are kept, without the keys Row-Bot recognises. Look at them before you share a backup.`,
       ),
     ).toBeVisible();
     // Only a known host says what it does about backups, in its own words.
@@ -755,7 +755,7 @@ it('the desktop names no host and says where its backup went, as before (F3)', a
   render(<DataBackup owner={fake} host={railway} />);
   expect(
     await screen.findByText(
-      'Saves conversations, memories, workflows, designs and settings to the Row-Bot › Backups folder. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files.',
+      'Saves conversations, memories, workflows, designs and settings to the Row-Bot › Backups folder. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files. Links and start commands of apps you added yourself are kept, without the keys Row-Bot recognises. Look at them before you share a backup.',
     ),
   ).toBeVisible();
   expect(screen.queryByText(/can also keep its own backups/)).toBeNull();
