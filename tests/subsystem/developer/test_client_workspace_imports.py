@@ -669,6 +669,31 @@ def test_reviewed_create_update_delete_retains_originals_and_canonical_history(i
         assert len(retained) == 1 and retained[0].read_bytes() == before.encode()
 
 
+def _git(folder, *args):
+    run = subprocess.Popen(["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args], cwd=folder,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = run.communicate(timeout=30)
+    assert run.returncode == 0, err
+    return out.decode().splitlines()
+
+
+def test_what_an_import_replaced_never_goes_into_a_commit(imports):
+    """The copies Row-Bot keeps may hold a key the change has just taken out of the file."""
+    d = imports
+    before = {"settings.txt": "key = made-up-key\n", "gone.txt": "old\n", "sub/new.txt": None}
+    pending = d.pending(before, {"settings.txt": "key = \n", "gone.txt": None, "sub/new.txt": "new\n"})
+    _git(d.root, "init", "-q")
+    _git(d.root, "add", "-A")
+    _git(d.root, "commit", "-q", "-m", "before")
+    review = d.imports.review_workspace_import(d.workspace.id, "chat", pending.id)
+    assert d.apply(review).status == "imported"
+    assert b"made-up-key" in b"".join(p.read_bytes() for p in d.root.glob(".row-bot-edit-recovery/*/previous"))
+    assert sorted(_git(d.root, "status", "--porcelain", "-uall")) == [" D gone.txt", " M settings.txt", "?? sub/new.txt"]
+    _git(d.root, "add", "-A")
+    _git(d.root, "commit", "-q", "-m", "after")
+    assert sorted(_git(d.root, "ls-files")) == ["settings.txt", "sub/new.txt"]
+
+
 def test_unconfirmed_ask_and_stale_preimage_leave_host_unchanged(imports):
     d = imports
     pending = d.pending({"file.txt": "old\n"}, {"file.txt": "new\n"})
