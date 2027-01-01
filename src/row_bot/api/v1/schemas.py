@@ -10017,6 +10017,11 @@ class WorkspaceImportReviewRequest(WireModel):
     pending_change_id: OpaqueId
 
 
+class WorkspaceImportDiscardRequest(WireModel):
+    pending_change_id: OpaqueId
+    expected_revision: str = Field(min_length=1, max_length=128)
+
+
 class WorkspaceImportReviewState(WireModel):
     resource_id: OpaqueId
     conversation_id: OpaqueId

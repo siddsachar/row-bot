@@ -1344,6 +1344,8 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
         steps = _mcp_steps(row, _saved(None, record["server_id"])[1], record["intent"])[0][1:]
         for index, later in enumerate(s for s in steps if s["type"] == "runtime"):
             later["id"] = f"runtime{index or ''}"
+        # Known only now, after the consent: what it runs with is asked for before it is downloaded.
+        record["_asks"] = [later["id"] for later in steps if later["type"] == "runtime" and later["runtime"]["id"] not in PACKAGES]
         record["steps"] = [step, *steps, *(s for s in record["steps"] if s["id"] == "replace")]  # Switch's last step stays.
     return "done"
 
@@ -1680,6 +1682,14 @@ def _mcp_runtime(ctx: Context, record: dict, step: dict) -> str:
             return "done"
         break
     stage = "install" if step["id"] + ":resolve" in record["_commands"] else "resolve"
+    if stage == "resolve" and step["id"] in record.get("_asks", ()):
+        what = _DOWNLOADS.get(runtime, step["runtime"]["label"])
+        step["review"] = {"summary": step["title"], "lines": [f"It needs {what}. Row-Bot downloads that and keeps it for its own "
+                                                              "use."], "items": [], "digest": "sha256:" + _digest(["runtime", runtime])}
+        if ctx.review_digest != step["review"]["digest"]:
+            step["message"] = "Check what will be downloaded, then continue."
+            return "digest_changed"
+        step["message"] = ""
     source = record["_commands"][step["id"] + ":resolve"]["command_id"] if stage == "install" else None
     review = ctx.runtimes.review(owner_id=ctx.owner_id, runtime_id=runtime, operation=stage,
         resource_revision=requirements.runtime_install_revision(runtime), source_command_id=source,

@@ -17,6 +17,7 @@ from row_bot.voice.browser_local import (
     ALLOWED_AUDIO_TYPES, MAX_INPUT_BYTES, MAX_TRANSCRIPT_CHARS,
     MAX_UTTERANCE_SECONDS, BrowserLocalVoiceService,
 )
+from row_bot.voice.closing import OpenSocket
 from row_bot.voice.coordinator import OutputActivityTracker, VoiceSessionCoordinator
 
 if TYPE_CHECKING:
@@ -121,7 +122,8 @@ class _Lease:
     realtime: _RealtimeState | None = None
     chat_context: dict | None = field(default=None, repr=False)
     admitted_run: object | None = field(default=None, repr=False)
-    connected: bool = False  # Its voice socket is open.
+    socket: OpenSocket | None = None  # Its voice socket, while the server holds one.
+    before: OpenSocket | None = None  # The socket of the session before it: it ends before this one's opens.
 
 
 def _uuid(value: str) -> None:
@@ -178,14 +180,24 @@ class ClientDictationTransport:
         if self._clock() >= lease.expires:
             self._invalidate(lease)
 
-    def _release_abandoned(self, owner: DictationOwner, lease: _Lease) -> None:
-        """A voice session whose page went away (reloaded, closed) holds nothing: the person's new page starts at once.
+    def _release_abandoned(self, owner: DictationOwner, lease: _Lease, mode: str) -> None:
+        """A session its page has lost holds nothing: the person starts again at once.
 
-        The page that holds it keeps it while it connects, and another device's is never taken.
+        A page that went away (reloaded, closed) left a voice session without a socket; one that is connected keeps
+        it, and another device's is never taken. A page offers Talk, or Dictate, only while it runs none: when it
+        starts the same again, its earlier one is over, whether its stop was lost with the network or its socket
+        only looks open here still. Dictate can be pressed beside Talk, so neither takes the other's place.
         """
-        if (lease.owner.client_session_id != owner.client_session_id and lease.transport in {"duplex", "realtime"}
-                and not lease.connected and not lease.starting and lease.operation is None and lease.owner.access_binding == owner.access_binding):
+        if lease.starting or lease.operation is not None or lease.owner.access_binding != owner.access_binding:
+            return
+        if lease.owner.client_session_id == owner.client_session_id:
+            lost = lease.mode == mode
+        else:
+            lost = lease.transport in {"duplex", "realtime"} and lease.socket is None
+        if lost:
             self._invalidate(lease)
+            if lease.socket is not None:
+                lease.socket.end()
 
     def _lease(self, owner: DictationOwner, handle: DictationHandle, *, active: bool = True) -> _Lease:
         lease = self.coordinator._dictation_lease
@@ -231,7 +243,7 @@ class ClientDictationTransport:
                         raise DictationError("voice_session_busy")
                     return self._snapshot(old)
                 if not old.revoked:
-                    self._release_abandoned(owner, old)
+                    self._release_abandoned(owner, old, mode)
                 if old.starting or old.operation is not None or (not old.revoked and
                         (old.mode == "talk" or old.state != "completed")):
                     raise DictationError("voice_session_busy")
@@ -243,6 +255,8 @@ class ClientDictationTransport:
             lease = _Lease(owner, request_id, handle, self._clock() + (
                 REALTIME_LEASE_SECONDS if _transport == "realtime" else LEASE_SECONDS))
             lease.mode = mode
+            if old is not None:
+                lease.before = old.socket or old.before
             from copy import deepcopy
             lease.chat_context = deepcopy(_chat_context)
             lease.transport = _transport

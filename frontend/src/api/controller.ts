@@ -14,7 +14,11 @@ import {
   notSent,
 } from './errors';
 import { LiveUpdates } from './live-updates';
-import { networkFailure, reportNetworkFailures } from './network-failure';
+import {
+  isNetworkFailure,
+  networkFailure,
+  reportNetworkFailures,
+} from './network-failure';
 import { Acknowledgements } from './acknowledgements';
 import type { DeviceDrafts, Handover, KeptDraft } from './device-drafts';
 import { projectionBytes } from './projection-size';
@@ -594,6 +598,28 @@ export class ClientController {
     )
       throw { code: 'voice_session_expired' };
   }
+  /**
+   * A stop the network lost is sent once the page is back: until the server
+   * hears it, voice stays held for a page that runs none. Sent late, it names
+   * a session that is over and changes nothing.
+   */
+  private async stopVoice<T>(stop: () => Promise<T>): Promise<T> {
+    try {
+      return await stop();
+    } catch (error) {
+      if (isNetworkFailure(error) || !this.state.handshake) {
+        let away = this.state.status !== 'ready';
+        const unsubscribe = this.subscribe(() => {
+          if (this.state.status !== 'ready') away = true;
+          else if (away) {
+            unsubscribe();
+            void this.stopVoice(stop).catch(() => undefined);
+          }
+        });
+      }
+      throw error;
+    }
+  }
   async startTalk(
     scope: DictationScope,
     body: import('./types').TalkStart,
@@ -614,16 +640,18 @@ export class ClientController {
       throw { code: 'protocol_incompatible' };
     return result;
   }
-  async stopTalk(
+  stopTalk(
     scope: DictationScope,
     handle: DictationHandle,
     signal?: AbortSignal,
   ) {
-    this.voiceHandle(scope, handle, true);
-    if (!this.transport.stopTalk) throw { code: 'capability_unavailable' };
-    const result = await this.transport.stopTalk(handle, signal);
-    validateWire('TalkSnapshot', result);
-    return result;
+    return this.stopVoice(async () => {
+      this.voiceHandle(scope, handle, true);
+      if (!this.transport.stopTalk) throw { code: 'capability_unavailable' };
+      const result = await this.transport.stopTalk(handle, signal);
+      validateWire('TalkSnapshot', result);
+      return result;
+    });
   }
   async talkTicket(
     scope: DictationScope,
@@ -674,24 +702,27 @@ export class ClientController {
       throw { code: 'protocol_incompatible' };
     return result;
   }
-  async stopRealtime(
+  stopRealtime(
     scope: DictationScope,
     handle: DictationHandle,
     signal?: AbortSignal,
   ) {
-    this.voiceHandle(scope, handle, true);
-    if (!this.transport.stopRealtime) throw { code: 'capability_unavailable' };
-    const result = await this.transport.stopRealtime(handle, signal);
-    validateWire('RealtimeSnapshot', result);
-    if (
-      Object.keys(handle).some(
-        (key) =>
-          result.handle[key as keyof DictationHandle] !==
-          handle[key as keyof DictationHandle],
+    return this.stopVoice(async () => {
+      this.voiceHandle(scope, handle, true);
+      if (!this.transport.stopRealtime)
+        throw { code: 'capability_unavailable' };
+      const result = await this.transport.stopRealtime(handle, signal);
+      validateWire('RealtimeSnapshot', result);
+      if (
+        Object.keys(handle).some(
+          (key) =>
+            result.handle[key as keyof DictationHandle] !==
+            handle[key as keyof DictationHandle],
+        )
       )
-    )
-      throw { code: 'protocol_incompatible' };
-    return result;
+        throw { code: 'protocol_incompatible' };
+      return result;
+    });
   }
   async realtimeTicket(
     scope: DictationScope,
@@ -798,30 +829,32 @@ export class ClientController {
       throw { code: 'protocol_incompatible' };
     return result;
   }
-  async stopDictation(
+  stopDictation(
     scope: DictationScope,
     handle: DictationHandle,
     signal?: AbortSignal,
   ) {
-    const current = this.state.handshake;
-    if (
-      !current ||
-      current.client_session_id !== scope.clientSessionId ||
-      current.server_epoch !== scope.serverEpoch ||
-      handle.conversation_id !== scope.conversationId ||
-      handle.server_epoch !== scope.serverEpoch ||
-      !this.transport.stopDictation
-    )
-      throw { code: 'voice_session_expired' };
-    const result = await this.transport.stopDictation(handle, signal);
-    validateWire('DictationSnapshot', result);
-    if (
-      (Object.keys(handle) as Array<keyof DictationHandle>).some(
-        (key) => result.handle[key] !== handle[key],
+    return this.stopVoice(async () => {
+      const current = this.state.handshake;
+      if (
+        !current ||
+        current.client_session_id !== scope.clientSessionId ||
+        current.server_epoch !== scope.serverEpoch ||
+        handle.conversation_id !== scope.conversationId ||
+        handle.server_epoch !== scope.serverEpoch ||
+        !this.transport.stopDictation
       )
-    )
-      throw { code: 'protocol_incompatible' };
-    return result;
+        throw { code: 'voice_session_expired' };
+      const result = await this.transport.stopDictation(handle, signal);
+      validateWire('DictationSnapshot', result);
+      if (
+        (Object.keys(handle) as Array<keyof DictationHandle>).some(
+          (key) => result.handle[key] !== handle[key],
+        )
+      )
+        throw { code: 'protocol_incompatible' };
+      return result;
+    });
   }
   applyDictation(
     scope: DictationScope,
@@ -7021,6 +7054,21 @@ export class ClientController {
       throw clientError({ code: 'protocol_incompatible' });
     return result;
   };
+  discardWorkspaceImport = (
+    conversation: string,
+    binding: string,
+    change: import('./types').WorkspaceImportDiscardRequest,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.discardWorkspaceImport)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.discardWorkspaceImport(
+        conversation,
+        binding,
+        change,
+        signal,
+      );
+    });
   reviewWorkspaceImport = (
     conversation: string,
     binding: string,

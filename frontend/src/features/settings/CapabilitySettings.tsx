@@ -812,7 +812,10 @@ export default function CapabilitySettings({
             ? 'Server removed. Its connection is stopped or no longer running.'
             : added
               ? 'Added. It stays turned off until you connect it.'
-              : 'Saved. It stays turned off until you connect it.',
+              : result.mcp_configuration?.runtime_cleanup ===
+                  'cleanup_incomplete'
+                ? 'Saved. Its old connection is still ending. Wait a moment before you connect it.'
+                : 'Saved. It stays turned off until you connect it.',
         });
         setDialogOpen(false);
         mcpRevision.saved(session);
@@ -1347,7 +1350,7 @@ export default function CapabilitySettings({
                   }
                   hint={
                     draft.operation === 'edit'
-                      ? 'Values stay hidden. Leave empty to keep the saved ones.'
+                      ? 'Values stay hidden. Leave empty to keep the saved ones. What you add here replaces all of them, so add each one the server still needs.'
                       : 'Values stay hidden; use them for keys and tokens.'
                   }
                 />

@@ -106,6 +106,18 @@ def test_receive_reserves_before_any_audio_and_stop_waits_for_reader(runtime):
     assert not runtime.calls
 
 
+def test_a_page_dictates_again_after_its_stop_was_lost_but_another_window_waits(runtime):
+    """U198: the page's stop never came. It shows no dictation any more, so its next one is the only one."""
+    lost = start(runtime)
+    other = replace(runtime.owner, client_session_id=str(uuid4()))
+    with pytest.raises(DictationError, match="voice_session_busy"):
+        runtime.adapter.start(other, request_id=str(uuid4()), validate=lambda: None)
+    again = start(runtime)
+    assert again.state == "capturing" and again.handle != lost.handle
+    with pytest.raises(DictationError, match="voice_session_expired"):
+        receive(runtime, lost)
+
+
 @pytest.mark.parametrize("field,value", [("client_session_id", "7f1c2e3a-0b4d-4c5e-8f6a-9b8c7d6e5f4a"), ("access_binding", "another"),
                                         ("conversation_id", "B"), ("server_epoch", "other-epoch")])
 def test_private_owner_mismatch_denied_before_work(runtime, field, value):

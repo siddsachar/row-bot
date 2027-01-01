@@ -5,6 +5,7 @@ import os
 import subprocess
 import copy
 import uuid
+from dataclasses import replace
 
 import pytest
 from tests.subsystem.developer.test_client_workspace_edits import domain as domain
@@ -497,6 +498,131 @@ def test_a_set_aside_change_is_listed_as_not_imported_and_can_t_be_imported(impo
     with pytest.raises(ValueError, match="sandbox_change_unavailable"):
         d.imports.review_workspace_import(d.workspace.id, "chat", pending.id)
     assert (d.root / "file.txt").read_bytes() == b"before\n"
+
+
+def _in_the_container(d, files):
+    """The container's copy of the code folder, with these files as its commands left them."""
+    shadow = d.sandbox.sandbox_shadow_path(d.workspace.id)
+    shadow.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (shadow / name).write_bytes(text.encode())
+    return shadow
+
+
+def _throw_away(d, change):
+    revision = next(item.revision for item in d.imports.list_workspace_imports(d.workspace.id, "chat").items
+                    if item.pending_change_id == change.id)
+    return d.imports.discard_workspace_import(d.workspace.id, "chat", change.id, expected_revision=revision)
+
+
+def test_a_refused_change_can_be_thrown_away_and_the_container_goes_back_to_the_code_folder(imports):
+    d = imports
+    change = d.pending({"file.txt": "before\n", "new.txt": None}, {"file.txt": "after\n", "new.txt": "new\n"})
+    shadow = _in_the_container(d, {"file.txt": "after\n", "new.txt": "new\n", "own.txt": "kept\n"})
+    page = _throw_away(d, change)
+    assert page.total == 0 and page.items == ()
+    assert d.sandbox.list_pending_changes(workspace_id=d.workspace.id, thread_id="chat") == []
+    assert (shadow / "file.txt").read_bytes() == b"before\n" and not (shadow / "new.txt").exists()
+    assert (shadow / "own.txt").read_bytes() == b"kept\n"
+    assert (d.root / "file.txt").read_bytes() == b"before\n" and not (d.root / "new.txt").exists()
+
+
+def test_throwing_one_change_away_leaves_the_others_waiting_with_their_files(imports):
+    d = imports
+    first = d.pending({"file.txt": "one\n", "only.txt": "a\n"}, {"file.txt": "two\n", "only.txt": "b\n"})
+    second = d.sandbox._record_pending_change(d.workspace, "chat", "later", {"file.txt": "two\n"}, {"file.txt": "three\n"})
+    shadow = _in_the_container(d, {"file.txt": "three\n", "only.txt": "b\n"})
+    assert [item.pending_change_id for item in _throw_away(d, first).items] == [second.id]
+    assert (shadow / "file.txt").read_bytes() == b"three\n" and (shadow / "only.txt").read_bytes() == b"a\n"
+
+
+def test_a_change_is_not_thrown_away_while_its_import_runs(imports, monkeypatch):
+    """A discard from a second window before each file of the import: refused, and the import ends whole."""
+    d = imports
+    change = d.pending({"one.txt": "1\n", "two.txt": "2\n"}, {"one.txt": "1 new\n", "two.txt": "2 new\n"})
+    review = d.imports.review_workspace_import(d.workspace.id, "chat", change.id)
+    publish, refused = d.edits.publish_text_revision, []
+
+    def meanwhile(*args, **kwargs):
+        with pytest.raises(ValueError) as caught:
+            _throw_away(d, change)
+        refused.append(str(caught.value))
+        return publish(*args, **kwargs)
+    monkeypatch.setattr(d.edits, "publish_text_revision", meanwhile)
+    result = d.apply(review)
+    assert result.status == "imported" and set(result.files_applied) == {"one.txt", "two.txt"}
+    assert refused == ["operation_pending"] * 2
+    assert (d.root / "one.txt").read_bytes() == b"1 new\n" and (d.root / "two.txt").read_bytes() == b"2 new\n"
+    with pytest.raises(ValueError, match="sandbox_change_unavailable"):  # "Those container changes are gone."
+        _throw_away(d, change)
+
+
+def test_a_change_is_not_thrown_away_while_another_chat_works_in_the_folder(imports):
+    from row_bot import agent_runs
+
+    d = imports
+    change = d.pending({"file.txt": "before\n"}, {"file.txt": "after\n"})
+    agent_runs.create_agent_run(run_id="theirs", kind="workflow", status="running", thread_id="other chat")
+    assert agent_runs.acquire_agent_write_lock(f"developer:{d.workspace.id}", "theirs", thread_id="other chat")
+    with pytest.raises(ValueError, match="operation_pending"):
+        _throw_away(d, change)
+    assert d.sandbox.get_pending_change(change.id).waiting
+    agent_runs.release_agent_write_lock(run_id="theirs")
+    assert _throw_away(d, change).total == 0
+
+
+def test_an_import_does_not_start_while_its_change_is_thrown_away(imports, monkeypatch):
+    d = imports
+    change = d.pending({"file.txt": "before\n"}, {"file.txt": "after\n"})
+    review = d.imports.review_workspace_import(d.workspace.id, "chat", change.id)
+    discard, results = d.sandbox.discard_pending_change, []
+
+    def meanwhile(*args, **kwargs):
+        results.append(d.apply(review))
+        return discard(*args, **kwargs)
+    monkeypatch.setattr(d.sandbox, "discard_pending_change", meanwhile)
+    assert _throw_away(d, change).total == 0
+    assert [(result.imported, result.files_applied) for result in results] == [(False, ())]
+    assert (d.root / "file.txt").read_bytes() == b"before\n"
+    # The code folder is free again afterwards.
+    later = d.pending({"file.txt": "before\n"}, {"file.txt": "later\n"})
+    assert d.apply(d.imports.review_workspace_import(d.workspace.id, "chat", later.id)).status == "imported"
+
+
+def test_another_chat_s_or_folder_s_change_is_never_thrown_away(imports):
+    d = imports
+    mine = d.pending({"file.txt": "before\n"}, {"file.txt": "mine\n"})
+    theirs = d.sandbox._record_pending_change(d.workspace, "other chat", "theirs", {"file.txt": "mine\n"}, {"file.txt": "theirs\n"})
+    elsewhere = d.sandbox._record_pending_change(replace(d.workspace, id="dev_elsewhere"), "chat", "elsewhere",
+                                                 {"file.txt": "a\n"}, {"file.txt": "b\n"})
+    shadow = _in_the_container(d, {"file.txt": "theirs\n"})
+    for change in (theirs, elsewhere):
+        raw = next(raw for raw in d.sandbox._load_pending_payload()["changes"] if raw["id"] == change.id)
+        with pytest.raises(ValueError, match="sandbox_change_unavailable"):
+            d.imports.discard_workspace_import(d.workspace.id, "chat", change.id,
+                                               expected_revision=d.sandbox.pending_change_revision(raw))
+    assert _throw_away(d, mine).total == 0
+    assert d.sandbox.get_pending_change(theirs.id).waiting and d.sandbox.get_pending_change(elsewhere.id).waiting
+    assert (shadow / "file.txt").read_bytes() == b"theirs\n"
+
+
+def test_only_a_waiting_change_as_it_was_shown_is_thrown_away(imports, monkeypatch):
+    from row_bot.runtime import executions
+
+    d = imports
+    change = d.pending({"file.txt": "before\n"}, {"file.txt": "after\n"})
+    throw = lambda **kw: d.imports.discard_workspace_import(d.workspace.id, "chat", change.id, **kw)  # noqa: E731
+    with pytest.raises(ValueError, match="sandbox_change_revision_conflict"):
+        throw(expected_revision="0" * 64)
+    with monkeypatch.context() as answering:
+        answering.setattr(executions.generation_registry, "active", lambda _chat: True)
+        with pytest.raises(ValueError, match="generation_active"):
+            _throw_away(d, change)
+    assert d.imports.list_workspace_imports(d.workspace.id, "chat").total == 1
+    d.sandbox.mark_pending_change_imported(change.id)
+    with pytest.raises(ValueError, match="sandbox_change_unavailable"):
+        _throw_away(d, change)
+    assert d.imports.list_workspace_imports(d.workspace.id, "chat").items[0].imported
 
 
 def test_passive_pending_list_and_paged_patch_do_not_run_git_or_write_host(imports, monkeypatch):

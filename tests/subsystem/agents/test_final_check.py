@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 
 import pytest
 from langchain_core.messages import AIMessageChunk
@@ -523,7 +524,13 @@ def test_too_few_steps_or_too_little_time_left_end_the_turn(turns, monkeypatch):
     assert _notes(model) == []
 
 
-def test_stop_during_the_check_leaves_the_first_closing(turns):
+@pytest.mark.parametrize("saving", [0, 0.05])
+def test_stop_during_the_check_leaves_the_first_closing(turns, monkeypatch, saving):
+    """Also when the chat's steps reach the disk later than the Stop: LangGraph saves them beside the run."""
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    save = SqliteSaver.put
+    monkeypatch.setattr(SqliteSaver, "put", lambda *args: (time.sleep(saving), save(*args))[1])
     stop = threading.Event()
     chat, model = turns(*_work(5), says("All of it is in."), asks(call("workspace_read_file", "check", file_path="a.md")),
                         says("Never written."), on_call=lambda name, _args: stop.set() if name.endswith("read_file") else None)

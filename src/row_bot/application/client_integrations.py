@@ -408,11 +408,22 @@ def _resolve(owner_id: str, item_id: str, revision: str, validate: Callable[[], 
     if listed is None:
         raise ClientPlatformError("not_found")
     added = _already_added(listed[0])
-    if added is None and listed[0]["kind"] == "mcp" and listed[0]["source"] == "link" and not listed[1]["entry"].install.get("inputs"):
-        added = _added_by_link(listed[1]["entry"].install["url"])
+    if added is None and listed[0]["kind"] == "mcp" and listed[0]["source"] == "link":
+        install = listed[1]["entry"].install
+        added = (_added_from_file(install["bundle"]["sha256"]) if install.get("bundle") else
+                 None if install.get("inputs") else _added_by_link(install["url"]))
     # Already added from this entry (a setup that stopped part way, or its catalog card): carry on with that
     # one; adding it again would collide with it.
     return (added, {"cfg": plans._saved(added["target"], added["owner_ref"])[1]}) if added else listed
+
+
+def _added_from_file(sha256: str) -> dict | None:
+    """The app added from this very file (an MCP bundle), if there is one."""
+    for item in facts.inventory()[0]:
+        if item["kind"] == "mcp" and item["lifecycle"] != "available" and item["target"] in (None, {"kind": "standalone"}):
+            if (plans._saved(item["target"], item["owner_ref"])[1].get("bundle") or {}).get("sha256") == sha256:
+                return item
+    return None
 
 
 def _added_by_link(link: str) -> dict | None:

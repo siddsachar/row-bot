@@ -83,9 +83,15 @@ class WorkspaceImportResult:
     code: str = ""
 
 
+# What holds the code folder: what its run is called, and what its outcome says once it is done.
+_WRITES = {"workspace.import": ("Import container changes", "imported"),
+           "workspace.undo": ("Undo imported workspace changes", "reverted"),
+           "workspace.discard": ("Throw container changes away", "discarded")}
+
+
 def _matching_run(workspace, conversation_id, command_id, operation="workspace.import"):
     from row_bot import agent_runs
-    if operation not in {"workspace.import", "workspace.undo"}:
+    if operation not in _WRITES:
         raise ValueError("edit_recovery_conflict")
     run_id = uuid.uuid5(uuid.NAMESPACE_URL, "row-bot:" + operation.replace(".", "-") + ":" + command_id).hex
     existing = agent_runs.get_agent_run(run_id)
@@ -104,8 +110,7 @@ def _finish_writer(workspace, conversation_id, command_id, outcome, operation="w
     if existing is None:
         raise ValueError("edit_recovery_conflict")
     key = "developer:" + workspace.id
-    completion = "reverted" if operation == "workspace.undo" else "imported"
-    label = "Undo imported workspace changes" if operation == "workspace.undo" else "Import container changes"
+    label, completion = _WRITES[operation]
     try:
         lease = agent_runs.get_agent_write_lock(key)
         if lease and lease.get("run_id") == run_id:
@@ -131,7 +136,7 @@ def _writer(workspace, conversation_id, command_id, mode, outcome, operation="wo
             agent_runs.create_agent_run(run_id=run_id, kind="workflow", status="running", thread_id=conversation_id,
                 parent_thread_id=conversation_id, workspace_id=workspace.id, workspace_path=workspace.path,
                 workspace_mode="single_writer", write_lock_key=key, approval_mode=mode,
-                display_name="Undo imported workspace changes" if operation == "workspace.undo" else "Import container changes",
+                display_name=_WRITES[operation][0],
                 prompt="", result_json={"command_id": command_id, "operation": operation})
         lease = agent_runs.get_agent_write_lock(key)
         owns_lease = lease and lease.get("run_id") == run_id
@@ -200,6 +205,29 @@ def _pending(rows: list[dict], identity: str) -> dict:
     if value is None:
         raise ValueError("sandbox_change_unavailable")
     return value
+
+
+def discard_workspace_import(resource_id: str, conversation_id: str, pending_change_id: str, *, expected_revision: str,
+                             validate: Callable[[], None] = lambda: None) -> WorkspaceImportPage:
+    """Throw a change away that wasn't imported, and return what is left. The code folder isn't touched."""
+    from row_bot.runtime import executions
+    from row_bot.threads import _get_thread_approval_mode
+    workspace, _, rows = _saved(resource_id, conversation_id, validate)
+    _pending(rows, pending_change_id)
+    if executions.generation_registry.active(conversation_id):  # Its command may be working on those copies.
+        raise ValueError("generation_active")
+    outcome = {"discarded": False}
+    try:  # It holds the code folder as an import does, so neither starts while the other runs.
+        with _writer(workspace, conversation_id, str(uuid.uuid4()), _get_thread_approval_mode(conversation_id), outcome,
+                     "workspace.discard"):
+            validate()
+            sandbox_runtime.discard_pending_change(workspace, pending_change_id, expected_revision=expected_revision)
+            outcome["discarded"] = True
+    except ValueError as exc:
+        if str(exc) != "workspace_writer_busy":
+            raise
+        raise ValueError("operation_pending") from None
+    return list_workspace_imports(resource_id, conversation_id, validate=validate)
 
 
 def _bounded_patch(row: dict) -> str:

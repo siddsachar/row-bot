@@ -26,9 +26,10 @@ async def end_lost(earlier: OpenSocket | None) -> None:
     """End the socket a page held its voice session with before the one it opens now, as if it had dropped.
 
     A page that loses its connection (a phone going from Wi-Fi to mobile data) comes back before the server has
-    noticed. Only the page that holds the session gets a ticket for it, so this is never another window's.
+    noticed, or starts a new session. Only the page that holds the session gets a ticket for it, and a new session
+    only follows one that is over, so this is never another window's.
     """
-    if earlier is not None:
+    if earlier is not None and not earlier.ended.is_set():
         earlier.end()
         await asyncio.wait_for(earlier.ended.wait(), END_SECONDS)
 
