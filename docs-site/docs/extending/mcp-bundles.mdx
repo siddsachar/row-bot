@@ -41,7 +41,7 @@ A signed bundle is the zip followed by an `MCPB_SIG_V1` block holding a detached
 
 ## Install And Launch
 
-After the person agrees, the bundle is extracted into a new private folder: only regular files and folders, no links, encrypted entries or path escapes, with the written bytes counted against the limits. Its lock is the file's SHA-256, and its unpacked tree digest is recorded and checked again before every launch; a changed file or folder stops it. `node` bundles run with Row-Bot's managed Node.js (or Node.js on the path), `python` bundles with Row-Bot's own uv-managed Python, and `binary` bundles from inside their folder. Nothing in a bundle runs before consent.
+After the person agrees, the bundle is extracted into a new private folder: only regular files and folders, no links, encrypted entries or path escapes, with the written bytes counted against the limits. Its lock is the file's SHA-256, and its unpacked tree digest is recorded and checked again before every launch; a changed file or folder stops it. `node` bundles run with Row-Bot's managed Node.js (or Node.js on the path), `python` bundles with Row-Bot's own uv-managed Python, and `binary` bundles from inside their folder. On a computer without Node.js or uv, setting the bundle up first offers to download it, once the person agrees. Nothing in a bundle runs before consent.
 
 ## Bundles From The Registry
 
@@ -49,4 +49,4 @@ A Registry record of type `mcpb` gets a recipe only when it gives an https downl
 
 ## Testing
 
-Deterministic tests build bundles in a temporary folder: `tests/subsystem/mcp/test_bundles.py` covers reading, signatures, tampering and contained extraction, and `tests/subsystem/integrations/test_runtimes.py` covers Registry bundles and checksums.
+Deterministic tests build bundles in a temporary folder: `tests/subsystem/mcp/test_bundles.py` covers reading, signatures, tampering and contained extraction, `tests/subsystem/integrations/test_runtimes.py` covers Registry bundles and checksums, and `tests/subsystem/integrations/test_adding_an_app_file.py` covers adding a picked file from start to end.

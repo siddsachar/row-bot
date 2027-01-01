@@ -434,9 +434,11 @@ def requirements_for_server(server_cfg: dict[str, Any] | None) -> list[RuntimeRe
             requirements.append(req)
     if not requirements and str(server_cfg.get("transport") or "stdio") == "stdio":
         command = str(server_cfg.get("command") or "").strip()
-        runtime_id = infer_runtime_id_for_command(command)
+        runtime_id, commands = infer_runtime_id_for_command(command), (command,)
+        if server_cfg.get("bundle") and command in {"python", "python3"}:
+            runtime_id, commands = "uv", None  # uv gets the private Python that an MCP bundle runs with.
         if runtime_id:
-            req = _requirement_from_id(runtime_id, commands=(command,), source="inferred")
+            req = _requirement_from_id(runtime_id, commands=commands, source="inferred")
             if req:
                 requirements.append(req)
     if _looks_like_playwright_mcp(server_cfg):
