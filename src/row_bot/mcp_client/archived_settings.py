@@ -1,9 +1,9 @@
 """An app's saved settings as a backup holds them: without what signs in.
 
-Header and variable values are blanked, unless they only name values kept elsewhere (``Bearer {api_key}``): that is
-where a key typed again after a restore goes. A link and a start command stay readable, so the app can still be
-recognised after a restore; only the part that works like a password is replaced (``PLACEHOLDER``). What a pasted
-setup brought besides is checked the same way. A text that names a key and can't be taken apart safely (a quote left
+Header and variable values are blanked, unless they only name what the app itself asks for (``Bearer {api_key}``, where
+a key typed again after a restore goes) or are its recipe's own, public text. A link and a start command stay readable,
+so the app can still be recognised after a restore; only the part that works like a password is replaced
+(``PLACEHOLDER``). What a pasted setup brought besides is checked the same way. A text that names a key and can't be taken apart safely (a quote left
 open, JSON cut short) is replaced whole: a placeholder too many is better than a key. Around a placeholder the text
 stays as it was, letter by letter.
 
@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any, NoReturn
 from urllib.parse import unquote
 
 from row_bot.integrations.inputs import secret_segment, secretish
+from row_bot.mcp_client.recipe_values import declared
 
 PLACEHOLDER = "your-key"
 _VALUES = ("headers", "env")
@@ -29,12 +31,13 @@ _NEVER_TYPED = ("name", "key", "auth", "auth_bindings", "catalog", "enabled")
 # What a prepared package was prepared for (``auth.binding``).
 _PREPARED_FOR = ("source", "transport", "url", "command", "args", "input_values")
 
-_SIGNS_IN = re.compile(r"(proxy-)?authorization|cookie|auth|pwd|pass|passphrase|sig", re.IGNORECASE)
+_SIGNS_IN = re.compile(r"(proxy-)?authorization|cookie|(basic[_-]?)?auth|pwd?|pass|passphrase|sig|creds|jwt|bearer", re.IGNORECASE)
 _COUNTED = re.compile(r"\d{1,9}[km]?", re.IGNORECASE)  # ``--max-tokens 4096``: how many, not which.
 _CHOICES = frozenset({"true", "false", "none", "null", "oauth", "oauth2", "basic", "bearer"})
 _USERS = frozenset({"u", "user", "userpwd", "proxy-user"})
 _SMALL = re.compile(r"\d{1,7}")
-_PLACES = re.compile(r"(.*[_-])?(org|organi[sz]ation|workspace|project|tenant)s?([_-]?ids?)?", re.IGNORECASE)
+_PLACES = re.compile(r"(.*[_-])?(org|organi[sz]ation|workspace|project|tenant|subscription|client(?=[_-]?id))s?([_-]?ids?)?",
+                     re.IGNORECASE)
 _COMMITS = re.compile(r"(.*[_-])?commits?([_-]?(id|sha|hash))?", re.IGNORECASE)
 _COMMIT = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
 _GUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
@@ -44,10 +47,13 @@ _WITH_SIGNS = re.compile(r"[A-Za-z0-9+/]{20,}")
 _WORD = re.compile(r"([A-Z]?[a-z]+|[A-Z]+)\d{0,4}|\d+")
 _KNOWN_KIND = re.compile(r"(sk|pk|gh[a-z]|github|xox[a-z])[_-]", re.IGNORECASE)
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_WAYS = ("", "bearer", "basic", "token", "apikey")
 _WAY = re.compile(r"(bearer|basic|token|apikey)\s+", re.IGNORECASE)  # The word before the key in ``Authorization``.
 # A name for a value kept elsewhere: ``{token}``, ``${NOTES_KEY}``, ``${input:notes}``, ``$NOTES_KEY``, ``%NOTES_KEY%``.
 _ELSEWHERE = re.compile(r"\$?\{(?:(?:env|input):)?[A-Za-z_][A-Za-z0-9_.-]*\}|\$[A-Z][A-Z0-9_]*(?![A-Za-z0-9])|%[A-Z][A-Z0-9_]*%")
-_PLAIN = re.compile(r"[A-Za-z]{1,15}|[A-Za-z0-9]{1,4}|\d{1,7}")
+_DECLARED = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
+# Go's way to write a database's address: ``jo:password@tcp(db:3306)/shop``.
+_GO_DATABASE = re.compile(r"([^\s:/@]+:)\S+(@(?:tcp|unix)\(.*)", re.DOTALL)
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _LABEL = re.compile(r"(?:\$|--?|/)?(?:env:)?([A-Za-z_][A-Za-z0-9_.\[\]-]*)", re.IGNORECASE)
 _BEFORE_JSON = re.compile(r"-{0,2}[A-Za-z_][A-Za-z0-9_.-]*[:=]\s*(?=[\[{])")
@@ -64,35 +70,41 @@ class _Unclear(Exception):
     """A text whose parts can't be told apart."""
 
 
-def without_keys(server: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+def without_keys(server: dict[str, Any], recipe: Callable[[], dict[str, Any]] = dict) -> tuple[dict[str, Any], bool]:
     """A copy of one app's settings without its keys, and whether it has to be signed in to again: something had to go,
-    or its key is kept elsewhere."""
+    or its key is kept elsewhere. *recipe* finds the recipe it was set up from, for a value that recipe may have set."""
     kept: dict[str, Any] = {}
-    inputs, auth = server.get("inputs"), server.get("auth")
-    declared = {"bundle", *(item.get("key") for item in inputs if isinstance(item, dict))} if isinstance(inputs, list) else set()
+    auth, known, own = server.get("auth"), declared(server), None
     for key, value in server.items():
-        if key in _VALUES and isinstance(value, dict):
-            kept[key] = _blanked(value, declared)
+        if key in _VALUES:
+            kept[key] = blank = _blanked(value, known)
+            if isinstance(value, dict) and any(text and not blank[name] for name, text in value.items()):
+                own = recipe() if own is None else own
+                public = own.get(key) or {}
+                blank.update({name: text for name, text in value.items() if text and public.get(name) == text})
         elif key in _OWN:
-            kept[key] = value if key in _NEVER_TYPED else _copied(value)
+            odd = value is not None and not isinstance(value, {"name": str, "auth": dict}.get(key, (dict, list, bool)))
+            kept[key] = "" if odd else value if key in _NEVER_TYPED else _copied(value)
         else:
             kept[key] = _clean(value, key)
-    touched = any(kept[key] != value and (key not in _VALUES or any(value.values())) for key, value in server.items())
+    touched = any(kept[key] != value and (key not in _VALUES or not isinstance(value, dict) or any(value.values()))
+                  for key, value in server.items())
     if "managed_launch" in kept and any(kept.get(key) != server.get(key) for key in ("managed_launch", *_PREPARED_FOR)):
         del kept["managed_launch"]  # Prepared for another start command: the app then says it has to be prepared again.
     return kept, touched or isinstance(auth, dict) and bool(auth.get("credential_ref"))
 
 
-def _blanked(values: dict[str, Any], declared: set[Any] = frozenset()) -> dict[str, Any]:
-    """Headers or variables without their values. Text beside a name (``{workspace}-prod``) is an app's own template
-    only when the app declares what it names; anywhere else it could be a password with braces in it."""
-    kept = {}
-    for name, value in values.items():
-        stays = isinstance(value, str) and (_elsewhere(value) or (
-            bool(names := _ELSEWHERE.findall(value)) and all(text[:1] == "{" and text[1:-1] in declared for text in names)
-            and all(_PLAIN.fullmatch(piece) for piece in re.split(r"[^A-Za-z0-9]+", _ELSEWHERE.sub(" ", value)) if piece)))
-        kept[name] = value if stays else ""
-    return kept
+def _blanked(values: Any, known: set[str] = frozenset()) -> dict[str, Any] | None:
+    """Headers or variables without their values. One stays only when it is no more than places for what the app asks
+    for, *known*, and the way to send it: any other name or text could be a password. In a shape of its own (a list, a
+    text) nothing stays."""
+    if not isinstance(values, dict):
+        return None if values is None else {}
+
+    def stays(value: Any) -> bool:
+        names = set(_DECLARED.findall(value)) if isinstance(value, str) else set()
+        return bool(names) and names <= known and _DECLARED.sub("", value).strip(": ").lower() in _WAYS
+    return {name: value if stays(value) else "" for name, value in values.items()}
 
 
 def _copied(value: Any) -> Any:
@@ -104,7 +116,7 @@ def _copied(value: Any) -> Any:
     kept = {}
     for key, inner in value.items():
         if key in _NEVER_TYPED:
-            kept[key] = inner
+            kept[key] = "" if key in ("name", "key") and isinstance(inner, (dict, list)) else inner
         elif key in _TYPED:
             kept[key] = _clean(inner)
         elif key in _VALUES or _names_a_key(key):
@@ -175,11 +187,13 @@ def _an_id(name: str, value: str) -> bool:
 def _elsewhere(value: str) -> bool:
     """Whether *value* is no more than names of values kept elsewhere, and the way to send them (``Bearer {key}``)."""
     left, names = _ELSEWHERE.subn("", value)
-    return names > 0 and (left + " ").strip(": ").lower() in ("", "bearer", "basic", "token", "apikey")
+    return names > 0 and (left + " ").strip(": ").lower() in _WAYS
 
 
 def _is_a_file(value: str) -> bool:
     """Where a file with a key is, not the key."""
+    if value.startswith("~/"):
+        return True
     if _FILE_START.match(value):
         end = value[max(value.rfind("/"), value.rfind("\\")) + 1:]
         return bool(_FILE_END.fullmatch(end[max(end.rfind("."), 0):])) or value.startswith(("/run/", "/etc/"))
@@ -231,6 +245,8 @@ def _text(value: str, name: str = "") -> str:
         if _names_a_key(label):
             return value[:start] + PLACEHOLDER
         return value[:start] + _json(value[start:], label)
+    if found := _GO_DATABASE.fullmatch(value):
+        return found[1] + PLACEHOLDER + found[2]
     if _SCHEME.match(value):
         kept = _address(value)
         return _line(kept) if re.search(r"\s", kept) else kept

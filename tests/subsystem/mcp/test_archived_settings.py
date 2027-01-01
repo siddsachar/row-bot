@@ -60,6 +60,7 @@ CLEANED = {
     "a password with a slash": (_args(f"postgres://jo:MadeUp/{SHORT}@db.example.com/shop"), "postgres://jo:your-key@db.example.com/shop"),
     "a password with a hash": (_args(f"postgres://jo:Made#{SHORT}@db.example.com/shop"), "postgres://jo:your-key@db.example.com/shop"),
     "a password with an at": (_args(f"postgres://jo:Made@{SHORT}@db.example.com/shop"), "postgres://jo:your-key@db.example.com/shop"),
+    "Go's way to write it": (_args("--dsn", f"jo:{SHORT}@tcp(db:3306)/shop"), "jo:your-key@tcp(db:3306)/shop"),
     "a password with a space": (_args(f"postgres://jo:Made {SHORT}@db/shop"), "postgres://jo:your-key@db/shop"),
     "a password with digits and a slash": (_args(f"postgres://jo:12/{SHORT}@db/shop"), "postgres://jo:your-key@db/shop"),
     "a password in a query": (_args(f"postgres://db:5432/shop?user=jo@example.com&password={SHORT}"),
@@ -84,6 +85,11 @@ CLEANED = {
     "--user": (_args("--user", f"jo:{SHORT}"), "jo:your-key"),
     "--user=": (_args(f"--user=jo:{SHORT}"), "--user=jo:your-key"),
     "/apikey:": (_args(f"/apikey:{SHORT}"), "/apikey:your-key"),
+    "--basic-auth": (_args("--basic-auth", f"jo:{SHORT}"), PLACEHOLDER),
+    "--creds": (_args("--creds", SHORT), PLACEHOLDER),
+    "--pw": (_args("--pw", SHORT), PLACEHOLDER),
+    "--jwt": (_args("--jwt", SHORT), PLACEHOLDER),
+    "--bearer": (_args("--bearer", SHORT), PLACEHOLDER),
     "a key like a flag": (_args("--token", "--" + SHORT), PLACEHOLDER),
     # A command in one line.
     "curl -H": (_args("-c", f"curl -H 'Authorization: Bearer {SHORT}' {SITE}"), f"curl -H 'Authorization: Bearer your-key' {SITE}"),
@@ -127,7 +133,9 @@ KEPT = {
                       "git+https://github.com/acme/mcp-tools-for-work@v1.2.0", "git+ssh://git@github.com/acme/notes.git"),
     "a script's place": _args("D:/Work/Client notes 2026/server.py", "--port", "8123"),
     "folders named like a key": _args("--directory", "C:/Users/jo/Documents/project-key", "run", "server.py"),
-    "a key's file": _args("--key-file", "C:/keys/service.pem", "--private-key", "C:\\keys\\service.pem", "--secret", "/run/secrets/notes"),
+    "a key's file": _args("--key-file", "C:/keys/service.pem", "--private-key", "C:\\keys\\service.pem", "--secret", "/run/secrets/notes",
+                          "--key", "~/.ssh/id_ed25519"),
+    "a subscription's and a client's GUID": _args("--subscription", GUID, "--client-id", GUID),
     "words like a key": _args("--keyboard", "us", "--mode", "key", "--author", "Jo", "--passthrough"),
     "a model": _args("--model", "claude-opus-5-6", "--timezone", "Europe/Berlin", "--app", "ABC123DEF456"),
     "a user's number": _args("run", "--user", "1000:1000", "-u", "0:0"),
@@ -164,13 +172,29 @@ def test_a_setting_that_is_no_key_stays_as_it_is(name):
     assert without_keys(KEPT[name]) == (KEPT[name], False)
 
 
-def test_a_header_or_variable_that_only_names_values_kept_elsewhere_stays():
-    server = {"headers": {"Authorization": "Bearer {api_key}", "X-Site": "{site}-prod", "X-Typed": f"{{site}}{LONG}", "X-Plain": "fast"},
-              "env": {"NOTES_TOKEN": "${NOTES_TOKEN}", "LIB": "{bundle}/server/lib", "NOTES_PASSWORD": "Pa{ss}word"},
-              "inputs": [{"key": "api_key"}, {"key": "site"}]}
-    kept, touched = without_keys(server)
-    assert touched and kept["headers"] == {**server["headers"], "X-Typed": "", "X-Plain": ""}
-    assert kept["env"] == {**server["env"], "NOTES_PASSWORD": ""}
+@pytest.mark.parametrize("value", ["$ECRET2026", "%SUMMER2026%", "{hunter22}", "${hunter22}", "${api_key}", "Bearer {" + LONG + "}",
+                                   "{sk-" + LONG + "}", "${input:" + LONG + "}", "{api_key}{" + LONG + "}", "{site}:swordfish", "{site}-4815",
+                                   "postgres://{site}:swordfish@db/{site}", "Basic {site} correct horse", "{site}-prod", "fast", 4815, ["a"]])
+def test_a_header_or_variable_keeps_nothing_but_places_for_what_the_app_asks_for(value):
+    inputs = [{"key": "api_key"}, {"key": "site"}]
+    for field in ("headers", "env"):
+        server = {field: {"Notes": value, "Other": "Bearer {api_key}", "Folder": "{bundle}"}, "inputs": inputs}
+        assert without_keys(server) == ({field: {**server[field], "Notes": ""}, "inputs": inputs}, True)
+        # Its recipe's very own text is public, whatever it looks like.
+        if isinstance(value, str):
+            assert without_keys(server, lambda recipe={field: {"Notes": value}}: recipe) == (server, False)
+            assert without_keys(server, lambda recipe={field: {"Other": value}}: recipe)[0][field]["Notes"] == ""
+
+
+@pytest.mark.parametrize("value", [["API_KEY=" + LONG], [{"name": "A", "value": LONG}], "Authorization: " + LONG, 4815162342108])
+def test_headers_or_variables_in_a_shape_of_their_own_go_whole(value):
+    for field in ("headers", "env"):
+        assert without_keys({"command": "npx", field: value}) == ({"command": "npx", field: {}}, True)
+    assert without_keys({"command": "npx", "env": None}) == ({"command": "npx", "env": None}, False)
+
+
+def test_an_app_whose_key_is_in_this_computers_key_store_is_to_be_signed_in_to_again():
+    server = {"inputs": [{"key": "api_key"}]}
     ready = {"env": {"NOTES_TOKEN": "{api_key}"}, "inputs": server["inputs"]}
     assert without_keys(ready) == (ready, False)
     saved = {**ready, "auth": {"credential_ref": "9f3c1be27a4d4e0c8b6f2a7d51e0c3aa"}}

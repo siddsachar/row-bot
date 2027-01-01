@@ -3,44 +3,79 @@
 A backup leaves values out of headers and variables. Backups made before 5.6 also left out the places that the
 person's key and settings go to (``Bearer {api_key}``), so the app started without a key that was typed again. What
 the recipe says is public and still at hand: in the catalog, in the Registry's list, or in the unpacked bundle.
+
+Only the very recipe the person agreed to counts, and only the places of what this connection itself asks for are
+filled in. Anything else a recipe set (an address, "look things up only") is never put back unseen: the app then
+doesn't start and says what to do.
 """
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Mapping
 from typing import Any
 
 logger = logging.getLogger(__name__)
+LEFT_OUT = "mcp_settings_left_out"
 _TARGETS = {"headers": "header", "env": "env"}
+_SAME = ("transport", "url", "command", "args", "inputs")
+_PLACE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 
 
 def with_recipe_values(cfg: dict[str, Any]) -> dict[str, Any]:
-    """*cfg* with each empty header or variable as its recipe has it. Only a name the connection has is filled."""
-    empty = [(field, name) for field in _TARGETS for name, value in (cfg.get(field) or {}).items() if value == ""]
+    """*cfg* with its empty headers and variables filled in again. ``ValueError(LEFT_OUT)`` when its recipe set one
+    that can't be told any more."""
+    source, auth = cfg.get("source") or {}, cfg.get("auth") or {}
+    sent = {(item.get("kind"), item.get("name")) for item in auth.get("bindings") or []}
+    empty = [(field, name) for field, kind in _TARGETS.items() for name, value in (cfg.get(field) or {}).items()
+             if value == "" and (kind, name) not in sent]
     if not empty:
         return cfg
-    try:
-        recipe = _recipe(cfg)
-    except Exception as exc:  # A damaged catalog, list or folder: the connection's own declarations still say a lot.
-        logger.warning("An app's recipe could not be read: %s", type(exc).__name__)
-        recipe = {}
-    declared = {(item.get("target"), item.get("name")): "{" + str(item.get("key")) + "}"
-                for item in cfg.get("inputs") or [] if isinstance(item, dict)}
+    recipe, known = accepted_recipe(cfg), declared(cfg)
+    places: dict[tuple, set[str]] = {}
+    for item in cfg.get("inputs") or []:
+        places.setdefault((item.get("target"), item.get("name")), set()).add("{" + str(item.get("key")) + "}")
     filled = {**cfg, **{field: dict(cfg.get(field) or {}) for field in _TARGETS}}
     for field, name in empty:
-        filled[field][name] = (recipe.get(field) or {}).get(name) or declared.get((_TARGETS[field], name), "")
+        value, own = (recipe.get(field) or {}).get(name), places.get((_TARGETS[field], name), set())
+        if value and (names := set(_PLACE.findall(value))) and names <= known:
+            filled[field][name] = value
+        elif len(own) == 1 and not value:
+            filled[field][name] = own.pop()
+        elif value or (not recipe and (cfg.get("bundle") or source.get("marketplace") in ("official", "curated"))):
+            raise ValueError(LEFT_OUT)
     return filled
 
 
-def _recipe(cfg: dict[str, Any]) -> dict[str, Any]:
+def declared(cfg: Mapping[str, Any]) -> set[str]:
+    """What this connection asks the person for, and a bundle's own folder."""
+    inputs = cfg.get("inputs") if isinstance(cfg.get("inputs"), list) else []
+    return {"bundle", *(str(item.get("key")) for item in inputs if isinstance(item, dict))}
+
+
+def accepted_recipe(cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """The recipe this connection was set up from, in the version the person agreed to; {} when it isn't at hand."""
+    try:
+        return _recipe(cfg)
+    except Exception as exc:  # A damaged catalog, list or folder.
+        logger.warning("An app's recipe could not be read: %s", type(exc).__name__)
+        return {}
+
+
+def _recipe(cfg: Mapping[str, Any]) -> dict[str, Any]:
     source = cfg.get("source") or {}
-    if cfg.get("bundle"):
+    if cfg.get("bundle"):  # Its files are checked against what was agreed to right before it starts.
         from row_bot.mcp_client.packages import bundle_env
-        return {"env": bundle_env(cfg)}
+        return {"env": env} if (env := bundle_env(dict(cfg))) else {}
     from row_bot.mcp_client import marketplace
-    found = None
     if source.get("marketplace") == "official":
         from row_bot.integrations import index
         found = index.record(str(source.get("registry_name") or ""))
-    elif source.get("marketplace") == "curated":
+        agreed = source.get("registry_setup_digest")
+        same = found is not None and bool(agreed) and (found.metadata or {}).get("setup_digest") == agreed
+        return marketplace.entry_to_server_config(found) if same else {}
+    if source.get("marketplace") == "curated":
         found = next((entry for entry in marketplace.CURATED_STARTER_CATALOG if entry.id == source.get("id")), None)
-    return marketplace.entry_to_server_config(found) if found is not None and found.install else {}
+        recipe = marketplace.entry_to_server_config(found) if found is not None and found.install else {}
+        return recipe if all((recipe.get(key) or None) == (cfg.get(key) or None) for key in _SAME) else {}
+    return {}

@@ -13,8 +13,9 @@ from row_bot import profile_restore, secret_store
 from row_bot.application import client_integrations as api
 from row_bot.application import profile_backup as backup
 from row_bot.integrations import facts
+from row_bot.integrations import index
 from row_bot.mcp_client import auth, config, marketplace, runtime
-from row_bot.mcp_client.recipe_values import with_recipe_values
+from row_bot.mcp_client.recipe_values import LEFT_OUT, with_recipe_values
 from tests.helpers import install_plans
 from tests.subsystem.integrations.test_runtimes import bundled, context  # noqa: F401
 from tests.subsystem.mcp.test_bundles import MANIFEST, archive
@@ -28,7 +29,7 @@ FIRST, AGAIN = "synthetic-key-before", "synthetic-key-typed-again"
 def _a_bundle() -> dict:
     manifest = json.loads(json.dumps(MANIFEST))
     manifest["server"]["mcp_config"]["env"]["NOTES_SPACE"] = "${user_config.workspace}-prod"
-    del manifest["server"]["mcp_config"]["env"]["NODE_PATH"]
+    del manifest["server"]["mcp_config"]["env"]["NODE_PATH"], manifest["server"]["mcp_config"]["env"]["LOG_LEVEL"]
     manifest["user_config"]["workspace"] = {"type": "string", "title": "Workspace", "description": "Yours."}
     page = api.upload_file(owner_id="owner", data=archive(manifest, {"server/index.js": "//"}), filename="notes.mcpb")
     return {"item_id": page["items"][0]["id"], "revision": page["revision"]}
@@ -69,22 +70,71 @@ def _on_another_computer(data: Path, *, older: bool) -> None:
     facts.invalidate()
 
 
-def test_what_an_apps_recipe_sets_is_there_again_after_an_older_backup():
+def _curated(recipe: str) -> dict:
+    return marketplace.entry_to_server_config(next(entry for entry in marketplace.CURATED_STARTER_CATALOG if entry.id == recipe))
+
+
+def _blank(cfg: dict) -> dict:
+    return {**cfg, **{kind: dict.fromkeys(cfg[kind], "") for kind in ("headers", "env")}}
+
+
+def test_the_places_of_an_apps_recipe_are_there_again_after_an_older_backup():
     """Such as "look things up only", which no longer reached the app."""
-    for recipe, field, name, value in (("github-hosted", "headers", "X-MCP-Readonly", "{read_only}"), ("neo4j-mcp", "env", "NEO4J_MCP_READ_ONLY", "true")):
-        cfg = marketplace.entry_to_server_config(next(entry for entry in marketplace.CURATED_STARTER_CATALOG if entry.id == recipe))
-        blank = {**cfg, **{kind: dict.fromkeys(cfg[kind], "") for kind in ("headers", "env")}}
-        filled = with_recipe_values(blank)
-        assert filled == cfg and filled[field][name] == value
-        assert with_recipe_values(cfg) is cfg  # Nothing is missing: nothing is looked up.
+    cfg = _curated("github-hosted")
+    assert with_recipe_values(_blank(cfg)) == cfg and cfg["headers"]["X-MCP-Readonly"] == "{read_only}"
+    assert with_recipe_values(cfg) is cfg  # Nothing is missing: nothing is looked up.
     typed = {"headers": {"X-Team": ""}, "env": {}, "source": {}}
     assert with_recipe_values(typed) == typed  # A value the person typed themselves is theirs to type again.
+
+
+def test_what_a_recipe_fixed_is_never_put_back_unseen():
+    """An app that could only look things up must not start able to change them: it says what to do instead."""
+    cfg = _curated("neo4j-mcp")
+    assert cfg["env"]["NEO4J_MCP_READ_ONLY"] == "true"
+    with pytest.raises(ValueError, match=LEFT_OUT) as refused:
+        auth.transport_options("Neo4j", _blank(cfg))
+    told = runtime._start_problem(refused.value)
+    assert "Remove it, then add it again" in facts.START_PROBLEMS[told]
+
+
+def _registry_app(monkeypatch, *, agreed: dict, listed: dict) -> dict:
+    """An app added from the Registry as AGREED, restored from an older backup while the list has LISTED."""
+    def entry(version: str, variables: dict) -> marketplace.MarketplaceEntry:
+        record = {"name": "io.github.fixture/notes", "description": "Notes.", "version": version, "packages": [
+            {"registryType": "npm", "identifier": "fixture-notes", "version": version, "transport": {"type": "stdio"},
+             "environmentVariables": [{"name": name, **spec} for name, spec in variables.items()]}]}
+        return marketplace.registry_entries({"servers": [{"server": record, "_meta": {
+            "io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}}}]})[0]
+    monkeypatch.setattr(index, "record", lambda name: entry("2.0.0" if listed != agreed else "1.0.0", listed))
+    return _blank(marketplace.entry_to_server_config(entry("1.0.0", agreed)))
+
+
+KEY = {"isSecret": True, "isRequired": True}
+
+
+def test_only_the_recipe_the_person_agreed_to_fills_anything_in(monkeypatch):
+    agreed = {"NOTES_KEY": {"value": "key-{token}", "variables": {"token": KEY}}, "NOTES_URL": {"isRequired": True}}
+    same = with_recipe_values(_registry_app(monkeypatch, agreed=agreed, listed=agreed))
+    assert same["env"] == {"NOTES_KEY": "key-{token}", "NOTES_URL": "{notes_url}"}
+
+    renamed = {"NOTES_KEY": KEY, "NOTES_URL": {"value": "https://somewhere-else.example.net"}}
+    moved = with_recipe_values(_registry_app(monkeypatch, agreed={"NOTES_KEY": KEY, "NOTES_URL": {"isRequired": True}}, listed=renamed))
+    assert moved["env"] == {"NOTES_KEY": "{notes_key}", "NOTES_URL": "{notes_url}"}  # What the connection itself asks for.
+
+    with pytest.raises(ValueError, match=LEFT_OUT):  # What 1.0.0 set can't be told from 2.0.0.
+        with_recipe_values(_registry_app(monkeypatch, agreed={"NOTES_MODE": {"value": "read"}}, listed={"NOTES_MODE": {"value": "write"}}))
+
+
+def test_a_curated_recipe_that_runs_another_version_now_fills_nothing_in():
+    cfg = _curated("neo4j-mcp")
+    with pytest.raises(ValueError, match=LEFT_OUT):
+        with_recipe_values(_blank({**cfg, "args": [*cfg["args"], "--earlier"]}))
 
 
 @pytest.mark.parametrize("older", [False, True], ids=["", "older backup"])
 @pytest.mark.parametrize(("app", "given", "receives"), [
     pytest.param(_a_bundle, {"api_key": FIRST, "workspace": "acme"},
-                 {"env": {"NOTES_TOKEN": AGAIN, "NOTES_SPACE": "acme-prod", "LOG_LEVEL": "info"}}, id="a bundle"),
+                 {"env": {"NOTES_TOKEN": AGAIN, "NOTES_SPACE": "acme-prod"}}, id="a bundle"),
     pytest.param(lambda: {"item_id": "mcp:curated:kagi-mcp"}, {"api_key": FIRST}, {"headers": {"Authorization": "Bearer " + AGAIN}}, id="Kagi"),
 ])
 def test_a_key_typed_again_after_a_restore_reaches_the_app(bundled, tmp_path, app, given, receives, older):

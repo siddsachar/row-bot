@@ -166,7 +166,35 @@ def test_a_package_prepared_with_a_key_is_to_be_prepared_again_after_a_restore(o
     assert restored["Without"] == servers["Without"]
 
 
+def test_an_app_in_a_shape_of_its_own_never_stops_the_backup(owner, tmp_path):
+    odd = {"List": {"command": "npx", "env": [f"API_KEY={TYPED}"]}, "Text": {"url": "https://notes.example.test", "headers": f"A: {TYPED}"},
+           "Nested": {"command": "npx", "inputs": [{"key": [TYPED]}], "tools": {"apiKey": [[TYPED]]}}, "Only a text": TYPED, "Number": 7,
+           "Strange source": {"command": "npx", "source": TYPED, "env": {"A": {"b": TYPED}}}}
+    config.CONFIG_PATH.write_text(json.dumps({"servers": {**odd, "Good": {"command": "npx", "args": ["--port", "80"]}}}), encoding="utf-8")
+
+    members = _backed_up(tmp_path, tmp_path / "backups")
+
+    servers = json.loads(members["mcp_servers.json"])["servers"]
+    assert _holding(members) == [] and servers["Good"] == {"command": "npx", "args": ["--port", "80"]} and set(odd) < set(servers)
+    assert set(odd) <= {item["name"] for item in json.loads(members[backup.MANIFEST])["sign_in_again"]}
+
+
+def test_a_backup_keeps_what_an_apps_own_recipe_sets(owner, tmp_path):
+    """Public text, and it can matter: this one is why the app only looks things up."""
+    from row_bot.mcp_client import marketplace
+    cfg = marketplace.entry_to_server_config(next(entry for entry in marketplace.CURATED_STARTER_CATALOG if entry.id == "neo4j-mcp"))
+    changed = {**cfg, "env": {**cfg["env"], "NEO4J_MCP_READ_ONLY": TYPED, "MINE": "true"}}
+    config.CONFIG_PATH.write_text(json.dumps({"servers": {"Neo4j": cfg, "Changed": changed}}), encoding="utf-8")
+
+    servers = json.loads(_backed_up(tmp_path, tmp_path / "backups")["mcp_servers.json"])["servers"]
+
+    assert servers["Neo4j"]["env"] == cfg["env"]
+    assert servers["Changed"]["env"] == {**cfg["env"], "NEO4J_MCP_READ_ONLY": "", "MINE": ""}
+
+
 @pytest.mark.parametrize("content", [
+    pytest.param(json.dumps([TYPED]), id="a list"),
+    pytest.param(json.dumps({"servers": [{"env": {"KEY": TYPED}}]}), id="a list of apps"),
     pytest.param('{"servers": {"Cut": {"env": {"KEY": "' + TYPED, id="cut short"),
     pytest.param('{"servers": {"Deep": {"args": ' + "[" * 100_000 + f'"{TYPED}"' + "]" * 100_000 + "}}}", id="nested too deep"),
 ])

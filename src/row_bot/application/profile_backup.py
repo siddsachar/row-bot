@@ -186,30 +186,43 @@ def _scrub_workflows(database: Path) -> int:
 
 
 def _without_keys(servers: object) -> list[str]:
-    """Take the keys out of these apps' settings, in place (``archived_settings``); the apps that had one."""
+    """Take the keys out of these apps' settings, in place (``archived_settings``); the apps that had one. An app whose
+    settings can't be taken apart keeps only its name: it never stops the backup, and is never copied as it is."""
     from row_bot.mcp_client.archived_settings import without_keys
+    from row_bot.mcp_client.recipe_values import accepted_recipe
 
     touched = []
-    for name, server in servers.items() if isinstance(servers, dict) else ():
-        if isinstance(server, dict):
-            servers[name], had = without_keys(server)
-            if had:
-                touched.append(str(name))
+    if servers is None:
+        return touched
+    if not isinstance(servers, dict):
+        raise ValueError("unexpected shape")
+    for name, server in servers.items():
+        try:
+            servers[name], had = without_keys(server, lambda server=server: accepted_recipe(server))
+        except Exception as error:
+            logger.warning("Backup holds only the name of an app whose settings couldn't be read: %s", type(error).__name__)
+            servers[name], had = {"enabled": False}, True
+        if had:
+            touched.append(str(name))
     return touched
 
 
 def _scrub_mcp(text: str) -> tuple[str, list[str]]:
     """The apps' settings without their keys, and the apps that had one."""
     document = json.loads(text)
-    touched = _without_keys(document.get("servers")) if isinstance(document, dict) else []
+    if not isinstance(document, dict):
+        raise ValueError("unexpected shape")
+    touched = _without_keys(document.get("servers"))
     return json.dumps(document, indent=2), touched
 
 
 def _scrub_plugins(text: str) -> tuple[str, list[str]]:
     """The plugins' settings, the same way: a plugin's apps keep what the person set for them there."""
     document = json.loads(text)
+    if not isinstance(document, dict):
+        raise ValueError("unexpected shape")
     touched: list[str] = []
-    for record in document.values() if isinstance(document, dict) else ():
+    for record in document.values():
         if isinstance(record, dict):
             touched += _without_keys(record.get("mcp"))
     return json.dumps(document, indent=2), touched
