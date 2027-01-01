@@ -276,6 +276,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Containers, not sandboxes, for code folders** - a code folder's Docker mode is now called a container everywhere:
   its settings are under **Where commands run**, with **Container network**, **Container image**, **Prepare
   container** and **Rebuild container**. "Sandbox" now means only Row-Bot's own Sandbox.
+- **Throw away a container's changes** - changes you had refused waited for ever, and Save, Rebuild and Clean up stayed
+  greyed out with no reason. **Container changes** now has **Throw away** beside **Import selected changes**, and the
+  settings say why they're greyed out. Your code folder isn't touched.
 - **Sandbox outboxes say what they are** - in a sandbox, a workflow's messages go to the **Telegram outbox** or
   **Email outbox**, and each line on a run says **Saved here, not sent**. Sandbox workflows saved before move over by
   themselves. A new Sandbox you don't name gets its own name: Sandbox, Sandbox 2, and so on.

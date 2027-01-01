@@ -3785,6 +3785,21 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  discardWorkspaceImport(
+    conversation: string,
+    binding: string,
+    change: wire.WorkspaceImportDiscardRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.discardWorkspaceImport(
+      this.base,
+      this.session(),
+      conversation,
+      binding,
+      change,
+      signal,
+    );
+  }
   reviewWorkspaceImport(
     conversation: string,
     binding: string,

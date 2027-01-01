@@ -11312,6 +11312,10 @@ export type WorkspaceFolderPage = {
   "path": string;
   "truncated": boolean;
 };
+export type WorkspaceImportDiscardRequest = {
+  "expected_revision": string;
+  "pending_change_id": string;
+};
 export type WorkspaceImportPage = {
   "items": Array<WorkspaceImportSummary>;
   "next_cursor": string | null;
@@ -32643,6 +32647,16 @@ const wireSchemas: Record<string, any> = {
 "title": "WorkspaceFolderPage",
 "type": "object",
 },
+"WorkspaceImportDiscardRequest": {
+"additionalProperties": false,
+"properties": {
+"expected_revision": {"maxLength":128,"minLength":1,"title":"Expected Revision","type":"string"},
+"pending_change_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Pending Change Id","type":"string"},
+},
+"required": ["expected_revision","pending_change_id"],
+"title": "WorkspaceImportDiscardRequest",
+"type": "object",
+},
 "WorkspaceImportPage": {
 "additionalProperties": false,
 "properties": {
@@ -33672,6 +33686,8 @@ export const getWorkspaceImports = (base: string, proof: SessionProof, conversat
   jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports` + query({cursor}), 'WorkspaceImportPage', proof, 'GET', undefined, undefined, signal);
 export const getWorkspaceImportPatch = (base: string, proof: SessionProof, conversation: string, binding: string, pending: string, revision: string, offset: number, signal?: AbortSignal): Promise<WorkspaceImportPatch> =>
   jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports/patch` + query({pending_change_id:pending, revision, offset}), 'WorkspaceImportPatch', proof, 'GET', undefined, undefined, signal);
+export const discardWorkspaceImport = (base: string, proof: SessionProof, conversation: string, binding: string, change: WorkspaceImportDiscardRequest, signal?: AbortSignal): Promise<WorkspaceImportPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports/discard`, 'WorkspaceImportPage', proof, 'POST', change, undefined, signal);
 export const reviewWorkspaceImport = (base: string, proof: SessionProof, conversation: string, binding: string, pending: string, signal?: AbortSignal): Promise<WorkspaceImportReview> =>
   jsonRequest(base, `/conversations/${id(conversation)}/workspaces/${id(binding)}/imports/review`, 'WorkspaceImportReview', proof, 'POST', {pending_change_id:pending}, undefined, signal);
 export const getWorkspaceImportReceipt = (base: string, proof: SessionProof, conversation: string, binding: string, command: string, signal?: AbortSignal): Promise<WorkspaceImportResult> =>

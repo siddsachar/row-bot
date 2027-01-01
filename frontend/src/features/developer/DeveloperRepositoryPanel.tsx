@@ -1278,6 +1278,11 @@ export default function DeveloperRepositoryPanel(
               Save
             </Button>
           </div>
+          {!available('developer.repository.sandbox.configure') && (
+            <p className="dev-git-reason">
+              {reason('developer.repository.sandbox.configure')}
+            </p>
+          )}
           {snapshot.sandbox.execution_mode === 'docker' && (
             // Container mode: the image (offered when it isn't here yet) and Prepare container (F18).
             <SandboxReadiness

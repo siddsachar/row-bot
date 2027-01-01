@@ -129,6 +129,29 @@ function options() {
 }
 const ready = () => screen.findByRole('button', { name: 'Push branch' });
 
+it('says why the container settings are greyed out', async () => {
+  const props = options();
+  const waiting = { available: false, code: 'sandbox_busy_or_pending_import' };
+  props.load.mockResolvedValue({
+    ...page,
+    sandbox: { ...page.sandbox, execution_mode: 'docker', pending_imports: 2 },
+    availability: {
+      ...page.availability,
+      'developer.repository.sandbox.configure': waiting,
+      'developer.repository.sandbox.rebuild': waiting,
+      'developer.repository.sandbox.cleanup': waiting,
+    },
+  });
+  render(<DeveloperRepositoryPanel {...props} />);
+  await ready();
+  fireEvent.click(screen.getByText('Advanced'));
+  const place = screen.getByRole('region', { name: 'Where commands run' });
+  expect(within(place).getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(place).toHaveTextContent(
+    'Finish running commands and container imports first.',
+  );
+});
+
 it('reads repository state without starting a Git, sandbox, or network action', async () => {
   const props = options();
   render(<DeveloperRepositoryPanel {...props} />);

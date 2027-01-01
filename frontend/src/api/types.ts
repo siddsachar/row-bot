@@ -656,6 +656,12 @@ export interface ClientTransport {
     offset: number,
     signal?: AbortSignal,
   ): Promise<Wire.WorkspaceImportPatch>;
+  discardWorkspaceImport?(
+    conversation: string,
+    binding: string,
+    change: Wire.WorkspaceImportDiscardRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.WorkspaceImportPage>;
   reviewWorkspaceImport?(
     conversation: string,
     binding: string,

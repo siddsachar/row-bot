@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { clientError } from '../../api/errors';
 import { Button, ErrorState, Field, Skeleton } from '../../ui/primitives';
+import { useOptionalOverlay } from '../../ui/overlays';
 import { When } from '../../ui/When';
 
 // These closed structural types match the canonical import domain. The shared
@@ -224,6 +225,19 @@ export class WorkspaceImportsSession {
       return { reviewed: structuredClone(reviewed), notice: '' };
     });
   }
+  async discard(io: WorkspaceImportsProps, row: WorkspaceImportSummary) {
+    if (this.state.reading) return; // A second press while the first one runs.
+    await this.query(async () => ({
+      page: await io.discard(row),
+      shifted: false,
+      selected: null,
+      patch: null,
+      reviewed: null,
+      result: null,
+      notice: 'Thrown away. Your code folder is unchanged.',
+    }));
+    if (!this.state.selected) io.onImported();
+  }
   async start(io: WorkspaceImportsProps) {
     const selected = this.state.selected;
     if (!selected || selected.imported || this.state.stale) return;
@@ -378,6 +392,8 @@ export type WorkspaceImportsProps = {
     row: WorkspaceImportSummary,
     signal?: AbortSignal,
   ) => Promise<WorkspaceImportReview>;
+  /** Throws a waiting change away; resolves with what is left. */
+  discard: (row: WorkspaceImportSummary) => Promise<WorkspaceImportPage>;
   apply: (
     review: WorkspaceImportReview,
     commandId: string,
@@ -390,7 +406,8 @@ export type WorkspaceImportsProps = {
     review: WorkspaceImportReview,
     commandId: string,
   ) => Promise<WorkspaceImportResult>;
-  onImported: (result: WorkspaceImportResult) => void;
+  /** An import went in, or a change was thrown away. */
+  onImported: (result?: WorkspaceImportResult) => void;
 };
 
 export default function WorkspaceImports(props: WorkspaceImportsProps) {
@@ -400,6 +417,7 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
   );
   const session = props.session ?? local;
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const overlay = useOptionalOverlay();
   const callbacks = useRef(props);
   callbacks.current = props;
   useEffect(() => () => local.dispose(), [local]);
@@ -566,6 +584,25 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
                 onClick={() => void session.start(props)}
               >
                 Import selected changes
+              </Button>
+            )}
+            {!state.selected.set_aside && !state.selected.imported && (
+              <Button
+                variant="ghost"
+                disabled={locked || state.stale}
+                onClick={() =>
+                  overlay?.open({
+                    kind: 'alert',
+                    title: 'Throw these container changes away?',
+                    description:
+                      "This can't be undone. Your code folder isn't touched, and the container's copies of those files go back to match it.",
+                    confirmLabel: 'Throw away',
+                    onConfirm: () =>
+                      void session.discard(props, state.selected!),
+                  })
+                }
+              >
+                Throw away
               </Button>
             )}
           </div>
