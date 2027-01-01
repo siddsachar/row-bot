@@ -79,7 +79,33 @@ def calculate(expression: str) -> str:
     return _make(expression)
 
 
-TOOLS = [send_parcel, run_command, use_sandbox, publish_post, calculate]
+@tool
+def post_letter(to: str) -> str:
+    """Send a letter; a stop ends the wait for it, as with an app's tool or a command."""
+    return _until_stopped(to)
+
+
+@tool
+def workspace_read_file(file_path: str) -> str:
+    """Read a file; a stop ends it."""
+    return _until_stopped(file_path)
+
+
+def _until_stopped(what: str) -> str:
+    """How a tool notices a stop: it asks (apps, commands), or its clean-up is called (plugins)."""
+    from row_bot.cancellation import current_cancellation_scope
+
+    made.append(what)
+    scope, stopped = current_cancellation_scope(), threading.Event()
+    called = scope.register(stopped.set, "post_letter") if what.startswith("plugin") else None
+    arrived.set()
+    for _ in range(3000):
+        if stopped.wait(0.01) if called else (scope.is_cancelled() or stopped.wait(0.01)):
+            return "MCP tool call stopped by user."
+    raise AssertionError("never stopped")
+
+
+TOOLS = [send_parcel, run_command, use_sandbox, publish_post, calculate, post_letter, workspace_read_file]
 
 
 @pytest.fixture
@@ -188,6 +214,46 @@ def test_a_quit_that_waits_for_the_call_keeps_its_result_and_makes_it_once(platf
     assert made == [what]
     [told] = chat.told()
     assert result in told and chat.saved() == [told]
+
+
+@pytest.mark.parametrize("what", ["Rome", "plugin: Rome"])
+def test_a_call_the_quit_itself_ended_may_have_gone_through(platform, chat, what):  # noqa: F811
+    """Its tool says "stopped by user": nobody stopped it, and what it began may be done."""
+    from tests.helpers.turn_workers import wait_until
+
+    turn = chat.asked(call("post_letter", "c1", to=what), call("send_parcel", "c2", to="Paris"))
+    assert wait_until(lambda: len(made) == 2)
+    _quit(platform)
+    assert chat.ended(turn) == "stopped"
+    _start_again(platform)
+
+    assert sorted(status for status, _ in chat.steps()) == ["succeeded", "uncertain"]
+    assert chat.go_on("resume") == "completed"
+
+    assert sorted(made) == sorted(["Paris", what])
+    letter, parcel = chat.told()
+    assert letter.startswith("Uncertain: Row-Bot closed before this finished") and MAY_HAVE in letter
+    assert parcel == "Done: Paris." and chat.saved() == [letter, parcel]
+
+
+def test_a_look_the_quit_itself_ended_says_it_can_run_again(platform, chat):  # noqa: F811
+    turn = chat.asked(call("workspace_read_file", "c1", file_path="notes.txt"))
+    assert arrived.wait(30)
+    _quit(platform)
+    chat.ended(turn)
+    _start_again(platform)
+
+    assert chat.go_on("resume") == "completed"
+    assert "it can run again" in chat.told()[0]
+
+
+def test_the_persons_own_stop_keeps_the_tools_words(platform, chat):  # noqa: F811
+    turn = chat.asked(call("post_letter", "c1", to="Rome"))
+    assert arrived.wait(30)
+    platform.registry.cancel(turn, reason="user")
+    assert chat.ended(turn) == "stopped"
+
+    assert not any("Row-Bot closed" in words for words in chat.saved())
 
 
 def test_what_the_person_approved_and_row_bot_closed_on_asks_for_no_second_yes(platform, chat):  # noqa: F811

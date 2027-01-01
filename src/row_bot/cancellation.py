@@ -19,11 +19,29 @@ _CURRENT_SCOPE: contextvars.ContextVar["CancellationScope | None"] = contextvars
 )
 
 
+# Set once the work in hand finds out that its scope was cancelled (``noticing``).
+_NOTICED: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "row_bot_cancellation_noticed", default=None)
+
+
+@contextlib.contextmanager
+def noticing() -> Iterator[threading.Event]:
+    """Whether a cancellation reached the work done inside: it asked and was told so, or a clean-up it registered ran.
+    What it returns may then be its own "stopped" and not its outcome. Work that ended unaware isn't noticed."""
+    noticed = threading.Event()
+    token = _NOTICED.set(noticed)
+    try:
+        yield noticed
+    finally:
+        _NOTICED.reset(token)
+
+
 @dataclass(frozen=True)
 class _CallbackEntry:
     token: int
     callback: CancelCallback
     label: str
+    noticed: threading.Event | None = None
 
 
 class CancellationScope:
@@ -40,7 +58,10 @@ class CancellationScope:
         self.cleanup_failures: list[str] = []
 
     def is_cancelled(self) -> bool:
-        return self.stop_event.is_set()
+        cancelled = self.stop_event.is_set()
+        if cancelled and (noticed := _NOTICED.get()) is not None:
+            noticed.set()
+        return cancelled
 
     def register(self, callback: CancelCallback, label: str = "") -> CancelCallback:
         """Register *callback* to run once when the scope is cancelled.
@@ -57,7 +78,7 @@ class CancellationScope:
             else:
                 self._next_token += 1
                 token = self._next_token
-                self._callbacks.append(_CallbackEntry(token, callback, label))
+                self._callbacks.append(_CallbackEntry(token, callback, label, _NOTICED.get()))
                 should_call_now = False
 
         if should_call_now:
@@ -90,6 +111,8 @@ class CancellationScope:
             self._callbacks.clear()
 
         for entry in callbacks:
+            if entry.noticed is not None:
+                entry.noticed.set()
             self._run_callback(entry.callback, entry.label)
         return True
 

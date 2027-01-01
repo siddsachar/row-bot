@@ -9196,6 +9196,8 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     exact ToolMessage in parallel tool batches. With Learning (preview) on, the call and its
     capped result are captured too.
     """
+    from row_bot import cut_calls
+
     state = getattr(request, "state", None)
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
@@ -9205,6 +9207,7 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     settled, execute = _from_a_saved_step(request, messages, execute)
     if settled is not None:
         return settled
+    execute = cut_calls.told_if_closed(execute)
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).

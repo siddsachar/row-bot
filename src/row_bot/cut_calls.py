@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from datetime import datetime, timedelta
 from typing import Any
@@ -49,6 +49,26 @@ def own_words(content: Any) -> bool:
     """Whether a result is exactly Row-Bot's own words above: the model follows them, so they go out without the fence
     for outside content. Never by how a result starts: a tool could start its own text so."""
     return content in (*_CHANGES.values(), *_READS.values())
+
+
+def told_if_closed(execute: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """*execute*, but a call that Row-Bot's closing reached gets the words above. Its tool says "stopped by user", or
+    that it failed: nobody stopped it, and what it began may be done. A call that ended unaware keeps its result."""
+    from langchain_core.messages import ToolMessage
+
+    from row_bot.cancellation import noticing
+    from row_bot.runtime.executions import current_execution
+
+    def run(request: Any) -> Any:
+        with noticing() as noticed:
+            result = execute(request)
+        turn = current_execution()
+        if not noticed.is_set() or turn is None or turn.cancel_scope.reason != "shutdown":
+            return result
+        call = dict(request.tool_call or {})
+        return ToolMessage(content=words(call), tool_call_id=str(call.get("id") or ""), name=str(call.get("name") or ""))
+
+    return run
 
 
 def wait_until_saved(configurable: Mapping[str, Any]) -> None:
