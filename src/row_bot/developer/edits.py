@@ -3,7 +3,7 @@ from __future__ import annotations
 import pathlib
 import re
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from collections.abc import Callable
 import hashlib
@@ -621,6 +621,7 @@ def publish_file_removal(root: pathlib.Path, relative_path: str, *, expected_dig
                         raise FileEditError("file_revision_conflict")
                     directory.parent.mkdir(exist_ok=True)
                     scoped_workspace_path(root, directory.parent.relative_to(root).as_posix())
+                    _keep_out_of_git(directory.parent)
                     directory.mkdir(exist_ok=False)
                 scoped_workspace_path(root, directory.relative_to(root).as_posix())
                 def exists():
@@ -650,6 +651,7 @@ def publish_file_removal(root: pathlib.Path, relative_path: str, *, expected_dig
                 retained = os.open(".row-bot-edit-recovery", flags, dir_fd=parent)
                 descriptors.append(retained)
                 if recovery is None:
+                    _keep_out_of_git(retained)
                     os.mkdir(command_id, mode=0o700, dir_fd=retained)
                 directory = os.open(command_id, flags, dir_fd=retained)
                 descriptors.append(directory)
@@ -1030,6 +1032,7 @@ def publish_import_directory(root: pathlib.Path, relative_path: str, *, command_
                     retained_path.mkdir(exist_ok=True)
                 guards.enter_context(_empty_parent_guard(retained_path, _directory_identity(retained_path, parent=True)))
                 if recovery is None:
+                    _keep_out_of_git(retained_path)
                     generation_path.mkdir()
                 guards.enter_context(_empty_parent_guard(generation_path, _directory_identity(generation_path, parent=True)))
                 directory, candidate = None, generation_path / "directory"
@@ -1043,6 +1046,7 @@ def publish_import_directory(root: pathlib.Path, relative_path: str, *, command_
                 retained = os.open(".row-bot-edit-recovery", flags, dir_fd=parent)
                 descriptors.append(retained)
                 if recovery is None:
+                    _keep_out_of_git(retained)
                     os.mkdir(command_id, mode=0o700, dir_fd=retained)
                 directory = os.open(command_id, flags, dir_fd=retained)
                 descriptors.append(directory)
@@ -1260,6 +1264,18 @@ def _validate_publication_limit(max_bytes: int) -> None:
         raise FileEditError("invalid_edit")
 
 
+def _keep_out_of_git(recovery_root: pathlib.Path | int) -> None:
+    """Git skips the recovery folder: what it keeps may be text the person has just taken out of a file."""
+    at = {"dir_fd": recovery_root} if isinstance(recovery_root, int) else {}
+    name = ".gitignore" if at else recovery_root / ".gitignore"
+    try:
+        made = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, **at)
+    except OSError:  # There already, or the folder takes no new file: then the edit itself says so.
+        return
+    with suppress(OSError), os.fdopen(made, "wb") as handle:
+        handle.write(b"*\n")
+
+
 def read_edit_bytes(root: pathlib.Path, relative_path: str, *, max_bytes: int = CLIENT_EDIT_BYTE_LIMIT) -> tuple[bytes | None, str, str, int]:
     """Read a complete bounded regular file; never decode replacement text."""
     _validate_publication_limit(max_bytes)
@@ -1430,6 +1446,7 @@ def _publish_text_at(parent: int, target: str, data: bytes, *, relative_path: st
         retained_root = os.open(".row-bot-edit-recovery", flags, dir_fd=parent)
         descriptors.append(retained_root)
         if recovery is None:
+            _keep_out_of_git(retained_root)
             os.mkdir(command_id, mode=0o700, dir_fd=retained_root)
         directory = os.open(command_id, flags, dir_fd=retained_root)
         descriptors.append(directory)
@@ -1599,6 +1616,7 @@ def publish_text_revision(root: pathlib.Path, relative_path: str, content: str, 
             # is never adopted after response loss without its server receipt.
             directory.parent.mkdir(exist_ok=True)
             scoped_workspace_path(root, directory.parent.relative_to(root).as_posix())
+            _keep_out_of_git(directory.parent)
             directory.mkdir(exist_ok=False)
             if _retained_source is not None:
                 source = directory.parent / _retained_source.command_id

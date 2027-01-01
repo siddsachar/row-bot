@@ -94,6 +94,27 @@ def test_a_refused_change_is_thrown_away_over_the_wire(imports, monkeypatch):
     assert (d.root / 'file.txt').read_bytes() == b'before\n'
 
 
+@pytest.mark.parametrize("files, text", [(150, "one\n"), (2, "a long line of text\n" * 40_000)], ids=["many", "large"])
+def test_a_change_beyond_what_one_import_takes_is_listed_and_thrown_away(imports, files, text):
+    d = imports
+    pending = d.pending({f'made{n}.txt': None for n in range(files)}, {f'made{n}.txt': text for n in range(files)})
+    binding = d.resources.list_bindings('chat').bindings[0].binding_id
+    base = f'/api/v1/conversations/chat/workspaces/{binding}/imports'
+    app = create_client_platform_app(_isolated_service(), choices=lambda: {'models': [], 'capabilities': []}, session_authenticator=person_window)
+    with TestClient(app, base_url='http://localhost', client=('127.0.0.1', 12345)) as client:
+        _, headers = bootstrap(client)
+        page = client.get(base, headers=headers)
+        assert page.status_code == 200, page.text
+        row, = page.json()['items']
+        assert row['file_count'] == files and not row['imported']
+        review = client.post(base + '/review', headers=headers, json={'pending_change_id': pending.id})
+        assert review.status_code == 413 and review.json()['code'] == 'sandbox_import_too_large', review.text
+        left = client.post(base + '/discard', headers=headers,
+                           json={'pending_change_id': pending.id, 'expected_revision': row['revision']})
+        assert left.status_code == 200 and left.json()['total'] == 0, left.text
+    assert not list(d.root.glob('made*.txt'))
+
+
 @pytest.mark.slow
 def test_partial_import_recovers_original_after_expired_nonce_without_republishing_files(imports, monkeypatch):
     d = imports

@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 SANDBOX_ROOT = DEVELOPER_DIR / "sandboxes"
 PENDING_CHANGES_PATH = SANDBOX_ROOT / "pending_changes.json"
+# One file for every code folder, with the patches of the changes already imported too.
+PENDING_CHANGES_BYTES = 64 * 1024 * 1024
 _PENDING_LOCK = threading.RLock()
 
 
@@ -47,7 +49,7 @@ def _pending_mutation(function):
 def _load_client_pending() -> dict:
     if not PENDING_CHANGES_PATH.exists():
         return {"changes": []}
-    if PENDING_CHANGES_PATH.stat().st_size > 64 * 1024 * 1024:
+    if PENDING_CHANGES_PATH.stat().st_size > PENDING_CHANGES_BYTES:
         raise ValueError("sandbox_history_unavailable")
     try:
         value = json.loads(PENDING_CHANGES_PATH.read_text(encoding="utf-8"))

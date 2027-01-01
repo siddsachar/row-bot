@@ -124,6 +124,40 @@ it('throws a refused change away, after asking', async () => {
   expect(screen.queryByLabelText('Saved patch')).toBeNull();
   expect(screen.getByText('No saved container changes.')).toBeVisible();
 });
+it("offers Throw away for a change whose patch can't be read", async () => {
+  const p = props({
+    patch: vi.fn().mockRejectedValue({ code: 'sandbox_import_too_large' }),
+    discard: vi.fn().mockResolvedValue({
+      items: [],
+      snapshot_revision: 'empty',
+      next_cursor: null,
+      total: 0,
+    }),
+  });
+  const session = new WorkspaceImportsSession(p.scope);
+  render(
+    <OverlayProvider>
+      <WorkspaceImports {...p} session={session} />
+    </OverlayProvider>,
+  );
+  await act(() => session.load(p));
+  await act(() => session.select(p, row));
+  expect(
+    screen.getByText('These changes are too large to import at once.'),
+  ).toBeVisible();
+  expect(screen.queryByLabelText('Saved patch')).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Import selected changes' }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Throw away' }));
+  fireEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Throw away',
+    }),
+  );
+  await screen.findByText('Thrown away. Your code folder is unchanged.');
+  expect(p.discard).toHaveBeenCalledExactlyOnceWith(row);
+});
 it('throws a change away once, however fast the second press comes', async () => {
   const p = props({
     discard: vi

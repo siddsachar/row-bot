@@ -24687,7 +24687,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "created_at": {"maxLength":80,"title":"Created At","type":"string"},
-"file_count": {"maximum":100,"minimum":0,"title":"File Count","type":"integer"},
+"file_count": {"maximum":9007199254740991,"minimum":0,"title":"File Count","type":"integer"},
 "imported": {"title":"Imported","type":"boolean"},
 "pending_change_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Pending Change Id","type":"string"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
