@@ -579,13 +579,18 @@ def test_a_spoken_yes_after_the_summary_approves_an_undoable_action_through_the_
 
 @pytest.mark.slow
 @pytest.mark.parametrize("noticed", [True, False], ids=["after-a-drop", "before-the-server-notices"])
-def test_a_card_waits_for_its_tap_when_voice_comes_back(service, noticed):
-    """Only the connection that asked about a card takes a spoken answer to it: a yes said after it was lost answers
-    nothing, whether or not the server had noticed (U176)."""
+def test_a_yes_said_after_voice_comes_back_never_answers_the_card(service, noticed):
+    """Only the connection that asked about a card takes a spoken answer to it: a yes said after it was lost is the
+    person's next message and approves nothing, whether or not the server had noticed (U176)."""
     _bind(service, "Tidy my files", "Yes, go ahead.")
-    answers = []
+    said, answers = [], []
 
-    def stream(_text, _enabled, _config, *, stop_event=None):
+    def stream(text, _enabled, _config, *, stop_event=None):
+        said.append(text)
+        if len(said) > 1:
+            yield "token", "Yes to what?"
+            yield "done", None
+            return
         yield "interrupt", [{"__interrupt_id": "card-1", "tool": "workspace_move_file", "label": "Move / rename file",
                              "description": "Move / rename file: 'a.md' to 'notes/a.md'",
                              "args": {"source_path": "a.md", "destination_path": "notes/a.md"}}]
@@ -605,7 +610,12 @@ def test_a_card_waits_for_its_tap_when_voice_comes_back(service, noticed):
             _until(lost, "ready")
             for frame in [VOICED] * 30 + [SILENT] * 20:
                 lost.send_bytes(frame)
-            assert _until(lost, "approval", limit=2000)["voice"] is True
+            asked = _until(lost, "approval", limit=2000)
+            assert asked["voice"] is True
+            # A person speaks long after the turn that asked has ended. Said while it still ends, the same words wait
+            # as a follow-up (test_voice_approvals.py), so the test may not race it.
+            for run in service.registry.active(conversation):
+                assert run.producer_done.wait(EVENT_SECONDS)
             ticket = _fresh_ticket(voice, started, headers).json()["ticket"]
             if noticed:
                 lost.close()
@@ -615,9 +625,10 @@ def test_a_card_waits_for_its_tap_when_voice_comes_back(service, noticed):
                 for frame in [VOICED] * 30 + [SILENT] * 20:
                     back.send_bytes(frame)
                 _caption(back, role="user", text="Yes, go ahead.")
-                assert _until(back, "error")["code"] == "voice_run_changed"  # Not taken: the card is the way now.
+                assert _caption(back, role="assistant")["text"] == "Yes to what?"
                 _end(back)
-        assert answers == []
+        assert said == ["Tidy my files", "Yes, go ahead."] and answers == []
+        assert service.get_approval(asked["approval_id"])["status"] == "cancelled"  # As a typed message does.
     service.close_voice()
 
 
