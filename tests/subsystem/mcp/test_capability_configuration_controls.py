@@ -134,15 +134,9 @@ def test_saved_disabled_revokes_actual_retained_tool_before_schedule(
             }
         },
     )
-    monkeypatch.setattr(
-        runtime,
-        "_servers",
-        {"Synthetic": runtime.McpServerRuntime("Synthetic", {"tool_timeout": 1})},
-    )
+    retained = {"Synthetic": runtime.McpServerRuntime("Synthetic", {"tool_timeout": 1})}
+    monkeypatch.setattr(runtime, "_servers", dict(retained))
     bound = runtime._make_tool_func("Synthetic", "read", enforce_policy=True)
-    monkeypatch.setattr(
-        runtime, "_schedule", lambda *_a, **_k: pytest.fail("Revoked tool scheduled")
-    )
     identifier = controls.read_mcp_configuration().items[0].server_id
     fields = (
         {"name": "Renamed"}
@@ -153,6 +147,11 @@ def test_saved_disabled_revokes_actual_retained_tool_before_schedule(
         command({"operation": operation, "server_id": identifier, "fields": fields})
     )
     assert result["mcp_configuration"]["saved_disabled"] is True
+    assert not runtime._servers  # It ended; the tool is refused even while its connection is there.
+    monkeypatch.setattr(runtime, "_servers", retained)
+    monkeypatch.setattr(
+        runtime, "_schedule", lambda *_a, **_k: pytest.fail("Revoked tool scheduled")
+    )
     with pytest.raises(RuntimeError):
         bound()
     document = config.read_saved_configuration().document

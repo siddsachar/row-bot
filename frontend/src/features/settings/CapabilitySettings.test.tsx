@@ -704,6 +704,33 @@ it('says On or Off from the saved setting and offers no connection actions in th
   expect(props.execute).not.toHaveBeenCalled();
 });
 
+it('says what adding a variable does to the saved ones, and when the old connection is still ending (U208)', async () => {
+  const props = options();
+  props.execute.mockImplementation(async (command) => ({
+    command_id: command.command_id,
+    status: 'completed',
+    mcp_configuration: {
+      status: 'saved',
+      revision: 'd'.repeat(64),
+      runtime_cleanup: 'cleanup_incomplete',
+    },
+  }));
+  render(<CapabilitySettings {...props} />);
+  await chooseRow('Synthetic', 'Edit settings…');
+  const dialog = screen.getByRole('dialog', { name: 'Edit Synthetic' });
+  expect(
+    within(dialog).getByText(
+      /Leave empty to keep the saved ones\..*replaces all/,
+    ),
+  ).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(
+      screen.getByText(/^Saved\. Its old connection is still ending/),
+    ).toBeVisible(),
+  );
+});
+
 it('shows only the saved server it is scoped to', async () => {
   const props = options();
   props.load.mockResolvedValue({
