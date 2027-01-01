@@ -428,6 +428,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Stop counts on the first press** - pressed just after the chat had changed, such as its name or approval level, Stop
   could be refused with "This changed somewhere else", and the answer went on until you pressed again. It now always
   stops it, and so does **Stop** on a helper.
+- **Stop ends a command in a container** - with a code folder in a container, the command went on in there after Stop,
+  and the chat waited until it had ended by itself. Stop now ends that command and what it started, in a few seconds.
+  The container goes on, and what the command had changed waits to be imported.
 - **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer,
   Row-Bot asked for the same picture or video again, up to twice with OpenAI and Requesty and up to four times with
   Gemini Omni, though it may already have been made. It now asks again only when the provider says it's too busy to
