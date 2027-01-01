@@ -226,6 +226,8 @@ def test_a_call_the_service_refuses_once_connected_says_why_at_once(answer, says
     cfg = {"enabled": True, "servers": {"Notes": {"enabled": True, "transport": "streamable_http", "tool_timeout": 25,
                                                   "url": f"http://127.0.0.1:{web.server_address[1]}/mcp"}}}
     monkeypatch.setattr(runtime.mcp_config, "get_config", lambda: cfg)
+    for kept in ("_catalog", "_statuses"):  # What connecting writes down about the app goes with this test.
+        monkeypatch.setattr(runtime, kept, {})
     notes = runtime.McpServerRuntime("Notes", cfg["servers"]["Notes"])
     try:
         monkeypatch.setitem(runtime._servers, "Notes", notes)
