@@ -554,6 +554,20 @@ def execute_mcp_configuration_command(
     )
 
 
+def _stopped(name: str) -> str:
+    """End a server's running program or connection, as turning it off does, and say how that went."""
+    runtime = sys.modules.get("row_bot.mcp_client.runtime")
+    if runtime is None:
+        return "not_running"  # Nothing was started yet.
+    try:
+        runtime_id = runtime.get_server_lifecycle(name).get("runtime_id")
+        if not runtime_id:
+            return "not_running"
+        return "stopped" if runtime.stop_server_owned(name, runtime_id)["state"] == "stopped" else "cleanup_incomplete"
+    except (OSError, RuntimeError, ValueError):
+        return "cleanup_incomplete"
+
+
 def _complete_saved_change(*, owner_id: str, key: str, progress: dict, intent: dict,
         saved: config.SavedMcpConfiguration, ids: list[str], names: list[str],
         saved_disabled: bool | None, validate: Callable[[], None], partial: Callable[[], dict]) -> dict:
@@ -561,25 +575,14 @@ def _complete_saved_change(*, owner_id: str, key: str, progress: dict, intent: d
     from row_bot.runtime import admissions
     validate()
     cleanup = "not_requested"
-    if intent.get("operation") == "delete":
-        from row_bot.mcp_client import runtime
-
+    if intent.get("operation") in {"edit", "rename"}:
+        # Saved turned off: what still runs uses the old settings, and turning it on would leave it running.
+        for name in progress.get("_mcp_configuration", {}).get("runs_as", []):
+            cleanup = _stopped(name)
+    elif intent.get("operation") == "delete":
         if len(names) != 1 or len(ids) != 1 or _server_id(names[0]) != ids[0]:
             return partial()
-        try:
-            lifecycle = runtime.get_server_lifecycle(names[0])
-            runtime_id = lifecycle.get("runtime_id")
-            if runtime_id:
-                stopped = runtime.stop_server_owned(names[0], runtime_id)
-                cleanup = (
-                    "stopped"
-                    if stopped["state"] == "stopped"
-                    else "cleanup_incomplete"
-                )
-            else:
-                cleanup = "not_running"
-        except (OSError, RuntimeError, ValueError):
-            cleanup = "cleanup_incomplete"
+        cleanup = _stopped(names[0])
         if cleanup != "cleanup_incomplete":
             try:
                 from row_bot.mcp_client.auth import delete_bound_credentials
@@ -782,6 +785,8 @@ def _execute_saved_change(
         private = {"server_ids": ids, "affected_names": list(names), "operation": intent.get("operation"),
             "target": target, "saved_disabled": saved_disabled,
             "process": {"pid": os.getpid(), "birth": psutil.Process().create_time()}}
+        if intent.get("operation") in {"edit", "rename"}:  # A renamed server still runs under its old name.
+            private["runs_as"] = [name for name in saved.document["servers"] if _server_id(name) == intent["server_id"]]
         if intent.get("operation") == "delete":
             from row_bot.mcp_client.auth import binding
             private["delete_credentials"] = intent.get("delete_credentials", False)
