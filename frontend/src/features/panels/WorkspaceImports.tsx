@@ -96,6 +96,13 @@ const initial = (): State => ({
   notice: '',
 });
 
+/** The change is saved and can be thrown away, though its patch can't be shown or imported. */
+const UNREADABLE = new Set([
+  'sandbox_import_format_unavailable',
+  'sandbox_import_too_large',
+  'sandbox_patch_unavailable',
+]);
+
 /** One bounded import intent, retained only in the current authenticated runtime. */
 export class WorkspaceImportsSession {
   private state = initial();
@@ -195,10 +202,19 @@ export class WorkspaceImportsSession {
   }
   select(io: WorkspaceImportsProps, row: WorkspaceImportSummary, offset = 0) {
     return this.query(async (signal) => {
-      const patch = await io.patch(row, offset, signal);
+      let patch: WorkspaceImportPatch | null = null;
+      let error = '';
+      try {
+        patch = await io.patch(row, offset, signal);
+      } catch (failure) {
+        const { code, message } = clientError(failure);
+        if (!UNREADABLE.has(code)) throw failure;
+        error = message;
+      }
       if (
-        patch.pending_change_id !== row.pending_change_id ||
-        patch.revision !== row.revision
+        patch &&
+        (patch.pending_change_id !== row.pending_change_id ||
+          patch.revision !== row.revision)
       )
         throw { code: 'snapshot_revision_conflict' };
       return {
@@ -208,6 +224,7 @@ export class WorkspaceImportsSession {
         reviewed: null,
         result: null,
         notice: '',
+        error,
       };
     });
   }
@@ -531,7 +548,7 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
           Load more changes
         </Button>
       )}
-      {state.patch && state.selected && (
+      {state.selected && (
         <>
           {state.selected.set_aside && !state.selected.imported && (
             <p role="status">
@@ -541,20 +558,23 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
               be made again.
             </p>
           )}
-          <Field label="Saved patch">
-            <textarea
-              className="input code-sample"
-              rows={12}
-              readOnly
-              value={state.patch.text}
-            />
-          </Field>
-          {(state.patchOffset > 0 || state.patch.next_offset !== null) && (
-            <p>
-              Patch excerpt starting at character {state.patchOffset + 1}.
-              Review other pages to read the complete patch.
-            </p>
+          {state.patch && (
+            <Field label="Saved patch">
+              <textarea
+                className="input code-sample"
+                rows={12}
+                readOnly
+                value={state.patch.text}
+              />
+            </Field>
           )}
+          {state.patch &&
+            (state.patchOffset > 0 || state.patch.next_offset !== null) && (
+              <p>
+                Patch excerpt starting at character {state.patchOffset + 1}.
+                Review other pages to read the complete patch.
+              </p>
+            )}
           <div className="actions">
             {state.patchOffset > 0 && (
               <Button
@@ -564,7 +584,7 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
                 First patch page
               </Button>
             )}
-            {state.patch.next_offset !== null && (
+            {state.patch && state.patch.next_offset !== null && (
               <Button
                 disabled={locked}
                 onClick={() =>
@@ -578,7 +598,7 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
                 Next patch page
               </Button>
             )}
-            {!state.selected.set_aside && (
+            {state.patch && !state.selected.set_aside && (
               <Button
                 disabled={locked || state.selected.imported || state.stale}
                 onClick={() => void session.start(props)}
