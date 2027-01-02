@@ -140,6 +140,20 @@ def test_an_unsaved_opencode_key_in_a_tool_result_is_stored_redacted(writer, cha
     assert blobs and key not in blobs and key not in records
 
 
+def test_an_unsaved_aiapi_network_key_in_a_tool_result_is_stored_redacted(writer, chats, learning_on):
+    key = "_".join(("aiapi", "ab3def0123456789ghijklmn"))
+    chats.chat("chat-aiapi")
+    turn = writer.begin_turn(thread_id="chat-aiapi", surface="normal_chat", person_message=True)
+    call = {"id": "c1", "name": "read_file", "args": {"path": ".env"}}
+    writer.tool_call(turn, call=call, result=ToolMessage(
+        content=f"here is my key {key}\nAIAPI_NETWORK_API_KEY={key}\n", tool_call_id="c1"))
+    writer.end_turn(turn, "completed")
+    writer.drain()
+
+    blobs, records = all_blob_text(learning_on), all_record_text(learning_on)
+    assert blobs and key not in blobs and key not in records
+
+
 def test_nothing_redacted_is_exact(writer, chats, learning_on):
     chats.chat("chat-1")
     turn = writer.begin_turn(thread_id="chat-1", surface="normal_chat")

@@ -56,6 +56,11 @@ export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
     notice:
       "Your requests go to TrustedRouter, which passes them to the model's provider.",
   },
+  aiapi_network: {
+    url: 'https://aiapi.network/keys',
+    notice:
+      'Your requests go to AI API (aiapi.network), which sends them to independent AI providers. They run the models or pass requests on to other companies.',
+  },
 };
 
 /** Recommended first in Setup; every other API-key provider sits under "More providers". */
