@@ -55,6 +55,8 @@ class ProviderPreset:
     # request may carry under "supported_parameters". Other lists carry fields of these names too, and are read
     # by their own.
     openrouter_rows: bool = False
+    # What its list calls the chat API, when a row names the APIs its model takes under "supported_apis".
+    chat_api: str = ""
     # Where it answers whether a key works, when its model list is public and so takes any key.
     key_check_path: str = "/models"
 
@@ -90,6 +92,9 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "ML", risk_label="third_party_router"),
         ProviderPreset("trustedrouter", "TrustedRouter", "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY",
                        "credits", "TR", risk_label="third_party_router", openrouter_rows=True, key_check_path="/key"),
+        ProviderPreset("quicksilverpro", "QuickSilver Pro", "https://api.quicksilverpro.io/v1",
+                       "QUICKSILVERPRO_API_KEY", "credits", "QS", risk_label="third_party_router",
+                       openrouter_rows=True, chat_api="chat.completions"),
     )
 }
 
@@ -171,6 +176,10 @@ def _is_chat(preset: ProviderPreset, row: dict[str, Any]) -> bool:
     # OrcaRouter names the APIs a model takes; one it serves only through Anthropic's can't chat here.
     endpoints = row.get("supported_endpoint_types")
     if isinstance(endpoints, list) and "openai" not in {str(kind).lower() for kind in endpoints}:
+        return False
+    # QuickSilver Pro's transcription and decision models answer in text too; the APIs they take tell them apart.
+    apis = row.get("supported_apis") if preset.chat_api else None
+    if isinstance(apis, list) and preset.chat_api not in apis:
         return False
     # TrustedRouter lists embedding, image, video and speech models with no type, but says what each answers in.
     outputs = _modalities(preset, row, "output")

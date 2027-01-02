@@ -614,6 +614,11 @@ it.each([
     'TrustedRouter',
     "Your requests go to TrustedRouter, which passes them to the model's provider.",
   ],
+  [
+    'quicksilverpro',
+    'QuickSilver Pro',
+    'Your requests go to QuickSilver Pro, which passes them to the compute partners that run its models.',
+  ],
 ])(
   'shows a provider’s notice before its key is saved, and only for that provider: %s',
   async (providerId, name, words) => {

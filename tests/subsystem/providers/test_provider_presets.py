@@ -221,8 +221,35 @@ def test_trustedrouter_reads_modalities_and_parameters_and_gets_only_the_bearer_
     assert get_provider_definition("trustedrouter").risk_label == "third_party_router"
 
 
-# Fields only TrustedRouter's list is read by, as another list might carry them: saying the opposite of the row's
-# own fields, missing, or in a shape nobody expects.
+def test_quicksilverpro_lists_the_models_that_take_chat_completions(monkeypatch, cloud_cache):
+    # The row shape QuickSilver Pro's /v1/models answers: no type and nothing about tools; its transcription and
+    # decision models answer in text like a chat model, so "supported_apis" says which ones chat.
+    def row(model_id, inputs, outputs, apis, context=None):
+        return {"id": model_id, "object": "model", "owned_by": "quicksilverpro", "context_length": context,
+                "architecture": {"input_modalities": inputs, "output_modalities": outputs}, "supported_apis": apis}
+
+    seen = _serve(monkeypatch, "quicksilverpro", {"object": "list", "data": [
+        row("deepseek-v4.1-flash-1214", ["text", "image"], ["text"], ["chat.completions", "responses"], 1_048_576),
+        row("gpt-oss-120b", ["text"], ["text"], ["chat.completions", "responses"], 131_072),
+        row("qwen3-asr", ["audio"], ["text"], ["audio.transcriptions"]),
+        row("jev-1.13", ["text"], ["text"], ["systemone"]),
+        row("flux.2-pro", ["text"], ["image"], ["images.generations"]),
+    ]})
+
+    assert models.fetch_cloud_models("quicksilverpro") == 2
+    assert seen["url"] == "https://api.quicksilverpro.io/v1/models"
+    assert seen["headers"] == {"Authorization": "Bearer quicksilverpro-key"}
+    listed = {key for key in cloud_cache if key.startswith("model:quicksilverpro:")}
+    assert listed == {"model:quicksilverpro:deepseek-v4.1-flash-1214", "model:quicksilverpro:gpt-oss-120b"}
+    seeing = _snapshot("quicksilverpro", "deepseek-v4.1-flash-1214")
+    assert seeing["tool_calling"] is True and "image" in seeing["input_modalities"]
+    assert models.get_cloud_model_context("model:quicksilverpro:deepseek-v4.1-flash-1214") == 1_048_576
+    assert "image" not in _snapshot("quicksilverpro", "gpt-oss-120b")["input_modalities"]
+    assert get_provider_definition("quicksilverpro").risk_label == "third_party_router"
+
+
+# Fields only TrustedRouter's and QuickSilver Pro's lists are read by, as another list might carry them: saying the
+# opposite of the row's own fields, missing, or in a shape nobody expects.
 @pytest.mark.parametrize("extra", [
     {"architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]},
      "supported_parameters": ["temperature"]},
@@ -230,9 +257,10 @@ def test_trustedrouter_reads_modalities_and_parameters_and_gets_only_the_bearer_
      "supported_parameters": []},
     {"architecture": None, "supported_parameters": None},
     {"architecture": "transformer", "supported_parameters": {"tools": True}},
-], ids=["no-tools-no-text", "sees-images", "null", "odd"])
-@pytest.mark.parametrize("provider_id", sorted(set(PRESETS) - {"trustedrouter"}))
-def test_no_other_list_is_read_by_trustedrouters_fields(monkeypatch, provider_id, extra):
+    {"supported_apis": ["audio.transcriptions"]},
+], ids=["no-tools-no-text", "sees-images", "null", "odd", "no-chat-api"])
+@pytest.mark.parametrize("provider_id", sorted(set(PRESETS) - {"trustedrouter", "quicksilverpro"}))
+def test_no_other_list_is_read_by_their_fields(monkeypatch, provider_id, extra):
     from row_bot.providers import capability_catalog
 
     catalogue = {name: {"known/reader-1": {"context": 64_000, "output": ["text"], "tool_call": True},
