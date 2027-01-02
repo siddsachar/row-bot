@@ -221,6 +221,68 @@ def test_trustedrouter_reads_modalities_and_parameters_and_gets_only_the_bearer_
     assert get_provider_definition("trustedrouter").risk_label == "third_party_router"
 
 
+def test_aiapi_network_lists_text_models_and_reads_their_features(monkeypatch, cloud_cache):
+    # The row shape AI API's /v1/models answers: every row has a type, and a text model names what it can do.
+    def row(model_id, kind, context=None, **more):
+        return {"id": model_id, "object": "model", "created": 0, "owned_by": "Lab", "name": f"{model_id} name",
+                "lab": "Lab", "type": kind, **({"context_length": context} if context else {}), **more}
+
+    seen = _serve(monkeypatch, "aiapi_network", {"object": "list", "data": [
+        row("maker-chat-1", "text", 200_000, features=["tools", "reasoning", "vision"]),
+        row("maker-writer-1", "text", 32_000, features=[]),
+        row("maker-chat-2", "text", 64_000),
+        row("maker-draw-1", "image"),
+        row("maker-film-1", "video"),
+        row("maker-voice-1", "audio"),
+        row("maker-vectors-1", "embeddings"),
+    ]})
+
+    assert models.fetch_cloud_models("aiapi_network") == 3
+    assert seen["url"] == "https://api.aiapi.network/v1/models"
+    assert seen["headers"] == {"Authorization": "Bearer aiapi_network-key"}
+    listed = {key for key in cloud_cache if key.startswith("model:aiapi_network:")}
+    assert listed == {f"model:aiapi_network:{name}" for name in ("maker-chat-1", "maker-writer-1", "maker-chat-2")}
+    seeing = _snapshot("aiapi_network", "maker-chat-1")
+    assert seeing["tool_calling"] is True and "image" in seeing["input_modalities"]
+    assert models.get_cloud_model_context("model:aiapi_network:maker-chat-1") == 200_000
+    text_only = _snapshot("aiapi_network", "maker-writer-1")
+    assert text_only["tool_calling"] is False and "image" not in text_only["input_modalities"]
+    assert get_provider_definition("aiapi_network").risk_label == "third_party_router"
+
+
+@pytest.mark.parametrize("provider_id", sorted(set(PRESETS) - {"aiapi_network"}))
+def test_no_other_list_is_read_by_aiapi_networks_features(provider_id):
+    row = {"id": "maker/chat-1", "context_length": 131_072}
+
+    plain = model_infos_from_catalog(PRESETS[provider_id], {"data": [row]})
+
+    for features in (["vision"], [], None, "tools"):
+        assert model_infos_from_catalog(PRESETS[provider_id], {"data": [{**row, "features": features}]}) == plain
+
+
+def test_an_aiapi_network_chat_goes_to_its_own_address_with_its_own_key(monkeypatch):
+    for name, value in {"OPENAI_API_KEY": "other-key", "OPENAI_BASE_URL": "https://other.test/v1",
+                        "OPENAI_ORG_ID": "other-org", "OPENAI_PROJECT_ID": "other-project",
+                        "OPENAI_CUSTOM_HEADERS": "Authorization: Bearer other-key"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(runtime, "get_provider_secret", lambda provider_id, *args: "aiapi_network-key")
+    sent: list[httpx.Request] = []
+
+    def send(client, request, **kwargs):
+        sent.append(request)
+        return httpx.Response(200, request=request, json={
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+        })
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    runtime.create_chat_model("model:aiapi_network:glm-5.3-flash").invoke([HumanMessage(content="hi")])
+
+    assert str(sent[-1].url) == "https://api.aiapi.network/v1/chat/completions"
+    headers = {name.lower(): value for name, value in sent[-1].headers.items()}
+    assert headers["authorization"] == "Bearer aiapi_network-key"
+    assert not [name for name, value in headers.items() if "other" in value]
+
+
 # Fields only TrustedRouter's list is read by, as another list might carry them: saying the opposite of the row's
 # own fields, missing, or in a shape nobody expects.
 @pytest.mark.parametrize("extra", [

@@ -614,6 +614,11 @@ it.each([
     'TrustedRouter',
     "Your requests go to TrustedRouter, which passes them to the model's provider.",
   ],
+  [
+    'aiapi_network',
+    'AI API',
+    'Your requests go to AI API (aiapi.network), which sends them to independent AI providers. They run the models or pass requests on to other companies.',
+  ],
 ])(
   'shows a provider’s notice before its key is saved, and only for that provider: %s',
   async (providerId, name, words) => {

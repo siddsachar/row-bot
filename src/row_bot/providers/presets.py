@@ -55,6 +55,8 @@ class ProviderPreset:
     # request may carry under "supported_parameters". Other lists carry fields of these names too, and are read
     # by their own.
     openrouter_rows: bool = False
+    # Its list names what a model can do under "features" ("tools", "vision").
+    feature_rows: bool = False
     # Where it answers whether a key works, when its model list is public and so takes any key.
     key_check_path: str = "/models"
 
@@ -90,6 +92,8 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "ML", risk_label="third_party_router"),
         ProviderPreset("trustedrouter", "TrustedRouter", "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY",
                        "credits", "TR", risk_label="third_party_router", openrouter_rows=True, key_check_path="/key"),
+        ProviderPreset("aiapi_network", "AI API", "https://api.aiapi.network/v1", "AIAPI_NETWORK_API_KEY",
+                       "credits", "AA", risk_label="third_party_router", feature_rows=True),
     )
 }
 
@@ -183,8 +187,8 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
     """What a model list row says about tools, images and context.
 
     A list that describes capabilities (Mistral's capabilities, Vercel's tags, Hugging
-    Face's per-provider flags, a supports_tools field, TrustedRouter's supported_parameters)
-    is believed, including what it leaves out. Where a row says nothing, models.dev's
+    Face's per-provider flags, a supports_tools field, TrustedRouter's supported_parameters,
+    AI API's features) is believed, including what it leaves out. Where a row says nothing, models.dev's
     catalogue fills in what it knows about the model; otherwise the provider's chat models
     take tools.
     """
@@ -195,6 +199,7 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
     capabilities = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else None
     tags = {str(tag).lower() for tag in row["tags"]} if isinstance(row.get("tags"), list) else None
     parameters = _names(row.get("supported_parameters")) if preset.openrouter_rows else set()
+    features = _names(row["features"]) if preset.feature_rows and isinstance(row.get("features"), list) else None
     routes = [item for item in row["providers"] if isinstance(item, dict)] if isinstance(row.get("providers"), list) else None
     if isinstance(row.get("supports_tools"), bool):
         metadata["tool_calling"] = row["supports_tools"]
@@ -206,6 +211,8 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
         metadata["tool_calling"] = any(item.get("supports_tools") is True for item in routes)
     elif parameters:
         metadata["tool_calling"] = "tools" in parameters
+    elif features is not None:
+        metadata["tool_calling"] = "tools" in features
     elif known:
         metadata["tool_calling"] = known.tool_calling
     vision = (
@@ -213,6 +220,7 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
         or row.get("supports_image_in") is True
         or row.get("supports_vision") is True
         or "image" in _modalities(preset, row, "input")
+        or (features is not None and "vision" in features)
         or (capabilities is not None and capabilities.get("vision") is True)
         or (tags is not None and "vision" in tags)
         or (capabilities is None and tags is None and known is not None and known.vision)
